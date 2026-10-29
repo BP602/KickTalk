@@ -242,6 +242,8 @@ npm run build
 npm run smoke:realtime -- --room CHATROOM_ID:CHANNEL_ID --duration 300 --retry-after 90
 ```
 
+Each probe record is timestamped (`at`, `elapsedMs`) and includes transport, recovery, heartbeat and native close-code metadata alongside subscription and publication metadata. The exit status is non-zero while any requested subscription is still unacknowledged. Chat content, tokens and auth headers are never printed.
+
 Verification on 2026-10-13: 47 local regressions passed with Vitest `4.1.11` against the real SDK and isolated HTTP/WebSocket fixtures, covering bounded/fatal retries, connection and private-token renewal, permission rejection, concurrent room ownership, warning cleanup, teardown/refresh races, deduplication and stale renderer snapshots. Production build passed; lint reported 0 errors and 322 warnings. A 300-second public probe subscribed three rooms across 15 channels, received 651 unique messages and two deletion events, and recovered after an explicit retry at 90 seconds. A final 20-second read-only probe also received four messages and recovered after retry. Before the cutover, both this fork and upstream `a3570be` repeatedly closed with Pusher error 4001.
 
 The actual app displayed seven saved rooms connected with no repeated connection rows. An isolated empty-profile cold boot verified the native main/preload path, rejection of invalid room descriptors and absence of renderer Node access. The private-channel JWT flow is confirmed by Kick's public client source and local permission/renewal fixtures; live private event arrival after that correction remains unverified.

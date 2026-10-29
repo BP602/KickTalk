@@ -47,6 +47,8 @@ function createKickRealtimeTelemetry(options = {}) {
       readyRooms = event.readyRooms;
       return;
     }
+    // Heartbeats are probe diagnostics; one span per ping would flood exported traces.
+    if (event.kind === 'heartbeat') return;
     if (!isEnabled()) return;
     const attributes = { transport: 'kick' };
     if (event.reason) attributes.reason = event.reason;

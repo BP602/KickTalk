@@ -62,7 +62,7 @@ npm run smoke:realtime -- --room CHATROOM_ID:CHANNEL_ID --duration 300 --retry-a
 npm run collect-events -- --room CHATROOM_ID:CHANNEL_ID --duration 300
 ```
 
-The smoke and collector use the same production controller. The smoke prints state/subscription metadata, event names, IDs and counts. The collector writes schema-redacted JSONL rather than chat content. Neither tool sends chat messages.
+The smoke and collector use the same production controller. Every smoke record carries an ISO `at` timestamp and run-relative `elapsedMs`. The smoke prints state, subscription, transport (`native_open`, `gateway_ack`, `primary_ack`, `native_close` with the raw close code), recovery, heartbeat (`ping_received`, `pong_sent`, metadata only), controlled-retry and publication metadata (event names, message IDs, counts). The final `summary` reports `pendingSubscriptions`; the CLI exits 1 unless every room is connected and every requested subscription is acknowledged. `--duration` and `--retry-after` accept at most 2147483 seconds, the Node timer limit. The collector writes schema-redacted JSONL rather than chat content. Neither tool sends chat messages.
 
 For automated verification, prefer local HTTP/WebSocket fixtures. Any live send, deletion or moderation requires explicit authorization for the exact account, room and action. Never infer the target from asynchronously changing composer selection, and never automatically retry a live test message.
 

@@ -105,6 +105,15 @@ class KickRealtimeController {
     return [...this.states.values()].map((state) => ({ ...state }));
   }
 
+  // Channel names and acknowledgment state only. 'pending' covers subscribing and
+  // recovering entries, so a caller can tell a requested subscription from an ACKed one.
+  getSubscriptionSnapshot() {
+    return [...this.subscriptions].map(([channel, entry]) => ({
+      channel,
+      state: entry.failed ? 'failed' : entry.subscription.state === 'subscribed' ? 'connected' : 'pending',
+    }));
+  }
+
   async setRooms(rooms) {
     const desired = validateRooms(rooms);
     for (const id of this.rooms.keys()) {
@@ -334,6 +343,7 @@ class KickRealtimeController {
         if (generation !== this.generation || !this.rooms.size) return;
         const controller = this;
         const Transport = this.WebSocket;
+        const emptyReplies = (data) => typeof data === 'string' ? (data.match(/^[ \t\r]*\{\}[ \t\r]*$/gm)?.length ?? 0) : 0;
         class ObservedWebSocket extends Transport {
           constructor(...args) {
             super(...args);
@@ -345,6 +355,24 @@ class KickRealtimeController {
                   ...(name !== 'open' && { classification: name === 'error' ? 'transport_error' : 'socket_close' }) });
               });
             }
+            // Centrifugo application heartbeats are empty JSON replies, newline-delimited
+            // inside a frame that may also carry other replies. Only exact `{}` lines are
+            // counted; no other reply is inspected or retained.
+            this.addEventListener('message', (event) => {
+              if (generation !== controller.generation) return;
+              for (let count = emptyReplies(event.data); count > 0; count--) {
+                controller._record({ kind: 'heartbeat', state: 'ping_received' });
+              }
+            });
+          }
+
+          send(data, ...rest) {
+            if (generation === controller.generation) {
+              for (let count = emptyReplies(data); count > 0; count--) {
+                controller._record({ kind: 'heartbeat', state: 'pong_sent' });
+              }
+            }
+            return super.send(data, ...rest);
           }
         }
         const client = new Centrifuge(url.toString(), {
