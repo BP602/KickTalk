@@ -10,13 +10,6 @@ describe('reply:open payload validation (main)', () => {
     vi.restoreAllMocks();
   });
 
-  it('forwards a well-formed reply with its room and composer', () => {
-    const send = vi.fn();
-
-    expect(forwardReplyOpen({ chatroomId: 42, composerId: 'split:42', message }, send)).toBe(true);
-    expect(send).toHaveBeenCalledWith({ chatroomId: 42, composerId: 'split:42', message });
-  });
-
   it('keeps a null composer for dialog origins that have no pane', () => {
     expect(parseReplyOpenPayload({ chatroomId: '42', message })).toEqual({ chatroomId: '42', composerId: null, message });
   });

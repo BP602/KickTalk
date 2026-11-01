@@ -1256,14 +1256,6 @@ const ChatInput = memo(
       return target && String(target.chatroomId) === String(chatroomId) ? target.message : null;
     }, [chatroomId]);
 
-    // Switching rooms drops this composer's reply target, so it cannot resurface when switching back.
-    useEffect(() => {
-      const target = replyDataRef.current;
-      if (target && String(target.chatroomId) !== String(chatroomId)) {
-        clearReplyData();
-      }
-    }, [chatroomId, clearReplyData]);
-
     const allStvEmotes = useAllStvEmotes(chatroomId);
 
     const [showTelemetryPrompt, setShowTelemetryPrompt] = useState(false);
