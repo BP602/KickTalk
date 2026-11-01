@@ -5,5 +5,10 @@ import "@utils/themeUtils";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import Search from "../components/Dialogs/Search.jsx";
+import SettingsProvider from "../providers/SettingsProvider.jsx";
 
-ReactDOM.createRoot(document.getElementById("root")).render(<Search />);
+ReactDOM.createRoot(document.getElementById("root")).render(
+  <SettingsProvider>
+    <Search />
+  </SettingsProvider>,
+);

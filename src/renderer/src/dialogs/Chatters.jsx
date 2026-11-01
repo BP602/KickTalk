@@ -5,5 +5,10 @@ import "@utils/themeUtils";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import Chatters from "../components/Dialogs/Chatters";
+import SettingsProvider from "../providers/SettingsProvider.jsx";
 
-ReactDOM.createRoot(document.getElementById("root")).render(<Chatters />);
+ReactDOM.createRoot(document.getElementById("root")).render(
+  <SettingsProvider>
+    <Chatters />
+  </SettingsProvider>,
+);

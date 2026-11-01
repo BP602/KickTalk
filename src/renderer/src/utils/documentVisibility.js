@@ -1,0 +1,25 @@
+import { useSyncExternalStore } from "react";
+
+// The single visibility signal for emote animation: document.visibilityState, which Electron reports as hidden when
+// the window is hidden or minimized. One document listener serves every subscriber. It is added when the first
+// subscriber arrives and removed when the last one leaves, so emote occurrences never add listeners of their own.
+export const createVisibilitySignal = (doc) => {
+  const listeners = new Set();
+  const notify = () => listeners.forEach((listener) => listener());
+
+  return {
+    subscribe(listener) {
+      if (listeners.size === 0) doc.addEventListener("visibilitychange", notify);
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) doc.removeEventListener("visibilitychange", notify);
+      };
+    },
+    isVisible: () => doc.visibilityState !== "hidden",
+  };
+};
+
+const signal = createVisibilitySignal(globalThis.document);
+
+export const useDocumentVisible = () => useSyncExternalStore(signal.subscribe, signal.isVisible, () => true);

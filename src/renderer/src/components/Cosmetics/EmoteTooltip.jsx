@@ -1,8 +1,9 @@
 import { memo, useEffect, useRef, useState, useCallback } from "react";
 import clsx from "clsx";
 import dayjs from "dayjs";
+import EmoteImage from "./EmoteImage";
 
-const EmoteTooltip = memo(({ showEmoteInfo, mousePos, emoteInfo, type, emoteSrc, overlaidEmotes = [] }) => {
+const EmoteTooltip = memo(({ showEmoteInfo, mousePos, emoteInfo, type, overlaidEmotes = [] }) => {
   const emoteTooltipRef = useRef(null);
   const [position, setPosition] = useState({ top: 0, left: 0 });
   const [isImageLoaded, setIsImageLoaded] = useState(false);
@@ -66,8 +67,10 @@ const EmoteTooltip = memo(({ showEmoteInfo, mousePos, emoteInfo, type, emoteSrc,
       }}
       className={clsx("tooltipItem", showEmoteInfo && emoteTooltipRef.current ? "emoteTooltip" : "")}>
       <div style={{ position: "relative", display: "flex" }}>
-        <img
-          src={emoteSrc}
+        <EmoteImage
+          type={type}
+          id={emoteInfo.id}
+          file={emoteInfo.file}
           className={type === "stv" ? "stvEmote emote " : "kickEmote emote "}
           width={"100%"}
           height={64}
@@ -98,7 +101,7 @@ const EmoteTooltip = memo(({ showEmoteInfo, mousePos, emoteInfo, type, emoteSrc,
                 <div className="emoteTooltipOverlaidItems">
                   {overlaidEmotes.map((overlaidEmote, index) => (
                     <div key={`${overlaidEmote.id}-${index}`} className="emoteTooltipOverlaidItem">
-                      <img src={`https://cdn.7tv.app/emote/${overlaidEmote.id}/1x.webp`} alt={overlaidEmote.name} />
+                      <EmoteImage type="stv" id={overlaidEmote.id} file={overlaidEmote.file} alt={overlaidEmote.name} />
                       {/* <span>{overlaidEmote.name}</span> */}
                     </div>
                   ))}

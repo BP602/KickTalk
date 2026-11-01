@@ -282,6 +282,14 @@ Verification: `npm run smoke:otel-perf -- run <name> --ozone-platform=wayland` d
 
 
 
+### Emote animation
+
+Settings → General → **Animate Emotes** (default on). When off, Kick and 7TV emotes are shown as still frames in message emotes, zero-width overlays, the emote picker, suggestions, the composer, tooltips and 7TV set-update messages. Names and dimensions are unchanged. Animation also pauses while the document is hidden (window hidden or minimized), using `document.visibilityState` only; visible but unfocused windows keep animating. Background throttling is a separate setting path and is not changed by this option.
+
+Still sources: 7TV emotes that are animated use the provider's `*_static.webp` file (verified on PETPET, which has 5 frames in `1x.webp` and one frame in `1x_static.webp`). Emotes whose 7TV `static_name` equals `name` are already single-frame and reuse the same URL. Kick `files.kick.com/emotes/<id>/fullsize` is an animated GIF with no verified still URL, so static Kick occurrences decode frame 0 once per emote into a PNG object URL. At most 256 snapshots are retained, least recently used first, and failed decodes are not retried.
+
+Limits: the first-frame path fetches each Kick GIF once, with `force-cache`. Switching the setting or the window visibility changes the `src` of already-mounted images, so one source is requested again, usually from the HTTP cache. A Kick emote that has not been decoded yet renders blank until its snapshot is ready; its box is sized by CSS as before. Offscreen animation is left to Chromium, which pauses off-viewport animated images; no per-occurrence observers are added. GPU-engine, GPU-process CPU and graphics-memory effects of this setting are not yet measured in this checkout: the local LGTM before/after comparison required by the card has not been run.
+
 ### Kick realtime transport cutover
 
 The `fix/kick-realtime` branch replaces the rejected hosted Pusher connection with Kick's current Centrifugo transport. Main owns one `centrifuge@5.7.4` client, discovers its gateway and obtains connection/private-channel JWTs. The preload bridge exposes only desired rooms, explicit retry and normalized state/publication events. The old shared/per-room Pusher modules and obsolete replay script are removed; 7TV remains independent.

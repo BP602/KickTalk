@@ -32,6 +32,7 @@ import useChatStore from "../../../providers/ChatProvider";
 import EmoteDialogs from "./EmoteDialogs";
 import { useShallow } from "zustand/react/shallow";
 import { EmoteNode } from "./EmoteNode";
+import EmoteImage from "../../Cosmetics/EmoteImage";
 import { kickEmoteInputRegex, CHAT_ERROR_CODES } from "@utils/constants";
 import { XIcon, LockIcon } from "@phosphor-icons/react";
 import InfoBar from "./InfoBar";
@@ -229,13 +230,11 @@ export const EmoteSuggestions = memo(
                   onSelect(emote);
                 }}>
                 <div className="inputSuggestionImage">
-                  <img
+                  <EmoteImage
+                    type={emote?.platform === "7tv" ? "stv" : "kick"}
+                    id={emote?.id}
+                    file={emote?.file}
                     className="emote"
-                    src={
-                      emote?.platform === "7tv"
-                        ? `https://cdn.7tv.app/emote/${emote.id}/1x.webp`
-                        : `https://files.kick.com/emotes/${emote.id}/fullsize`
-                    }
                     alt={emote?.name}
                     title={emote?.name}
                     width={emote?.platform === "7tv" ? emote?.width : "32px"}
