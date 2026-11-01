@@ -163,6 +163,40 @@ describe('performance sampler consent lifecycle', () => {
   });
 });
 
+describe('GPU query cancellation', () => {
+  it('stop() kills in-flight nvidia-smi children and discards their results; sampling resumes after re-consent', async () => {
+    vi.useFakeTimers();
+    const queries = [];
+    const exec = vi.fn((file, args, options, callback) => {
+      const query = { child: { kill: vi.fn() }, callback };
+      queries.push(query);
+      return query.child;
+    });
+    const gpuSource = createNvidiaSmiSource({ exec, platform: 'linux' });
+    const sink = makeSink();
+    const sampler = createPerformanceSampler({
+      getAppMetrics: () => [], gpuSource, sink, isEnabled: () => true, intervalMs: 1000,
+    });
+
+    sampler.start();
+    expect(queries).toHaveLength(3);
+    sampler.stop();
+    for (const { child } of queries) expect(child.kill).toHaveBeenCalledTimes(1);
+
+    // A killed child may still call back; its output must not reach the sink
+    for (const { callback } of queries) callback(null, '50, 1024, 8192');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sink.setGpuSnapshot).not.toHaveBeenCalled();
+
+    sampler.start();
+    expect(queries).toHaveLength(6);
+    for (const { callback } of queries.slice(3)) callback(null, '50, 1024, 8192');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sink.setGpuSnapshot).toHaveBeenCalledTimes(1);
+    sampler.stop();
+  });
+});
+
 describe('window state classification', () => {
   const win = (overrides = {}) => ({
     isDestroyed: () => false,

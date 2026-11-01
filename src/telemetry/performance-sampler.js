@@ -1,6 +1,6 @@
 // One shared, bounded sampler for per-process-role CPU and memory, the NVIDIA source and native window state.
-// It runs one timer while telemetry consent is on. stop() clears that timer, releases the sink's observers and
-// discards in-flight results, so nothing is collected or exported after opt-out or exit.
+// It runs one timer while telemetry consent is on. stop() clears that timer, cancels in-flight GPU queries,
+// releases the sink's observers and discards in-flight results, so nothing is collected or exported after opt-out or exit.
 
 const ROLE_BY_PROCESS_TYPE = { Browser: 'main', Tab: 'renderer', GPU: 'gpu', Utility: 'utility' };
 const PROCESS_ROLES = ['main', 'renderer', 'gpu', 'utility', 'other'];
@@ -34,7 +34,7 @@ const createPerformanceSampler = ({
 }) => {
   let timer = null;
   let generation = 0;
-  let sampling = false;
+  let inFlightGeneration = null;
   // Last cumulative CPU seconds and sample time per process instance. Percent is the delta over this sampler's own
   // interval, so it uses the same counter as the CPU seconds metric. The first sighting is a baseline only, so CPU
   // spent before consent (or before a restart) is never attributed to telemetry.
@@ -87,9 +87,9 @@ const createPerformanceSampler = ({
   };
 
   const sample = async () => {
-    if (!timer || sampling || !isEnabled()) return;
-    sampling = true;
+    if (!timer || inFlightGeneration === generation || !isEnabled()) return;
     const current = generation;
+    inFlightGeneration = current;
     try {
       const { totals, gpuPid } = collectProcesses(now());
       sink.setProcessSnapshot(totals);
@@ -103,7 +103,8 @@ const createPerformanceSampler = ({
     } catch (error) {
       console.warn('[Telemetry]: Performance sample failed:', error?.message || error);
     } finally {
-      sampling = false;
+      // A sample from a stopped generation must not hold the guard for the restarted one
+      if (inFlightGeneration === current) inFlightGeneration = null;
     }
   };
 
@@ -120,6 +121,7 @@ const createPerformanceSampler = ({
     timer = null;
     generation += 1;
     lastCpu.clear();
+    gpuSource?.cancel?.();
     sink.onStop?.();
   };
 

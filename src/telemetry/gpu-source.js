@@ -57,50 +57,71 @@ const classifyExecError = (error) => {
   return 'failed';
 };
 
-const runSmi = (exec, args, timeoutMs) => new Promise((resolve) => {
-  exec('nvidia-smi', args, { timeout: timeoutMs, maxBuffer: MAX_BUFFER_BYTES, windowsHide: true }, (error, stdout) => {
-    if (error) resolve({ ok: false, reason: classifyExecError(error) });
-    else resolve({ ok: true, stdout: String(stdout) });
-  });
-});
-
 const unavailable = (reason) => ({ available: false, source: SOURCE, reason });
 
 const createNvidiaSmiSource = ({
   exec = execFileCallback,
   platform = process.platform,
   timeoutMs = DEFAULT_TIMEOUT_MS,
-} = {}) => ({
-  source: SOURCE,
-  async sample() {
-    // macOS has no NVIDIA driver path; other platforms rely on nvidia-smi being on PATH.
-    if (platform === 'darwin') return unavailable('unsupported_platform');
+} = {}) => {
+  // Queries in flight. cancel() kills their children and settles them, so a stopped sampler leaves no nvidia-smi behind.
+  const pending = new Set();
 
-    const [device, apps, engines] = await Promise.all([
-      runSmi(exec, COMMANDS.device, timeoutMs),
-      runSmi(exec, COMMANDS.apps, timeoutMs),
-      runSmi(exec, COMMANDS.engines, timeoutMs),
-    ]);
-    if (!device.ok) return unavailable(device.reason);
-
-    let parsedDevice;
+  const runSmi = (args) => new Promise((resolve) => {
+    const query = { child: null, settle: null };
+    query.settle = (result) => {
+      if (!pending.delete(query)) return;
+      resolve(result);
+    };
+    pending.add(query);
     try {
-      parsedDevice = parseDevice(device.stdout);
+      query.child = exec('nvidia-smi', args, { timeout: timeoutMs, maxBuffer: MAX_BUFFER_BYTES, windowsHide: true }, (error, stdout) => {
+        if (error) query.settle({ ok: false, reason: classifyExecError(error) });
+        else query.settle({ ok: true, stdout: String(stdout) });
+      });
     } catch {
-      return unavailable('parse_error');
+      query.settle({ ok: false, reason: 'failed' });
     }
+  });
 
-    // Per-process values are optional: a failed secondary query omits only process scope.
-    let processes = null;
-    let processReason = null;
-    if (apps.ok && engines.ok) {
-      processes = { memoryMiB: parseComputeApps(apps.stdout), smPercent: parseEngines(engines.stdout) };
-    } else {
-      processReason = !apps.ok ? apps.reason : engines.reason;
-    }
+  return {
+    source: SOURCE,
+    cancel() {
+      for (const query of [...pending]) {
+        query.child?.kill?.();
+        query.settle({ ok: false, reason: 'cancelled' });
+      }
+    },
+    async sample() {
+      // macOS has no NVIDIA driver path; other platforms rely on nvidia-smi being on PATH.
+      if (platform === 'darwin') return unavailable('unsupported_platform');
 
-    return { available: true, source: SOURCE, device: parsedDevice, processes, processReason };
-  },
-});
+      const [device, apps, engines] = await Promise.all([
+        runSmi(COMMANDS.device),
+        runSmi(COMMANDS.apps),
+        runSmi(COMMANDS.engines),
+      ]);
+      if (!device.ok) return unavailable(device.reason);
+
+      let parsedDevice;
+      try {
+        parsedDevice = parseDevice(device.stdout);
+      } catch {
+        return unavailable('parse_error');
+      }
+
+      // Per-process values are optional: a failed secondary query omits only process scope.
+      let processes = null;
+      let processReason = null;
+      if (apps.ok && engines.ok) {
+        processes = { memoryMiB: parseComputeApps(apps.stdout), smPercent: parseEngines(engines.stdout) };
+      } else {
+        processReason = !apps.ok ? apps.reason : engines.reason;
+      }
+
+      return { available: true, source: SOURCE, device: parsedDevice, processes, processReason };
+    },
+  };
+};
 
 module.exports = { createNvidiaSmiSource, parseDevice, parseComputeApps, parseEngines, classifyExecError, SOURCE };
