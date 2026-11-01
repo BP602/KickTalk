@@ -278,7 +278,7 @@ Platform support and limits:
 - Cost: the sampler starts three `nvidia-smi` processes every 10 s, about 95 to 140 ms wall time per tick on this machine. CPU time for those processes was not measured separately, and instrumentation overhead was not isolated from the workload.
 - Cloud: metric export depends on the private `.env` setting `OTEL_METRICS_EXPORTER`. This change did not alter that setting, and Cloud metric export was not verified.
 
-Verification: `npm run smoke:otel-perf -- run <name> --ozone-platform=wayland` drives the production build through visible-focused, hidden, visible-unfocused, minimized, restored, telemetry-disabled and telemetry-enabled phases, with a synthetic 2 Hz document scroll. `npm run smoke:otel-perf -- readback <name>` reads the stored samples for each phase from local LGTM. Three native-Wayland runs stored zero gauge samples and zero changed counters after the first 10 s of opt-out. A boot-disabled control stored zero samples and skipped SDK initialization. The scroll-response histogram stored 205 samples. The harness uses the renderer and main-process debug ports only transiently, on loopback, in an isolated profile; do not use it against a profile with saved accounts.
+Verification uses `scripts/otel-perf-smoke.mjs` on an isolated headless display; the launch command is in [Hidden and minimized windows](#hidden-and-minimized-windows). A direct desktop launch is refused before Electron starts. `npm run smoke:otel-perf -- readback <name>` reads stored samples from local LGTM. Historical native-Wayland runs stored zero gauge samples and zero changed counters after the first 10 s of opt-out. A boot-disabled control skipped SDK initialization and stored zero samples; the scroll-response histogram stored 205 samples. Debug ports are transient and loopback-only. Use a fresh synthetic profile, never a profile with saved accounts.
 
 
 
@@ -291,6 +291,27 @@ Settings → General → **Animate Emotes** (default on). Turning it off shows s
 Production-build verification used a fresh synthetic profile and local copies of an animated Kick GIF and PETPET WebP, including overlays. All 49 emote images loaded across animated, static and restored modes, with unchanged 24 px/32 px rendered dimensions. Eight screenshot samples contained eight distinct Kick frames and five distinct 7TV frames in animation mode, one frame each in static mode, then moving frames after re-enabling animation. The same frame behavior was observed in a separate headless Gamescope compositor, which opens no window on the maintainer's desktop.
 
 Local LGTM stored GPU-engine, GPU-process CPU and app GPU-memory samples through the app's existing OTel exporter. These runs do not establish a GPU savings figure: device utilization includes competing desktop workloads, and the short samples did not show a consistent CPU reduction. The first snapshot can be pending briefly; the emote container retains its dimensions. Browser HTTP caching and the shared snapshot cache avoid repeated decoding of a retained source.
+
+### Hidden and minimized windows
+
+The main window uses Chromium's default background throttling. Main-owned Kick realtime ingestion stays connected; Chromium controls background timers and rendering, and renderer code reads `document.visibilityState`. Native Wayland hide changed `document.hidden` to `true` with throttling enabled; the baseline with throttling disabled remained `false`. A visible but unfocused window remained visible.
+
+`tests/hiddenWindowTimers.test.js` advances wall time separately from callback execution. It covers a delayed message batch, duplicate publications, overdue confirmation deadlines and an echo whose batch flush runs after the deadline on restore. Timeout-uncertain rows retain a finite `SEND_TIMEOUT` failure code so a late echo can replace the failed optimistic row; definitively rejected sends stay separate.
+
+A production-build smoke used an isolated synthetic profile, loopback media/OTLP and the real preload event subscription. Five inbound messages and mentions were retained while hidden; reconnect state became connected, and two identical live events produced one notification at the stubbed notification boundary. After 335 seconds hidden, a pending send had failed, an echoed send had one confirmed row and a synthetic rate-limit rejection remained failed after restore. All send operations stopped at an isolated preload stub.
+
+Stored LGTM samples from the hidden phases showed GPU-process CPU of 0.60% of one core before and 0.40% after, with app GPU memory of 78 MiB and 63 MiB respectively. Device-wide GPU activity was 40% and 46%; competing desktop workloads prevent attributing those device figures to KickTalk. The short comparison is not a general savings guarantee.
+
+GUI smoke runs now require an isolated headless Gamescope compositor and refuse desktop launches before starting Electron. No fallback activates the maintainer's desktop:
+
+```bash
+env -u DISPLAY -u WAYLAND_DISPLAY gamescope --backend headless --expose-wayland -- \
+  env KT_SMOKE_DISPLAY_ISOLATION=headless-gamescope \
+  node scripts/otel-perf-smoke.mjs run hidden-check --ozone-platform=wayland
+node scripts/otel-perf-smoke.mjs readback hidden-check
+```
+
+Limits: GNOME denied scripted focus and did not honor the minimize request in the original native run; those phases are not verified. Headless Gamescope results are a separate compositor, not evidence of GNOME focus/minimize behavior. Four hide/show cycles retained one app window, but long-session memory growth and Windows/macOS occlusion remain unmeasured.
 
 ### Kick realtime transport cutover
 

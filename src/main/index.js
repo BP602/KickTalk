@@ -1229,13 +1229,14 @@ const createWindow = () => {
     titleBarStyle: "hidden",
     roundedCorners: true,
     icon: iconPath,
+    // Chromium's default background throttling is intentional: a hidden or minimized window stops timer and frame
+    // work, while the Kick transport in main keeps receiving events and passing them to the renderer over IPC.
     webPreferences: {
       devTools: true,
       nodeIntegration: false,
       contextIsolation: true,
       preload: join(__dirname, "../preload/index.js"),
       sandbox: false,
-      backgroundThrottling: false,
     },
   });
 

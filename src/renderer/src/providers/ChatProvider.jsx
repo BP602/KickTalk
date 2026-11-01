@@ -140,10 +140,10 @@ const applyLiveEvent = (get, chatroomId, event) => {
   }).catch((error) => console.error("[LiveNotification]: Failed to announce live stream:", error));
 };
 
-const markSendFailed = (get, chatroomId, tempId, reason) => {
+const markSendFailed = (get, chatroomId, tempId, failure) => {
   const row = get().messages[chatroomId]?.find(message => message.tempId === tempId);
   if (!row?.isOptimistic || row.state === MESSAGE_STATES.CONFIRMED) return false;
-  get().updateMessageState(chatroomId, tempId, MESSAGE_STATES.FAILED, reason);
+  get().updateMessageState(chatroomId, tempId, MESSAGE_STATES.FAILED, failure);
   return true;
 };
 
@@ -151,7 +151,7 @@ const recordConfirmationTimeout = (get, chatroomId, tempId, operation, opSpan) =
   const row = get().messages[chatroomId]?.find(message => message.tempId === tempId);
   if (!row?.isOptimistic || row.state !== MESSAGE_STATES.OPTIMISTIC) return;
   const failure = getChatSendFailure({ code: 'SEND_TIMEOUT' });
-  if (!markSendFailed(get, chatroomId, tempId, failure.reason)) return;
+  if (!markSendFailed(get, chatroomId, tempId, failure)) return;
   // The request operation may already be ended; its context still parents this timeout.
   const span = startSpan(`chat.${operation}.confirmation_timeout`, {
     'chat.id': chatroomId,
@@ -172,7 +172,7 @@ const handleSendFailure = (error, { get, chatroomId, optimisticMessage, operatio
     endSpanOk(opSpan);
     return false;
   }
-  if (optimisticMessage) markSendFailed(get, chatroomId, tempId, failure.reason);
+  if (optimisticMessage) markSendFailed(get, chatroomId, tempId, failure);
   endSendSpanError(opSpan, failure);
   const duration = (Date.now() - startTime) / 1000;
   window.app?.telemetry?.recordMessageSent?.(chatroomId, operation === 'send' ? 'regular' : 'reply', duration, false, streamerName);
@@ -1593,7 +1593,8 @@ const useChatStore = create((set, get) => ({
             msg.content === newMessage.content &&
             msg.sender?.id === newMessage.sender?.id &&
             msg.type === newMessage.type &&
-          msg.state === MESSAGE_STATES.OPTIMISTIC
+          (msg.state === MESSAGE_STATES.OPTIMISTIC ||
+            (msg.state === MESSAGE_STATES.FAILED && msg.failureCode === 'SEND_TIMEOUT'))
         );
 
         if (optimisticIndex !== -1) {
@@ -1737,7 +1738,7 @@ const useChatStore = create((set, get) => ({
   },
 
   // Update message state (optimistic -> confirmed/failed)
-  updateMessageState: (chatroomId, tempId, newState, failureReason) => {
+  updateMessageState: (chatroomId, tempId, newState, failure) => {
     set((state) => {
       const messages = state.messages[chatroomId] || [];
       const updatedMessages = messages.map(msg => {
@@ -1745,8 +1746,9 @@ const useChatStore = create((set, get) => ({
         if (newState === MESSAGE_STATES.FAILED && (!msg.isOptimistic || msg.state === MESSAGE_STATES.CONFIRMED)) return msg;
         const message = { ...msg };
         delete message.failureReason;
+        delete message.failureCode;
         return newState === MESSAGE_STATES.FAILED
-          ? { ...message, state: newState, failureReason: failureReason || chatroomErrorHandler() }
+          ? { ...message, state: newState, failureReason: failure?.reason || chatroomErrorHandler(), failureCode: failure?.code }
           : { ...message, state: newState };
       });
 
@@ -1770,6 +1772,7 @@ const useChatStore = create((set, get) => ({
         if (inFlight) inFlight.confirmed = true;
         const confirmed = { ...confirmedMessage, state: MESSAGE_STATES.CONFIRMED, isOptimistic: false };
         delete confirmed.failureReason;
+        delete confirmed.failureCode;
         return confirmed;
       });
 

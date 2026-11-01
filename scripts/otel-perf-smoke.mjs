@@ -2,7 +2,7 @@
 // Isolated performance-telemetry smoke against local LGTM (loopback only; no account, Kick traffic or live chat).
 //
 //   npm run build
-//   node scripts/otel-perf-smoke.mjs run <runName> [extra electron args]
+//   env -u DISPLAY -u WAYLAND_DISPLAY gamescope --backend headless --expose-wayland -- env KT_SMOKE_DISPLAY_ISOLATION=headless-gamescope node scripts/otel-perf-smoke.mjs run <runName> --ozone-platform=wayland
 //   node scripts/otel-perf-smoke.mjs readback <runName>
 //
 // `run` starts the production build with a fresh profile and OTLP to 127.0.0.1:4318 (5 s export interval).
@@ -34,7 +34,7 @@ const OPT_OUT_SLACK_MS = 10000;
 const CLOCK_TICKS_PER_SECOND = 100;
 
 const PHASES = [
-  { name: 'visible_focused', ms: 30000, enter: 'focus' },
+  { name: 'visible', ms: 30000, enter: 'focus' },
   { name: 'hidden', ms: 25000, enter: 'hide' },
   { name: 'visible_unfocused', ms: 20000, enter: 'showUnfocused' },
   { name: 'minimized', ms: 20000, enter: 'minimize' },
@@ -44,11 +44,11 @@ const PHASES = [
 ];
 
 const WINDOW_ACTIONS = {
-  focus: 'w.show(); w.focus();',
+  focus: 'w.showInactive();',
   hide: 'w.hide();',
-  showUnfocused: 'w.show(); w.blur();',
-  minimize: 'w.show(); w.minimize();',
-  restore: 'w.restore(); w.show(); w.focus();',
+  showUnfocused: 'w.showInactive(); w.blur();',
+  minimize: 'w.showInactive(); w.minimize();',
+  restore: 'w.restore(); w.showInactive();',
 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -113,6 +113,9 @@ function readKernelTicks(pid) {
 }
 
 async function run(runName, electronArgs) {
+  if (process.env.KT_SMOKE_DISPLAY_ISOLATION !== 'headless-gamescope' || !process.env.WAYLAND_DISPLAY?.startsWith('gamescope-')) {
+    throw new Error('GUI smoke requires an isolated headless Gamescope display; refusing to open windows on the desktop. See the command at the top of this script.');
+  }
   const appEntry = path.join(ROOT, 'out', 'main', 'index.js');
   if (!existsSync(appEntry)) throw new Error('out/main/index.js is missing; run npm run build first');
   const bootEnabled = process.env.OTEL_PERF_BOOT !== 'off';
@@ -184,7 +187,7 @@ async function run(runName, electronArgs) {
       await sleep(phase.ms);
       const endMs = Date.now();
       const after = await snapshot();
-      timeline.phases.push({ name: phase.name, startMs, endMs, window: await windowState(), before, after });
+      timeline.phases.push({ name: phase.name, startMs, endMs, window: await windowState(), document: await rendererEval('({ visibilityState: document.visibilityState, hidden: document.hidden, focused: document.hasFocus() })'), before, after });
     }
 
     await rendererEval('clearInterval(window.__ktSmokeScroll); true').catch(() => {});
