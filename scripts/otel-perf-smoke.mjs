@@ -184,7 +184,7 @@ async function run(runName, electronArgs) {
       await sleep(phase.ms);
       const endMs = Date.now();
       const after = await snapshot();
-      timeline.phases.push({ name: phase.name, startMs, endMs, window: await windowState(), before, after });
+      timeline.phases.push({ name: phase.name, startMs, endMs, window: await windowState(), document: await rendererEval('({ visibilityState: document.visibilityState, hidden: document.hidden, focused: document.hasFocus() })'), before, after });
     }
 
     await rendererEval('clearInterval(window.__ktSmokeScroll); true').catch(() => {});

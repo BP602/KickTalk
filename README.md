@@ -282,6 +282,21 @@ Verification: `npm run smoke:otel-perf -- run <name> --ozone-platform=wayland` d
 
 
 
+#### Hidden and minimized windows
+
+The main window uses Chromium's default background throttling. The explicit `backgroundThrottling: false` was removed from `createWindow` in `src/main/index.js`. A hidden or minimized window pauses `requestAnimationFrame`, runs timers about once per second and reports `document.visibilityState` as `hidden`. A visible window that only lost focus is not throttled, so side-by-side chat stays live. An earlier XWayland probe recorded on the board card showed that `document.hidden` stays `false` on native hide with throttling off, so the hidden signal depends on this default.
+
+The Kick transport stays connected in the main process and keeps passing events to the renderer over IPC, so ingestion is not paused. The renderer publishes no extra visibility state; code that needs it reads `document.visibilityState`, which the emote-animation preference also uses. The perf harness records `document.visibilityState`, `document.hidden` and focus for each phase.
+
+`tests/hiddenWindowTimers.test.js` drives the real store with fake timers and whole-second wake-ups. It checks that a late batch flush shows each queued message once and in order, that the 30 s send deadline fails an unconfirmed send but not an echoed one, and that connection state changes apply without a timer. These tests do not measure real throttling.
+
+No native measurement is recorded for this change. The `hidden-before` and `hidden-after` Wayland runs of `npm run smoke:otel-perf` were not executed because the harness launch was refused by an approval gate. Native hidden, minimized and restored values, XWayland results, and CPU, GPU and memory deltas are therefore absent.
+
+Residual limits:
+- Chromium's intensive throttling (pages hidden for more than 5 minutes) can align chained timers to one-minute wake-ups. The send, batch and connection timers reviewed here are not nested, but this was not measured.
+- Native occlusion on Windows and macOS can mark a fully covered window as hidden. Not exercised.
+- Repeated hide, show, minimize and restore cycles were not run, so listener, window, timer and graphics-memory growth is unmeasured.
+
 ### Kick realtime transport cutover
 
 The `fix/kick-realtime` branch replaces the rejected hosted Pusher connection with Kick's current Centrifugo transport. Main owns one `centrifuge@5.7.4` client, discovers its gateway and obtains connection/private-channel JWTs. The preload bridge exposes only desired rooms, explicit retry and normalized state/publication events. The old shared/per-room Pusher modules and obsolete replay script are removed; 7TV remains independent.
