@@ -252,19 +252,22 @@ const RENDERER_SNAPSHOT_INTERVAL_MS = 10000;
 const RENDERER_SAMPLE_CAP = 50;
 const newRendererStats = () => ({ longTaskCount: 0, longTaskMs: 0, eventDurationsMs: [], scrollResponseMs: [] });
 
-const createRendererTelemetryReporter = () => {
+export const createRendererTelemetryReporter = () => {
   let timer = null;
   let observers = [];
   let stats = null;
-  let scrollWaiting = false;
+  let scrollFrame = null;
+  let reportingGeneration = 0;
 
   const onScroll = () => {
     // One pending frame callback at a time: measures scroll event to next frame, not presented FPS
-    if (scrollWaiting || !stats) return;
-    scrollWaiting = true;
+    if (scrollFrame !== null || !stats) return;
+    const generation = reportingGeneration;
     const scrolledAt = performance.now();
-    requestAnimationFrame(() => {
-      scrollWaiting = false;
+    scrollFrame = requestAnimationFrame(() => {
+      // A frame from an earlier reporting generation must not write into the current stats
+      if (generation !== reportingGeneration) return;
+      scrollFrame = null;
       if (stats && stats.scrollResponseMs.length < RENDERER_SAMPLE_CAP) {
         stats.scrollResponseMs.push(performance.now() - scrolledAt);
       }
@@ -323,7 +326,9 @@ const createRendererTelemetryReporter = () => {
     observers = [];
     document.removeEventListener('scroll', onScroll, { capture: true });
     stats = null;
-    scrollWaiting = false;
+    if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
+    scrollFrame = null;
+    reportingGeneration += 1;
   };
 
   return { sync: (enabled) => (enabled ? start() : stop()) };
