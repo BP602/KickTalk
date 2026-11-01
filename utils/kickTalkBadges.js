@@ -193,3 +193,19 @@ export const userKickTalkBadges = [
     ],
   },
 ];
+
+export const createKickTalkBadgeMap = (entries) => {
+  const map = new Map();
+  if (!Array.isArray(entries)) return map;
+
+  entries.forEach((entry) => {
+    if (!entry?.username) return;
+    map.set(entry.username.toLowerCase(), entry?.badges || []);
+  });
+
+  return map;
+};
+
+export const getKickTalkBadgesForUsername = (badgeMap, username) => {
+  return username ? badgeMap.get(username.toLowerCase()) : undefined;
+};

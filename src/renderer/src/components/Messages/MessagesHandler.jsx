@@ -6,6 +6,7 @@ import { MouseScroll } from "@phosphor-icons/react";
 import { DEFAULT_SCROLL_SEEK_VELOCITY } from "@utils/constants";
 import { isHighlightedMessage, isOwnMessage } from "../../utils/messageIdentity";
 import { computeMarkerBuckets, markerTrackStyle } from "../../utils/messageMarkers";
+import { createKickTalkBadgeMap, getKickTalkBadgesForUsername } from "@utils/kickTalkBadges";
 
 const DONATOR_BADGE = Object.freeze([
   {
@@ -149,17 +150,7 @@ const MessagesHandler = memo(
       });
     }, [messages, chatroomId, silencedUserIds, eventVisibility, showModActions]);
 
-    const kickTalkBadgeMap = useMemo(() => {
-      if (!Array.isArray(kickTalkBadges)) return new Map();
-
-      const map = new Map();
-      kickTalkBadges.forEach((entry) => {
-        if (!entry?.username) return;
-        map.set(entry.username.toLowerCase(), entry?.badges || []);
-      });
-
-      return map;
-    }, [kickTalkBadges]);
+    const kickTalkBadgeMap = useMemo(() => createKickTalkBadgeMap(kickTalkBadges), [kickTalkBadges]);
 
     const donatorBadgeMap = useMemo(() => {
       if (!Array.isArray(donators)) return new Map();
@@ -296,7 +287,7 @@ const MessagesHandler = memo(
     const itemContent = useCallback(
       (index, message) => {
         const usernameKey = message?.sender?.username?.toLowerCase();
-        const messageKickTalkBadges = usernameKey ? kickTalkBadgeMap.get(usernameKey) : undefined;
+        const messageKickTalkBadges = getKickTalkBadgesForUsername(kickTalkBadgeMap, message?.sender?.username);
         const messageDonatorBadges = usernameKey ? donatorBadgeMap.get(usernameKey) : undefined;
 
         return (

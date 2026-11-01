@@ -7,3 +7,7 @@ README.md	private_url	6954295c3d6ce3f3
 README.md	secret	6dd0634ba2f0145b
 docs/kick-websocket-channels.md	private_person	f66e83eb784776e1
 tests/kickRealtime.test.js	private_email	95fdc73414622fe1
+src/renderer/src/components/Dialogs/User.jsx	private_person	366622e7f61f90e4
+tests/replyThreadBadges.test.jsx	private_person	747064927ec68c71
+tests/replyThreadBadges.test.jsx	private_person	492fa201d584cc10
+tests/replyThreadBadges.test.jsx	private_person	30e93f80ca422f84
