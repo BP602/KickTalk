@@ -29,6 +29,7 @@ const copyTelemetryPlugin = () => ({
       'consent.js',
       'performance-sampler.js',
       'gpu-source.js',
+      'metric-reader.js',
       'user-analytics.js',
       'performance-budget.js'
     ];
