@@ -5,13 +5,14 @@ import useChatStore from "../../providers/ChatProvider";
 import { useShallow } from "zustand/shallow";
 import MessagesHandler from "../Messages/MessagesHandler";
 import { useAllStvEmotes } from "./hooks/useAllStvEmotes";
+import { ComposerIdentityContext } from "./composerIdentity";
 
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import StreamerInfo from "./StreamerInfo";
 dayjs.extend(relativeTime);
 
-const Chat = ({ chatroomId, kickUsername, kickId, settings, updateSettings, showCloseButton, onClose }) => {
+const Chat = ({ chatroomId, composerId, kickUsername, kickId, settings, updateSettings, showCloseButton, onClose }) => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
   const chatroom = useChatStore((state) => state.chatrooms.filter((chatroom) => chatroom.id === chatroomId)[0]);
@@ -78,22 +79,24 @@ const Chat = ({ chatroomId, kickUsername, kickId, settings, updateSettings, show
       />
 
       <div className="chatBody">
-        <MessagesHandler
-          messages={messages}
-          chatroomId={chatroomId}
-          slug={chatroom?.slug}
-          allStvEmotes={allStvEmotes}
-          subscriberBadges={subscriberBadges}
-          kickTalkBadges={userKickTalkBadges}
-          userChatroomInfo={chatroom?.userChatroomInfo}
-          username={kickUsername}
-          userId={kickId}
-          settings={settings}
-          donators={donators}
-        />
+        <ComposerIdentityContext.Provider value={composerId}>
+          <MessagesHandler
+            messages={messages}
+            chatroomId={chatroomId}
+            slug={chatroom?.slug}
+            allStvEmotes={allStvEmotes}
+            subscriberBadges={subscriberBadges}
+            kickTalkBadges={userKickTalkBadges}
+            userChatroomInfo={chatroom?.userChatroomInfo}
+            username={kickUsername}
+            userId={kickId}
+            settings={settings}
+            donators={donators}
+          />
+        </ComposerIdentityContext.Provider>
       </div>
       <div className="chatBoxContainer">
-        <ChatInput chatroomId={chatroomId} settings={settings} />
+        <ChatInput chatroomId={chatroomId} composerId={composerId} settings={settings} />
       </div>
     </div>
   );

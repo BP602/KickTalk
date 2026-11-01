@@ -432,6 +432,7 @@ if (process.contextIsolated) {
       },
 
       reply: {
+        // data: { chatroomId, composerId, message }. composerId is null for dialog origins (search, user, thread); main validates it.
         open: (data) => ipcRenderer.invoke("reply:open", { data }),
         onData: (callback) => {
           const handler = (_, data) => callback(data);
