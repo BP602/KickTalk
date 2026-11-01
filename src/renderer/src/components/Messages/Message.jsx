@@ -212,18 +212,10 @@ const MessageComponent = ({
 
     if (emoteImg) {
       const alt = emoteImg.getAttribute("alt");
-      const src = emoteImg.getAttribute("src");
-
-      if (src.includes("7tv.app")) {
-        const match = src.match(/\/emote\/([^/]+)\//);
-        if (match) {
-          setRightClickedEmote({ id: match[1], name: alt, type: "stv" });
-        }
-      } else if (src.includes("kick.com/emotes")) {
-        const match = src.match(/\/emotes\/([^/]+)/);
-        if (match) {
-          setRightClickedEmote({ id: match[1], name: alt, type: "kick" });
-        }
+      const type = emoteImg.dataset.emoteType;
+      const id = emoteImg.dataset.emoteId;
+      if (id && (type === "stv" || type === "kick")) {
+        setRightClickedEmote({ id, name: alt, type });
       }
     }
   }, []);

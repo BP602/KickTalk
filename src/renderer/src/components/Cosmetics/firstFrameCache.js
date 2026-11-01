@@ -1,36 +1,63 @@
-// Single-frame snapshots for emotes with no verified still URL (Kick fullsize GIFs, 7TV emotes without file data).
-// Each source is fetched and decoded once, frame 0 is stored as one PNG object URL, and at most `limit` snapshots are
-// kept. The least recently used snapshot is revoked when the limit is exceeded. Failures are cached too, so a broken
-// source is not fetched again on every render.
-
-export const createFirstFrameCache = ({ decodeFirstFrame, limit = 256, revoke = (src) => URL.revokeObjectURL(src) }) => {
+// First-frame snapshots are shared across occurrences. Mounted consumers retain their URL; only unused entries
+// are eligible for LRU eviction. The idle cache and simultaneous decodes are bounded independently.
+export const createFirstFrameCache = ({
+  decodeFirstFrame, limit = 256, concurrency = 4, revoke = (src) => URL.revokeObjectURL(src),
+}) => {
   const entries = new Map();
+  const queued = [];
+  let decoding = 0;
 
-  const request = (url) => {
-    const cached = entries.get(url);
-    if (cached) {
+  const trim = () => {
+    for (const [url, entry] of entries) {
+      if (entries.size <= limit) break;
+      if (entry.users !== 0) continue;
       entries.delete(url);
-      entries.set(url, cached);
-      return cached;
+      entry.promise.then((result) => { if (result.src) revoke(result.src); });
     }
-
-    const entry = decodeFirstFrame(url).then(
-      (src) => ({ src }),
-      () => ({ failed: true }),
-    );
-    entries.set(url, entry);
-
-    if (entries.size > limit) {
-      const [oldestUrl, oldest] = entries.entries().next().value;
-      entries.delete(oldestUrl);
-      oldest.then((settled) => {
-        if (settled.src) revoke(settled.src);
-      });
-    }
-    return entry;
   };
 
-  return { request, size: () => entries.size };
+  const pump = () => {
+    while (decoding < concurrency && queued.length) {
+      const entry = queued.shift();
+      if (entries.get(entry.url) !== entry) {
+        entry.resolve({ failed: true });
+        continue;
+      }
+      decoding += 1;
+      Promise.resolve().then(() => decodeFirstFrame(entry.url)).then(
+        (src) => entry.resolve({ src }),
+        () => entry.resolve({ failed: true }),
+      ).finally(() => {
+        decoding -= 1;
+        pump();
+      });
+    }
+  };
+
+  const request = (url) => {
+    let entry = entries.get(url);
+    if (entry) {
+      entries.delete(url);
+    } else {
+      entry = { url, users: 0 };
+      entry.promise = new Promise((resolve) => { entry.resolve = resolve; });
+      queued.push(entry);
+    }
+    entry.users += 1;
+    entries.set(url, entry);
+    trim();
+    pump();
+    return entry.promise;
+  };
+
+  const release = (url) => {
+    const entry = entries.get(url);
+    if (!entry) return;
+    entry.users = Math.max(0, entry.users - 1);
+    trim();
+  };
+
+  return { request, release, size: () => entries.size };
 };
 
 // Fetches the source and decodes only frame 0 with ImageDecoder, so no animation timeline is created.

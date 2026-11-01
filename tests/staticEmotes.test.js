@@ -76,9 +76,12 @@ describe("first-frame cache", () => {
     const cache = createFirstFrameCache({ decodeFirstFrame: async (url) => `blob:${url}`, limit: 2, revoke });
 
     await cache.request("a");
+    cache.release("a");
     await cache.request("b");
+    cache.release("b");
     await cache.request("a"); // a is now the most recently used
-    await cache.request("c"); // evicts b
+    cache.release("a");
+    await cache.request("c"); // evicts unused b
     await flushMicrotasks();
 
     expect(cache.size()).toBe(2);
@@ -95,6 +98,61 @@ describe("first-frame cache", () => {
     expect(await cache.request("missing")).toEqual({ failed: true });
     expect(await cache.request("missing")).toEqual({ failed: true });
     expect(decodeFirstFrame).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a mounted image URL alive while other sources overflow the cache", async () => {
+    const revoke = vi.fn();
+    const cache = createFirstFrameCache({ decodeFirstFrame: async (url) => `blob:${url}`, limit: 2, revoke });
+    const mounted = await cache.request("mounted");
+    await cache.request("other-a");
+    await cache.request("other-b");
+    await flushMicrotasks();
+
+    expect(mounted.src).toBe("blob:mounted");
+    expect(revoke).not.toHaveBeenCalledWith(mounted.src);
+    cache.release("mounted");
+    await flushMicrotasks();
+    expect(revoke).toHaveBeenCalledWith(mounted.src);
+  });
+
+  it("does not revoke a shared snapshot until its last mounted occurrence releases it", async () => {
+    const revoke = vi.fn();
+    const cache = createFirstFrameCache({ decodeFirstFrame: async (url) => `blob:${url}`, limit: 1, revoke });
+    await cache.request("shared");
+    await cache.request("shared");
+    await cache.request("new");
+    cache.release("shared");
+    await flushMicrotasks();
+    expect(revoke).not.toHaveBeenCalledWith("blob:shared");
+    cache.release("shared");
+    await flushMicrotasks();
+    expect(revoke).toHaveBeenCalledWith("blob:shared");
+  });
+
+  it("bounds simultaneous decodes when a picker mounts many unique sources", async () => {
+    const completions = [];
+    let active = 0;
+    let peak = 0;
+    const cache = createFirstFrameCache({
+      concurrency: 2,
+      decodeFirstFrame: (url) => new Promise((resolve) => {
+        active += 1;
+        peak = Math.max(peak, active);
+        completions.push(() => { active -= 1; resolve(`blob:${url}`); });
+      }),
+    });
+    const results = ["a", "b", "c", "d"].map(cache.request);
+    await flushMicrotasks();
+    expect(completions).toHaveLength(2);
+    completions.shift()();
+    await flushMicrotasks();
+    expect(completions).toHaveLength(2);
+    while (completions.length) {
+      completions.shift()();
+      await flushMicrotasks();
+    }
+    expect((await Promise.all(results)).map((result) => result.src)).toEqual(["blob:a", "blob:b", "blob:c", "blob:d"]);
+    expect(peak).toBe(2);
   });
 });
 
