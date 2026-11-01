@@ -284,18 +284,24 @@ Verification: `npm run smoke:otel-perf -- run <name> --ozone-platform=wayland` d
 
 #### Hidden and minimized windows
 
-The main window uses Chromium's default background throttling. The explicit `backgroundThrottling: false` was removed from `createWindow` in `src/main/index.js`. A hidden or minimized window pauses `requestAnimationFrame`, runs timers about once per second and reports `document.visibilityState` as `hidden`. A visible window that only lost focus is not throttled, so side-by-side chat stays live. An earlier XWayland probe recorded on the board card showed that `document.hidden` stays `false` on native hide with throttling off, so the hidden signal depends on this default.
+The main window uses Chromium's default background throttling. Main-owned Kick realtime ingestion stays connected; Chromium controls background timers and rendering, and renderer code reads `document.visibilityState`. Native Wayland hide changed `document.hidden` to `true` with throttling enabled; the baseline with throttling disabled remained `false`. A visible but unfocused window remained visible.
 
-The Kick transport stays connected in the main process and keeps passing events to the renderer over IPC, so ingestion is not paused. The renderer publishes no extra visibility state; code that needs it reads `document.visibilityState`, which the emote-animation preference also uses. The perf harness records `document.visibilityState`, `document.hidden` and focus for each phase.
+`tests/hiddenWindowTimers.test.js` advances wall time separately from callback execution. It covers a delayed message batch, duplicate publications, overdue confirmation deadlines and an echo whose batch flush runs after the deadline on restore. Timeout-uncertain rows retain a finite `SEND_TIMEOUT` failure code so a late echo can replace the failed optimistic row; definitively rejected sends stay separate.
 
-`tests/hiddenWindowTimers.test.js` drives the real store with fake timers and whole-second wake-ups. It checks that a late batch flush shows each queued message once and in order, that the 30 s send deadline fails an unconfirmed send but not an echoed one, and that connection state changes apply without a timer. These tests do not measure real throttling.
+A production-build smoke used an isolated synthetic profile, loopback media/OTLP and the real preload event subscription. Five inbound messages and mentions were retained while hidden; reconnect state became connected, and two identical live events produced one notification at the stubbed notification boundary. After 335 seconds hidden, a pending send had failed, an echoed send had one confirmed row and a synthetic rate-limit rejection remained failed after restore. All send operations stopped at an isolated preload stub.
 
-No native measurement is recorded for this change. The `hidden-before` and `hidden-after` Wayland runs of `npm run smoke:otel-perf` were not executed because the harness launch was refused by an approval gate. Native hidden, minimized and restored values, XWayland results, and CPU, GPU and memory deltas are therefore absent.
+Stored LGTM samples from the hidden phases showed GPU-process CPU of 0.60% of one core before and 0.40% after, with app GPU memory of 78 MiB and 63 MiB respectively. Device-wide GPU activity was 40% and 46%; competing desktop workloads prevent attributing those device figures to KickTalk. The short comparison is not a general savings guarantee.
 
-Residual limits:
-- Chromium's intensive throttling (pages hidden for more than 5 minutes) can align chained timers to one-minute wake-ups. The send, batch and connection timers reviewed here are not nested, but this was not measured.
-- Native occlusion on Windows and macOS can mark a fully covered window as hidden. Not exercised.
-- Repeated hide, show, minimize and restore cycles were not run, so listener, window, timer and graphics-memory growth is unmeasured.
+GUI smoke runs now require an isolated headless Gamescope compositor and refuse desktop launches before starting Electron. No fallback activates the maintainer's desktop:
+
+```bash
+env -u DISPLAY -u WAYLAND_DISPLAY gamescope --backend headless --expose-wayland -- \
+  env KT_SMOKE_DISPLAY_ISOLATION=headless-gamescope \
+  node scripts/otel-perf-smoke.mjs run hidden-check --ozone-platform=wayland
+node scripts/otel-perf-smoke.mjs readback hidden-check
+```
+
+Limits: GNOME denied scripted focus and did not honor the minimize request in the original native run; those phases are not verified. Headless Gamescope results are a separate compositor, not evidence of GNOME focus/minimize behavior. Four hide/show cycles retained one app window, but long-session memory growth and Windows/macOS occlusion remain unmeasured.
 
 ### Kick realtime transport cutover
 
