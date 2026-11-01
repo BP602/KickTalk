@@ -10,39 +10,6 @@ import Mentions from "../components/Dialogs/Mentions";
 import SplitPaneChat from "../components/SplitPaneChat";
 import { PanelGroup, Panel, PanelResizeHandle } from "react-resizable-panels";
 
-// Telemetry monitoring hook
-const useTelemetryMonitoring = () => {
-  useEffect(() => {
-    const collectMetrics = () => {
-      try {
-        // Collect DOM node count
-        const domNodeCount = document.querySelectorAll('*').length;
-        window.app?.telemetry?.recordDomNodeCount(domNodeCount);
-
-        // Collect renderer memory usage
-        if (performance.memory) {
-          const memoryData = {
-            jsHeapUsedSize: performance.memory.usedJSHeapSize,
-            jsHeapTotalSize: performance.memory.totalJSHeapSize,
-            jsHeapSizeLimit: performance.memory.jsHeapSizeLimit
-          };
-          window.app?.telemetry?.recordRendererMemory(memoryData);
-        }
-      } catch (error) {
-        console.warn('Telemetry collection failed:', error);
-      }
-    };
-
-    // Collect metrics initially
-    collectMetrics();
-
-    // Set up periodic collection every 10 seconds for testing
-    const interval = setInterval(collectMetrics, 10000);
-
-    return () => clearInterval(interval);
-  }, []);
-};
-
 // Telemetry helpers
 const getRendererTracer = () =>
   (typeof window !== 'undefined' && (window.__KT_TRACER__ || window.__KT_TRACE_API__?.trace?.getTracer?.('kicktalk-renderer-chatpage'))) || null;
@@ -151,9 +118,6 @@ const ChatPage = () => {
       setActiveChatroomId(newChatroomId);
     }
   };
-
-  // Enable telemetry monitoring
-  useTelemetryMonitoring();
 
   useEffect(() => {
     setCurrentChatroom(activeChatroomId);

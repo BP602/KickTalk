@@ -57,14 +57,18 @@ if (telemetryEnabled) {
     AlwaysOnSampler,
     View,
     ExplicitBucketHistogramAggregation,
-    HttpInstrumentation;
+    HttpInstrumentation,
+    PeriodicExportingMetricReader,
+    OTLPMetricExporter;
   let __otelReady = true;
   try {
     ({ NodeSDK } = safeRequire('@opentelemetry/sdk-node'));
     ({ diag, DiagConsoleLogger, DiagLogLevel } = safeRequire('@opentelemetry/api'));
     ({ OTLPTraceExporter } = safeRequire('@opentelemetry/exporter-trace-otlp-http'));
+    ({ OTLPMetricExporter } = safeRequire('@opentelemetry/exporter-metrics-otlp-http'));
     ({ AlwaysOnSampler } = safeRequire('@opentelemetry/sdk-trace-base'));
     ({ HttpInstrumentation } = safeRequire('@opentelemetry/instrumentation-http'));
+    ({ PeriodicExportingMetricReader } = safeRequire('@opentelemetry/sdk-metrics'));
     // Views are optional; load defensively to avoid runtime mismatches across package versions
     try {
       ({ View, ExplicitBucketHistogramAggregation } = safeRequire('@opentelemetry/sdk-metrics'));
@@ -74,6 +78,7 @@ if (telemetryEnabled) {
     __otelReady = false;
   }
 
+  const { isTelemetryConsented } = require('./consent');
   (async () => {
    try {
     if (!__otelReady) {
@@ -172,9 +177,30 @@ if (telemetryEnabled) {
   ];
   console.log('[Telemetry] Using manual HTTP instrumentation');
 
+    // Metrics leave the process only while telemetry consent is on. Observable gauges re-export their last
+    // observed value when no callback runs, so the gate sits in the exporter, not only in the instruments.
+    // One explicit reader stops NodeSDK from adding its env reader, which would export without the gate.
+    const createConsentGatedMetricReader = () => {
+      const exporter = new OTLPMetricExporter();
+      const exportMetrics = exporter.export.bind(exporter);
+      exporter.export = (metrics, resultCallback) => {
+        if (isTelemetryConsented()) exportMetrics(metrics, resultCallback);
+        else resultCallback({ code: 0 }); // ExportResultCode.SUCCESS: dropped by opt-out, not a failure
+      };
+      return new PeriodicExportingMetricReader({
+        exporter,
+        exportIntervalMillis: Number(process.env.OTEL_METRIC_EXPORT_INTERVAL) || 60000,
+        exportTimeoutMillis: Number(process.env.OTEL_METRIC_EXPORT_TIMEOUT) || 30000,
+      });
+    };
+    // Same default as NodeSDK: an unset OTEL_METRICS_EXPORTER means otlp; "none" disables metrics.
+    const metricExporters = (process.env.OTEL_METRICS_EXPORTER || '').split(',').map((value) => value.trim()).filter(Boolean);
+    const otlpMetrics = !metricExporters.includes('none') && (metricExporters.length === 0 || metricExporters.includes('otlp'));
+    const metricReader = otlpMetrics ? createConsentGatedMetricReader() : undefined;
+
     const sdk = new NodeSDK({
       traceExporter: new OTLPTraceExporter(),
-      // The installed NodeSDK configures supported metric readers from OTEL_*.
+      ...(metricReader ? { metricReader } : {}),
       ...(histogramViews ? { views: histogramViews } : {}),
       instrumentations,
       traceSampler: new AlwaysOnSampler()

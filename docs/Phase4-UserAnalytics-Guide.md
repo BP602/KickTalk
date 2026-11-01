@@ -153,7 +153,7 @@ await userAnalytics.recordConnectionQuality(8, 'websocket_connect');
 | `kicktalk_performance_budget_violations_total` | Counter | Performance violations | budget_category, severity, violation_magnitude |
 | `kicktalk_ui_render_time_ms` | Histogram | Component render times | component, render_type, severity |
 | `kicktalk_memory_usage_mb` | Gauge | Memory usage in MB | resource_type |
-| `kicktalk_cpu_usage_percent` | Gauge | CPU usage percentage | resource_type |
+| `kicktalk_process_cpu_utilization_percent` | Gauge | CPU percent summed per process role (100 = one core) | process_role |
 | `kicktalk_bundle_size_kb` | Gauge | Bundle sizes in KB | bundle_name |
 | `kicktalk_performance_score` | Gauge | Overall performance score (0-100) | measurement_type |
 

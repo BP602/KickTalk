@@ -6,6 +6,20 @@ const { RetryUtils } = require('./retry-utils');
 const { UserAnalytics, USER_ACTION_TYPES } = require('./user-analytics');
 const { performanceBudgetMonitor } = require('./performance-budget');
 
+const { isTelemetryConsented } = require('./consent');
+
+// Observable callbacks observe nothing while consent is off, so runtime opt-out stops new values from exporting
+const whenConsented = (callback) => (observableResult) => {
+  if (isTelemetryConsented()) callback(observableResult);
+};
+
+// Unknown values (never reported by the renderer or GPU source) are skipped rather than exported as zero
+const observeIfKnown = (observableResult, value, attributes) => {
+  if (value !== null) observableResult.observe(value, attributes);
+};
+
+const MIB = 1024 * 1024;
+
 // Ensure a meter exists (provider is configured in instrumentation.js)
 const pkg = require('../../package.json');
 const meter = metrics.getMeter('kicktalk', pkg.version);
@@ -53,11 +67,6 @@ const memoryUsage = meter.createObservableGauge('kicktalk_memory_usage_bytes', {
   unit: 'By'
 });
 
-const cpuUsage = meter.createObservableGauge('kicktalk_cpu_usage_percent', {
-  description: 'CPU usage (user+system) seconds over interval; percent-like gauge for relative tracking',
-  unit: '%'
-});
-
 const openHandles = meter.createObservableGauge('kicktalk_open_handles_total', {
   description: 'Number of open file/socket handles',
   unit: '1'
@@ -73,12 +82,98 @@ const domNodeCount = meter.createObservableGauge('kicktalk_dom_node_count', {
   unit: '1'
 });
 
-// Storage for current values
-let currentRendererMemory = {
-  jsHeapUsedSize: 0,
-  jsHeapTotalSize: 0
+// Process-role CPU and memory, sampled by performance-sampler.js
+const processCpuSeconds = meter.createCounter('kicktalk_process_cpu_seconds_total', {
+  description: 'CPU seconds used by KickTalk processes, summed per process role since telemetry opt-in',
+  unit: 's'
+});
+
+const processCpuUtilization = meter.createObservableGauge('kicktalk_process_cpu_utilization_percent', {
+  description: 'CPU percent summed over process instances in the role at the last sample (100 = one full core)',
+  unit: '%'
+});
+
+const processWorkingSet = meter.createObservableGauge('kicktalk_process_memory_working_set_bytes', {
+  description: 'Resident working set summed over process instances in the role (RSS-equivalent, not JS heap)',
+  unit: 'By'
+});
+
+const processInstances = meter.createObservableGauge('kicktalk_process_instances', {
+  description: 'Live process instances per role; drops on child exit and rises again on restart',
+  unit: '1'
+});
+
+// NVIDIA source (nvidia-smi/NVML). Unavailable values are omitted, never exported as zero.
+const gpuUtilization = meter.createObservableGauge('kicktalk_gpu_utilization_percent', {
+  description: 'NVIDIA GPU utilization percent; scope=device is whole GPU, scope=app_gpu_process is app GPU process SM activity',
+  unit: '%'
+});
+
+const gpuMemoryUsed = meter.createObservableGauge('kicktalk_gpu_memory_used_bytes', {
+  description: 'NVIDIA GPU memory in use; scope=device is whole GPU, scope=app_gpu_process is the app GPU process',
+  unit: 'By'
+});
+
+const gpuMemoryTotal = meter.createObservableGauge('kicktalk_gpu_memory_total_bytes', {
+  description: 'NVIDIA device memory capacity (scope=device)',
+  unit: 'By'
+});
+
+const gpuSourceUp = meter.createObservableGauge('kicktalk_gpu_source_up', {
+  description: 'GPU source availability: 1 when measured, 0 when omitted (reason label explains the omission)',
+  unit: '1'
+});
+
+const windowState = meter.createObservableGauge('kicktalk_window_state', {
+  description: 'Main window state; the state label matching the current state is 1, the others 0',
+  unit: '1'
+});
+
+// Renderer workload and responsiveness, reported by the renderer health reporter
+const rendererImageElements = meter.createObservableGauge('kicktalk_renderer_image_elements', {
+  description: 'Image elements in the renderer DOM at the last renderer snapshot',
+  unit: '1'
+});
+
+const rendererChatrooms = meter.createObservableGauge('kicktalk_renderer_chatrooms', {
+  description: 'Open chatroom tabs at the last renderer snapshot',
+  unit: '1'
+});
+
+const rendererSplitPanes = meter.createObservableGauge('kicktalk_renderer_split_panes', {
+  description: 'Visible split chat panes at the last renderer snapshot',
+  unit: '1'
+});
+
+const rendererLongTasks = meter.createCounter('kicktalk_renderer_long_tasks_total', {
+  description: 'Renderer main-thread tasks longer than 50 ms (PerformanceObserver longtask)',
+  unit: '1'
+});
+
+const rendererLongTaskSeconds = meter.createCounter('kicktalk_renderer_long_task_seconds_total', {
+  description: 'Total renderer main-thread time spent in long tasks',
+  unit: 's'
+});
+
+const rendererScrollResponse = meter.createHistogram('kicktalk_renderer_scroll_response_seconds', {
+  description: 'Scroll event to next animation frame (JS responsiveness, not presented frame time)',
+  unit: 's'
+});
+
+const rendererEventDuration = meter.createHistogram('kicktalk_renderer_event_duration_seconds', {
+  description: 'Event Timing input durations (threshold 16 ms); not a scroll-frame measurement',
+  unit: 's'
+});
+
+// Renderer snapshot values: null until a snapshot reports them, so unavailable is never exported as zero
+const currentRendererSnapshot = {
+  jsHeapUsedSize: null,
+  jsHeapTotalSize: null,
+  domNodes: null,
+  imageElements: null,
+  chatrooms: null,
+  splitPanes: null,
 };
-let currentDomNodeCount = 0;
 
 const openWindows = meter.createUpDownCounter('kicktalk_open_windows', {
   description: 'Number of open windows',
@@ -135,12 +230,12 @@ const chatroomSwitchDuration = meter.createHistogram('kicktalk_chatroom_switch_d
 // 7TV connection tracking
 let currentSevenTVConnections = 0;
 
-seventvConnections.addCallback((observableResult) => {
+seventvConnections.addCallback(whenConsented((observableResult) => {
   observableResult.observe(currentSevenTVConnections);
-});
+}));
 
 // Callback for resource metrics
-memoryUsage.addCallback((observableResult) => {
+memoryUsage.addCallback(whenConsented((observableResult) => {
   const memUsage = process.memoryUsage();
   observableResult.observe(memUsage.heapUsed, {
     type: 'heap_used'
@@ -160,18 +255,10 @@ memoryUsage.addCallback((observableResult) => {
     process: 'main',
     type: 'heap_used'
   });
-});
-
-cpuUsage.addCallback((observableResult) => {
-  const cpuUsageValue = process.cpuUsage();
-  const totalUsage = (cpuUsageValue.user + cpuUsageValue.system) / 1000000; // Convert to seconds
-  observableResult.observe(totalUsage, {
-    type: 'total'
-  });
-});
+}));
 
 // Handle count approximation using process._getActiveHandles (Node.js specific)
-openHandles.addCallback((observableResult) => {
+openHandles.addCallback(whenConsented((observableResult) => {
   try {
     // This is a Node.js internal API, use with caution
     const handles = process._getActiveHandles ? process._getActiveHandles().length : 0;
@@ -184,47 +271,166 @@ openHandles.addCallback((observableResult) => {
     // Fallback if internal APIs are not available
     observableResult.observe(0);
   }
-});
+}));
 
 // Application uptime status
-upStatus.addCallback((observableResult) => {
+upStatus.addCallback(whenConsented((observableResult) => {
   // Application is up if this callback is running
   observableResult.observe(1);
-});
+}));
 
 // Renderer memory usage callback
-rendererMemoryUsage.addCallback((observableResult) => {
-  observableResult.observe(currentRendererMemory.jsHeapUsedSize, { type: 'js_heap_used' });
-  observableResult.observe(currentRendererMemory.jsHeapTotalSize, { type: 'js_heap_total' });
-});
+rendererMemoryUsage.addCallback(whenConsented((observableResult) => {
+  observeIfKnown(observableResult, currentRendererSnapshot.jsHeapUsedSize, { type: 'js_heap_used' });
+  observeIfKnown(observableResult, currentRendererSnapshot.jsHeapTotalSize, { type: 'js_heap_total' });
+}));
 
 // DOM node count callback
-domNodeCount.addCallback((observableResult) => {
-  observableResult.observe(currentDomNodeCount);
-});
+domNodeCount.addCallback(whenConsented((observableResult) => {
+  observeIfKnown(observableResult, currentRendererSnapshot.domNodes);
+}));
+
+rendererImageElements.addCallback(whenConsented((observableResult) => {
+  observeIfKnown(observableResult, currentRendererSnapshot.imageElements);
+}));
+
+rendererChatrooms.addCallback(whenConsented((observableResult) => {
+  observeIfKnown(observableResult, currentRendererSnapshot.chatrooms);
+}));
+
+rendererSplitPanes.addCallback(whenConsented((observableResult) => {
+  observeIfKnown(observableResult, currentRendererSnapshot.splitPanes);
+}));
 
 
-// GC monitoring setup
-try {
-  const performanceObserver = require('perf_hooks').PerformanceObserver;
-  
-  // Monitor GC events using Performance Observer
-  const gcObserver = new performanceObserver((list) => {
-    const entries = list.getEntries();
-    entries.forEach((entry) => {
-      if (entry.entryType === 'gc') {
-        gcDuration.record(entry.duration / 1000, {
-          kind: entry.detail?.kind || 'unknown'
-        });
+// Performance sampler sink: the sampler drives these values and the callbacks export them while consent is on
+let gcObserver = null;
+let processTotals = null;
+let gpuSnapshot = null;
+let currentWindowState = null;
+const WINDOW_STATES = ['visible_focused', 'visible_unfocused', 'minimized', 'hidden', 'closed'];
+
+// GC duration is recorded only while the performance sampler runs (consent on); disconnected on stop
+const startGcObserver = () => {
+  if (gcObserver) return;
+  try {
+    const { PerformanceObserver } = require('perf_hooks');
+    gcObserver = new PerformanceObserver((list) => {
+      if (!isTelemetryConsented()) return;
+      for (const entry of list.getEntries()) {
+        if (entry.entryType === 'gc') {
+          gcDuration.record(entry.duration / 1000, { kind: entry.detail?.kind || 'unknown' });
+        }
       }
     });
-  });
-  
-  gcObserver.observe({ entryTypes: ['gc'] });
-} catch (error) {
-  // GC monitoring not available, continue without it
-  console.warn('GC monitoring unavailable:', error.message);
-}
+    gcObserver.observe({ entryTypes: ['gc'] });
+  } catch (error) {
+    gcObserver = null;
+    console.warn('GC monitoring unavailable:', error.message);
+  }
+};
+
+const clearRendererSnapshot = () => {
+  for (const key of Object.keys(currentRendererSnapshot)) currentRendererSnapshot[key] = null;
+};
+
+const MAX_RENDERER_COUNT = 1e9;
+const MAX_EVENT_SAMPLES = 50;
+const MAX_EVENT_MS = 60000;
+const nonNegativeCount = (value) => (Number.isFinite(value) && value >= 0 ? Math.min(Math.floor(value), MAX_RENDERER_COUNT) : null);
+const finiteOrZero = (value) => (Number.isFinite(value) && value >= 0 ? value : 0);
+
+// Renderer payloads are untrusted input: keep only finite, bounded numbers and cap the event sample list
+const sanitizeRendererSnapshot = (input) => {
+  const source = input && typeof input === 'object' ? input : {};
+  const longTasks = source.longTasks && typeof source.longTasks === 'object' ? source.longTasks : {};
+  const events = Array.isArray(source.eventDurationsMs) ? source.eventDurationsMs.slice(0, MAX_EVENT_SAMPLES) : [];
+  const scrolls = Array.isArray(source.scrollResponseMs) ? source.scrollResponseMs.slice(0, MAX_EVENT_SAMPLES) : [];
+  return {
+    jsHeapUsedBytes: nonNegativeCount(source.jsHeapUsedBytes),
+    jsHeapTotalBytes: nonNegativeCount(source.jsHeapTotalBytes),
+    domNodes: nonNegativeCount(source.domNodes),
+    imageElements: nonNegativeCount(source.imageElements),
+    chatrooms: nonNegativeCount(source.chatrooms),
+    splitPanes: nonNegativeCount(source.splitPanes),
+    longTaskCount: nonNegativeCount(longTasks.count) ?? 0,
+    longTaskMs: finiteOrZero(longTasks.totalMs),
+    eventDurationsMs: events.filter((ms) => Number.isFinite(ms) && ms >= 0 && ms <= MAX_EVENT_MS),
+    scrollResponseMs: scrolls.filter((ms) => Number.isFinite(ms) && ms >= 0 && ms <= MAX_EVENT_MS),
+  };
+};
+
+processCpuUtilization.addCallback(whenConsented((observableResult) => {
+  for (const [role, total] of Object.entries(processTotals ?? {})) {
+    if (total.cpuSamples > 0) observableResult.observe(total.cpuPercent, { process_role: role });
+  }
+}));
+
+processWorkingSet.addCallback(whenConsented((observableResult) => {
+  for (const [role, total] of Object.entries(processTotals ?? {})) {
+    if (total.instances > 0) observableResult.observe(total.workingSetBytes, { process_role: role });
+  }
+}));
+
+processInstances.addCallback(whenConsented((observableResult) => {
+  for (const [role, total] of Object.entries(processTotals ?? {})) {
+    observableResult.observe(total.instances, { process_role: role });
+  }
+}));
+
+gpuUtilization.addCallback(whenConsented((observableResult) => {
+  if (!gpuSnapshot?.available) return;
+  if (Number.isFinite(gpuSnapshot.device.utilizationPercent)) observableResult.observe(gpuSnapshot.device.utilizationPercent, { scope: 'device' });
+  if (Number.isFinite(gpuSnapshot.app?.smPercent)) observableResult.observe(gpuSnapshot.app.smPercent, { scope: 'app_gpu_process' });
+}));
+
+gpuMemoryUsed.addCallback(whenConsented((observableResult) => {
+  if (!gpuSnapshot?.available) return;
+  if (Number.isFinite(gpuSnapshot.device.memoryUsedMiB)) observableResult.observe(gpuSnapshot.device.memoryUsedMiB * MIB, { scope: 'device' });
+  if (Number.isFinite(gpuSnapshot.app?.memoryMiB)) observableResult.observe(gpuSnapshot.app.memoryMiB * MIB, { scope: 'app_gpu_process' });
+}));
+
+gpuMemoryTotal.addCallback(whenConsented((observableResult) => {
+  if (!gpuSnapshot?.available) return;
+  if (Number.isFinite(gpuSnapshot.device.memoryTotalMiB)) observableResult.observe(gpuSnapshot.device.memoryTotalMiB * MIB, { scope: 'device' });
+}));
+
+gpuSourceUp.addCallback(whenConsented((observableResult) => {
+  if (!gpuSnapshot) return;
+  if (gpuSnapshot.available) observableResult.observe(1, { source: gpuSnapshot.source });
+  else observableResult.observe(0, { source: gpuSnapshot.source, reason: gpuSnapshot.reason });
+}));
+
+windowState.addCallback(whenConsented((observableResult) => {
+  if (!currentWindowState) return;
+  for (const state of WINDOW_STATES) observableResult.observe(state === currentWindowState ? 1 : 0, { state });
+}));
+
+const performanceSink = {
+  onStart() {
+    startGcObserver();
+  },
+  onStop() {
+    gcObserver?.disconnect();
+    gcObserver = null;
+    processTotals = null;
+    gpuSnapshot = null;
+    currentWindowState = null;
+    clearRendererSnapshot();
+  },
+  addProcessCpuSeconds(role, seconds) {
+    if (isTelemetryConsented()) processCpuSeconds.add(seconds, { process_role: role });
+  },
+  setProcessSnapshot(totals) {
+    processTotals = totals;
+  },
+  setGpuSnapshot(snapshot) {
+    gpuSnapshot = snapshot;
+  },
+  setWindowState(state) {
+    currentWindowState = state;
+  },
+};
 
 // Metrics helper functions
 // Note: Exporter and endpoints are now configured via environment (see instrumentation.js):
@@ -316,13 +522,19 @@ const MetricsHelper = {
     });
   },
 
-  recordRendererMemory(memory) {
-    currentRendererMemory.jsHeapUsedSize = memory.jsHeapUsedSize || 0;
-    currentRendererMemory.jsHeapTotalSize = memory.jsHeapTotalSize || 0;
-  },
-
-  recordDomNodeCount(count) {
-    currentDomNodeCount = count || 0;
+  recordRendererSnapshot(snapshot) {
+    if (!isTelemetryConsented()) return;
+    const sample = sanitizeRendererSnapshot(snapshot);
+    currentRendererSnapshot.jsHeapUsedSize = sample.jsHeapUsedBytes;
+    currentRendererSnapshot.jsHeapTotalSize = sample.jsHeapTotalBytes;
+    currentRendererSnapshot.domNodes = sample.domNodes;
+    currentRendererSnapshot.imageElements = sample.imageElements;
+    currentRendererSnapshot.chatrooms = sample.chatrooms;
+    currentRendererSnapshot.splitPanes = sample.splitPanes;
+    if (sample.longTaskCount > 0) rendererLongTasks.add(sample.longTaskCount);
+    if (sample.longTaskMs > 0) rendererLongTaskSeconds.add(sample.longTaskMs / 1000);
+    for (const ms of sample.eventDurationsMs) rendererEventDuration.record(ms / 1000);
+    for (const ms of sample.scrollResponseMs) rendererScrollResponse.record(ms / 1000);
   },
 
   incrementOpenWindows() {
@@ -606,7 +818,6 @@ module.exports = {
     apiRequestDuration,
     apiRequests,
     memoryUsage,
-    cpuUsage,
     openHandles,
     gcDuration,
     rendererMemoryUsage,
@@ -621,5 +832,7 @@ module.exports = {
     chatroomSwitches,
     chatroomSwitchDuration
   },
-  MetricsHelper
+  MetricsHelper,
+  performanceSink,
+  sanitizeRendererSnapshot
 };

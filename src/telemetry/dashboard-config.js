@@ -64,11 +64,11 @@ const DASHBOARD_CONFIG = {
     },
     cpu_usage_budget: {
       title: "CPU Usage Performance Budget", 
-      description: "CPU usage vs 80% budget",
+      description: "Summed process CPU percent (100 = one full core) across process roles",
       queries: {
-        current_usage: 'kicktalk_cpu_usage_percent',
+        current_usage: 'sum(kicktalk_process_cpu_utilization_percent)',
         budget_remaining: 'kicktalk_performance_budget_remaining{operation="cpu_usage"}',
-        utilization_percent: 'kicktalk_cpu_usage_percent'
+        utilization_percent: 'sum(kicktalk_process_cpu_utilization_percent)'
       }
     }
   },

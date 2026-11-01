@@ -26,6 +26,9 @@ const copyTelemetryPlugin = () => ({
       'slo-monitoring.js',
       'error-monitoring.js',
       'retry-utils.js', 
+      'consent.js',
+      'performance-sampler.js',
+      'gpu-source.js',
       'user-analytics.js',
       'performance-budget.js'
     ];

@@ -245,51 +245,88 @@ const shouldDisplayChatEvent = async (eventKey) => {
   return true;
 };
 
-// Lightweight renderer health reporter (behind telemetry.enabled)
-const startRendererHealthReporting = (intervalMs = 30000) => {
+// Renderer telemetry reporter: one snapshot every 10 s, only while telemetry consent is on.
+// Observers and timers exist only between start and stop, so opt-out releases them. It replaces the
+// ChatPage DOM scan and the former 30 s heap/DOM reporter, so the renderer walks the DOM once per interval.
+const RENDERER_SNAPSHOT_INTERVAL_MS = 10000;
+const RENDERER_SAMPLE_CAP = 50;
+const newRendererStats = () => ({ longTaskCount: 0, longTaskMs: 0, eventDurationsMs: [], scrollResponseMs: [] });
+
+const createRendererTelemetryReporter = () => {
   let timer = null;
+  let observers = [];
+  let stats = null;
+  let scrollWaiting = false;
 
-  const getMemory = () => {
+  const onScroll = () => {
+    // One pending frame callback at a time: measures scroll event to next frame, not presented FPS
+    if (scrollWaiting || !stats) return;
+    scrollWaiting = true;
+    const scrolledAt = performance.now();
+    requestAnimationFrame(() => {
+      scrollWaiting = false;
+      if (stats && stats.scrollResponseMs.length < RENDERER_SAMPLE_CAP) {
+        stats.scrollResponseMs.push(performance.now() - scrolledAt);
+      }
+    });
+  };
+
+  const observe = (type, options, onEntry) => {
+    if (!PerformanceObserver.supportedEntryTypes?.includes(type)) return;
+    const observer = new PerformanceObserver((list) => list.getEntries().forEach(onEntry));
+    observer.observe({ type, buffered: false, ...options });
+    observers.push(observer);
+  };
+
+  const tick = () => {
+    if (!stats) return;
+    const current = stats;
+    stats = newRendererStats();
+    const { chatrooms, splitPaneChatrooms } = useChatStore.getState();
+    const payload = {
+      jsHeapUsedBytes: performance.memory?.usedJSHeapSize,
+      jsHeapTotalBytes: performance.memory?.totalJSHeapSize,
+      domNodes: document.querySelectorAll('*').length,
+      imageElements: document.images.length,
+      chatrooms: chatrooms?.length,
+      splitPanes: splitPaneChatrooms?.length,
+      longTasks: { count: current.longTaskCount, totalMs: current.longTaskMs },
+      eventDurationsMs: current.eventDurationsMs,
+      scrollResponseMs: current.scrollResponseMs,
+    };
     try {
-      // Chromium exposes performance.memory in some builds
-      // Fall back to zeros if unavailable
-      const mem = performance && performance.memory ? performance.memory : null;
-      return {
-        jsHeapUsedSize: mem?.usedJSHeapSize || 0,
-        jsHeapTotalSize: mem?.totalJSHeapSize || 0
-      };
+      window.app?.telemetry?.recordRendererSnapshot?.(payload)?.catch?.(() => {});
     } catch {
-      return { jsHeapUsedSize: 0, jsHeapTotalSize: 0 };
+      // Telemetry must never affect chat rendering
     }
   };
 
-  const getDomNodeCount = () => {
-    try {
-      return document.querySelectorAll("*").length;
-    } catch {
-      return 0;
-    }
+  const start = () => {
+    if (timer) return;
+    stats = newRendererStats();
+    observe('longtask', {}, (entry) => {
+      if (!stats) return;
+      stats.longTaskCount += 1;
+      stats.longTaskMs += entry.duration;
+    });
+    observe('event', { durationThreshold: 16 }, (entry) => {
+      if (stats && stats.eventDurationsMs.length < RENDERER_SAMPLE_CAP) stats.eventDurationsMs.push(entry.duration);
+    });
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    timer = setInterval(tick, RENDERER_SNAPSHOT_INTERVAL_MS);
   };
 
-  const tick = async () => {
-    try {
-      const mem = getMemory();
-      const dom = getDomNodeCount();
-      // Send via preload IPC -> main (main will gate via isTelemetryEnabled)
-      await window.app?.telemetry?.recordRendererMemory?.(mem);
-      await window.app?.telemetry?.recordDomNodeCount?.(dom);
-    } catch {
-      // no-op
-    }
+  const stop = () => {
+    clearInterval(timer);
+    timer = null;
+    observers.forEach((observer) => observer.disconnect());
+    observers = [];
+    document.removeEventListener('scroll', onScroll, { capture: true });
+    stats = null;
+    scrollWaiting = false;
   };
 
-  // Start immediately then on interval
-  tick();
-  timer = setInterval(tick, intervalMs);
-
-  return () => {
-    if (timer) clearInterval(timer);
-  };
+  return { sync: (enabled) => (enabled ? start() : stop()) };
 };
 
 // Migration constants
@@ -3719,29 +3756,15 @@ if (window.location.pathname === "/" || window.location.pathname.endsWith("index
   // Initialize connections when the store is created
   useChatStore.getState().initializeConnections();
 
-  // Renderer telemetry health reporter (gated by settings.telemetry.enabled)
+  // Renderer telemetry follows the main-owned consent setting (top-level `telemetry.enabled`)
+  const rendererTelemetry = createRendererTelemetryReporter();
   (async () => {
     try {
-      const settings = await window.app?.store?.get?.('settings');
-      const enabled = !!settings?.telemetry?.enabled;
-      if (enabled) {
-        const stop = startRendererHealthReporting(30000);
-        // Stop reporter on unload
-        window.addEventListener('beforeunload', () => {
-          try { stop && stop(); } catch {}
-        });
-      }
-      // React to settings changes
+      const telemetry = await window.app?.store?.get?.('telemetry');
+      rendererTelemetry.sync(telemetry?.enabled === true);
       window.app?.store?.onUpdate?.((data) => {
-        if (data && Object.prototype.hasOwnProperty.call(data, 'settings')) {
-          (async () => {
-            const s = await window.app?.store?.get?.('settings');
-            const en = !!s?.telemetry?.enabled;
-            if (!en) {
-              // forcing a reload will clear intervals if previously enabled
-              // or we could track stop handle in closure; keeping simple here
-            }
-          })();
+        if (data && Object.prototype.hasOwnProperty.call(data, 'telemetry')) {
+          rendererTelemetry.sync(data.telemetry?.enabled === true);
         }
       });
     } catch {}

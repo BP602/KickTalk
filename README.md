@@ -225,7 +225,61 @@ In the local Prometheus datasource, query `kicktalk_websocket_connections_active
 
 The controlled loopback HTTP/WebSocket smoke used the actual controller, telemetry adapter, SDK and local LGTM. Fresh Prometheus samples verified held gateway/primary acknowledgments at `0/0`, one ready room at `1/1`, two rooms on one socket at `1/2`, private-feed warnings, reconnect recovery, terminal rejection, removal and repeated teardown. Tempo readback verified retry delays of 1000, 1000 and 2000 ms, transient/terminal codes and absence of synthetic secrets. No live account or send was used.
 
-Startup with telemetry disabled skips SDK initialization. A built Electron smoke with a fresh opted-out profile and no external network route observed zero OTLP requests during startup and shutdown. Connection state is tracked across disabled transitions so later collection reflects current readiness. Runtime opt-out does not shut down an already-started SDK; retained cumulative data can still be exported. This existing consent-lifecycle limitation is outside the connection-accounting change.
+Startup with telemetry disabled skips SDK initialization. A built Electron smoke with a fresh opted-out profile and no external network route observed zero OTLP requests during startup and shutdown. Connection state is tracked across disabled transitions so later collection reflects current readiness. Runtime opt-out does not shut down an already-started SDK; trace export is not gated at runtime, while performance metrics stop exporting on opt-out (see Performance telemetry). This existing consent-lifecycle limitation is outside the connection-accounting change.
+
+#### Performance telemetry
+
+The main process runs one shared sampler (`src/telemetry/performance-sampler.js`) on a 10 s timer. Each tick reads `app.getAppMetrics()`, the NVIDIA source (`src/telemetry/gpu-source.js`) and the main window state. The renderer sends one snapshot per 10 s from `ChatProvider` (`createRendererTelemetryReporter`): JS heap, DOM node count, image elements, open chatrooms and split panes, long tasks, Event Timing durations and scroll-to-next-frame times. The DOM scan in `ChatPage` and the old 30 s heap reporter are removed; that reporter read a non-existent `settings` key and never started.
+
+Consent: the sampler, GPU queries, renderer observers and timers run only while `telemetry.enabled` is true. Turning telemetry on or off in Settings starts or stops them immediately, and quitting stops them. While consent is off, observable callbacks and the metric exporter drop values, and the GC observer is disconnected. Trace export is not gated at runtime.
+
+Metrics (Prometheus names; OpenTelemetry unit `1` gauges carry a `_ratio` suffix):
+
+| Metric | Type | Dimensions | Meaning |
+| --- | --- | --- | --- |
+| `kicktalk_process_cpu_seconds_total` | counter, s | `process_role` | CPU seconds per role from Electron's cumulative CPU per process instance (PID and creation time). The first sighting after start, opt-in or restart is a baseline only. |
+| `kicktalk_process_cpu_utilization_percent` | gauge, % | `process_role` | Sum over instances in the role of CPU percent over the last 10 s interval. 100 = one full core; several renderers can exceed 100. Not Electron's `percentCPUUsage`. |
+| `kicktalk_process_memory_working_set_bytes` | gauge, bytes | `process_role` | Electron `workingSetSize` (resident physical memory), summed per role. |
+| `kicktalk_process_instances_ratio` | gauge | `process_role` | Live instances per role. A drop then rise marks a child exit and restart. |
+| `kicktalk_renderer_memory_usage_bytes` | gauge, bytes | `type` = `js_heap_used`, `js_heap_total` | Renderer JS heap from `performance.memory`. Omitted when unavailable. |
+| `kicktalk_renderer_image_elements_ratio`, `kicktalk_renderer_chatrooms_ratio`, `kicktalk_renderer_split_panes_ratio` | gauge | none | Workload counts at the last snapshot. |
+| `kicktalk_renderer_long_tasks_total`, `kicktalk_renderer_long_task_seconds_total` | counter | none | Main-thread tasks over 50 ms. |
+| `kicktalk_renderer_event_duration_seconds` | histogram, s | none | Event Timing durations (16 ms threshold). Input latency, not frame time. |
+| `kicktalk_renderer_scroll_response_seconds` | histogram, s | none | Scroll event to the next `requestAnimationFrame` callback. JS responsiveness, not presented FPS. |
+| `kicktalk_gpu_utilization_percent` | gauge, % | `scope` = `device`, `app_gpu_process` | Device: whole-GPU utilization from `nvidia-smi`. App: SM activity of the Electron GPU process from `nvidia-smi pmon`. |
+| `kicktalk_gpu_memory_used_bytes`, `kicktalk_gpu_memory_total_bytes` | gauge, bytes | `scope` | Device memory in use and capacity; app GPU process memory from compute-app records. |
+| `kicktalk_gpu_source_up_ratio` | gauge | `source` = `nvidia_smi`; `reason` when 0 | 1 when measured, 0 when omitted. Reasons: `not_installed`, `timeout`, `failed`, `parse_error`, `unsupported_platform`, `disabled`. |
+| `kicktalk_window_state_ratio` | gauge | `state` = `visible_focused`, `visible_unfocused`, `minimized`, `hidden`, `closed` | 1 for the current BrowserWindow state, 0 for the others. `document.hidden` is not exported. |
+| `kicktalk_gc_duration_seconds` | histogram, s | `kind` | Existing metric; now recorded only while consent is on. |
+
+`kicktalk_cpu_usage_percent` is removed. It had unit `%` but observed cumulative seconds, and its only other writer never ran. Use `kicktalk_process_cpu_utilization_percent` for percent and `kicktalk_process_cpu_seconds_total` for seconds.
+
+Semantics: the CPU counter and the percent gauge come from the same deltas. Against `/proc/<pid>/stat` in the runs below, Electron's cumulative counter matched the kernel values within 0.05 percentage points in every phase. Electron's own `percentCPUUsage` was not used because it drifted by up to 18x from the kernel reference. Device GPU values include every client on the GPU. App-process SM is exported only when `pmon` reports a value; a dash is omitted, not zero.
+
+Queries (local LGTM Prometheus). There is no per-process instance label, so select a run by `service_version` and time range:
+
+```promql
+kicktalk_process_cpu_utilization_percent{service_name="kicktalk",service_version="2.0.2"}
+sum by (process_role) (rate(kicktalk_process_cpu_seconds_total{service_name="kicktalk"}[1m])) * 100
+sum by (process_role) (kicktalk_process_memory_working_set_bytes{service_name="kicktalk"})
+kicktalk_renderer_memory_usage_bytes{type="js_heap_used"}
+kicktalk_gpu_utilization_percent{scope="device"}
+kicktalk_gpu_memory_used_bytes{scope="app_gpu_process"}
+avg_over_time(kicktalk_window_state_ratio{state="hidden"}[10m])
+histogram_quantile(0.95, sum by (le) (rate(kicktalk_renderer_scroll_response_seconds_bucket[5m])))
+```
+
+Platform support and limits:
+
+- Exercised: Fedora Linux on Wayland, Electron 44.7.0, NVIDIA GeForce RTX 3080, driver 615.71.09, local LGTM image pinned above.
+- Not exercised: XWayland (no X session authority was available to the harness in this environment), macOS and Windows GPU paths, AMD and Intel GPUs, real chat scrolling, injected chat messages, and emote or cosmetic workloads.
+- GPU values are sampled every 10 s and use the driver's own averaging window. Device utilization includes other applications; during the runs `mpv` was decoding on the GPU and `gnome-shell` was active, with loadavg 5.6 to 8.5.
+- App GPU-process SM activity did not appear in the stored runs; `pmon` reported a dash for that process. Only device utilization is confirmed.
+- Cost: the sampler starts three `nvidia-smi` processes every 10 s, about 95 to 140 ms wall time per tick on this machine. CPU time for those processes was not measured separately, and instrumentation overhead was not isolated from the workload.
+- Cloud: metric export depends on the private `.env` setting `OTEL_METRICS_EXPORTER`. This change did not alter that setting, and Cloud metric export was not verified.
+
+Verification: `npm run smoke:otel-perf -- run <name> --ozone-platform=wayland` drives the production build through visible-focused, hidden, visible-unfocused, minimized, restored, telemetry-disabled and telemetry-enabled phases, with a synthetic 2 Hz document scroll. `npm run smoke:otel-perf -- readback <name>` reads the stored samples for each phase from local LGTM. Three native-Wayland runs stored zero gauge samples and zero changed counters after the first 10 s of opt-out. A boot-disabled control stored zero samples and skipped SDK initialization. The scroll-response histogram stored 205 samples. The harness uses the renderer and main-process debug ports only transiently, on loopback, in an isolated profile; do not use it against a profile with saved accounts.
+
 
 
 ### Kick realtime transport cutover

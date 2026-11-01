@@ -1,0 +1,261 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { createPerformanceSampler, windowStateOf, ROLE_BY_PROCESS_TYPE } from '../src/telemetry/performance-sampler.js';
+import {
+  createNvidiaSmiSource,
+  parseDevice,
+  parseComputeApps,
+  parseEngines,
+} from '../src/telemetry/gpu-source.js';
+import { sanitizeRendererSnapshot } from '../src/telemetry/metrics.js';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const makeSink = () => ({
+  addProcessCpuSeconds: vi.fn(),
+  setProcessSnapshot: vi.fn(),
+  setGpuSnapshot: vi.fn(),
+  setWindowState: vi.fn(),
+  onStart: vi.fn(),
+  onStop: vi.fn(),
+});
+
+const proc = (pid, type, cumulativeCPUUsage, creationTime = 1, workingSetSize = 1024) => ({
+  pid,
+  type,
+  creationTime,
+  cpu: { cumulativeCPUUsage, percentCPUUsage: 10 },
+  memory: { workingSetSize },
+});
+
+describe('performance sampler CPU semantics', () => {
+  it('reports CPU seconds as deltas per process role, baselining the first sighting', async () => {
+    vi.useFakeTimers();
+    let procs = [proc(10, 'Tab', 5)];
+    const sink = makeSink();
+    const sampler = createPerformanceSampler({ getAppMetrics: () => procs, sink, isEnabled: () => true, intervalMs: 1000 });
+
+    sampler.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sink.addProcessCpuSeconds).not.toHaveBeenCalled();
+
+    procs = [proc(10, 'Tab', 7.5)];
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sink.addProcessCpuSeconds).toHaveBeenCalledTimes(1);
+    expect(sink.addProcessCpuSeconds).toHaveBeenCalledWith('renderer', 2.5);
+    sampler.stop();
+  });
+
+  it('handles child exit and restart without attributing old CPU time to the new process', async () => {
+    vi.useFakeTimers();
+    let procs = [proc(20, 'GPU', 100, 1)];
+    const sink = makeSink();
+    const sampler = createPerformanceSampler({ getAppMetrics: () => procs, sink, isEnabled: () => true, intervalMs: 1000 });
+
+    sampler.start();
+    await vi.advanceTimersByTimeAsync(0);
+
+    procs = [];
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sink.setProcessSnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ gpu: expect.objectContaining({ instances: 0 }) }),
+    );
+
+    // A restarted GPU process has a new creationTime and a new cumulative counter.
+    procs = [proc(21, 'GPU', 3, 2)];
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sink.addProcessCpuSeconds).not.toHaveBeenCalled();
+
+    procs = [proc(21, 'GPU', 4, 2)];
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sink.addProcessCpuSeconds).toHaveBeenCalledWith('gpu', 1);
+    sampler.stop();
+  });
+
+  it('aggregates multiple renderers into one role total and maps unknown types to other', async () => {
+    vi.useFakeTimers();
+    const procs = [
+      proc(30, 'Tab', 1, 1, 2048),
+      proc(31, 'Tab', 1, 2, 4096),
+      proc(32, 'Utility', 1, 3),
+      proc(33, 'Zygote', 1, 4),
+    ];
+    const sink = makeSink();
+    const sampler = createPerformanceSampler({ getAppMetrics: () => procs, sink, isEnabled: () => true, intervalMs: 1000 });
+    sampler.start();
+    await vi.advanceTimersByTimeAsync(0);
+    // Each renderer adds 0.1 CPU s over the next 1 s: 10% each, 20% for the role total.
+    for (const entry of procs) entry.cpu.cumulativeCPUUsage += 0.1;
+    await vi.advanceTimersByTimeAsync(1000);
+
+    const totals = sink.setProcessSnapshot.mock.calls.at(-1)[0];
+    expect(totals.renderer).toMatchObject({ instances: 2, workingSetBytes: (2048 + 4096) * 1024, cpuSamples: 2 });
+    expect(totals.renderer.cpuPercent).toBeCloseTo(20, 6);
+    expect(totals.utility.instances).toBe(1);
+    expect(totals.other.instances).toBe(1);
+    expect(ROLE_BY_PROCESS_TYPE.Browser).toBe('main');
+    sampler.stop();
+  });
+});
+
+describe('performance sampler consent lifecycle', () => {
+  it('never calls Electron metrics or starts a timer while consent is off', async () => {
+    vi.useFakeTimers();
+    const getAppMetrics = vi.fn(() => [proc(40, 'Tab', 1)]);
+    const sink = makeSink();
+    const sampler = createPerformanceSampler({ getAppMetrics, sink, isEnabled: () => false });
+
+    sampler.start();
+    sampler.sync();
+    await vi.advanceTimersByTimeAsync(60000);
+
+    expect(sampler.isRunning()).toBe(false);
+    expect(getAppMetrics).not.toHaveBeenCalled();
+    expect(sink.onStart).not.toHaveBeenCalled();
+  });
+
+  it('stops sampling after opt-out and discards a GPU query that was still in flight', async () => {
+    vi.useFakeTimers();
+    let consented = true;
+    let resolveGpu;
+    const gpuSource = {
+      source: 'nvidia_smi',
+      sample: vi.fn(() => new Promise((resolve) => { resolveGpu = resolve; })),
+    };
+    const getAppMetrics = vi.fn(() => []);
+    const sink = makeSink();
+    const sampler = createPerformanceSampler({
+      getAppMetrics, gpuSource, sink, isEnabled: () => consented, intervalMs: 1000,
+    });
+
+    sampler.start();
+    await vi.advanceTimersByTimeAsync(0);
+    consented = false;
+    sampler.sync();
+    resolveGpu({ available: true, source: 'nvidia_smi', device: { utilizationPercent: 50 }, processes: null });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(sink.setGpuSnapshot).not.toHaveBeenCalled();
+    expect(sink.onStop).toHaveBeenCalledTimes(1);
+    const callsAfterStop = getAppMetrics.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(getAppMetrics.mock.calls.length).toBe(callsAfterStop);
+  });
+
+  it('releases the timer on stop and restarts cleanly on re-consent', async () => {
+    vi.useFakeTimers();
+    const getAppMetrics = vi.fn(() => []);
+    const sampler = createPerformanceSampler({ getAppMetrics, sink: makeSink(), isEnabled: () => true, intervalMs: 1000 });
+
+    sampler.start();
+    sampler.stop();
+    sampler.stop();
+    expect(sampler.isRunning()).toBe(false);
+    getAppMetrics.mockClear();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(getAppMetrics).not.toHaveBeenCalled();
+
+    sampler.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sampler.isRunning()).toBe(true);
+    sampler.stop();
+  });
+});
+
+describe('window state classification', () => {
+  const win = (overrides = {}) => ({
+    isDestroyed: () => false,
+    isMinimized: () => false,
+    isVisible: () => true,
+    isFocused: () => true,
+    ...overrides,
+  });
+
+  it('maps native window states to the fixed enum', () => {
+    expect(windowStateOf(null)).toBe('closed');
+    expect(windowStateOf(win({ isDestroyed: () => true }))).toBe('closed');
+    expect(windowStateOf(win({ isMinimized: () => true }))).toBe('minimized');
+    expect(windowStateOf(win({ isVisible: () => false }))).toBe('hidden');
+    expect(windowStateOf(win({ isFocused: () => false }))).toBe('visible_unfocused');
+    expect(windowStateOf(win())).toBe('visible_focused');
+  });
+});
+
+describe('NVIDIA GPU source parsing', () => {
+  const PMON = [
+    '# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command ',
+    '# Idx           #    C/G      %      %      %      %      %      %    name ',
+    '    0      12115     G      8      1      -      -      -      -    gnome-shell    ',
+    '    0    1188504   C+G      2      0      -      -      -      -                   ',
+  ].join('\n');
+
+  it('parses device utilization and memory in MiB', () => {
+    expect(parseDevice('28, 3011, 10240\n')).toEqual({
+      utilizationPercent: 28,
+      memoryUsedMiB: 3011,
+      memoryTotalMiB: 10240,
+    });
+  });
+
+  it('attributes per-process SM and memory by pid and leaves dashes unknown', () => {
+    const sm = parseEngines(PMON);
+    expect(sm.get(1188504)).toBe(2);
+    expect(sm.get(12115)).toBe(8);
+    expect(parseComputeApps('1188504, 46\n77215, 42\n').get(1188504)).toBe(46);
+  });
+
+  it('omits device values that do not parse instead of reporting zero', async () => {
+    const exec = (_file, _args, _options, callback) => callback(null, 'N/A, N/A, N/A\n');
+    const source = createNvidiaSmiSource({ exec, platform: 'linux' });
+    await expect(source.sample()).resolves.toEqual({ available: false, source: 'nvidia_smi', reason: 'parse_error' });
+  });
+
+  it('reports a missing binary as not_installed and never as a zero value', async () => {
+    const missing = Object.assign(new Error('spawn nvidia-smi ENOENT'), { code: 'ENOENT' });
+    const exec = (_file, _args, _options, callback) => callback(missing, '');
+    const source = createNvidiaSmiSource({ exec, platform: 'linux' });
+    expect(await source.sample()).toEqual({ available: false, source: 'nvidia_smi', reason: 'not_installed' });
+  });
+
+  it('keeps device values when only the per-process query times out', async () => {
+    const timeout = Object.assign(new Error('timed out'), { killed: true, signal: 'SIGTERM' });
+    const exec = (_file, args, _options, callback) => {
+      if (args[0].startsWith('--query-gpu')) callback(null, '28, 3011, 10240\n');
+      else callback(timeout, '');
+    };
+    const source = createNvidiaSmiSource({ exec, platform: 'linux' });
+    const result = await source.sample();
+    expect(result.available).toBe(true);
+    expect(result.device.utilizationPercent).toBe(28);
+    expect(result.processes).toBeNull();
+    expect(result.processReason).toBe('timeout');
+  });
+
+  it('does not query on macOS, where no NVIDIA driver path exists', async () => {
+    const exec = vi.fn();
+    const source = createNvidiaSmiSource({ exec, platform: 'darwin' });
+    expect(await source.sample()).toEqual({ available: false, source: 'nvidia_smi', reason: 'unsupported_platform' });
+    expect(exec).not.toHaveBeenCalled();
+  });
+});
+
+describe('renderer snapshot sanitizer', () => {
+  it('drops non-finite or negative values to unknown and caps sample lists', () => {
+    const sample = sanitizeRendererSnapshot({
+      jsHeapUsedBytes: -1,
+      domNodes: 'many',
+      imageElements: 12.7,
+      eventDurationsMs: [1, 2, Number.NaN, 1e9, ...Array(100).fill(3)],
+      scrollResponseMs: [4],
+    });
+    expect(sample.jsHeapUsedBytes).toBeNull();
+    expect(sample.domNodes).toBeNull();
+    expect(sample.imageElements).toBe(12);
+    // The cap applies to the first 50 inputs; NaN and the over-limit value are then dropped
+    expect(sample.eventDurationsMs).toHaveLength(48);
+    expect(sanitizeRendererSnapshot({ eventDurationsMs: Array(100).fill(3) }).eventDurationsMs).toHaveLength(50);
+    expect(sample.eventDurationsMs.slice(0, 2)).toEqual([1, 2]);
+    expect(sample.scrollResponseMs).toEqual([4]);
+  });
+});

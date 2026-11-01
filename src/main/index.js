@@ -219,8 +219,7 @@ try {
     // API metrics
     recordAPIRequest: metricsModule.MetricsHelper?.recordAPIRequest || (() => {}),
     recordMessageReceived: metricsModule.MetricsHelper?.recordMessageReceived || (() => {}),
-    recordRendererMemory: metricsModule.MetricsHelper?.recordRendererMemory || (() => {}),
-    recordDomNodeCount: metricsModule.MetricsHelper?.recordDomNodeCount || (() => {}),
+    recordRendererSnapshot: metricsModule.MetricsHelper?.recordRendererSnapshot || (() => {}),
     recordConnectionError: metricsModule.MetricsHelper?.recordConnectionError || (() => {}),
     recordReconnection: metricsModule.MetricsHelper?.recordReconnection || (() => {}),
     recordChatroomSwitch: metricsModule.MetricsHelper?.recordChatroomSwitch || (() => {}),
@@ -265,8 +264,7 @@ try {
     // API metrics no-op
     recordAPIRequest: () => {},
     recordMessageReceived: () => {},
-    recordRendererMemory: () => {},
-    recordDomNodeCount: () => {},
+    recordRendererSnapshot: () => {},
     recordConnectionError: () => {},
     recordReconnection: () => {},
     recordChatroomSwitch: () => {},
@@ -314,6 +312,26 @@ try {
     forceCleanupSessions: () => ({}),
     getAnalyticsMemoryStats: () => ({ total_estimated_bytes: 0 })
   };
+}
+
+// Shared performance sampler: per-role CPU/memory, NVIDIA GPU source and native window state.
+// It starts only while telemetry consent is on and stops on opt-out or quit (store:set and before-quit).
+let performanceSampler = { sync() {}, stop() {} };
+try {
+  const { performanceSink } = require("../telemetry/metrics.js");
+  const { setTelemetryConsentCheck } = require("../telemetry/consent.js");
+  const { createPerformanceSampler } = require("../telemetry/performance-sampler.js");
+  const { createNvidiaSmiSource } = require("../telemetry/gpu-source.js");
+  setTelemetryConsentCheck(isTelemetryEnabled);
+  performanceSampler = createPerformanceSampler({
+    getAppMetrics: () => app.getAppMetrics(),
+    gpuSource: createNvidiaSmiSource(),
+    getWindow: () => mainWindow,
+    sink: performanceSink,
+    isEnabled: isTelemetryEnabled,
+  });
+} catch (error) {
+  console.warn('[Telemetry]: Performance sampler unavailable:', error.message);
 }
 
 // Force-sampled parent span around a real outbound HTTP call to ensure children http.client spans are recorded
@@ -398,7 +416,10 @@ ipcMain.handle("kick:realtime:retry", (event, roomId) => {
   requireMainRendererSender(event);
   return kickRealtime.retry(roomId);
 });
-app.on("before-quit", () => kickRealtime.close());
+app.on("before-quit", () => {
+  kickRealtime.close();
+  performanceSampler.stop();
+});
 
 ipcMain.setMaxListeners(100);
 
@@ -959,6 +980,7 @@ ipcMain.handle("telemetry:readTrace", async (_e, traceId) => {
 
 ipcMain.handle("store:set", (e, { key, value }) => {
   const result = store.set(key, value);
+  if (key === "telemetry") performanceSampler.sync();
 
   // Broadcast to all windows
   BrowserWindow.getAllWindows().forEach((window) => {
@@ -1453,6 +1475,7 @@ const setupLocalShortcuts = () => {
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(async () => {
+  performanceSampler.sync();
   // IPC relay handles renderer telemetry - no proxy needed
   
   tray = new Tray(iconPath);
@@ -1755,15 +1778,9 @@ ipcMain.handle("telemetry:recordError", (e, { error, context = {} }) => {
   }
 });
 
-ipcMain.handle("telemetry:recordRendererMemory", (e, memory) => {
+ipcMain.handle("telemetry:recordRendererSnapshot", (e, snapshot) => {
   if (isTelemetryEnabled()) {
-    metrics.recordRendererMemory(memory);
-  }
-});
-
-ipcMain.handle("telemetry:recordDomNodeCount", (e, count) => {
-  if (isTelemetryEnabled()) {
-    metrics.recordDomNodeCount(count);
+    metrics.recordRendererSnapshot(snapshot);
   }
 });
 
