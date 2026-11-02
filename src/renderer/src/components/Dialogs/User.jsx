@@ -1,11 +1,13 @@
 import "../../assets/styles/dialogs/UserDialog.scss";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { userKickTalkBadges } from "@utils/kickTalkBadges";
+import { createKickTalkBadgeMap, getKickTalkBadgesForUsername, userKickTalkBadges } from "@utils/kickTalkBadges";
 import clsx from "clsx";
 import Message from "../Messages/Message";
 import { PushPinIcon, ArrowUpRightIcon, CopyIcon, GavelIcon, UserPlusIcon, CheckIcon } from "@phosphor-icons/react";
 import { KickBadges, KickTalkBadges, StvBadges } from "../Cosmetics/Badges";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../Shared/Tooltip";
+
+const kickTalkBadgeMap = createKickTalkBadgeMap(userKickTalkBadges);
 
 // TODO: Add Kick Talk Badges to UserIcon Dialog
 // TODO: Add Paints to UserIcon Dialog
@@ -324,7 +326,7 @@ const User = () => {
                   subscriberBadges={subscriberBadges}
                   allStvEmotes={sevenTVEmotes}
                   settings={settings}
-                  kickTalkBadges={userKickTalkBadges}
+                  kickTalkBadges={getKickTalkBadgesForUsername(kickTalkBadgeMap, message?.sender?.username)}
                   type={"dialog"}
                 />
               );
