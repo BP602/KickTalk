@@ -3,6 +3,7 @@ import { useState, useEffect, Fragment } from "react";
 import { useSettings } from "../providers/SettingsProvider";
 import useChatStore, { MAX_SPLIT_PANE_COUNT } from "../providers/ChatProvider";
 import Chat from "../components/Chat";
+import { MAIN_COMPOSER_ID } from "../components/Chat/composerIdentity";
 import Navbar from "../components/Navbar";
 import { findChatroomId } from "../utils/liveNotifications";
 import TitleBar from "../components/TitleBar";
@@ -146,6 +147,7 @@ const ChatPage = () => {
               {activeChatroomId && activeChatroomId !== "mentions" ? (
                 <Chat
                   chatroomId={activeChatroomId}
+                  composerId={MAIN_COMPOSER_ID}
                   kickUsername={kickUsername}
                   kickId={kickId}
                   settings={settings}

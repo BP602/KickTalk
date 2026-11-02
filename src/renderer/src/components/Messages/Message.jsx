@@ -1,10 +1,11 @@
 import "@assets/styles/components/Chat/Message.scss";
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { useShallow } from "zustand/shallow";
 import { isHighlightedMessage } from "../../utils/messageIdentity";
 
 import useChatStore from "../../providers/ChatProvider";
+import { ComposerIdentityContext } from "../Chat/composerIdentity";
 import useCosmeticsStore from "../../providers/CosmeticsProvider";
 
 import ModActionMessage from "./ModActionMessage";
@@ -43,6 +44,7 @@ const MessageComponent = ({
   const getDeleteMessage = useChatStore(useShallow((state) => state.getDeleteMessage));
   const getUserStyle = useCosmeticsStore(useShallow((state) => state.getUserStyle));
   const [rightClickedEmote, setRightClickedEmote] = useState(null);
+  const composerId = useContext(ComposerIdentityContext);
 
   const userStyle = useMemo(() => {
     if (!message?.sender || type === "replyThread") {
@@ -150,8 +152,8 @@ const MessageComponent = ({
   }, [message?.content]);
 
   const handleReply = useCallback(() => {
-    window.app.reply.open(message);
-  }, [message]);
+    window.app.reply.open({ chatroomId, composerId, message });
+  }, [chatroomId, composerId, message]);
 
   const handlePinMessage = useCallback(() => {
     const data = {

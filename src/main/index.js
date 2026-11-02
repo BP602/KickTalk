@@ -128,6 +128,7 @@ import store from "../../utils/config";
 import fs from "fs";
 import { randomUUID, randomBytes } from "crypto";
 import { spawn } from "child_process";
+import { forwardReplyOpen } from "./replyOpen";
 
 // Reusable crypto-grade request ID generator
 const genRequestId = () => {
@@ -2162,8 +2163,8 @@ ipcMain.handle("settingsDialog:close", () => {
 });
 
 // Reply Input Handler
-ipcMain.handle("reply:open", (e, { data }) => {
-  mainWindow.webContents.send("reply:data", data);
+ipcMain.handle("reply:open", (e, payload) => {
+  forwardReplyOpen(payload?.data, (reply) => mainWindow.webContents.send("reply:data", reply));
 });
 
 // Reply Thread Dialog Handler

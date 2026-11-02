@@ -1,6 +1,7 @@
 import "@assets/styles/components/SplitPaneChat.scss";
 import { XIcon } from "@phosphor-icons/react";
 import Chat from "./Chat";
+import { splitComposerId } from "./Chat/composerIdentity";
 import useChatStore from "../providers/ChatProvider";
 
 const SplitPaneChat = ({ chatroomId, kickUsername, kickId, settings, updateSettings, onClose }) => {
@@ -29,6 +30,7 @@ const SplitPaneChat = ({ chatroomId, kickUsername, kickId, settings, updateSetti
       <div className="splitPaneChatContent">
         <Chat
           chatroomId={chatroomId}
+          composerId={splitComposerId(chatroomId)}
           kickUsername={kickUsername}
           kickId={kickId}
           settings={settings}

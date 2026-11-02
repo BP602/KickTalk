@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useContext, useMemo } from "react";
 import { MessageParser } from "../../utils/MessageParser";
 import { KickBadges, KickTalkBadges, StvBadges } from "../Cosmetics/Badges";
 import { getTimestampFormat } from "../../utils/ChatUtils";
@@ -6,6 +6,7 @@ import { CopyIcon, ArrowBendUpLeft, PushPinIcon, ArrowClockwiseIcon } from "@pho
 import clsx from "clsx";
 import ModActions from "./ModActions";
 import useChatStore from "../../providers/ChatProvider";
+import { ComposerIdentityContext } from "../Chat/composerIdentity";
 
 const RegularMessage = memo(
   ({
@@ -25,6 +26,7 @@ const RegularMessage = memo(
     settings,
   }) => {
     const getPinMessage = useChatStore((state) => state.getPinMessage);
+    const composerId = useContext(ComposerIdentityContext);
 
     const canModerate = useMemo(
       () => userChatroomInfo?.is_broadcaster || userChatroomInfo?.is_moderator || userChatroomInfo?.is_super_admin,
@@ -37,8 +39,8 @@ const RegularMessage = memo(
     );
 
     const handleReply = useCallback(() => {
-      window.app.reply.open(message);
-    }, [message?.id]);
+      window.app.reply.open({ chatroomId, composerId, message });
+    }, [chatroomId, composerId, message]);
 
     const handleCopyMessage = useCallback(() => {
       navigator.clipboard.writeText(message?.content);
