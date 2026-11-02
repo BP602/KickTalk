@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import WebSocket, { WebSocketServer } from 'ws';
 import { metrics as otelMetrics } from '@opentelemetry/api';
 import { MeterProvider, MetricReader, AggregationTemporality } from '@opentelemetry/sdk-metrics';
-import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { TracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace';
 
 class CollectingMetricReader extends MetricReader {
   constructor() { super({ aggregationTemporalitySelector: () => AggregationTemporality.CUMULATIVE }); }
@@ -25,7 +25,7 @@ const { createKickRealtimeTelemetry } = createRequire(import.meta.url)('../src/m
 const { MetricsHelper } = createRequire(import.meta.url)('../src/telemetry/metrics.js');
 const { runRealtimeSmoke, parseArguments } = createRequire(import.meta.url)('../scripts/realtime-smoke.cjs');
 const spanExporter = new InMemorySpanExporter();
-const tracerProvider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(spanExporter)] });
+const tracerProvider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter: spanExporter })] });
 let telemetryEnabled = true;
 const recordTelemetry = createKickRealtimeTelemetry({
   tracer: tracerProvider.getTracer('realtime-test'), isEnabled: () => telemetryEnabled,

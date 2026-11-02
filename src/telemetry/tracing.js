@@ -2,7 +2,7 @@
 * Minimal OpenTelemetry NodeSDK bootstrap for Electron main process.
 * - Driven entirely by standard OTEL_* env variables.
 * - No custom env normalization, no manual verification spans.
-* - Keep preload/renderer free of telemetry init.
+* - Keep OTLP transport and authentication in main.
 */
 try {
   require('dotenv').config();
@@ -54,9 +54,6 @@ if (telemetryEnabled) {
     DiagConsoleLogger,
     DiagLogLevel,
     OTLPTraceExporter,
-    AlwaysOnSampler,
-    View,
-    ExplicitBucketHistogramAggregation,
     HttpInstrumentation,
     PeriodicExportingMetricReader,
     AggregationTemporality,
@@ -68,13 +65,8 @@ if (telemetryEnabled) {
     ({ diag, DiagConsoleLogger, DiagLogLevel } = safeRequire('@opentelemetry/api'));
     ({ OTLPTraceExporter } = safeRequire('@opentelemetry/exporter-trace-otlp-http'));
     ({ OTLPMetricExporter } = safeRequire('@opentelemetry/exporter-metrics-otlp-http'));
-    ({ AlwaysOnSampler } = safeRequire('@opentelemetry/sdk-trace-base'));
     ({ HttpInstrumentation } = safeRequire('@opentelemetry/instrumentation-http'));
     ({ PeriodicExportingMetricReader, AggregationTemporality, InstrumentType } = safeRequire('@opentelemetry/sdk-metrics'));
-    // Views are optional; load defensively to avoid runtime mismatches across package versions
-    try {
-      ({ View, ExplicitBucketHistogramAggregation } = safeRequire('@opentelemetry/sdk-metrics'));
-    } catch {}
   } catch (requireErr) {
     console.error('[Telemetry] OpenTelemetry modules are not available, disabling telemetry:', requireErr?.message || requireErr);
     __otelReady = false;
@@ -82,7 +74,7 @@ if (telemetryEnabled) {
 
   const { isTelemetryConsented } = require('./consent');
   const { createConsentGatedMetricReader } = require('./metric-reader');
-  (async () => {
+  (() => {
    try {
     if (!__otelReady) {
     module.exports = null;
@@ -116,46 +108,6 @@ if (telemetryEnabled) {
    }
 
 
-   // Define metric Views for histograms (optional)
-  let histogramViews = undefined;
-  try {
-    if (typeof View === 'function' && typeof ExplicitBucketHistogramAggregation === 'function') {
-      histogramViews = [
-        new View({
-          instrumentName: 'kicktalk_slo_latency_seconds',
-          aggregation: new ExplicitBucketHistogramAggregation([
-            0.001, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0
-          ])
-        }),
-        new View({
-          instrumentName: 'kicktalk_message_send_duration_seconds',
-          aggregation: new ExplicitBucketHistogramAggregation([
-            0.01, 0.05, 0.1, 0.5, 1, 2, 5
-          ])
-        }),
-        new View({
-          instrumentName: 'kicktalk_api_request_duration_seconds',
-          aggregation: new ExplicitBucketHistogramAggregation([
-            0.1, 0.5, 1, 2, 5, 10, 30
-          ])
-        }),
-        new View({
-          instrumentName: 'kicktalk_chatroom_switch_duration_seconds',
-          aggregation: new ExplicitBucketHistogramAggregation([
-            0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1
-          ])
-        }),
-        new View({
-          instrumentName: 'kicktalk_seventv_emote_update_duration_seconds',
-          aggregation: new ExplicitBucketHistogramAggregation([
-            0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1
-          ])
-        })
-      ];
-    }
-  } catch {
-    histogramViews = undefined;
-  }
 
   // Using manual HTTP instrumentation (auto-instrumentations removed for packaged builds)
   const collectorHosts = new Set([
@@ -197,16 +149,11 @@ if (telemetryEnabled) {
 
     const sdk = new NodeSDK({
       traceExporter: new OTLPTraceExporter(),
-      ...(metricReader ? { metricReader } : {}),
-      ...(histogramViews ? { views: histogramViews } : {}),
+      ...(metricReader ? { metricReaders: [metricReader] } : {}),
       instrumentations,
-      traceSampler: new AlwaysOnSampler()
     });
 
-     const startResult = sdk.start();
-     if (startResult && typeof startResult.then === 'function') {
-       await startResult;
-     }
+     sdk.start();
 
      const shutdown = async () => {
        try { await sdk.shutdown(); } catch {}

@@ -1,12 +1,11 @@
 // Renderer OpenTelemetry bootstrap (ESM). Loads config via preload bridge to avoid bundling secrets.
 import { defaultResource, resourceFromAttributes } from '@opentelemetry/resources';
-import { WebTracerProvider } from '@opentelemetry/sdk-trace-web';
+import { TracerProvider, SimpleSpanProcessor, AlwaysOnSampler, StackContextManager } from '@opentelemetry/sdk-trace';
 import { registerInstrumentations } from '@opentelemetry/instrumentation';
 import { FetchInstrumentation } from '@opentelemetry/instrumentation-fetch';
 import { XMLHttpRequestInstrumentation } from '@opentelemetry/instrumentation-xml-http-request';
-// In sdk-trace-web v2, addSpanProcessor is not available; use SimpleSpanProcessor from sdk-trace-base
-import { SimpleSpanProcessor, AlwaysOnSampler } from '@opentelemetry/sdk-trace-base';
-import { context, trace } from '@opentelemetry/api';
+import { CompositePropagator, W3CTraceContextPropagator, W3CBaggagePropagator } from '@opentelemetry/core';
+import { context, propagation, trace } from '@opentelemetry/api';
 
 // Check if telemetry is enabled before doing anything
 let telemetryEnabled = false;
@@ -583,7 +582,7 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
         // Storage may be unavailable; use this renderer's generated instance ID.
       }
       const exporter = new IPCSpanExporter();
-      const provider = new WebTracerProvider({
+      const provider = new TracerProvider({
         sampler: new AlwaysOnSampler(),
         resource: defaultResource().merge(resourceFromAttributes({
           'service.name': 'kicktalk-renderer',
@@ -592,10 +591,16 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
           'service.instance.id': instanceId,
           'deployment.environment': deploymentEnv || 'development'
         })),
-        spanProcessors: [new SimpleSpanProcessor(exporter)]
+        spanProcessors: [new SimpleSpanProcessor({ exporter })]
       });
-      // Use the default context manager to avoid ZoneContextManager CSP issues in Electron.
-      provider.register({});
+      trace.setGlobalTracerProvider(provider);
+      propagation.setGlobalPropagator(new CompositePropagator({
+        propagators: [new W3CTraceContextPropagator(), new W3CBaggagePropagator()]
+      }));
+      // Use the stack context manager rather than ZoneContextManager to avoid CSP issues in Electron.
+      const contextManager = new StackContextManager();
+      contextManager.enable();
+      context.setGlobalContextManager(contextManager);
       window.__KT_TRACE_API__ = { trace, context };
       window.__KT_OTEL_PROVIDER__ = provider;
       // Log early WebSocket activity for debugging

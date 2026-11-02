@@ -173,16 +173,9 @@ $ npm run dev or npm run dev-hr (hot reload)
 
 Enable telemetry in app Settings. Grafana Cloud remains the default destination from private `.env` settings; the main process holds exporter and Tempo query credentials. Renderer spans travel through the preload IPC bridge. Standard runtime `OTEL_*` endpoint/header overrides take precedence over compiled `MAIN_VITE_*` defaults.
 
-Build current sources before checking the usual production profile:
+Automated verification uses a fresh synthetic profile and the local LGTM flow below, never a saved account. The harness starts the actual production build on a separate headless display and refuses desktop launches before Electron starts.
 
-```bash
-npm run build
-npm run start -- --skipBuild -- --ozone-platform=wayland --remote-debugging-port=9222 --inspect=9230
-# In another terminal, while the app is open:
-node scripts/otel-smoke.mjs --main
-```
-
-The smoke command creates a parent and a 250 ms child through each process's actual SDK, then reads both traces from Tempo. It checks duration, parent linkage, client span kind, error status, timed/exception events, instrumentation scope and app version. Its controlled error spans are intentional. Cloud readback needs the private `MAIN_VITE_GRAFANA_TEMPO_QUERY_URL`, `_USER` and `_TOKEN` values described in `.env.example`. Without `--main`, only the renderer is checked. Close the app after diagnosis; debug ports permit code execution and should not be left open during normal use.
+`scripts/otel-smoke.mjs --local --main` can also attach to a controlled local debug session to check parent/child linkage, durations, events, status and instrumentation scope. Its default Cloud readback remains a manual diagnostic requiring private Tempo query credentials; it is not part of the isolated upgrade checks. Debug ports permit code execution and must not remain open during normal use.
 
 For local diagnosis, the optional LGTM container receives traces and metrics without forwarding them to Cloud. Production still exports directly to Cloud; a collector is not required there.
 
@@ -195,15 +188,15 @@ podman run -d --name kicktalk-lgtm \
 # If the container already exists, use: podman start kicktalk-lgtm
 ```
 
-After `podman logs kicktalk-lgtm` reports readiness, launch the same production profile with process-local overrides. Do not replace the Cloud credentials in `.env`:
+After the local container is ready, build and run the isolated checks. Keep the host `XDG_RUNTIME_DIR` unchanged so rootless Podman can find its existing container state; the separate headless compositor isolates GUI windows.
 
 ```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
-OTEL_EXPORTER_OTLP_HEADERS= OTEL_METRICS_EXPORTER=otlp \
-OTEL_METRIC_EXPORT_INTERVAL=10000 OTEL_METRIC_EXPORT_TIMEOUT=5000 \
-npm run start -- --skipBuild -- --ozone-platform=wayland --remote-debugging-port=9222 --inspect=9230
-# In another terminal:
-node scripts/otel-smoke.mjs --local --main
+npm run build
+mkdir -p .scratch/ot
+env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR="$PWD/.scratch/ot" \
+  gamescope --backend headless --expose-wayland -- \
+  env KT_SMOKE_DISPLAY_ISOLATION=headless-gamescope \
+  npm run smoke:otel-failures -- --serial
 podman exec kicktalk-lgtm curl -fsS 'http://127.0.0.1:9090/api/v1/query?query=kicktalk_up_ratio'
 ```
 
@@ -211,7 +204,33 @@ Open <http://127.0.0.1:3000>, select Explore → Tempo and paste a printed trace
 
 Verification on 2026-10-13: Cloud main/renderer roundtrips preserved 251.3/250.3 ms child durations and events; local main/renderer roundtrips preserved 250.6/250.2 ms. Both carried version `2.0.2`, correct error/kind/parent/scope metadata, and one parent/child pair. Local Grafana rendered the trace waterfall and Prometheus returned `kicktalk_up_ratio=1`. Build passed; lint had 0 errors and 323 warnings.
 
-This fixes the earlier pre-end renderer export that collapsed durations to 1 ms and dropped events. It does not repair Kick's dead Pusher transport, change WebSocket metric semantics, add log export, or upgrade OpenTelemetry packages. Cloud metrics remain disabled by the current private config; local OTLP metrics were exercised. Authentication, sending and cross-platform packaging were not tested.
+Those earlier diagnostics results are historical, not a Cloud-validation claim for the current SDK upgrade. Cross-platform packaging and live-account actions are outside the isolated checks.
+
+#### OpenTelemetry package set
+
+The supported 2.x release train is pinned exactly: stable SDK/core/resources packages `2.12.0`, experimental exporters/instrumentations `0.223.0`, and API `1.9.0`. The API is versioned independently; `1.10.0` is outside this SDK train's peer range. Semantic conventions keep their independently versioned compatible release. Upstream [supports SDK 2.x for one year after SDK 3.0](https://github.com/open-telemetry/opentelemetry-js/blob/main/doc/3.x/migration-guide.md).
+
+Application and test imports use `@opentelemetry/sdk-trace`, not the deprecated `sdk-trace-base`/`sdk-trace-web` wrappers. Explicit stack-context and W3C trace-context/baggage registration preserve the former browser defaults without enabling Zone. Main uses the plural `metricReaders` option; environment-driven sampling and SDK-default histogram aggregation are unchanged. The ineffective `traceSampler` option and unreachable v1 histogram-constructor branch were removed.
+
+| Instrumentation | Decision | Reason |
+| --- | --- | --- |
+| Main HTTP | Keep at `0.223.0` | Preserve automatic Node HTTP tracing with upstream stable HTTP conventions. |
+| Browser fetch | Keep at `0.223.0`, deprecated | Maintainer approved preserving existing browser request coverage. |
+| Browser XHR | Keep at `0.223.0`, deprecated | Same coverage decision; no network-transport rewrite. |
+
+The [upstream release notes](https://github.com/open-telemetry/opentelemetry-js/blob/experimental/v0.223.0/experimental/CHANGELOG.md) document fetch/XHR deprecation. Upstream `sdk-node` still pulls compatible `2.12.0` legacy trace wrappers and Jaeger propagator transitively; no overrides force those dependencies away. The HTTP OTLP transformer no longer depends on `protobufjs`, but `protobufjs@7.6.6` remains through Centrifuge and the gRPC proto-loader. This is not an audit-clean or blanket vulnerability-removal claim.
+
+A clean `npm ci` left the lockfile unchanged and the inspected API/provider/SDK peer tree resolved coherently. The isolated Linux production-app suite passed all 24 application checks: synthetic send/reply failure paths, no automatic retry, stored main/renderer Tempo traces, rejected-export recovery, and disabled startup. The disabled profile made zero receiver requests over 15 seconds while the enabled control produced 52 trace requests. Network namespaces proved Kick/Cloud unreachable; payload scans found zero forbidden markers. A separate stored-trace audit inspected 89 traces/120 spans from the three synthetic renderer profiles and found no forbidden content, credential markers or private OS-identity values.
+
+Main and renderer-origin measurements were also read back from Prometheus through the actual SDK/preload/main/exporter path:
+
+| Stored measurement | Origin | Stored points |
+| --- | --- | ---: |
+| `kicktalk_process_cpu_utilization_percent{process_role="main"}` | Main process | 21 |
+| `kicktalk_renderer_memory_usage_bytes{type="js_heap_used"}` | Renderer, relayed through main | 21 |
+
+Grafana Cloud remains the configured production destination; these checks used loopback LGTM only. The existing startup-only SDK initialization/runtime consent limits remain documented under Performance telemetry. Gamescope returned exit 139 during compositor teardown after the application checks completed, so its wrapper exit is recorded separately from the app assertions.
+
 
 #### Realtime connection diagnostics
 

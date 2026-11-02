@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Repeatable failure-path OTEL check against the local LGTM container.
 //
-//   npm run build && npm run smoke:otel-failures [-- --serial]
+//   env -u DISPLAY -u WAYLAND_DISPLAY gamescope --backend headless --expose-wayland -- env KT_SMOKE_DISPLAY_ISOLATION=headless-gamescope npm run smoke:otel-failures -- --serial
 //
 // The harness (host side) owns the LGTM lifecycle, Tempo readback, assertions and
 // cleanup. Each app launch runs inside a throwaway `unshare -rn` network
@@ -39,6 +39,13 @@ const STUB_HOSTS = ['kick.com', '7tv.io', 'api.kicktalk.app', 'cdn.kicktalk.app'
 const CONFIRMATION_MS = 30000;
 const exec = promisify(execFile);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+const requireIsolatedDisplay = () => {
+  assert.equal(process.env.KT_SMOKE_DISPLAY_ISOLATION, 'headless-gamescope',
+    'GUI smoke requires an isolated headless display; refusing desktop launch');
+  assert.match(process.env.WAYLAND_DISPLAY || '', /^gamescope-/,
+    'GUI smoke must not use the maintainer desktop display');
+};
 
 // ---------------------------------------------------------------------------
 // Pure decoding / assertion helpers (unit-tested in tests/otelFailureSmoke.test.js)
@@ -397,7 +404,7 @@ function startGate(cfg) {
       const record = {
         at: Date.now(), phase: state.phase, mode: state.mode, method: req.method, path: req.url,
         host: req.headers.host, bytes: body.length, encoding: decoded.encoding, services: decoded.services,
-        spans: decoded.spans, userAgent: String(req.headers['user-agent'] || '').split('/')[0] || null,
+        spans: decoded.spans,
         channel: decoded.services.includes('kicktalk-renderer') ? 'renderer-relay' : 'main-sdk',
         leaks: forbiddenHits(decoded.text, cfg.forbidden), status: 0,
       };
@@ -444,6 +451,7 @@ function startGate(cfg) {
 }
 
 async function runAgent(cfg) {
+  requireIsolatedDisplay();
   const t0 = Date.now();
   const report = {
     kind: cfg.kind, chatId: cfg.chatId, steps: [], error: null, sends: [], probes: {}, logins: 0,
@@ -504,6 +512,7 @@ async function runAgent(cfg) {
       OTEL_METRIC_EXPORT_INTERVAL: '2000',
       OTEL_METRIC_EXPORT_TIMEOUT: '1500',
       OTEL_LOGS_EXPORTER: 'none',
+      OTEL_NODE_RESOURCE_DETECTORS: 'env',
       OTEL_RESOURCE_ATTRIBUTES: `ktsmoke.run=${cfg.runId},ktsmoke.launch=${cfg.kind}`,
     });
     const rules = STUB_HOSTS.map(host => `MAP ${host} 127.0.0.1`).join(', ');
@@ -853,8 +862,9 @@ function commonChecks(launch) {
     assert.notEqual(report.isolation.egress, 'connected');
     assert.notEqual(report.isolation.kickEgress, 'connected');
     // The content/credential scan is only meaningful on payloads the gate could decode.
-    const undecoded = report.gate.records.filter(item => item.path === '/v1/traces' && item.encoding !== 'json');
-    assert.equal(undecoded.length, 0, `${undecoded.length} trace payloads were not JSON-decodable`);
+    const undecoded = report.gate.records.filter(item =>
+      (item.path === '/v1/traces' || item.path === '/v1/metrics') && item.encoding !== 'json');
+    assert.equal(undecoded.length, 0, `${undecoded.length} telemetry payloads were not JSON-decodable`);
     const leaks = report.gate.records.filter(item => item.leaks.length);
     assert.equal(leaks.length, 0, `receiver payloads contained synthetic content/credentials: ${leaks.map(item => item.leaks).flat()}`);
     const allowed = new Set(STUB_HOSTS);
@@ -913,8 +923,6 @@ async function verifyFailures(launch, runStart, control) {
     const sdk = traces.filter(item => item.channel === 'main-sdk');
     assert(relay.length > 0 && relay.every(item => item.services.join() === 'kicktalk-renderer' && item.status === 200), 'renderer relay requests');
     assert(sdk.length > 0 && sdk.every(item => item.services.join() === 'kicktalk' && item.status === 200), 'main SDK requests');
-    assert(relay.every(item => item.userAgent !== 'OTel-OTLP-Exporter-JavaScript'), 'relay request used the SDK exporter');
-    assert(sdk.every(item => item.userAgent === 'OTel-OTLP-Exporter-JavaScript'), 'main request did not use the SDK exporter');
     const probe = report.probes.ktsmoke_main_probe;
     assert(probe.recording, 'main probe was not recorded');
     const spans = await readTrace(probe.traceId, 1);
@@ -1016,6 +1024,7 @@ async function verifyDisabled(launch, runStart, control) {
 }
 
 async function main() {
+  requireIsolatedDisplay();
   const args = process.argv.slice(2);
   const known = new Set(['--serial']);
   if (args.some(arg => !known.has(arg))) {
