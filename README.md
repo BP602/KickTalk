@@ -311,7 +311,22 @@ The main window uses Chromium's default background throttling. Main-owned Kick r
 
 A production-build smoke used an isolated synthetic profile, loopback media/OTLP and the real preload event subscription. Five inbound messages and mentions were retained while hidden; reconnect state became connected, and two identical live events produced one notification at the stubbed notification boundary. After 335 seconds hidden, a pending send had failed, an echoed send had one confirmed row and a synthetic rate-limit rejection remained failed after restore. All send operations stopped at an isolated preload stub.
 
-Stored LGTM samples from the hidden phases showed GPU-process CPU of 0.60% of one core before and 0.40% after, with app GPU memory of 78 MiB and 63 MiB respectively. Device-wide GPU activity was 40% and 46%; competing desktop workloads prevent attributing those device figures to KickTalk. The short comparison is not a general savings guarantee.
+Stored LGTM samples from the original native hidden-window comparison:
+
+| Measurement | Throttling disabled | Chromium default |
+| --- | ---: | ---: |
+| App GPU-process CPU, % of one core | 0.60 | 0.40 |
+| App GPU-process memory, MiB | 78 | 63 |
+| Device GPU-engine utilization, % | 40 | 46 |
+
+Competing desktop workloads prevent attributing the device figures to KickTalk. This short comparison is not a general savings guarantee.
+
+Four isolated hide/show cycles kept all 51 images mounted: 16 visible animated Kick sources became stills while hidden and resumed on return. Every cycle retained one app window, 15 window listeners, 24 webContents listeners and one document visibility listener. No newly created renderer timer handles remained at the visible checkpoints; the counter was installed after fixture startup and does not count pre-existing timers.
+
+| Lifecycle state | Stored app GPU-memory range, MiB |
+| --- | ---: |
+| Visible | 47–52 |
+| Hidden | 41–42 |
 
 GUI smoke runs now require an isolated headless Gamescope compositor and refuse desktop launches before starting Electron. No fallback activates the maintainer's desktop:
 
@@ -322,7 +337,7 @@ env -u DISPLAY -u WAYLAND_DISPLAY gamescope --backend headless --expose-wayland 
 node scripts/otel-perf-smoke.mjs readback hidden-check
 ```
 
-Limits: GNOME denied scripted focus and did not honor the minimize request in the original native run; those phases are not verified. Headless Gamescope results are a separate compositor, not evidence of GNOME focus/minimize behavior. Four hide/show cycles retained one app window, but long-session memory growth and Windows/macOS occlusion remain unmeasured.
+Limits: GNOME denied scripted focus and did not honor the minimize request in the original native run; those phases are not verified. Headless Gamescope results are a separate compositor, not evidence of GNOME focus/minimize behavior. Long-session memory growth and Windows/macOS occlusion remain unmeasured. On this driver, Gamescope returned exit 139 during compositor teardown after the app checks completed; this harness failure is recorded separately from the app assertions.
 
 ### Kick realtime transport cutover
 
