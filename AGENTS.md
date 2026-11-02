@@ -14,6 +14,7 @@
 
 - Task board: [KickTalk restart](https://github.com/users/BP602/projects/1/views/1), owned by `BP602`, project `1`. Use it as the source of truth for selected work, priorities, dependencies, and completion evidence.
 - Read the project README and relevant cards before substantial work. Reuse an existing card where the scope matches; otherwise create a private draft with the outcome, acceptance criteria, sources, and blockers. Do not start unrelated backlog work without a user request.
+- Repository issues are not used for tracking; private draft cards on the board are the tracker. Issue-backed cards are legacy: their GitHub issue state is irrelevant to disposition, so archive or update the card rather than commenting on or closing the issue.
 - `docs/Restart-board.excalidraw` is the checkout map, not a second live task tracker. Keep its folder roles accurate when checkouts change; maintain task status in GitHub Projects.
 
 ### Access
@@ -53,6 +54,12 @@ GIT_IDENTITY_ACCOUNT=bp602 gh project field-list 1 --owner BP602 --format json
 - Start selected work on a small, short-lived `fix/*`, `feat/*`, or appropriate Conventional Commit topic branch from local `main`. Keep the existing lockfile-respecting install and acceptance-evidence workflow.
 - The checkpoint, archive locations, and exact recovery snapshot are documented in [README.md](README.md#restart-baseline). Recover historical edits in a separate worktree; do not reapply the pre-promotion snapshot onto daily `main`.
 - Promotion is a local development checkpoint. It does not authorize a push, release, branch deletion, or stash cleanup, and it does not resolve the recorded failed-send or dependency risks.
+
+### Agent scratch files
+
+- Use `<workspace>/.scratch/` for temporary scripts, logs, screenshots, and other disposable agent artifacts instead of `/tmp` or other paths outside the workspace. This avoids unnecessary permission prompts for out-of-workspace writes.
+- Create task-specific subdirectories as needed. When a tool supports a temporary-directory setting, point it there (for example, set `TMPDIR` to the absolute path of `<workspace>/.scratch/`).
+- Keep `.scratch/` gitignored. Never commit scratch artifacts or delete another task's files.
 
 ## Electron‑Vite Patterns
 
@@ -108,6 +115,7 @@ GIT_IDENTITY_ACCOUNT=bp602 gh project field-list 1 --owner BP602 --format json
 
 ## Testing
 
+- GUI tests must not open or activate windows on the maintainer's desktop. Use a separate headless display/compositor, or keep windows hidden from construction through teardown. Never fall back to the desktop if isolation fails; report the unverified visual or focus behavior. Do not call `focus()` or activate/restore test windows on the maintainer's display.
 - Runner: Vitest. Run `npm run test:realtime` for the controller, IPC adapter, room-manager/7TV routing and collector/analyzer suites in `tests/kickRealtime.test.js`, `tests/kickRealtimeClient.test.js`, `tests/connectionManager.test.js` and `tests/eventAnalyzer.test.js`.
 - Run `npm run test:messages` for failed-send association, safe reasons, timeout uncertainty, confirmation/retry transitions, actual message server rendering and real OpenTelemetry SDK span export in `tests/failedSends.test.jsx`. This suite uses the installed React DOM server renderer without adding a DOM test dependency. SDK in-memory export callbacks need a 1 ms fake-timer advance before flushing; do not drain pending 30-second confirmation timers accidentally. `npx vitest run` runs all local suites.
 - Run `npm run test:live` for going-live notification rules (offline-to-live only; silent initial, stale and repeat events; per-streamer opt-in; sound gating) in `tests/liveNotifications.test.jsx` and the main-process notifier and payload validation in `tests/liveNotifier.test.js`. Never trigger a real Kick event for this; inject synthetic realtime publications. To count real notifications in an app smoke run, wrap `Notification.prototype.show` from the main-process inspector; `dbus-monitor` reports two `Notify` calls per notification on this workstation because the notification daemon forwards each call.
