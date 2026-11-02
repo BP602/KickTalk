@@ -229,7 +229,9 @@ Main and renderer-origin measurements were also read back from Prometheus throug
 | `kicktalk_process_cpu_utilization_percent{process_role="main"}` | Main process | 21 |
 | `kicktalk_renderer_memory_usage_bytes{type="js_heap_used"}` | Renderer, relayed through main | 21 |
 
-Grafana Cloud remains the configured production destination; these checks used loopback LGTM only. The existing startup-only SDK initialization/runtime consent limits remain documented under Performance telemetry. Gamescope returned exit 139 during compositor teardown after the application checks completed, so its wrapper exit is recorded separately from the app assertions.
+Grafana Cloud remains the configured production destination; these checks used loopback LGTM only. The existing startup-only SDK initialization/runtime consent limits remain documented under Performance telemetry.
+
+The combined badge, reply-ownership, performance and SDK changes passed all 402 local tests, lint and production build. A final network-isolated integration run passed all 24 application checks and exited successfully using a software headless compositor. On systems with Lavapipe installed, `gamescope --prefer-vk-device 10005:0000` selects that compositor for functional checks without adding hardware-acceleration flags to KickTalk. Do not use this software-display run as GPU-performance evidence. Earlier NVIDIA-compositor runs returned exit 139 during teardown after the app checks; those wrapper failures remain separate from the app results.
 
 
 #### Realtime connection diagnostics
