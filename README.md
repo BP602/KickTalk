@@ -290,7 +290,18 @@ Settings → General → **Animate Emotes** (default on). Turning it off shows s
 
 Production-build verification used a fresh synthetic profile and local copies of an animated Kick GIF and PETPET WebP, including overlays. All 49 emote images loaded across animated, static and restored modes, with unchanged 24 px/32 px rendered dimensions. Eight screenshot samples contained eight distinct Kick frames and five distinct 7TV frames in animation mode, one frame each in static mode, then moving frames after re-enabling animation. The same frame behavior was observed in a separate headless Gamescope compositor, which opens no window on the maintainer's desktop.
 
-Local LGTM stored GPU-engine, GPU-process CPU and app GPU-memory samples through the app's existing OTel exporter. These runs do not establish a GPU savings figure: device utilization includes competing desktop workloads, and the short samples did not show a consistent CPU reduction. The first snapshot can be pending briefly; the emote container retains its dimensions. Browser HTTP caching and the shared snapshot cache avoid repeated decoding of a retained source.
+The clean combined-build run used a 1200 × 800 viewport at DPR 1. It exercised message overlays, the picker, tooltip, composer and the actual Settings switch. Three warmed animation on/off cycles made zero additional media requests, left no broken emotes and kept the sampled composer image at 24 × 24 px. Moving an emote offscreen selected its still; moving it back resumed animation.
+
+Stored LGTM samples from that headless run (GPU-process CPU is CPU time, not GPU-engine utilization):
+
+| Measurement | Animated | Static | Animation restored |
+| --- | ---: | ---: | ---: |
+| App GPU-process CPU, % of one core | 13.50 | 4.47 | 7.63 |
+| Renderer CPU, % of one core | 4.90 | 2.27 | 3.43 |
+| App GPU-process memory, MiB | 47 | 46 | 47 |
+| Device GPU-engine utilization, % | 34.33 | 34.33 | 36.00 |
+
+These are short, compositor-specific samples through the real app SDK and loopback OTLP exporter, not a desktop-wide savings guarantee. Device utilization includes competing workloads, and startup/transition timing affects CPU samples. A first snapshot can be pending briefly; the smoke waits for decoded image readiness rather than assuming a fixed delay.
 
 ### Hidden and minimized windows
 
