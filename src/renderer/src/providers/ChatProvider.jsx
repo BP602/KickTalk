@@ -1588,14 +1588,20 @@ const useChatStore = create((set, get) => ({
 
       // CheckIcon if this is a confirmation of an optimistic message (regular or reply)
       if (!newMessage.isOptimistic && (newMessage.type === "message" || newMessage.type === "reply")) {
-        const optimisticIndex = messages.findIndex(msg => 
-            msg.isOptimistic &&
-            msg.content === newMessage.content &&
-            msg.sender?.id === newMessage.sender?.id &&
-            msg.type === newMessage.type &&
-          (msg.state === MESSAGE_STATES.OPTIMISTIC ||
-            (msg.state === MESSAGE_STATES.FAILED && msg.failureCode === 'SEND_TIMEOUT'))
-        );
+        // Preserve current-send precedence; only fall back to an older delivery-uncertain row.
+        let optimisticIndex = -1;
+        for (let i = 0; i < messages.length; i += 1) {
+          const msg = messages[i];
+          if (!msg.isOptimistic || msg.content !== newMessage.content ||
+            msg.sender?.id !== newMessage.sender?.id || msg.type !== newMessage.type) continue;
+          if (msg.state === MESSAGE_STATES.OPTIMISTIC) {
+            optimisticIndex = i;
+            break;
+          }
+          if (optimisticIndex === -1 && msg.state === MESSAGE_STATES.FAILED && msg.failureCode === 'SEND_TIMEOUT') {
+            optimisticIndex = i;
+          }
+        }
 
         if (optimisticIndex !== -1) {
           // Replace optimistic message with confirmed message

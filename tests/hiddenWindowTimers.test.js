@@ -115,6 +115,18 @@ it('does not replace a definitively rejected send with a later identical message
   expect(rows()[1].id).toBe('later-other-send');
 });
 
+it('prefers the current pending send over an older uncertain send with identical content', async () => {
+  void useChatStore.getState().sendMessage(42, 'same content');
+  advanceWithoutWake(60000); await wake();
+  const oldTempId = rows()[0].tempId;
+  void useChatStore.getState().sendMessage(42, 'same content');
+  await useChatStore.getState().handleKickMessage(42, event('current-echo', 'same content', 9));
+  advanceWithoutWake(1000); await wake();
+  expect(rows()).toHaveLength(2);
+  expect(rows()[0]).toMatchObject({ tempId: oldTempId, state: 'failed', failureCode: 'SEND_TIMEOUT' });
+  expect(rows()[1]).toMatchObject({ id: 'current-echo', state: 'confirmed' });
+});
+
 it('applies disconnect and reconnect immediately without waking any timer', () => {
   useChatStore.getState().handleKickConnection({ chatroomId: 42, state: 'reconnecting', attempt: 2 });
   expect(useChatStore.getState().kickConnectionStates['42'].state).toBe('reconnecting');
