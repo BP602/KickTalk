@@ -237,6 +237,7 @@ const getEmoteData = (emoteName, sevenTVEmotes, chatroomId) => {
       isZeroWidth: emote.flags !== 0,
       width: emote.file?.width || 28,
       height: emote.file?.height || 28,
+      file: emote.file,
       name: emote.name,
       alias: emote.alias,
       owner: emote.owner,

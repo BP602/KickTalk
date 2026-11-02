@@ -173,16 +173,9 @@ $ npm run dev or npm run dev-hr (hot reload)
 
 Enable telemetry in app Settings. Grafana Cloud remains the default destination from private `.env` settings; the main process holds exporter and Tempo query credentials. Renderer spans travel through the preload IPC bridge. Standard runtime `OTEL_*` endpoint/header overrides take precedence over compiled `MAIN_VITE_*` defaults.
 
-Build current sources before checking the usual production profile:
+Automated verification uses a fresh synthetic profile and the local LGTM flow below, never a saved account. The harness starts the actual production build on a separate headless display and refuses desktop launches before Electron starts.
 
-```bash
-npm run build
-npm run start -- --skipBuild -- --ozone-platform=wayland --remote-debugging-port=9222 --inspect=9230
-# In another terminal, while the app is open:
-node scripts/otel-smoke.mjs --main
-```
-
-The smoke command creates a parent and a 250 ms child through each process's actual SDK, then reads both traces from Tempo. It checks duration, parent linkage, client span kind, error status, timed/exception events, instrumentation scope and app version. Its controlled error spans are intentional. Cloud readback needs the private `MAIN_VITE_GRAFANA_TEMPO_QUERY_URL`, `_USER` and `_TOKEN` values described in `.env.example`. Without `--main`, only the renderer is checked. Close the app after diagnosis; debug ports permit code execution and should not be left open during normal use.
+`scripts/otel-smoke.mjs --local --main` can also attach to a controlled local debug session to check parent/child linkage, durations, events, status and instrumentation scope. Its default Cloud readback remains a manual diagnostic requiring private Tempo query credentials; it is not part of the isolated upgrade checks. Debug ports permit code execution and must not remain open during normal use.
 
 For local diagnosis, the optional LGTM container receives traces and metrics without forwarding them to Cloud. Production still exports directly to Cloud; a collector is not required there.
 
@@ -195,15 +188,15 @@ podman run -d --name kicktalk-lgtm \
 # If the container already exists, use: podman start kicktalk-lgtm
 ```
 
-After `podman logs kicktalk-lgtm` reports readiness, launch the same production profile with process-local overrides. Do not replace the Cloud credentials in `.env`:
+After the local container is ready, build and run the isolated checks. Keep the host `XDG_RUNTIME_DIR` unchanged so rootless Podman can find its existing container state; the separate headless compositor isolates GUI windows.
 
 ```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
-OTEL_EXPORTER_OTLP_HEADERS= OTEL_METRICS_EXPORTER=otlp \
-OTEL_METRIC_EXPORT_INTERVAL=10000 OTEL_METRIC_EXPORT_TIMEOUT=5000 \
-npm run start -- --skipBuild -- --ozone-platform=wayland --remote-debugging-port=9222 --inspect=9230
-# In another terminal:
-node scripts/otel-smoke.mjs --local --main
+npm run build
+mkdir -p .scratch/ot
+env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR="$PWD/.scratch/ot" \
+  gamescope --backend headless --expose-wayland -- \
+  env KT_SMOKE_DISPLAY_ISOLATION=headless-gamescope \
+  npm run smoke:otel-failures -- --serial
 podman exec kicktalk-lgtm curl -fsS 'http://127.0.0.1:9090/api/v1/query?query=kicktalk_up_ratio'
 ```
 
@@ -211,7 +204,35 @@ Open <http://127.0.0.1:3000>, select Explore → Tempo and paste a printed trace
 
 Verification on 2026-10-13: Cloud main/renderer roundtrips preserved 251.3/250.3 ms child durations and events; local main/renderer roundtrips preserved 250.6/250.2 ms. Both carried version `2.0.2`, correct error/kind/parent/scope metadata, and one parent/child pair. Local Grafana rendered the trace waterfall and Prometheus returned `kicktalk_up_ratio=1`. Build passed; lint had 0 errors and 323 warnings.
 
-This fixes the earlier pre-end renderer export that collapsed durations to 1 ms and dropped events. It does not repair Kick's dead Pusher transport, change WebSocket metric semantics, add log export, or upgrade OpenTelemetry packages. Cloud metrics remain disabled by the current private config; local OTLP metrics were exercised. Authentication, sending and cross-platform packaging were not tested.
+Those earlier diagnostics results are historical, not a Cloud-validation claim for the current SDK upgrade. Cross-platform packaging and live-account actions are outside the isolated checks.
+
+#### OpenTelemetry package set
+
+The supported 2.x release train is pinned exactly: stable SDK/core/resources packages `2.12.0`, experimental exporters/instrumentations `0.223.0`, and API `1.9.0`. The API is versioned independently; `1.10.0` is outside this SDK train's peer range. Semantic conventions keep their independently versioned compatible release. Upstream [supports SDK 2.x for one year after SDK 3.0](https://github.com/open-telemetry/opentelemetry-js/blob/main/doc/3.x/migration-guide.md).
+
+Application and test imports use `@opentelemetry/sdk-trace`, not the deprecated `sdk-trace-base`/`sdk-trace-web` wrappers. Explicit stack-context and W3C trace-context/baggage registration preserve the former browser defaults without enabling Zone. Main uses the plural `metricReaders` option; environment-driven sampling and SDK-default histogram aggregation are unchanged. The ineffective `traceSampler` option and unreachable v1 histogram-constructor branch were removed.
+
+| Instrumentation | Decision | Reason |
+| --- | --- | --- |
+| Main HTTP | Keep at `0.223.0` | Preserve automatic Node HTTP tracing with upstream stable HTTP conventions. |
+| Browser fetch | Keep at `0.223.0`, deprecated | Maintainer approved preserving existing browser request coverage. |
+| Browser XHR | Keep at `0.223.0`, deprecated | Same coverage decision; no network-transport rewrite. |
+
+The [upstream release notes](https://github.com/open-telemetry/opentelemetry-js/blob/experimental/v0.223.0/experimental/CHANGELOG.md) document fetch/XHR deprecation. Upstream `sdk-node` still pulls compatible `2.12.0` legacy trace wrappers and Jaeger propagator transitively; no overrides force those dependencies away. The HTTP OTLP transformer no longer depends on `protobufjs`, but `protobufjs@7.6.6` remains through Centrifuge and the gRPC proto-loader. This is not an audit-clean or blanket vulnerability-removal claim.
+
+A clean `npm ci` left the lockfile unchanged and the inspected API/provider/SDK peer tree resolved coherently. The isolated Linux production-app suite passed all 24 application checks: synthetic send/reply failure paths, no automatic retry, stored main/renderer Tempo traces, rejected-export recovery, and disabled startup. The disabled profile made zero receiver requests over 15 seconds while the enabled control produced 52 trace requests. Network namespaces proved Kick/Cloud unreachable; payload scans found zero forbidden markers. A separate stored-trace audit inspected 89 traces/120 spans from the three synthetic renderer profiles and found no forbidden content, credential markers or private OS-identity values.
+
+Main and renderer-origin measurements were also read back from Prometheus through the actual SDK/preload/main/exporter path:
+
+| Stored measurement | Origin | Stored points |
+| --- | --- | ---: |
+| `kicktalk_process_cpu_utilization_percent{process_role="main"}` | Main process | 21 |
+| `kicktalk_renderer_memory_usage_bytes{type="js_heap_used"}` | Renderer, relayed through main | 21 |
+
+Grafana Cloud remains the configured production destination; these checks used loopback LGTM only. The existing startup-only SDK initialization/runtime consent limits remain documented under Performance telemetry.
+
+The combined badge, reply-ownership, performance and SDK changes passed all 402 local tests, lint and production build. A final network-isolated integration run passed all 24 application checks and exited successfully using a software headless compositor. On systems with Lavapipe installed, `gamescope --prefer-vk-device 10005:0000` selects that compositor for functional checks without adding hardware-acceleration flags to KickTalk. Do not use this software-display run as GPU-performance evidence. Earlier NVIDIA-compositor runs returned exit 139 during teardown after the app checks; those wrapper failures remain separate from the app results.
+
 
 #### Realtime connection diagnostics
 
@@ -225,8 +246,119 @@ In the local Prometheus datasource, query `kicktalk_websocket_connections_active
 
 The controlled loopback HTTP/WebSocket smoke used the actual controller, telemetry adapter, SDK and local LGTM. Fresh Prometheus samples verified held gateway/primary acknowledgments at `0/0`, one ready room at `1/1`, two rooms on one socket at `1/2`, private-feed warnings, reconnect recovery, terminal rejection, removal and repeated teardown. Tempo readback verified retry delays of 1000, 1000 and 2000 ms, transient/terminal codes and absence of synthetic secrets. No live account or send was used.
 
-Startup with telemetry disabled skips SDK initialization. A built Electron smoke with a fresh opted-out profile and no external network route observed zero OTLP requests during startup and shutdown. Connection state is tracked across disabled transitions so later collection reflects current readiness. Runtime opt-out does not shut down an already-started SDK; retained cumulative data can still be exported. This existing consent-lifecycle limitation is outside the connection-accounting change.
+Startup with telemetry disabled skips SDK initialization. A built Electron smoke with a fresh opted-out profile and no external network route observed zero OTLP requests during startup and shutdown. Connection state is tracked across disabled transitions so later collection reflects current readiness. Runtime opt-out does not shut down an already-started SDK; trace export is not gated at runtime, while performance metrics stop exporting on opt-out (see Performance telemetry). This existing consent-lifecycle limitation is outside the connection-accounting change.
 
+#### Performance telemetry
+
+The main process runs one shared sampler (`src/telemetry/performance-sampler.js`) on a 10 s timer. Each tick reads `app.getAppMetrics()`, the NVIDIA source (`src/telemetry/gpu-source.js`) and the main window state. The renderer sends one snapshot per 10 s from `ChatProvider` (`createRendererTelemetryReporter`): JS heap, DOM node count, image elements, open chatrooms and split panes, long tasks, Event Timing durations and scroll-to-next-frame times. The DOM scan in `ChatPage` and the old 30 s heap reporter are removed; that reporter read a non-existent `settings` key and never started.
+
+Consent: the sampler, GPU queries, renderer observers and timers run only while `telemetry.enabled` is true. Turning telemetry off in Settings stops collection and export of newly collected data immediately, and quitting stops them. Turning it on starts collection, but export begins only after a restart, because the SDK is initialized at startup only. An in-flight export retry of already-collected data may complete after opt-out. While consent is off, observable callbacks and the metric exporter drop values, and the GC observer is disconnected. Observable gauges use delta temporality, so an omitted series disappears instead of repeating its last value. Trace export is not gated at runtime.
+
+Metrics (Prometheus names; OpenTelemetry unit `1` gauges carry a `_ratio` suffix):
+
+| Metric | Type | Dimensions | Meaning |
+| --- | --- | --- | --- |
+| `kicktalk_process_cpu_seconds_total` | counter, s | `process_role` | CPU seconds per role from Electron's cumulative CPU per process instance (PID and creation time). The first sighting after start, opt-in or restart is a baseline only. |
+| `kicktalk_process_cpu_utilization_percent` | gauge, % | `process_role` | Sum over instances in the role of CPU percent over the last 10 s interval. 100 = one full core; several renderers can exceed 100. Not Electron's `percentCPUUsage`. |
+| `kicktalk_process_memory_working_set_bytes` | gauge, bytes | `process_role` | Electron `workingSetSize` (resident physical memory), summed per role. |
+| `kicktalk_process_instances_ratio` | gauge | `process_role` | Live instances per role. A drop then rise marks a child exit and restart. |
+| `kicktalk_renderer_memory_usage_bytes` | gauge, bytes | `type` = `js_heap_used`, `js_heap_total` | Renderer JS heap from `performance.memory`. Omitted when unavailable. |
+| `kicktalk_renderer_image_elements_ratio`, `kicktalk_renderer_chatrooms_ratio`, `kicktalk_renderer_split_panes_ratio` | gauge | none | Workload counts at the last snapshot. |
+| `kicktalk_renderer_long_tasks_total`, `kicktalk_renderer_long_task_seconds_total` | counter | none | Main-thread tasks over 50 ms. |
+| `kicktalk_renderer_event_duration_seconds` | histogram, s | none | Event Timing durations (16 ms threshold). Input latency, not frame time. |
+| `kicktalk_renderer_scroll_response_seconds` | histogram, s | none | Scroll event to the next `requestAnimationFrame` callback. JS responsiveness, not presented FPS. |
+| `kicktalk_gpu_utilization_percent` | gauge, % | `scope` = `device`, `app_gpu_process` | Device: whole-GPU utilization from `nvidia-smi`. App: SM activity of the Electron GPU process from `nvidia-smi pmon`. |
+| `kicktalk_gpu_memory_used_bytes`, `kicktalk_gpu_memory_total_bytes` | gauge, bytes | `scope` | Device memory in use and capacity; app GPU process memory from compute-app records. |
+| `kicktalk_gpu_source_up_ratio` | gauge | `source` = `nvidia_smi`; `reason` when 0 | 1 when measured, 0 when omitted. Reasons: `not_installed`, `timeout`, `failed`, `parse_error`, `unsupported_platform`, `disabled`. |
+| `kicktalk_window_state_ratio` | gauge | `state` = `visible_focused`, `visible_unfocused`, `minimized`, `hidden`, `closed` | 1 for the current BrowserWindow state, 0 for the others. `document.hidden` is not exported. |
+| `kicktalk_gc_duration_seconds` | histogram, s | `kind` | Existing metric; now recorded only while consent is on. |
+
+`kicktalk_cpu_usage_percent` is removed. It had unit `%` but observed cumulative seconds, and its only other writer never ran. Use `kicktalk_process_cpu_utilization_percent` for percent and `kicktalk_process_cpu_seconds_total` for seconds.
+
+Semantics: the CPU counter and the percent gauge come from the same deltas. Against `/proc/<pid>/stat` in the runs below, Electron's cumulative counter matched the kernel values within 0.05 percentage points in every phase. Electron's own `percentCPUUsage` was not used because it drifted by up to 18x from the kernel reference. Device GPU values include every client on the GPU. App-process SM is exported only when `pmon` reports a value; a dash is omitted, not zero.
+
+Queries (local LGTM Prometheus). There is no per-process instance label, so select a run by `service_version` and time range:
+
+```promql
+kicktalk_process_cpu_utilization_percent{service_name="kicktalk",service_version="2.0.2"}
+sum by (process_role) (rate(kicktalk_process_cpu_seconds_total{service_name="kicktalk"}[1m])) * 100
+sum by (process_role) (kicktalk_process_memory_working_set_bytes{service_name="kicktalk"})
+kicktalk_renderer_memory_usage_bytes{type="js_heap_used"}
+kicktalk_gpu_utilization_percent{scope="device"}
+kicktalk_gpu_memory_used_bytes{scope="app_gpu_process"}
+avg_over_time(kicktalk_window_state_ratio{state="hidden"}[10m])
+histogram_quantile(0.95, sum by (le) (rate(kicktalk_renderer_scroll_response_seconds_bucket[5m])))
+```
+
+Platform support and limits:
+
+- Exercised: Fedora Linux on Wayland, Electron 44.7.0, NVIDIA GeForce RTX 3080, driver 615.71.09, local LGTM image pinned above.
+- Not exercised: XWayland (no X session authority was available to the harness in this environment), macOS and Windows GPU paths, AMD and Intel GPUs, real chat scrolling, injected chat messages, and emote or cosmetic workloads.
+- GPU values are sampled every 10 s and use the driver's own averaging window. Device utilization includes other applications; during the runs `mpv` was decoding on the GPU and `gnome-shell` was active, with loadavg 5.6 to 8.5.
+- App GPU-process SM activity did not appear in the stored runs; `pmon` reported a dash for that process. Only device utilization is confirmed.
+- Cost: the sampler starts three `nvidia-smi` processes every 10 s, about 95 to 140 ms wall time per tick on this machine. CPU time for those processes was not measured separately, and instrumentation overhead was not isolated from the workload.
+- Cloud: metric export depends on the private `.env` setting `OTEL_METRICS_EXPORTER`. This change did not alter that setting, and Cloud metric export was not verified.
+
+Verification uses `scripts/otel-perf-smoke.mjs` on an isolated headless display; the launch command is in [Hidden and minimized windows](#hidden-and-minimized-windows). A direct desktop launch is refused before Electron starts. `npm run smoke:otel-perf -- readback <name>` reads stored samples from local LGTM. Historical native-Wayland runs stored zero gauge samples and zero changed counters after the first 10 s of opt-out. A boot-disabled control skipped SDK initialization and stored zero samples; the scroll-response histogram stored 205 samples. Debug ports are transient and loopback-only. Use a fresh synthetic profile, never a profile with saved accounts.
+
+
+
+### Emote animation
+
+Settings → General → **Animate Emotes** (default on). Turning it off shows still frames for Kick and 7TV message emotes, zero-width overlays, picker and suggestion entries, composer emotes, tooltips and 7TV set-update messages. A shared `IntersectionObserver` selects stills for offscreen occurrences. Document visibility pauses hidden-window animation; visible but unfocused windows keep animating. Hidden-window detection depends on the Chromium background-throttling policy from the hidden-window card.
+
+7TV stills use the provider's `static_name` metadata, including responsive 1x to 4x sources. Files whose `static_name` equals `name` already contain a single frame. Kick GIFs and sources without still metadata use `ImageDecoder` frame 0 and a PNG object URL. At most four snapshots decode concurrently. The LRU targets 256 entries and evicts only unused snapshots; mounted occurrences retain their URLs until unmount or a source change. Failed decodes use the existing image error handling without re-enabling animation.
+
+Production-build verification used a fresh synthetic profile and local copies of an animated Kick GIF and PETPET WebP, including overlays. All 49 emote images loaded across animated, static and restored modes, with unchanged 24 px/32 px rendered dimensions. Eight screenshot samples contained eight distinct Kick frames and five distinct 7TV frames in animation mode, one frame each in static mode, then moving frames after re-enabling animation. The same frame behavior was observed in a separate headless Gamescope compositor, which opens no window on the maintainer's desktop.
+
+The clean combined-build run used a 1200 × 800 viewport at DPR 1. It exercised message overlays, the picker, tooltip, composer and the actual Settings switch. Three warmed animation on/off cycles made zero additional media requests, left no broken emotes and kept the sampled composer image at 24 × 24 px. Moving an emote offscreen selected its still; moving it back resumed animation.
+
+Stored LGTM samples from that headless run (GPU-process CPU is CPU time, not GPU-engine utilization):
+
+| Measurement | Animated | Static | Animation restored |
+| --- | ---: | ---: | ---: |
+| App GPU-process CPU, % of one core | 13.50 | 4.47 | 7.63 |
+| Renderer CPU, % of one core | 4.90 | 2.27 | 3.43 |
+| App GPU-process memory, MiB | 47 | 46 | 47 |
+| Device GPU-engine utilization, % | 34.33 | 34.33 | 36.00 |
+
+These are short, compositor-specific samples through the real app SDK and loopback OTLP exporter, not a desktop-wide savings guarantee. Device utilization includes competing workloads, and startup/transition timing affects CPU samples. A first snapshot can be pending briefly; the smoke waits for decoded image readiness rather than assuming a fixed delay.
+
+### Hidden and minimized windows
+
+The main window uses Chromium's default background throttling. Main-owned Kick realtime ingestion stays connected; Chromium controls background timers and rendering, and renderer code reads `document.visibilityState`. Native Wayland hide changed `document.hidden` to `true` with throttling enabled; the baseline with throttling disabled remained `false`. A visible but unfocused window remained visible.
+
+`tests/hiddenWindowTimers.test.js` advances wall time separately from callback execution. It covers a delayed message batch, duplicate publications, overdue confirmation deadlines and an echo whose batch flush runs after the deadline on restore. Timeout-uncertain rows retain a finite `SEND_TIMEOUT` failure code so a late echo can replace the failed optimistic row; definitively rejected sends stay separate.
+
+A production-build smoke used an isolated synthetic profile, loopback media/OTLP and the real preload event subscription. Five inbound messages and mentions were retained while hidden; reconnect state became connected, and two identical live events produced one notification at the stubbed notification boundary. After 335 seconds hidden, a pending send had failed, an echoed send had one confirmed row and a synthetic rate-limit rejection remained failed after restore. All send operations stopped at an isolated preload stub.
+
+Stored LGTM samples from the original native hidden-window comparison:
+
+| Measurement | Throttling disabled | Chromium default |
+| --- | ---: | ---: |
+| App GPU-process CPU, % of one core | 0.60 | 0.40 |
+| App GPU-process memory, MiB | 78 | 63 |
+| Device GPU-engine utilization, % | 40 | 46 |
+
+Competing desktop workloads prevent attributing the device figures to KickTalk. This short comparison is not a general savings guarantee.
+
+Four isolated hide/show cycles kept all 51 images mounted: 16 visible animated Kick sources became stills while hidden and resumed on return. Every cycle retained one app window, 15 window listeners, 24 webContents listeners and one document visibility listener. No newly created renderer timer handles remained at the visible checkpoints; the counter was installed after fixture startup and does not count pre-existing timers.
+
+| Lifecycle state | Stored app GPU-memory range, MiB |
+| --- | ---: |
+| Visible | 47–52 |
+| Hidden | 41–42 |
+
+GUI smoke runs now require an isolated headless Gamescope compositor and refuse desktop launches before starting Electron. No fallback activates the maintainer's desktop:
+
+```bash
+env -u DISPLAY -u WAYLAND_DISPLAY gamescope --backend headless --expose-wayland -- \
+  env KT_SMOKE_DISPLAY_ISOLATION=headless-gamescope \
+  node scripts/otel-perf-smoke.mjs run hidden-check --ozone-platform=wayland
+node scripts/otel-perf-smoke.mjs readback hidden-check
+```
+
+Limits: GNOME denied scripted focus and did not honor the minimize request in the original native run; those phases are not verified. Headless Gamescope results are a separate compositor, not evidence of GNOME focus/minimize behavior. Long-session memory growth and Windows/macOS occlusion remain unmeasured. On this driver, Gamescope returned exit 139 during compositor teardown after the app checks completed; this harness failure is recorded separately from the app assertions.
 
 ### Kick realtime transport cutover
 

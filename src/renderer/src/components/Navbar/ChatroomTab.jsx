@@ -14,6 +14,7 @@ import { useShallow } from "zustand/react/shallow";
 import { XIcon, CircleNotchIcon, WarningCircleIcon, PlugIcon, ArrowClockwiseIcon } from "@phosphor-icons/react";
 import { isLiveNotificationEnabled, setLiveNotification } from "../../utils/liveNotifications";
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "../Shared/Tooltip";
+import TabAvatar from "./TabAvatar";
 
 const CONNECTION_STATUSES = {
   connecting: { label: "Connecting", Icon: CircleNotchIcon },
@@ -166,10 +167,9 @@ const ChatroomTab = memo(
                     unreadCount > 0 && chatroom.id !== currentChatroomId && "hasUnread",
                   )}>
                   <div className="streamerInfo">
-                    {settings?.general?.showTabImages && chatroom.streamerData?.user?.profile_pic && (
-                      <img
-                        className="profileImage"
-                        src={chatroom.streamerData.user.profile_pic}
+                    {settings?.general?.showTabImages && (
+                      <TabAvatar
+                        src={chatroom.streamerData?.user?.profile_pic}
                         alt={`${chatroom.username}'s profile`}
                       />
                     )}

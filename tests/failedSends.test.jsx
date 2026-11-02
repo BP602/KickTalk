@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { context, trace } from '@opentelemetry/api';
-import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { TracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace';
 
 // Keep unrelated startup services out of this real store/action integration test.
 vi.mock('../utils/fetchQueue', () => ({ default: vi.fn() }));
@@ -27,8 +27,8 @@ let spanExporter;
 
 function captureSendTraces() {
   spanExporter = new InMemorySpanExporter();
-  traceProvider = new BasicTracerProvider({
-    spanProcessors: [new SimpleSpanProcessor(spanExporter)],
+  traceProvider = new TracerProvider({
+    spanProcessors: [new SimpleSpanProcessor({ exporter: spanExporter })],
   });
   window.__KT_TRACER__ = traceProvider.getTracer('failed-send-integration');
   window.__KT_TRACE_API__ = { context, trace };

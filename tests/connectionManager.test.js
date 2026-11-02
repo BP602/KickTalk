@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { trace } from '@opentelemetry/api';
-import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { TracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import ConnectionManager from '../utils/services/connectionManager.js';
 
@@ -228,8 +228,8 @@ describe('ConnectionManager room-load stage telemetry', () => {
 
   beforeAll(() => {
     spanExporter = new InMemorySpanExporter();
-    traceProvider = new BasicTracerProvider({
-      spanProcessors: [new SimpleSpanProcessor(spanExporter)],
+    traceProvider = new TracerProvider({
+      spanProcessors: [new SimpleSpanProcessor({ exporter: spanExporter })],
     });
     trace.setGlobalTracerProvider(traceProvider);
   });

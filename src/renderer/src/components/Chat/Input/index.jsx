@@ -32,6 +32,7 @@ import useChatStore from "../../../providers/ChatProvider";
 import EmoteDialogs from "./EmoteDialogs";
 import { useShallow } from "zustand/react/shallow";
 import { EmoteNode } from "./EmoteNode";
+import EmoteImage from "../../Cosmetics/EmoteImage";
 import { kickEmoteInputRegex, CHAT_ERROR_CODES } from "@utils/constants";
 import { XIcon, LockIcon } from "@phosphor-icons/react";
 import InfoBar from "./InfoBar";
@@ -40,6 +41,7 @@ import { isModeEnabled, chatModeMatches } from "../../../utils/ChatUtils";
 import { recordChatModeFeatureUsage } from "../../../telemetry/chatModeTelemetry";
 import { useAccessibleKickEmotes } from "./useAccessibleKickEmotes";
 import { useSettings } from "../../../providers/SettingsProvider";
+import { isReplyForComposer } from "../composerIdentity";
 
 const onError = (error) => {
   console.error(error);
@@ -229,13 +231,11 @@ export const EmoteSuggestions = memo(
                   onSelect(emote);
                 }}>
                 <div className="inputSuggestionImage">
-                  <img
+                  <EmoteImage
+                    type={emote?.platform === "7tv" ? "stv" : "kick"}
+                    id={emote?.id}
+                    file={emote?.file}
                     className="emote"
-                    src={
-                      emote?.platform === "7tv"
-                        ? `https://cdn.7tv.app/emote/${emote.id}/1x.webp`
-                        : `https://files.kick.com/emotes/${emote.id}/fullsize`
-                    }
                     alt={emote?.name}
                     title={emote?.name}
                     width={emote?.platform === "7tv" ? emote?.width : "32px"}
@@ -1048,7 +1048,7 @@ const DraftManager = ({ chatroomId }) => {
   return null;
 };
 
-const ReplyCapture = ({ chatroomId, setReplyData, chatInputRef }) => {
+const ReplyCapture = ({ chatroomId, composerId, setReplyData, chatInputRef }) => {
   const [editor] = useLexicalComposerContext();
   const [error, setError] = useState(null);
 
@@ -1061,7 +1061,10 @@ const ReplyCapture = ({ chatroomId, setReplyData, chatInputRef }) => {
     }
 
     try {
-      const cleanup = window.app.reply.onData((data) => {
+      const cleanup = window.app.reply.onData((payload) => {
+        // Only the composer this reply was raised from (or the main composer, for dialog origins) takes it.
+        if (!isReplyForComposer(payload, { chatroomId, composerId })) return;
+        const data = payload.message;
         try {
           // Validate reply data structure
           if (!data || typeof data !== 'object') {
@@ -1111,7 +1114,7 @@ const ReplyCapture = ({ chatroomId, setReplyData, chatInputRef }) => {
           }
 
           // Set reply data and trigger UI update
-          setReplyData(data);
+          setReplyData(chatroomId, data);
 
           // Focus the editor using requestAnimationFrame for better timing
           requestAnimationFrame(() => {
@@ -1144,7 +1147,7 @@ const ReplyCapture = ({ chatroomId, setReplyData, chatInputRef }) => {
       console.error('ReplyCapture: Failed to setup reply handler:', setupError);
       setError('Failed to setup reply functionality');
     }
-  }, [editor, setReplyData, chatroomId, chatInputRef]);
+  }, [editor, setReplyData, chatroomId, composerId, chatInputRef]);
 
   // Render error state if needed
   if (error) {
@@ -1225,7 +1228,7 @@ const ReplyHandler = ({ chatroomId, getReplyData, clearReplyData, allStvEmotes, 
 };
 
 const ChatInput = memo(
-  ({ chatroomId, isReplyThread = false, replyMessage = {}, settings }) => {
+  ({ chatroomId, composerId, isReplyThread = false, replyMessage = {}, settings }) => {
     const { updateSettings: updateAppSettings } = useSettings();
     const sendMessage = useChatStore((state) => state.sendMessage);
     const sendReply = useChatStore((state) => state.sendReply);
@@ -1235,9 +1238,10 @@ const ChatInput = memo(
     const [, setReplyUIUpdate] = useState(0); // Force re-renders when reply data changes
     const chatInputRef = useRef(null); // Ref for the chat input element
 
-    // Helper functions for managing reply data
-    const setReplyData = useCallback((data) => {
-      replyDataRef.current = data;
+    // Helper functions for managing reply data. Each reply is stored with the room it was raised in,
+    // so this composer never reads or sends a reply that belongs to another room.
+    const setReplyData = useCallback((targetChatroomId, message) => {
+      replyDataRef.current = { chatroomId: targetChatroomId, message };
       setReplyUIUpdate(prev => prev + 1); // Trigger re-render
     }, []);
 
@@ -1246,7 +1250,10 @@ const ChatInput = memo(
       setReplyUIUpdate(prev => prev + 1); // Trigger re-render
     }, []);
 
-    const getReplyData = useCallback(() => replyDataRef.current, []);
+    const getReplyData = useCallback(() => {
+      const target = replyDataRef.current;
+      return target && String(target.chatroomId) === String(chatroomId) ? target.message : null;
+    }, [chatroomId]);
 
     const allStvEmotes = useAllStvEmotes(chatroomId);
 
@@ -1508,6 +1515,7 @@ const ChatInput = memo(
             <DraftManager chatroomId={chatroomId} />
             <ReplyCapture 
               chatroomId={chatroomId} 
+              composerId={composerId}
               setReplyData={setReplyData}
               chatInputRef={chatInputRef}
             />
@@ -1520,6 +1528,7 @@ const ChatInput = memo(
   },
   (prev, next) =>
     prev.chatroomId === next.chatroomId &&
+    prev.composerId === next.composerId &&
     prev.replyMessage === next.replyMessage &&
     prev.settings?.chatrooms?.showInfoBar === next.settings?.chatrooms?.showInfoBar &&
     prev.settings?.telemetry?.enabled === next.settings?.telemetry?.enabled,

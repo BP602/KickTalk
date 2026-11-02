@@ -1,9 +1,35 @@
 import { useEffect, useRef, useState } from "react";
 import Message from "../Messages/Message";
-import { userKickTalkBadges } from "@utils/kickTalkBadges";
+import { createKickTalkBadgeMap, getKickTalkBadgesForUsername, userKickTalkBadges } from "@utils/kickTalkBadges";
 import { XIcon } from "@phosphor-icons/react";
 import { MessageParser } from "../../utils/MessageParser";
 import ChatInput from "../Chat/Input";
+
+const kickTalkBadgeMap = createKickTalkBadgeMap(userKickTalkBadges);
+
+const ReplyThreadMessages = ({ messages, dialogData }) => {
+  return (
+    <div className="replyThreadMessages">
+      {messages?.map((message, i) => {
+        return (
+          <Message
+            key={`${message.id}-${i}`}
+            message={message}
+            chatroomId={dialogData?.chatroomId}
+            subscriberBadges={dialogData?.subscriberBadges}
+            sevenTVEmotes={dialogData?.sevenTVEmotes}
+            kickTalkBadges={getKickTalkBadgesForUsername(kickTalkBadgeMap, message?.sender?.username)}
+            userChatroomInfo={dialogData?.userChatroomInfo}
+            chatroomName={dialogData?.chatroomName}
+            username={dialogData?.username}
+            settings={dialogData?.settings}
+            type="replyThread"
+          />
+        );
+      })}
+    </div>
+  );
+};
 
 const ReplyThread = () => {
   const [dialogData, setDialogData] = useState(null);
@@ -84,25 +110,7 @@ const ReplyThread = () => {
             </div>
           )}
 
-          <div className="replyThreadMessages">
-            {replyThreadMessages?.map((message, i) => {
-              return (
-                <Message
-                  key={`${message.id}-${i}`}
-                  message={message}
-                  chatroomId={dialogData?.chatroomId}
-                  subscriberBadges={dialogData?.subscriberBadges}
-                  sevenTVEmotes={dialogData?.sevenTVEmotes}
-                  kickTalkBadges={userKickTalkBadges}
-                  userChatroomInfo={dialogData?.userChatroomInfo}
-                  chatroomName={dialogData?.chatroomName}
-                  username={dialogData?.username}
-                  settings={dialogData?.settings}
-                  type="replyThread"
-                />
-              );
-            })}
-          </div>
+          <ReplyThreadMessages messages={replyThreadMessages} dialogData={dialogData} />
         </div>
 
         <div className="replyThreadInput">
@@ -120,4 +128,5 @@ const ReplyThread = () => {
   );
 };
 
+export { ReplyThreadMessages };
 export default ReplyThread;

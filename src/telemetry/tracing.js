@@ -2,7 +2,7 @@
 * Minimal OpenTelemetry NodeSDK bootstrap for Electron main process.
 * - Driven entirely by standard OTEL_* env variables.
 * - No custom env normalization, no manual verification spans.
-* - Keep preload/renderer free of telemetry init.
+* - Keep OTLP transport and authentication in main.
 */
 try {
   require('dotenv').config();
@@ -54,27 +54,27 @@ if (telemetryEnabled) {
     DiagConsoleLogger,
     DiagLogLevel,
     OTLPTraceExporter,
-    AlwaysOnSampler,
-    View,
-    ExplicitBucketHistogramAggregation,
-    HttpInstrumentation;
+    HttpInstrumentation,
+    PeriodicExportingMetricReader,
+    AggregationTemporality,
+    InstrumentType,
+    OTLPMetricExporter;
   let __otelReady = true;
   try {
     ({ NodeSDK } = safeRequire('@opentelemetry/sdk-node'));
     ({ diag, DiagConsoleLogger, DiagLogLevel } = safeRequire('@opentelemetry/api'));
     ({ OTLPTraceExporter } = safeRequire('@opentelemetry/exporter-trace-otlp-http'));
-    ({ AlwaysOnSampler } = safeRequire('@opentelemetry/sdk-trace-base'));
+    ({ OTLPMetricExporter } = safeRequire('@opentelemetry/exporter-metrics-otlp-http'));
     ({ HttpInstrumentation } = safeRequire('@opentelemetry/instrumentation-http'));
-    // Views are optional; load defensively to avoid runtime mismatches across package versions
-    try {
-      ({ View, ExplicitBucketHistogramAggregation } = safeRequire('@opentelemetry/sdk-metrics'));
-    } catch {}
+    ({ PeriodicExportingMetricReader, AggregationTemporality, InstrumentType } = safeRequire('@opentelemetry/sdk-metrics'));
   } catch (requireErr) {
     console.error('[Telemetry] OpenTelemetry modules are not available, disabling telemetry:', requireErr?.message || requireErr);
     __otelReady = false;
   }
 
-  (async () => {
+  const { isTelemetryConsented } = require('./consent');
+  const { createConsentGatedMetricReader } = require('./metric-reader');
+  (() => {
    try {
     if (!__otelReady) {
     module.exports = null;
@@ -108,46 +108,6 @@ if (telemetryEnabled) {
    }
 
 
-   // Define metric Views for histograms (optional)
-  let histogramViews = undefined;
-  try {
-    if (typeof View === 'function' && typeof ExplicitBucketHistogramAggregation === 'function') {
-      histogramViews = [
-        new View({
-          instrumentName: 'kicktalk_slo_latency_seconds',
-          aggregation: new ExplicitBucketHistogramAggregation([
-            0.001, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0
-          ])
-        }),
-        new View({
-          instrumentName: 'kicktalk_message_send_duration_seconds',
-          aggregation: new ExplicitBucketHistogramAggregation([
-            0.01, 0.05, 0.1, 0.5, 1, 2, 5
-          ])
-        }),
-        new View({
-          instrumentName: 'kicktalk_api_request_duration_seconds',
-          aggregation: new ExplicitBucketHistogramAggregation([
-            0.1, 0.5, 1, 2, 5, 10, 30
-          ])
-        }),
-        new View({
-          instrumentName: 'kicktalk_chatroom_switch_duration_seconds',
-          aggregation: new ExplicitBucketHistogramAggregation([
-            0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1
-          ])
-        }),
-        new View({
-          instrumentName: 'kicktalk_seventv_emote_update_duration_seconds',
-          aggregation: new ExplicitBucketHistogramAggregation([
-            0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1
-          ])
-        })
-      ];
-    }
-  } catch {
-    histogramViews = undefined;
-  }
 
   // Using manual HTTP instrumentation (auto-instrumentations removed for packaged builds)
   const collectorHosts = new Set([
@@ -172,18 +132,28 @@ if (telemetryEnabled) {
   ];
   console.log('[Telemetry] Using manual HTTP instrumentation');
 
+    // Metrics leave the process only while telemetry consent is on, checked at the exporter. One explicit reader
+    // stops NodeSDK from adding its env reader, which would export without the gate (see metric-reader.js).
+    // Same default as NodeSDK: an unset OTEL_METRICS_EXPORTER means otlp; "none" disables metrics.
+    const metricExporters = (process.env.OTEL_METRICS_EXPORTER || '').split(',').map((value) => value.trim()).filter(Boolean);
+    const otlpMetrics = !metricExporters.includes('none') && (metricExporters.length === 0 || metricExporters.includes('otlp'));
+    const metricReader = otlpMetrics ? createConsentGatedMetricReader({
+      PeriodicExportingMetricReader,
+      AggregationTemporality,
+      InstrumentType,
+      exporter: new OTLPMetricExporter(),
+      isConsented: isTelemetryConsented,
+      exportIntervalMillis: Number(process.env.OTEL_METRIC_EXPORT_INTERVAL) || 60000,
+      exportTimeoutMillis: Number(process.env.OTEL_METRIC_EXPORT_TIMEOUT) || 30000,
+    }) : undefined;
+
     const sdk = new NodeSDK({
       traceExporter: new OTLPTraceExporter(),
-      // The installed NodeSDK configures supported metric readers from OTEL_*.
-      ...(histogramViews ? { views: histogramViews } : {}),
+      ...(metricReader ? { metricReaders: [metricReader] } : {}),
       instrumentations,
-      traceSampler: new AlwaysOnSampler()
     });
 
-     const startResult = sdk.start();
-     if (startResult && typeof startResult.then === 'function') {
-       await startResult;
-     }
+     sdk.start();
 
      const shutdown = async () => {
        try { await sdk.shutdown(); } catch {}

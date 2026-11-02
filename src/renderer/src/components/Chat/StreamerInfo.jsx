@@ -8,6 +8,7 @@ import { PushPinIcon, UserIcon, Sword, XIcon } from "@phosphor-icons/react";
 import Pin from "./Pin";
 // import Poll from "./Poll";
 import { convertDateToHumanReadable } from "../../utils/ChatUtils";
+import StreamerCardImage from "./StreamerCardImage";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -125,12 +126,10 @@ const StreamerInfo = memo(
               {showStreamerCard && isStreamerLive && (
                 <div className="chatStreamerCard">
                   <div className="chatStreamerCardContent">
-                    <div className="chatStreamerCardHeader">
-                      <img
-                        src={streamerData?.livestream?.thumbnail?.url || streamerData?.banner_image?.url}
-                        alt={streamerData?.user?.username}
-                      />
-                    </div>
+                    <StreamerCardImage
+                      sources={[streamerData?.livestream?.thumbnail?.url, streamerData?.banner_image?.url]}
+                      alt={streamerData?.user?.username}
+                    />
 
                     <div className="chatStreamerCardBody">
                       <span className="chatStreamerCardTitle">{streamerData?.livestream?.session_title}</span>

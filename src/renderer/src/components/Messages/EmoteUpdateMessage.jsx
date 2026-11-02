@@ -1,4 +1,5 @@
 import stvLogo from "../../assets/logos/stvLogo.svg?asset";
+import EmoteImage from "../Cosmetics/EmoteImage";
 
 const EmoteUpdateMessage = ({ message }) => {
   return (
@@ -16,7 +17,7 @@ const EmoteUpdateMessage = ({ message }) => {
             </div>
             <div className="emoteSetUpdateDetails">
               <div className="emoteSetUpdateItem added">
-                <img src={`https://cdn.7tv.app/emote/${e.id}/1x.webp`} alt={e.name} className="emoteSetUpdateEmote" />
+                <EmoteImage type="stv" id={e.id} file={e.file} alt={e.name} className="emoteSetUpdateEmote" />
                 <div className="emoteSetUpdateEmoteInfo">
                   <span className="emoteSetUpdateEmoteName">{e.name}</span>
                   <span className="emoteSetUpdateEmoteOwner">Made by: {e.owner?.display_name}</span>
@@ -38,7 +39,7 @@ const EmoteUpdateMessage = ({ message }) => {
             </div>
             <div className="emoteSetUpdateDetails">
               <div className="emoteSetUpdateItem removed">
-                <img src={`https://cdn.7tv.app/emote/${e.id}/1x.webp`} alt={e.name} className="emoteSetUpdateEmote" />
+                <EmoteImage type="stv" id={e.id} file={e.file} alt={e.name} className="emoteSetUpdateEmote" />
                 <div className="emoteSetUpdateEmoteInfo">
                   <span className="emoteSetUpdateEmoteName">{e.name}</span>
                   <span className="emoteSetUpdateEmoteOwner">Made by: {e.owner?.display_name}</span>
@@ -60,7 +61,7 @@ const EmoteUpdateMessage = ({ message }) => {
             </div>
             <div className="emoteSetUpdateDetails">
               <div className="emoteSetUpdateItem updated">
-                <img src={`https://cdn.7tv.app/emote/${e.id}/1x.webp`} alt={e.name} className="emoteSetUpdateEmote" />
+                <EmoteImage type="stv" id={e.id} file={e.file} alt={e.name} className="emoteSetUpdateEmote" />
                 <div className="emoteSetUpdateEmoteInfo updated">
                   <p className="emoteSetUpdateEmoteName">
                     <span>{e.oldName}</span>

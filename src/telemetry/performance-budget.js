@@ -26,11 +26,6 @@ const memoryUsage = meter.createObservableGauge('kicktalk_memory_usage_mb', {
   unit: 'MB'
 });
 
-const cpuUsage = meter.createObservableGauge('kicktalk_cpu_usage_percent', {
-  description: 'Application CPU usage percentage',
-  unit: '%'
-});
-
 const bundleSize = meter.createObservableGauge('kicktalk_bundle_size_kb', {
   description: 'Application bundle size in KB',
   unit: 'KB'
@@ -458,9 +453,6 @@ class PerformanceBudgetMonitor {
           
           this.monitorMemoryUsage(memMB);
 
-          // CPU usage monitoring (simplified)
-          const cpuUsage = process.cpuUsage();
-          // This is a simplified CPU calculation - in practice you'd want more sophisticated monitoring
           
         } catch (error) {
           console.warn('[Performance Budget] Resource monitoring error:', error.message);
@@ -511,11 +503,6 @@ memoryUsage.addCallback((observableResult) => {
   });
 });
 
-cpuUsage.addCallback((observableResult) => {
-  observableResult.observe(systemResourceData.cpu_usage, {
-    resource_type: 'process_cpu'
-  });
-});
 
 bundleSize.addCallback((observableResult) => {
   for (const [bundleName, sizeKB] of systemResourceData.bundle_sizes) {
@@ -539,7 +526,6 @@ module.exports = {
     performanceBudgetViolation,
     uiRenderTime,
     memoryUsage,
-    cpuUsage,
     bundleSize,
     performanceScore
   }

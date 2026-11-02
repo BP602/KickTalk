@@ -3,45 +3,13 @@ import { useState, useEffect, Fragment } from "react";
 import { useSettings } from "../providers/SettingsProvider";
 import useChatStore, { MAX_SPLIT_PANE_COUNT } from "../providers/ChatProvider";
 import Chat from "../components/Chat";
+import { MAIN_COMPOSER_ID } from "../components/Chat/composerIdentity";
 import Navbar from "../components/Navbar";
 import { findChatroomId } from "../utils/liveNotifications";
 import TitleBar from "../components/TitleBar";
 import Mentions from "../components/Dialogs/Mentions";
 import SplitPaneChat from "../components/SplitPaneChat";
 import { PanelGroup, Panel, PanelResizeHandle } from "react-resizable-panels";
-
-// Telemetry monitoring hook
-const useTelemetryMonitoring = () => {
-  useEffect(() => {
-    const collectMetrics = () => {
-      try {
-        // Collect DOM node count
-        const domNodeCount = document.querySelectorAll('*').length;
-        window.app?.telemetry?.recordDomNodeCount(domNodeCount);
-
-        // Collect renderer memory usage
-        if (performance.memory) {
-          const memoryData = {
-            jsHeapUsedSize: performance.memory.usedJSHeapSize,
-            jsHeapTotalSize: performance.memory.totalJSHeapSize,
-            jsHeapSizeLimit: performance.memory.jsHeapSizeLimit
-          };
-          window.app?.telemetry?.recordRendererMemory(memoryData);
-        }
-      } catch (error) {
-        console.warn('Telemetry collection failed:', error);
-      }
-    };
-
-    // Collect metrics initially
-    collectMetrics();
-
-    // Set up periodic collection every 10 seconds for testing
-    const interval = setInterval(collectMetrics, 10000);
-
-    return () => clearInterval(interval);
-  }, []);
-};
 
 // Telemetry helpers
 const getRendererTracer = () =>
@@ -152,9 +120,6 @@ const ChatPage = () => {
     }
   };
 
-  // Enable telemetry monitoring
-  useTelemetryMonitoring();
-
   useEffect(() => {
     setCurrentChatroom(activeChatroomId);
   }, [activeChatroomId, setCurrentChatroom]);
@@ -182,6 +147,7 @@ const ChatPage = () => {
               {activeChatroomId && activeChatroomId !== "mentions" ? (
                 <Chat
                   chatroomId={activeChatroomId}
+                  composerId={MAIN_COMPOSER_ID}
                   kickUsername={kickUsername}
                   kickId={kickId}
                   settings={settings}

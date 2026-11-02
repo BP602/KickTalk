@@ -432,6 +432,7 @@ if (process.contextIsolated) {
       },
 
       reply: {
+        // data: { chatroomId, composerId, message }. composerId is null for dialog origins (search, user, thread); main validates it.
         open: (data) => ipcRenderer.invoke("reply:open", { data }),
         onData: (callback) => {
           const handler = (_, data) => callback(data);
@@ -621,10 +622,8 @@ if (process.contextIsolated) {
           ipcRenderer.invoke("telemetry:recordMessageSent", { chatroomId, messageType, duration, success, streamerName }),
         recordError: (error, context) =>
           ipcRenderer.invoke("telemetry:recordError", { error, context }),
-        recordRendererMemory: (memory) =>
-          ipcRenderer.invoke("telemetry:recordRendererMemory", memory),
-        recordDomNodeCount: (count) =>
-          ipcRenderer.invoke("telemetry:recordDomNodeCount", count),
+        recordRendererSnapshot: (snapshot) =>
+          ipcRenderer.invoke("telemetry:recordRendererSnapshot", snapshot),
         recordConnectionError: (chatroomId, errorType) =>
           ipcRenderer.invoke("telemetry:recordConnectionError", { chatroomId, errorType }),
         recordMessageReceived: (chatroomId, messageType, senderId, streamerName) =>

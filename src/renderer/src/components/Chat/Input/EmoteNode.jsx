@@ -1,19 +1,13 @@
 import { DecoratorNode } from "lexical";
+import EmoteImage from "../../Cosmetics/EmoteImage";
 
 const CustomEmoteComponent = ({ emoteId, emoteName, platform }) => {
   if (platform === "kick") {
-    return (
-      <img src={`https://files.kick.com/emotes/${emoteId}/fullsize`} alt={emoteName} emote-id={emoteId} emote-name={emoteName} />
-    );
+    return <EmoteImage type="kick" id={emoteId} alt={emoteName} emote-id={emoteId} emote-name={emoteName} />;
   } else if (platform === "7tv") {
     return (
       <>
-        <img
-          src={`https://cdn.7tv.app/emote/${emoteId}/1x.webp`}
-          alt={emoteName}
-          emote-id={emoteId}
-          emote-name={emoteName}
-        />{" "}
+        <EmoteImage type="stv" id={emoteId} alt={emoteName} emote-id={emoteId} emote-name={emoteName} />{" "}
       </>
     );
   } else {

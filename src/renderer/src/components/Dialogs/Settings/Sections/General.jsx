@@ -176,6 +176,36 @@ const GeneralSection = ({ settingsData, onChange }) => {
           <div className="settingsItem">
             <div
               className={clsx("settingSwitchItem", {
+                active: settingsData?.general?.animateEmotes !== false,
+              })}>
+              <div className="settingsItemTitleWithInfo">
+                <span className="settingsItemTitle">Animate Emotes</span>
+                <Tooltip delayDuration={100}>
+                  <TooltipTrigger asChild>
+                    <button className="settingsInfoIcon">
+                      <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    <p>Off shows Kick and 7TV emotes as a still frame. Animation also pauses while KickTalk is hidden or minimized.</p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+
+              <Switch
+                checked={settingsData?.general?.animateEmotes !== false}
+                onCheckedChange={(checked) =>
+                  onChange("general", {
+                    ...settingsData?.general,
+                    animateEmotes: checked,
+                  })
+                }
+              />
+            </div>
+          </div>
+          <div className="settingsItem">
+            <div
+              className={clsx("settingSwitchItem", {
                 active: settingsData?.general?.timestampFormat !== "disabled",
               })}>
               <div className="settingsItemTitleWithInfo">

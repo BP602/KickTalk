@@ -8,6 +8,7 @@ export default defineConfig({
     alias: {
       '@utils': fileURLToPath(new URL('./utils', import.meta.url)),
       '@renderer': fileURLToPath(new URL('./src/renderer/src', import.meta.url)),
+      '@assets': fileURLToPath(new URL('./src/renderer/src/assets', import.meta.url)),
       '@components': fileURLToPath(new URL('./src/renderer/src/components', import.meta.url)),
     },
   },

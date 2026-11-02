@@ -12,6 +12,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../
 import { useAccessibleKickEmotes } from "./useAccessibleKickEmotes";
 import { useAllStvEmotes } from "../hooks/useAllStvEmotes";
 
+import EmoteImage from "../../Cosmetics/EmoteImage";
 const EmoteSection = ({ emotes, title, handleEmoteClick, type, allowSubscriberEmotes, userChatroomInfo }) => {
   const [isSectionOpen, setIsSectionOpen] = useState(true);
   const [visibleCount, setVisibleCount] = useState(20);
@@ -76,21 +77,14 @@ const EmoteSection = ({ emotes, title, handleEmoteClick, type, allowSubscriberEm
                     (emote?.__allowUse === false || !canUseSubscriberEmotes) &&
                     "emoteItemSubscriberOnly",
                 )}>
-                {type === "kick" ? (
-                  <img
-                    src={`https://files.kick.com/emotes/${emote.id}/fullsize`}
-                    alt={emote.name}
-                    loading="lazy"
-                    decoding="async"
-                  />
-                ) : (
-                  <img
-                    src={"https://cdn.7tv.app/emote/" + emote.id + "/1x.webp"}
-                    alt={emote.name}
-                    loading="lazy"
-                    decoding="async"
-                  />
-                )}
+                <EmoteImage
+                  type={type === "kick" ? "kick" : "stv"}
+                  id={emote.id}
+                  file={emote.file}
+                  alt={emote.name}
+                  loading="lazy"
+                  decoding="async"
+                />
 
                 {emote?.subscribers_only &&
                   (emote?.__allowUse === false || !canUseSubscriberEmotes) && (
@@ -388,9 +382,10 @@ const EmoteDialogs = memo(
             className={clsx("emoteBtn", "kickEmoteButton", activeDialog === "kick" && "activeDialog")}
             onMouseEnter={getRandomKickEmote}
             onClick={() => setActiveDialog(activeDialog === "kick" ? null : "kick")}>
-            <img
+            <EmoteImage
+              type="kick"
+              id={currentHoverEmote?.id || "1730762"}
               className="kickEmote emote"
-              src={`https://files.kick.com/emotes/${currentHoverEmote?.id || "1730762"}/fullsize`}
               loading="lazy"
               fetchpriority="low"
               decoding="async"
