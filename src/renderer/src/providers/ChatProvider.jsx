@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { chatroomErrorHandler, getChatSendFailure } from "../utils/chatErrors";
 import { announceWentLive } from "../utils/liveNotifications";
+import { withRefreshedProfilePic } from "../utils/chatroomProfile";
 
 // Helper function to safely compare chatroom IDs and report mismatches
 const safeChatroomIdMatch = (roomId, chatroomId, context = 'unknown') => {
@@ -2282,7 +2283,7 @@ const useChatStore = create((set, get) => ({
             initialChatroomInfo: chatroomData,
             isStreamerLive: chatroomData?.livestream?.is_live,
             streamerData: {
-              ...room.streamerData,
+              ...withRefreshedProfilePic(room.streamerData, chatroomData),
               livestream: chatroomData?.livestream
                 ? { ...room.streamerData?.livestream, ...chatroomData?.livestream }
                 : null,
@@ -2301,7 +2302,7 @@ const useChatStore = create((set, get) => ({
           initialChatroomInfo: chatroomData,
           isStreamerLive: chatroomData?.livestream?.is_live,
           streamerData: {
-            ...room.streamerData,
+            ...withRefreshedProfilePic(room.streamerData, chatroomData),
             livestream: chatroomData?.livestream
               ? { ...room.streamerData?.livestream, ...chatroomData?.livestream }
               : null,
