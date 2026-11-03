@@ -360,6 +360,22 @@ node scripts/otel-perf-smoke.mjs readback hidden-check
 
 Limits: GNOME denied scripted focus and did not honor the minimize request in the original native run; those phases are not verified. Headless Gamescope results are a separate compositor, not evidence of GNOME focus/minimize behavior. Long-session memory growth and Windows/macOS occlusion remain unmeasured. On this driver, Gamescope returned exit 139 during compositor teardown after the app checks completed; this harness failure is recorded separately from the app assertions.
 
+### GUI smoke tests
+
+`scripts/lib/isolated-gui-smoke.mjs` is the shared driver (Electron launch in its own process group, Chrome DevTools connection, chat-store hook, screenshots, teardown with debug-port checks). It refuses to run unless `KT_SMOKE_DISPLAY_ISOLATION=headless-gamescope` is set and `WAYLAND_DISPLAY` is a `gamescope-*` socket, and it drops `DISPLAY` for the app. Promoted drivers: `npm run smoke:tab-avatar`, `npm run smoke:streamer-card`, `smoke:otel-failures`, `smoke:otel-perf`. All use synthetic fixtures; no account or Kick traffic. Build first (`npx electron-vite build`); reports and screenshots land in `.scratch/acceptance/<label>/`. Override the debug ports with `KT_SMOKE_PAGE_PORT` and `KT_SMOKE_INSPECT_PORT`.
+
+```bash
+# Plain command. Fails on the NVIDIA GPU with: vkCreateDevice failed (VkResult: -3)
+env -u DISPLAY -u WAYLAND_DISPLAY gamescope --backend headless --expose-wayland -- \
+  env KT_SMOKE_DISPLAY_ISOLATION=headless-gamescope npm run smoke:tab-avatar -- my-label
+
+# Working command: --prefer-vk-device 10005:0000 selects the Lavapipe software renderer
+env -u DISPLAY -u WAYLAND_DISPLAY gamescope --backend headless --prefer-vk-device 10005:0000 --expose-wayland -- \
+  env KT_SMOKE_DISPLAY_ISOLATION=headless-gamescope npm run smoke:tab-avatar -- my-label
+```
+
+Gamescope can exit 139 on teardown after the driver has already written its report; judge the run by `report.json`. Lavapipe output is not GPU-performance evidence.
+
 ### Kick realtime transport cutover
 
 The `fix/kick-realtime` branch replaces the rejected hosted Pusher connection with Kick's current Centrifugo transport. Main owns one `centrifuge@5.7.4` client, discovers its gateway and obtains connection/private-channel JWTs. The preload bridge exposes only desired rooms, explicit retry and normalized state/publication events. The old shared/per-room Pusher modules and obsolete replay script are removed; 7TV remains independent.

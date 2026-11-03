@@ -13,11 +13,12 @@
 // disabled and only the first phase, as a boot-time opt-out control.
 // `readback` queries the local LGTM Prometheus for samples stored inside each phase (raw timestamps, so earlier
 // runs' samples are excluded) and reports gauge averages, counter rates, the CPU cross-check and the opt-out check.
-import { spawn, execFile } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { assertIsolatedDisplay, connectDebugger, spawnIsolatedElectron, terminateProcessGroup, waitFor } from './lib/isolated-gui-smoke.mjs';
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -54,53 +55,6 @@ const WINDOW_ACTIONS = {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isCounter = (name) => name.endsWith('_total');
 
-async function waitFor(label, timeoutMs, probe) {
-  const deadline = Date.now() + timeoutMs;
-  let lastError = null;
-  while (Date.now() < deadline) {
-    try {
-      const value = await probe();
-      if (value) return value;
-    } catch (error) {
-      lastError = error;
-    }
-    await sleep(500);
-  }
-  throw new Error(`timed out waiting for ${label}${lastError ? `: ${lastError.message}` : ''}`);
-}
-
-const listTargets = async (port) => (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-
-function cdpEvaluate(url, expression) {
-  return new Promise((resolve, reject) => {
-    const socket = new WebSocket(url);
-    const timer = setTimeout(() => {
-      socket.close();
-      reject(new Error('CDP evaluate timed out'));
-    }, 20000);
-    socket.onopen = () => socket.send(JSON.stringify({
-      id: 1,
-      method: 'Runtime.evaluate',
-      params: { expression, awaitPromise: true, returnByValue: true },
-    }));
-    socket.onmessage = (event) => {
-      const message = JSON.parse(event.data);
-      if (message.id !== 1) return;
-      clearTimeout(timer);
-      socket.close();
-      if (message.result?.exceptionDetails) {
-        reject(new Error(message.result.exceptionDetails.exception?.description ?? 'evaluation failed'));
-      } else {
-        resolve(message.result?.result?.value);
-      }
-    };
-    socket.onerror = () => {
-      clearTimeout(timer);
-      reject(new Error('CDP socket error'));
-    };
-  });
-}
-
 // utime and stime are fields 14 and 15 of /proc/<pid>/stat; the command name in parentheses may contain spaces.
 function readKernelTicks(pid) {
   try {
@@ -113,9 +67,7 @@ function readKernelTicks(pid) {
 }
 
 async function run(runName, electronArgs) {
-  if (process.env.KT_SMOKE_DISPLAY_ISOLATION !== 'headless-gamescope' || !process.env.WAYLAND_DISPLAY?.startsWith('gamescope-')) {
-    throw new Error('GUI smoke requires an isolated headless Gamescope display; refusing to open windows on the desktop. See the command at the top of this script.');
-  }
+  assertIsolatedDisplay();
   const appEntry = path.join(ROOT, 'out', 'main', 'index.js');
   if (!existsSync(appEntry)) throw new Error('out/main/index.js is missing; run npm run build first');
   const bootEnabled = process.env.OTEL_PERF_BOOT !== 'off';
@@ -128,7 +80,6 @@ async function run(runName, electronArgs) {
   writeFileSync(path.join(profile, 'config.json'), JSON.stringify({ telemetry: { enabled: bootEnabled } }));
 
   const env = {
-    ...process.env,
     TMPDIR: tmp,
     OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318',
     OTEL_EXPORTER_OTLP_HEADERS: '',
@@ -137,27 +88,26 @@ async function run(runName, electronArgs) {
     OTEL_METRIC_EXPORT_TIMEOUT: '4000',
     OTEL_SERVICE_NAME: 'kicktalk',
   };
-  const log = createWriteStream(path.join(runDir, 'electron.log'));
-  const child = spawn(path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron'), [
-    '.',
-    `--user-data-dir=${profile}`,
-    `--remote-debugging-port=${RENDERER_DEBUG_PORT}`,
-    `--inspect=${MAIN_INSPECT_PORT}`,
-    ...electronArgs,
-  ], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
-  child.stdout.pipe(log);
-  child.stderr.pipe(log);
-  const exited = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
+  const child = spawnIsolatedElectron({
+    root: ROOT, cwd: ROOT, args: [
+      '.',
+      `--user-data-dir=${profile}`,
+      `--remote-debugging-port=${RENDERER_DEBUG_PORT}`,
+      `--inspect=${MAIN_INSPECT_PORT}`,
+      ...electronArgs,
+    ], env, logPath: path.join(runDir, 'electron.log'),
+  });
+  const exited = child.exited;
   const timeline = { runName, electronArgs, bootEnabled, startedAt: new Date().toISOString(), phases: [] };
+  let main;
+  let page;
 
   try {
-    const page = await waitFor('renderer page', 90000, async () => (await listTargets(RENDERER_DEBUG_PORT))
-      .find((target) => target.type === 'page' && target.url.includes('index.html')));
-    const main = await waitFor('main inspector', 30000, async () => (await listTargets(MAIN_INSPECT_PORT))
-      .find((target) => target.type === 'node'));
-    const mainEval = (expression) => cdpEvaluate(main.webSocketDebuggerUrl, expression);
-    const rendererEval = (expression) => cdpEvaluate(page.webSocketDebuggerUrl, expression);
-    await waitFor('renderer bridge', 60000, () => rendererEval('Boolean(window.app?.store?.set)'));
+    page = await connectDebugger(RENDERER_DEBUG_PORT, (target) => target.type === 'page' && target.url.includes('index.html'), 90000);
+    main = await connectDebugger(MAIN_INSPECT_PORT, (target) => target.type === 'node', 30000);
+    const mainEval = (expression) => main.evaluate(expression);
+    const rendererEval = (expression) => page.evaluate(expression);
+    await waitFor('renderer bridge', () => rendererEval('Boolean(window.app?.store?.set)'), { timeoutMs: 60000 });
     // Synthetic scroll events at 2 Hz drive the renderer scroll-response signal. They are dispatched on the document, not on chat content.
     await rendererEval(`window.__ktSmokeScroll = setInterval(() => document.dispatchEvent(new Event('scroll')), 500); true`);
 
@@ -195,12 +145,14 @@ async function run(runName, electronArgs) {
     timeline.exit = await Promise.race([exited, sleep(20000).then(() => null)]);
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
-      child.kill('SIGKILL');
+      await terminateProcessGroup(child);
       timeline.exit = 'killed';
     }
     timeline.endedAt = new Date().toISOString();
     writeFileSync(path.join(runDir, 'timeline.json'), JSON.stringify(timeline, null, 2));
-    log.end();
+    main?.close();
+    page?.close();
+    child.log.end();
   }
   console.log(`run ${runName}: ${timeline.phases.length} phases, exit=${JSON.stringify(timeline.exit)}`);
   console.log(`timeline: ${path.join(runDir, 'timeline.json')}`);

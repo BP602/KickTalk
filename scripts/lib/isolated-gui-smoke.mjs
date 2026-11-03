@@ -1,0 +1,226 @@
+// Shared plumbing for GUI smoke drivers that run the built app under headless Gamescope.
+// Drivers start Electron only through spawnIsolatedElectron() or runIsolatedGui(). Both refuse to run unless the
+// session is the isolated Gamescope compositor, so a window cannot open on the maintainer's desktop.
+import { spawn } from 'node:child_process';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const ELECTRON = "(process.mainModule ? process.mainModule.require('electron') : require('electron'))";
+
+const ISOLATION = 'headless-gamescope';
+// Never inherited by the app: build/OTEL config, proxies, and DISPLAY so Electron cannot fall back to X11.
+const DROPPED_ENV = /^(OTEL_|MAIN_VITE_|VITE_|NODE_OPTIONS$|ELECTRON_RENDERER_URL$|(HTTPS?|ALL|NO)_PROXY$|DISPLAY$)/i;
+
+export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+export function assertIsolatedDisplay(env = process.env) {
+  if (env.KT_SMOKE_DISPLAY_ISOLATION !== ISOLATION) {
+    throw new Error(`GUI smoke refused: set KT_SMOKE_DISPLAY_ISOLATION=${ISOLATION} inside the headless Gamescope command (README, "GUI smoke tests").`);
+  }
+  if (!/^gamescope-/.test(env.WAYLAND_DISPLAY || '')) {
+    throw new Error('GUI smoke refused: WAYLAND_DISPLAY must be a gamescope-* socket; refusing the maintainer desktop display.');
+  }
+}
+
+// Debug ports come from the caller's defaults unless KT_SMOKE_PAGE_PORT / KT_SMOKE_INSPECT_PORT override them.
+export function debugPorts({ page, inspect }) {
+  return {
+    page: Number(process.env.KT_SMOKE_PAGE_PORT || page),
+    inspect: Number(process.env.KT_SMOKE_INSPECT_PORT || inspect),
+  };
+}
+
+export async function waitFor(what, probe, { timeoutMs = 15000, intervalMs = 250 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      const value = await probe();
+      if (value) return value;
+    } catch { /* transient: context destroyed during reload, target not up yet */ }
+    if (Date.now() >= deadline) throw new Error(`Timed out after ${timeoutMs}ms waiting for ${what}`);
+    await sleep(intervalMs);
+  }
+}
+
+// Connects to the first debugger target on `port` matching `pick`, retrying until it appears.
+export async function connectDebugger(port, pick = () => true, timeoutMs = 30000) {
+  const target = await waitFor(`debugger target on ${port}`, async () => {
+    const list = await fetch(`http://127.0.0.1:${port}/json/list`).then(response => response.json());
+    return list.find(item => item.webSocketDebuggerUrl && pick(item));
+  }, { timeoutMs });
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  let nextId = 0;
+  const pending = new Map();
+  ws.onmessage = event => {
+    const message = JSON.parse(event.data);
+    const request = pending.get(message.id);
+    if (!request) return;
+    pending.delete(message.id);
+    clearTimeout(request.timer);
+    if (message.error) request.reject(new Error(message.error.message));
+    else request.resolve(message.result);
+  };
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++nextId;
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, 20000);
+    pending.set(id, { resolve, reject, timer });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  return {
+    send,
+    async evaluate(expression) {
+      const result = await send('Runtime.evaluate', {
+        expression, awaitPromise: true, returnByValue: true, includeCommandLineAPI: true,
+      });
+      if (result.exceptionDetails) {
+        throw new Error(result.exceptionDetails.exception?.description?.split('\n')[0] || result.exceptionDetails.text);
+      }
+      return result.result.value;
+    },
+    close() { ws.close(); },
+  };
+}
+
+export async function captureScreenshot(page, file) {
+  const result = await page.send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(file, Buffer.from(result.data, 'base64'));
+  return file;
+}
+
+// Exposes the renderer's chat store as window.__fixtureStore by importing the ChatProvider chunk from the build.
+export async function exposeChatStore(page, build) {
+  const assets = path.join(build, 'renderer/assets');
+  const chatMap = readdirSync(assets).find(file => file.endsWith('.js.map')
+    && JSON.parse(readFileSync(path.join(assets, file))).sources.some(source => source.endsWith('/providers/ChatProvider.jsx')));
+  if (!chatMap) throw new Error('ChatProvider source map missing; run npx electron-vite build first');
+  const moduleURL = `file://${path.join(assets, chatMap.slice(0, -4))}`;
+  await page.evaluate(`(async()=>{const mod=await import(${JSON.stringify(moduleURL)});const store=Object.values(mod).find(v=>typeof v?.getState==='function'&&v.getState().handleKickMessage);if(!store)throw Error('chat store export missing');window.__fixtureStore=store;return true;})()`);
+}
+
+export function startMediaServer(port, handler) {
+  const server = http.createServer(handler);
+  return new Promise(resolve => server.listen(port, '127.0.0.1', () => resolve(server)));
+}
+
+export function spawnIsolatedElectron({
+  root, cwd = root, executable = path.join(root, 'node_modules', 'electron', 'dist', 'electron'),
+  args, env = {}, logPath, append = false,
+}) {
+  assertIsolatedDisplay();
+  const childEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !DROPPED_ENV.test(key)));
+  Object.assign(childEnv, env);
+  // Detached so the app owns a process group; teardown signals only that group.
+  const child = spawn(executable, args, { cwd, env: childEnv, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const log = createWriteStream(logPath, { flags: append ? 'a' : 'w' });
+  child.stdout.pipe(log);
+  child.stderr.pipe(log);
+  child.log = log;
+  child.exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
+  return child;
+}
+
+const groupAlive = pid => {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+};
+
+// Signals only the app's own process group (main, zygote, GPU and utility processes), TERM first then KILL.
+export async function terminateProcessGroup(child, { graceMs = 4000 } = {}) {
+  const signals = [];
+  for (const signal of ['SIGTERM', 'SIGKILL']) {
+    if (!child?.pid || !groupAlive(child.pid)) break;
+    try { process.kill(-child.pid, signal); } catch { break; }
+    signals.push(signal);
+    const deadline = Date.now() + graceMs;
+    while (groupAlive(child.pid) && Date.now() < deadline) await sleep(100);
+  }
+  return { signals, groupGone: !child?.pid || !groupAlive(child.pid) };
+}
+
+export function portOpen(port, host = '127.0.0.1') {
+  return new Promise(resolve => {
+    const socket = net.connect({ host, port, timeout: 1000 });
+    socket.once('connect', () => { socket.destroy(); resolve(true); });
+    socket.once('timeout', () => { socket.destroy(); resolve(false); });
+    socket.once('error', () => resolve(false));
+  });
+}
+
+async function stopIsolatedApp({ child, main, ports, report }) {
+  const teardown = { quitRequested: Boolean(main) };
+  if (main) await main.evaluate(`${ELECTRON}.app.quit()`).catch(() => {});
+  if (child) {
+    teardown.exit = await Promise.race([child.exited, sleep(5000).then(() => null)]);
+    Object.assign(teardown, await terminateProcessGroup(child));
+  }
+  await sleep(500);
+  teardown.debugPortsOpen = { page: await portOpen(ports.page), inspect: await portOpen(ports.inspect) };
+  report.teardown = teardown;
+  const open = Object.entries(teardown.debugPortsOpen).filter(([, isOpen]) => isOpen).map(([name]) => name);
+  if (open.length || teardown.groupGone === false) {
+    report.error ??= `teardown left debug ports open (${open.join(',') || 'none'}) or app process group alive (groupGone=${teardown.groupGone})`;
+    process.exitCode = 1;
+  }
+}
+
+// Runs one isolated app session: guard, optional media fixture server, Electron launch, page + main debugger
+// connections, the driver body, then teardown that kills only this app's process group and verifies debug ports.
+// The driver's body receives { main, page, child, dir, report, media } and records its results in report.
+export async function runIsolatedGui({ root, label, ports, config, electronArgs = [], media, body }) {
+  assertIsolatedDisplay();
+  const entry = path.join(root, 'out', 'main', 'index.js');
+  if (!existsSync(entry)) throw new Error('out/main/index.js is missing; run npx electron-vite build first');
+  const dir = path.join(root, '.scratch', 'acceptance', label);
+  const profile = path.join(dir, 'profile');
+  mkdirSync(profile, { recursive: true });
+  writeFileSync(path.join(profile, 'config.json'), JSON.stringify(config));
+  const report = { label, ports, startedAt: Date.now() };
+  const mediaServer = media ? await startMediaServer(media.port, media.handler) : null;
+  const onSignal = () => { stopIsolatedApp({ child, main, ports, report }).finally(() => process.exit(143)); };
+  let child;
+  let main;
+  let page;
+  process.once('SIGTERM', onSignal);
+  process.once('SIGINT', onSignal);
+  try {
+    child = spawnIsolatedElectron({
+      root,
+      cwd: dir,
+      args: [
+        entry, `--user-data-dir=${profile}`, '--remote-debugging-address=127.0.0.1',
+        `--remote-debugging-port=${ports.page}`, `--inspect=127.0.0.1:${ports.inspect}`, '--ozone-platform=wayland',
+        ...electronArgs,
+      ],
+      env: { TMPDIR: dir, NODE_ENV: 'production' },
+      logPath: path.join(dir, 'app.log'),
+    });
+    [main, page] = await Promise.all([
+      connectDebugger(ports.inspect, target => target.type === 'node'),
+      connectDebugger(ports.page, target => target.type === 'page' && target.url.includes('index.html')),
+    ]);
+    await body({ main, page, child, dir, report, media: mediaServer });
+    report.ok = true;
+  } catch (error) {
+    report.error = error.stack;
+    console.error(error.stack);
+    process.exitCode = 1;
+  } finally {
+    process.off('SIGTERM', onSignal);
+    process.off('SIGINT', onSignal);
+    await stopIsolatedApp({ child, main, ports, report });
+    main?.close();
+    page?.close();
+    mediaServer?.close();
+    writeFileSync(path.join(dir, 'report.json'), JSON.stringify(report, null, 2));
+  }
+  return report;
+}

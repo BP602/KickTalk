@@ -28,7 +28,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import zlib from 'node:zlib';
-import WebSocket from 'ws';
+import { assertIsolatedDisplay, connectDebugger, spawnIsolatedElectron, terminateProcessGroup, waitFor } from './lib/isolated-gui-smoke.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
 const REPO = path.resolve(path.dirname(SELF), '..');
@@ -39,13 +39,6 @@ const STUB_HOSTS = ['kick.com', '7tv.io', 'api.kicktalk.app', 'cdn.kicktalk.app'
 const CONFIRMATION_MS = 30000;
 const exec = promisify(execFile);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-const requireIsolatedDisplay = () => {
-  assert.equal(process.env.KT_SMOKE_DISPLAY_ISOLATION, 'headless-gamescope',
-    'GUI smoke requires an isolated headless display; refusing desktop launch');
-  assert.match(process.env.WAYLAND_DISPLAY || '', /^gamescope-/,
-    'GUI smoke must not use the maintainer desktop display');
-};
 
 // ---------------------------------------------------------------------------
 // Pure decoding / assertion helpers (unit-tested in tests/otelFailureSmoke.test.js)
@@ -251,57 +244,6 @@ const PEER = { id: 'ktpeer-message-1', username: 'ktpeer', content: 'KTPEER synt
 // Shared utilities
 // ---------------------------------------------------------------------------
 
-async function waitFor(what, probe, { timeoutMs = 15000, intervalMs = 250 } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    try {
-      const value = await probe();
-      if (value) return value;
-    } catch { /* transient: context destroyed during reload, target not up yet */ }
-    if (Date.now() >= deadline) throw new Error(`Timed out after ${timeoutMs}ms waiting for ${what}`);
-    await delay(intervalMs);
-  }
-}
-
-async function connectDebugger(port, pick, timeoutMs = 30000) {
-  const target = await waitFor(`debugger target on ${port}`, async () => {
-    const list = await fetch(`http://127.0.0.1:${port}/json/list`).then(response => response.json());
-    return list.find(item => item.webSocketDebuggerUrl && pick(item));
-  }, { timeoutMs });
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
-  let nextId = 0;
-  const pending = new Map();
-  ws.on('message', raw => {
-    const message = JSON.parse(String(raw));
-    const request = pending.get(message.id);
-    if (!request) return;
-    pending.delete(message.id);
-    clearTimeout(request.timer);
-    if (message.error) request.reject(new Error(message.error.message));
-    else request.resolve(message.result);
-  });
-  const send = (method, params = {}) => new Promise((resolve, reject) => {
-    const id = ++nextId;
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, 20000);
-    pending.set(id, { resolve, reject, timer });
-    ws.send(JSON.stringify({ id, method, params }));
-  });
-  return {
-    send,
-    async evaluate(expression) {
-      const result = await send('Runtime.evaluate', {
-        expression, awaitPromise: true, returnByValue: true, includeCommandLineAPI: true,
-      });
-      if (result.exceptionDetails) {
-        throw new Error(result.exceptionDetails.exception?.description?.split('\n')[0] || result.exceptionDetails.text);
-      }
-      return result.result.value;
-    },
-    close() { ws.close(); },
-  };
-}
-
 // ---------------------------------------------------------------------------
 // Agent (runs inside `unshare -rn`): stub API, receiver gate, app, UI driver
 // ---------------------------------------------------------------------------
@@ -451,7 +393,7 @@ function startGate(cfg) {
 }
 
 async function runAgent(cfg) {
-  requireIsolatedDisplay();
+  assertIsolatedDisplay();
   const t0 = Date.now();
   const report = {
     kind: cfg.kind, chatId: cfg.chatId, steps: [], error: null, sends: [], probes: {}, logins: 0,
@@ -462,15 +404,7 @@ async function runAgent(cfg) {
   let page;
   let stub;
   let gate;
-  const killApp = async () => {
-    if (!app || app.exitCode !== null) return;
-    for (const signal of ['SIGTERM', 'SIGKILL']) {
-      try { process.kill(-app.pid, signal); } catch { return; }
-      const stopped = await Promise.race([new Promise(resolve => app.once('exit', () => resolve(true))), delay(4000).then(() => false)]);
-      if (stopped) return;
-    }
-  };
-  process.on('SIGTERM', () => { killApp().finally(() => process.exit(143)); });
+  process.on('SIGTERM', () => { terminateProcessGroup(app).finally(() => process.exit(143)); });
 
   try {
     await exec('ip', ['link', 'set', 'lo', 'up']);
@@ -500,8 +434,7 @@ async function runAgent(cfg) {
       fs.writeFileSync(path.join(cfg.profile, 'config.env'),
         JSON.stringify({ SESSION_TOKEN: cfg.tokens.token, KICK_SESSION: cfg.tokens.session }), { mode: 0o600 });
     }
-    const env = Object.fromEntries(Object.entries(process.env)
-      .filter(([key]) => !/^(OTEL_|MAIN_VITE_|VITE_|NODE_OPTIONS$|ELECTRON_RENDERER_URL$|(HTTPS?|ALL|NO)_PROXY$)/i.test(key)));
+    const env = {};
     Object.assign(env, {
       NODE_ENV: 'production',
       XDG_CONFIG_HOME: path.join(cfg.root, 'xdg-config'),
@@ -516,11 +449,14 @@ async function runAgent(cfg) {
       OTEL_RESOURCE_ATTRIBUTES: `ktsmoke.run=${cfg.runId},ktsmoke.launch=${cfg.kind}`,
     });
     const rules = STUB_HOSTS.map(host => `MAP ${host} 127.0.0.1`).join(', ');
-    const log = fs.openSync(path.join(cfg.root, 'app.log'), 'a');
-    app = spawn(path.join(REPO, 'node_modules/.bin/electron'), [
-      path.join(REPO, 'out/main/index.js'), '--no-sandbox', '--remote-debugging-port=9222', '--inspect=9230',
-      `--user-data-dir=${cfg.profile}`, `--ignore-certificate-errors-spki-list=${cfg.spki}`, `--host-resolver-rules=${rules}`,
-    ], { cwd: cfg.root, env, stdio: ['ignore', log, log], detached: true });
+    app = spawnIsolatedElectron({
+      root: REPO, executable: path.join(REPO, 'node_modules/.bin/electron'), cwd: cfg.root,
+      args: [
+        path.join(REPO, 'out/main/index.js'), '--no-sandbox', '--remote-debugging-port=9222', '--inspect=9230',
+        `--user-data-dir=${cfg.profile}`, `--ignore-certificate-errors-spki-list=${cfg.spki}`, `--host-resolver-rules=${rules}`,
+      ],
+      env, logPath: path.join(cfg.root, 'app.log'), append: true,
+    });
     app.once('exit', code => note(`app exited (${code})`));
     note('app launched');
 
@@ -719,7 +655,7 @@ async function runAgent(cfg) {
     page?.close();
     // Kill first: SDK shutdown flushes also reach the gate and must be inside the
     // single snapshot below (leak scan, per-path counts, exported-once checks).
-    await killApp();
+    await terminateProcessGroup(app);
     if (gate) {
       // Bounded drain so in-flight forwards settle to a final status (0 = pending).
       await waitFor('in-flight gate forwards to settle',
@@ -1024,7 +960,7 @@ async function verifyDisabled(launch, runStart, control) {
 }
 
 async function main() {
-  requireIsolatedDisplay();
+  assertIsolatedDisplay();
   const args = process.argv.slice(2);
   const known = new Set(['--serial']);
   if (args.some(arg => !known.has(arg))) {
