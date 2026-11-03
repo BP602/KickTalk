@@ -437,7 +437,7 @@ const getLinkThumbnail = async (url) => {
 const getChannelInfo = async (channelName) => {
   try {
     const response = await axios.get(`${APIUrl}/api/v2/channels/${channelName}`);
-    return response.data;
+    return await withWorkingLiveThumbnail(channelName, response.data);
   } catch (error) {
     if (channelName.includes("_")) {
       const transformedChannelName = channelName.replaceAll("_", "-");
