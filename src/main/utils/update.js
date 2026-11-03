@@ -138,8 +138,10 @@ export const update = (mainWindow) => {
     if (!isAutoUpdateEnabled()) return { success: false, error: "Auto-update is disabled in settings" };
     try {
       log.info("[Auto Updater]: Downloading update...");
-      // Reuses the latest check's token so turning Auto Update off also cancels a manual retry.
-      await autoUpdater.downloadUpdate(downloadCancellationToken ?? undefined);
+      // Reuses the latest check's token so turning Auto Update off also cancels a manual retry; a check
+      // made during the retry must see this promise as the tracked one and keep that token.
+      activeDownloadPromise = autoUpdater.downloadUpdate(downloadCancellationToken ?? undefined);
+      await activeDownloadPromise;
       return { success: true };
     } catch (error) {
       log.error("[Auto Updater]: Error downloading update:", error);
