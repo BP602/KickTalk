@@ -122,7 +122,7 @@ try {
 
 import { join, basename } from "path";
 import { electronApp, optimizer } from "@electron-toolkit/utils";
-import { update } from "./utils/update";
+import { setAutoUpdateEnabled, update } from "./utils/update";
 import Store from "electron-store";
 import store from "../../utils/config";
 import fs from "fs";
@@ -999,9 +999,12 @@ ipcMain.handle("store:set", (e, { key, value }) => {
     }
 
     // Handle auto-update setting changes
-    if (Object.prototype.hasOwnProperty.call(value, 'autoUpdate') && value.autoUpdate === false) {
-      // Dismiss any active update notifications when auto-update is disabled
-      mainWindow.webContents.send("autoUpdater:dismiss");
+    if (Object.prototype.hasOwnProperty.call(value, 'autoUpdate')) {
+      setAutoUpdateEnabled(value.autoUpdate !== false);
+      if (value.autoUpdate === false) {
+        // Dismiss any active update notifications when auto-update is disabled
+        mainWindow.webContents.send("autoUpdater:dismiss");
+      }
     }
   }
 
