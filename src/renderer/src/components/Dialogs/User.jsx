@@ -6,6 +6,7 @@ import Message from "../Messages/Message";
 import { PushPinIcon, ArrowUpRightIcon, CopyIcon, GavelIcon, UserPlusIcon, CheckIcon } from "@phosphor-icons/react";
 import { KickBadges, KickTalkBadges, StvBadges } from "../Cosmetics/Badges";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../Shared/Tooltip";
+import ImageWithFallback from "../Shared/ImageWithFallback";
 
 const kickTalkBadgeMap = createKickTalkBadgeMap(userKickTalkBadges);
 
@@ -169,7 +170,10 @@ const User = () => {
         <div className="dialogHeader">
           <div className="dialogHeaderUser">
             <div className="dialogHeaderUserImage">
-              <img src={userProfile?.profile_pic || "https://kick.com/img/default-profile-pictures/default2.jpeg"} />
+              <ImageWithFallback
+                src={userProfile?.profile_pic}
+                fallback={<img src="https://kick.com/img/default-profile-pictures/default2.jpeg" />}
+              />
             </div>
             <div className="dialogHeaderUserInfo">
               <div className="dialogHeaderUserInfoProfile">

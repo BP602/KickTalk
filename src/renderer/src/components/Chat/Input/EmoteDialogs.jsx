@@ -9,6 +9,7 @@ import KickLogoIcon from "../../../assets/logos/kickLogoIcon.svg?asset";
 import useChatStore from "../../../providers/ChatProvider";
 import { useShallow } from "zustand/react/shallow";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../Shared/Tooltip";
+import ImageWithFallback from "../../Shared/ImageWithFallback";
 import { useAccessibleKickEmotes } from "./useAccessibleKickEmotes";
 import { useAllStvEmotes } from "../hooks/useAllStvEmotes";
 
@@ -265,11 +266,13 @@ const KickEmoteDialog = memo(
                       setCurrentSection(currentSection === section.sectionKey ? null : section.sectionKey)
                     }
                     title={section.sectionLabel || "Channel Emotes"}>
-                    {section?.user?.profile_pic ? (
-                      <img src={section.user.profile_pic} height={24} width={24} alt={section.sectionLabel} />
-                    ) : (
-                      <UserIcon size={24} weight="fill" aria-label="Channel Emotes" />
-                    )}
+                    <ImageWithFallback
+                      src={section?.user?.profile_pic}
+                      height={24}
+                      width={24}
+                      alt={section.sectionLabel}
+                      fallback={<UserIcon size={24} weight="fill" aria-label="Channel Emotes" />}
+                    />
                   </button>
                 ))}
                 {globalSections.map((section) => (
