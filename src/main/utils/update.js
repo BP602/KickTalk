@@ -5,7 +5,9 @@ import store from "../../../utils/config";
 
 const isAutoUpdateEnabled = () => store.get("general.autoUpdate", true) !== false;
 
-// Token for the download started by the latest update check; turning Auto Update off cancels it.
+// Download started by an update check and the token that cancels it. A later check made while that
+// download runs gets a new token but electron-updater returns the same promise, so keep the owning one.
+let activeDownloadPromise = null;
 let downloadCancellationToken = null;
 
 // Applies the Auto Update setting to electron-updater. Turning it off stops future downloads,
@@ -19,11 +21,14 @@ export const applyAutoUpdateSetting = (updater, enabled, cancellationToken) => {
 const runUpdateCheck = async () => {
   const result = await autoUpdater.checkForUpdates();
   if (result?.downloadPromise) {
-    downloadCancellationToken = result.cancellationToken;
+    if (result.downloadPromise !== activeDownloadPromise) {
+      activeDownloadPromise = result.downloadPromise;
+      downloadCancellationToken = result.cancellationToken;
+    }
     // Download failures are reported through the "error" event; a cancelled download rejects by design.
     result.downloadPromise.catch(() => {});
     // Auto Update may have been turned off while the check was still running.
-    if (!autoUpdater.autoDownload) result.cancellationToken.cancel();
+    if (!autoUpdater.autoDownload) downloadCancellationToken.cancel();
   }
   return result;
 };
