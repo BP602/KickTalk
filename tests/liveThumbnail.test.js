@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const http = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('axios', () => ({ default: { get: http.get, post: vi.fn(), delete: vi.fn() } }));
 
-import { getChannelChatroomInfo } from '../utils/services/kick/kickAPI';
+import { getChannelChatroomInfo, getChannelInfo } from '../utils/services/kick/kickAPI';
 
 const DENIED = 'https://stream.kick.com/thumbnails/livestream/1/thumb0/video_thumbnail/thumb0.jpg';
 const WORKING = 'https://images.kick.com/video_thumbnails/synthetic/synthetic/720.webp?versionId=v1';
@@ -73,5 +73,53 @@ describe('live thumbnail source', () => {
 
     expect(channel.livestream.thumbnail.url).toBe(WORKING);
     expect(http.get.mock.calls.map(([url]) => url)).toContain('https://kick.com/api/v1/channels/syn-thetic');
+  });
+});
+
+describe('add-channel live thumbnail source', () => {
+  it('returns the loadable v1 thumbnail for a live channel instead of the denied v2 one', async () => {
+    route({
+      v2: v2Channel({ id: 1, is_live: true, thumbnail: { url: DENIED } }),
+      v1: { livestream: { thumbnail: { url: WORKING } } },
+    });
+
+    const channel = await getChannelInfo('synthetic');
+
+    expect(channel.livestream.thumbnail.url).toBe(WORKING);
+    expect(channel.livestream.id).toBe(1);
+    expect(http.get.mock.calls.map(([url]) => url)).toContain('https://kick.com/api/v1/channels/synthetic');
+  });
+
+  it('drops the denied thumbnail when v1 is unavailable', async () => {
+    route({
+      v2: v2Channel({ id: 1, is_live: true, thumbnail: { url: DENIED } }),
+      v1: new Error('v1 gone'),
+    });
+
+    const channel = await getChannelInfo('synthetic');
+
+    expect(channel.livestream.thumbnail).toBeNull();
+    expect(channel.livestream.id).toBe(1);
+  });
+
+  it('leaves an offline channel untouched and makes no v1 request', async () => {
+    route({ v2: v2Channel(null), v1: {} });
+
+    expect((await getChannelInfo('synthetic')).livestream).toBeNull();
+    expect(http.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the hyphenated slug for both the v2 retry and the v1 thumbnail lookup', async () => {
+    http.get.mockImplementation(async (url) => {
+      if (url.includes('/api/v2/channels/syn_thetic')) throw new Error('404');
+      if (url.includes('/api/v2/')) return { data: { slug: 'syn-thetic', livestream: { thumbnail: { url: DENIED } } } };
+      return { data: { livestream: { thumbnail: { url: WORKING } } } };
+    });
+
+    const channel = await getChannelInfo('syn_thetic');
+
+    expect(channel.livestream.thumbnail.url).toBe(WORKING);
+    expect(http.get.mock.calls.map(([url]) => url)).toContain('https://kick.com/api/v1/channels/syn-thetic');
+    expect(http.get.mock.calls.map(([url]) => url)).not.toContain('https://kick.com/api/v1/channels/syn_thetic');
   });
 });
