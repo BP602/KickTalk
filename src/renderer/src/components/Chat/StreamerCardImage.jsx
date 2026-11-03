@@ -1,14 +1,30 @@
 import { useState } from "react";
 
-// Shows the first source that has not failed to load, so a dead live-thumbnail URL falls back to the
-// channel banner. Renders nothing once every source has failed, instead of a broken-image icon.
+// Sources are listed best first (live thumbnail, then channel banner). Every source that has not failed
+// loads in the background, and the best one that has finished loading is shown. Until any has loaded the
+// last (fallback) source is shown, so the card never waits on a slow or denied preferred image. The 16:9
+// box is fixed by CSS, so the swap does not shift layout. Renders nothing once every source has failed,
+// instead of a broken-image icon.
 const StreamerCardImage = ({ sources, alt }) => {
-  const [failed, setFailed] = useState([]);
-  const src = sources.find((candidate) => candidate && !failed.includes(candidate));
-  if (!src) return null;
+  const [status, setStatus] = useState({});
+  const mark = (src, value) => setStatus((current) => (current[src] ? current : { ...current, [src]: value }));
+
+  const usable = [...new Set(sources.filter(Boolean))].filter((src) => status[src] !== "failed");
+  if (usable.length === 0) return null;
+  const shown = usable.find((src) => status[src] === "loaded") ?? usable[usable.length - 1];
+
   return (
     <div className="chatStreamerCardHeader">
-      <img src={src} alt={alt} onError={() => setFailed((current) => [...current, src])} />
+      {usable.map((src) => (
+        <img
+          key={src}
+          src={src}
+          alt={alt}
+          hidden={src !== shown}
+          onLoad={() => mark(src, "loaded")}
+          onError={() => mark(src, "failed")}
+        />
+      ))}
     </div>
   );
 };
