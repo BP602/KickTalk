@@ -47,6 +47,8 @@
     "smoke:realtime": "node scripts/realtime-smoke.cjs",
     "smoke:otel-failures": "node scripts/otel-failure-smoke.mjs",
     "smoke:otel-perf": "node scripts/otel-perf-smoke.mjs",
+    "smoke:tab-avatar": "node scripts/gui-smoke/tab-avatar-smoke.mjs",
+    "smoke:streamer-card": "node scripts/gui-smoke/streamer-card-smoke.mjs",
     "test:realtime": "vitest run tests/kickRealtime.test.js tests/kickRealtimeClient.test.js tests/connectionManager.test.js tests/eventAnalyzer.test.js",
     "test:messages": "vitest run tests/failedSends.test.jsx tests/replyThreadBadges.test.jsx",
     "test:live": "vitest run tests/liveNotifications.test.jsx tests/liveNotifier.test.js"
