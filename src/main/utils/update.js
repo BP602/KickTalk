@@ -3,6 +3,40 @@ import { autoUpdater } from "electron-updater";
 import log from "electron-log";
 import store from "../../../utils/config";
 
+const isAutoUpdateEnabled = () => store.get("general.autoUpdate", true) !== false;
+
+// Token for the download started by the latest update check; turning Auto Update off cancels it.
+let downloadCancellationToken = null;
+
+// Applies the Auto Update setting to electron-updater. Turning it off stops future downloads,
+// cancels a download in flight and keeps a downloaded update from installing on quit.
+export const applyAutoUpdateSetting = (updater, enabled, cancellationToken) => {
+  updater.autoDownload = enabled;
+  updater.autoInstallOnAppQuit = enabled;
+  if (!enabled) cancellationToken?.cancel();
+};
+
+const runUpdateCheck = async () => {
+  const result = await autoUpdater.checkForUpdates();
+  if (result?.downloadPromise) {
+    downloadCancellationToken = result.cancellationToken;
+    // Download failures are reported through the "error" event; a cancelled download rejects by design.
+    result.downloadPromise.catch(() => {});
+    // Auto Update may have been turned off while the check was still running.
+    if (!autoUpdater.autoDownload) result.cancellationToken.cancel();
+  }
+  return result;
+};
+
+export const setAutoUpdateEnabled = (enabled) => {
+  const wasEnabled = autoUpdater.autoDownload;
+  applyAutoUpdateSetting(autoUpdater, enabled, downloadCancellationToken);
+  if (enabled && !wasEnabled) {
+    log.info("[Auto Updater]: Auto-update enabled, checking for updates");
+    runUpdateCheck().catch((err) => log.error("[Auto Updater]: Update check failed:", err));
+  }
+};
+
 export const update = (mainWindow) => {
   // Only run auto-updater in production
   const isDev = process.env.NODE_ENV === "development";
@@ -15,8 +49,7 @@ export const update = (mainWindow) => {
   autoUpdater.logger.transports.file.level = "info";
   log.info("[Auto Updater]: Initialized");
 
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
+  applyAutoUpdateSetting(autoUpdater, isAutoUpdateEnabled(), downloadCancellationToken);
   autoUpdater.disableWebInstaller = true;
   autoUpdater.disableDifferentialDownload = true;
   autoUpdater.allowDowngrade = false;
@@ -85,9 +118,10 @@ export const update = (mainWindow) => {
 
   // IPC Handlers
   ipcMain.handle("autoUpdater:check", async () => {
+    if (!isAutoUpdateEnabled()) return { success: false, error: "Auto-update is disabled in settings" };
     try {
       log.info("[Auto Updater]: Checking for updates...");
-      await autoUpdater.checkForUpdates();
+      await runUpdateCheck();
       return { success: true };
     } catch (error) {
       log.error("[Auto Updater]: Error checking for updates:", error);
@@ -96,9 +130,11 @@ export const update = (mainWindow) => {
   });
 
   ipcMain.handle("autoUpdater:download", async () => {
+    if (!isAutoUpdateEnabled()) return { success: false, error: "Auto-update is disabled in settings" };
     try {
       log.info("[Auto Updater]: Downloading update...");
-      await autoUpdater.downloadUpdate();
+      // Reuses the latest check's token so turning Auto Update off also cancels a manual retry.
+      await autoUpdater.downloadUpdate(downloadCancellationToken ?? undefined);
       return { success: true };
     } catch (error) {
       log.error("[Auto Updater]: Error downloading update:", error);
@@ -118,6 +154,7 @@ export const update = (mainWindow) => {
   ipcMain.handle("autoUpdater:setEnabled", (event, enabled) => {
     try {
       store.set("general.autoUpdate", enabled);
+      setAutoUpdateEnabled(enabled !== false);
       log.info(`[Auto Updater]: Auto-update ${enabled ? 'enabled' : 'disabled'} via settings`);
       return { success: true };
     } catch (error) {
@@ -137,7 +174,7 @@ export const update = (mainWindow) => {
     }
     
     log.info("[Auto Updater]: Performing initial update check...");
-    autoUpdater.checkForUpdates().catch((err) => {
+    runUpdateCheck().catch((err) => {
       log.error("[Auto Updater]: Initial update check failed:", err);
     });
   }, 3000);
