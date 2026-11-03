@@ -14,6 +14,8 @@ module.exports = [
       "out/**",
       "node_modules/**",
       ".lgtm-data/**",
+      ".worktrees/**",
+      ".scratch/**",
     ],
   },
 
