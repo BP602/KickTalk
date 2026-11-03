@@ -1,4 +1,4 @@
-import { useMemo, useEffect } from "react";
+import { useMemo, useEffect, useRef } from "react";
 import useChatStore from "../../../providers/ChatProvider";
 import { useShallow } from "zustand/react/shallow";
 
@@ -191,31 +191,64 @@ export const computeAccessibleKickEmotes = (chatrooms, activeChatroomId) => {
   return [...currentChannelSections, ...otherChannelSections, ...globalSections, ...emojiSections];
 };
 
+// One in-flight Kick emote request per room, shared by every hook instance that needs that room's emotes.
+const pendingKickEmoteRequests = new Map();
+
+const requestMissingKickEmotes = (chatroomId, slug) => {
+  if (pendingKickEmoteRequests.has(chatroomId)) return;
+
+  const request = window.app.kick
+    .getEmotes(slug)
+    .then((emoteData) => {
+      if (!emoteData || !Array.isArray(emoteData)) return;
+
+      useChatStore.setState((state) => ({
+        chatrooms: state.chatrooms.map((room) => {
+          // Emotes published while this request was in flight (deduplicated by the provider) take precedence.
+          if (room.id === chatroomId && !room.emotes) {
+            return { ...room, emotes: emoteData };
+          }
+          return room;
+        }),
+      }));
+    })
+    .catch((error) => {
+      console.error("[Kick Emotes]: Error loading channel emotes:", error);
+    })
+    .finally(() => {
+      pendingKickEmoteRequests.delete(chatroomId);
+    });
+
+  pendingKickEmoteRequests.set(chatroomId, request);
+};
+
+// Keeps the previous sections while their content is unchanged. The array is otherwise rebuilt on every
+// store update, which re-runs effects that depend on it and defeats memoized consumers such as the Kick emote dialog.
+const useStableSections = (sections) => {
+  const json = useMemo(() => JSON.stringify(sections), [sections]);
+  const stable = useRef({ json, sections });
+  if (stable.current.json !== json) {
+    stable.current = { json, sections };
+  }
+  return stable.current.sections;
+};
+
 export const useAccessibleKickEmotes = (chatroomId) => {
   const chatrooms = useChatStore(useShallow((state) => state.chatrooms));
+  // Selects only the slug of the active room while its emotes are missing, so the effect runs when that
+  // changes rather than on every store update. A failed request is then not retried by unrelated updates.
+  const missingEmotesSlug = useChatStore((state) => {
+    const activeRoom = state.chatrooms?.find((room) => room?.id === chatroomId);
+    return activeRoom && !activeRoom.emotes ? activeRoom.streamerData?.slug || null : null;
+  });
 
-  // Auto-trigger emote loading if missing for the active room specifically
   useEffect(() => {
-    const activeRoom = chatrooms?.find(r => r?.id === chatroomId);
-    if (activeRoom && !activeRoom.emotes) {
-      if (activeRoom.streamerData?.slug && window.app?.kick?.getEmotes) {
-        window.app.kick.getEmotes(activeRoom.streamerData.slug).then((emoteData) => {
-          if (emoteData && Array.isArray(emoteData)) {
-            useChatStore.setState((state) => ({
-              chatrooms: state.chatrooms.map((room) => {
-                if (room.id === chatroomId) {
-                  return { ...room, emotes: emoteData };
-                }
-                return room;
-              }),
-            }));
-          }
-        });
-      }
-    }
-  }, [chatroomId, chatrooms]);
+    if (!missingEmotesSlug || !window.app?.kick?.getEmotes) return;
+    requestMissingKickEmotes(chatroomId, missingEmotesSlug);
+  }, [chatroomId, missingEmotesSlug]);
 
-  return useMemo(() => computeAccessibleKickEmotes(chatrooms, chatroomId), [chatrooms, chatroomId]);
+  const sections = useMemo(() => computeAccessibleKickEmotes(chatrooms, chatroomId), [chatrooms, chatroomId]);
+  return useStableSections(sections);
 };
 
 export { normalizeSubscriptionStatus as isKickSubscriptionActive };
