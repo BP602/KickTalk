@@ -7,6 +7,7 @@ import react from '@vitejs/plugin-react';
 const jsdomTests = [
   'tests/emoteImageLifecycle.test.jsx',
   'tests/profileImageFallback.test.jsx',
+  'tests/messagesHandler.test.jsx',
   'tests/replyComposers.test.jsx',
   'tests/streamerCardImage.test.jsx',
   'tests/tabAvatar.test.jsx',

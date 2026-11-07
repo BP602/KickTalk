@@ -1,45 +1,16 @@
-// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-// Node's experimental localStorage shadows jsdom's and is unusable here, so the handler gets an in-memory one.
-vi.hoisted(() => {
-  const values = new Map();
-  const storage = {
-    getItem: (key) => (values.has(key) ? values.get(key) : null),
-    setItem: (key, value) => values.set(key, String(value)),
-    removeItem: (key) => values.delete(key),
-    clear: () => values.clear(),
-    key: (index) => [...values.keys()][index] ?? null,
-    get length() {
-      return values.size;
-    },
-  };
-  Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true });
-  if (typeof window !== 'undefined') {
-    Object.defineProperty(window, 'localStorage', { value: storage, configurable: true });
-  }
-});
+import './support/memoryLocalStorage';
+import './support/storeIsolation';
+import './support/componentStubs';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import useChatStore from '../src/renderer/src/providers/ChatProvider';
 import MessagesHandler from '../src/renderer/src/components/Messages/MessagesHandler';
 
-// Keep unrelated startup services out of the real store and handler.
-vi.mock('../utils/fetchQueue', () => ({ default: vi.fn() }));
-vi.mock('../utils/services/connectionManager', () => ({ default: vi.fn() }));
-vi.mock('../src/renderer/src/providers/CosmeticsProvider', () => ({ default: vi.fn() }));
-vi.mock('../utils/services/seventv/stvAPI', () => ({ sendUserPresence: vi.fn() }));
-vi.mock('../utils/services/kick/kickAPI', () => ({ getKickTalkDonators: vi.fn() }));
 // Emote parsing is outside this suite: each message renders its plain content.
 vi.mock('../src/renderer/src/utils/MessageParser', () => ({
   clearChatroomEmoteCache: vi.fn(),
   MessageParser: ({ message }) => message?.content ?? null,
 }));
-vi.mock('../src/renderer/src/components/Cosmetics/Badges', () => ({
-  KickBadges: () => null,
-  KickTalkBadges: () => null,
-  StvBadges: () => null,
-}));
-vi.mock('../src/renderer/src/components/Messages/ModActions', () => ({ default: () => null }));
 // jsdom has no layout, so the real virtualizer would render zero rows. Render every row instead.
 vi.mock('react-virtuoso', async () => {
   const React = await import('react');
