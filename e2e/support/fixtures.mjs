@@ -1,0 +1,84 @@
+// Playwright fixture for the built Electron app. Every launch is isolated: the Gamescope-only display (DISPLAY dropped),
+// a fresh profile under .scratch/e2e, and the guards in e2e/support/electron-entry.cjs. Teardown signals only the
+// app's own process group and fails the test if any of it survives.
+import { _electron as electron, expect, test as base } from '@playwright/test';
+import { createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { REPO, assertIsolatedDisplay, terminateProcessGroup, waitFor } from '../../scripts/lib/isolated-gui-smoke.mjs';
+
+export { expect };
+
+const ENTRY = path.join(REPO, 'e2e', 'support', 'electron-entry.cjs');
+const ELECTRON = path.join(REPO, 'node_modules', 'electron', 'dist', 'electron');
+// Mirrors DROPPED_ENV in scripts/lib/isolated-gui-smoke.mjs (not exported there): the app never inherits DISPLAY.
+const DROPPED_ENV = /^(OTEL_|MAIN_VITE_|VITE_|NODE_OPTIONS$|ELECTRON_RENDERER_URL$|(HTTPS?|ALL|NO)_PROXY$|DISPLAY$)/i;
+// Synthetic and offline: telemetry and notifications off, no auto-update check against GitHub.
+const SEED_CONFIG = {
+  telemetry: { enabled: false },
+  notifications: { enabled: false, sound: false },
+  general: { autoUpdate: false, showTabImages: true, animateEmotes: false },
+};
+export const readStore = profile => JSON.parse(readFileSync(path.join(profile, 'config.json'), 'utf8'));
+
+// Under headless Gamescope a show:false window that is not yet mapped may never fire ready-to-show, so the app never
+// shows it. If the window the URL fragment names is still hidden after a short grace period, the harness calls
+// showInactive() on it, the same non-focusing call the tab-avatar driver makes on the main window.
+async function showIfHidden(electronApp, fragment) {
+  const isVisible = () => electronApp.evaluate(({ BrowserWindow }, match) => BrowserWindow.getAllWindows()
+    .find(win => win.webContents.getURL().includes(match))?.isVisible() ?? false, fragment);
+  const shown = await waitFor(`${fragment} visible`, isVisible, { timeoutMs: 3000 }).then(() => true, () => false);
+  if (!shown) {
+    await electronApp.evaluate(({ BrowserWindow }, match) => BrowserWindow.getAllWindows()
+      .find(win => win.webContents.getURL().includes(match))?.showInactive(), fragment);
+  }
+}
+
+// Returns the first Electron window whose URL contains `fragment` (e.g. 'settings.html').
+export async function windowMatching(electronApp, fragment) {
+  const page = await waitFor(`window ${fragment}`, () => electronApp.windows().find(win => win.url().includes(fragment)), { timeoutMs: 20000 });
+  await showIfHidden(electronApp, fragment);
+  await page.waitForLoadState('domcontentloaded');
+  return page;
+}
+
+export const test = base.extend({
+  // Playwright's fixture signature requires the destructuring slot even though this fixture has no dependencies.
+  // eslint-disable-next-line no-empty-pattern
+  app: async ({}, use, testInfo) => {
+    assertIsolatedDisplay();
+    const dir = path.join(REPO, '.scratch', 'e2e', testInfo.title.replace(/\W+/g, '-'));
+    rmSync(dir, { recursive: true, force: true });
+    const profile = path.join(dir, 'profile');
+    mkdirSync(profile, { recursive: true });
+    writeFileSync(path.join(profile, 'config.json'), JSON.stringify(SEED_CONFIG));
+    const env = {
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !DROPPED_ENV.test(key))),
+      TMPDIR: dir,
+      NODE_ENV: 'production',
+    };
+    const electronApp = await electron.launch({
+      executablePath: ELECTRON,
+      args: [ENTRY, `--user-data-dir=${profile}`, '--ozone-platform=wayland'],
+      cwd: dir,
+      env,
+      timeout: 60000,
+    });
+    const child = electronApp.process();
+    const log = createWriteStream(path.join(dir, 'app.log'));
+    child.stdout?.pipe(log);
+    child.stderr?.pipe(log);
+    child.once('exit', (code, signal) => log.write(`\n[exit] code=${code} signal=${signal}\n`));
+    let teardown;
+    try {
+      const page = await electronApp.firstWindow();
+      await showIfHidden(electronApp, 'index.html');
+      await page.waitForLoadState('domcontentloaded');
+      await use({ electronApp, page, profile });
+    } finally {
+      await electronApp.close().catch(() => {});
+      teardown = await terminateProcessGroup(child);
+      log.end();
+    }
+    if (!teardown.groupGone) throw new Error(`app process group still alive after close (signals: ${teardown.signals.join(',') || 'none'})`);
+  },
+});
