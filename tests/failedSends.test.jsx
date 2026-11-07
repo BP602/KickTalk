@@ -1,25 +1,11 @@
-// @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import './support/storeIsolation';
+import './support/componentStubs';
+import './support/messageStubs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { context, trace } from '@opentelemetry/api';
 import { TracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace';
-
-// Keep unrelated startup services out of this real store/action integration test.
-vi.mock('../utils/fetchQueue', () => ({ default: vi.fn() }));
-vi.mock('../utils/services/connectionManager', () => ({ default: vi.fn() }));
-vi.mock('../src/renderer/src/providers/CosmeticsProvider', () => ({ default: vi.fn() }));
-vi.mock('../utils/services/seventv/stvAPI', () => ({ sendUserPresence: vi.fn() }));
-vi.mock('../utils/services/kick/kickAPI', () => ({ getKickTalkDonators: vi.fn() }));
-vi.mock('../src/renderer/src/utils/MessageParser', () => ({
-  clearChatroomEmoteCache: vi.fn(),
-  MessageParser: ({ message }) => message.content,
-}));
-vi.mock('../src/renderer/src/components/Cosmetics/Badges', () => ({
-  KickBadges: () => null, KickTalkBadges: () => null, StvBadges: () => null,
-}));
-vi.mock('../src/renderer/src/components/Messages/ModActions', () => ({ default: () => null }));
-vi.mock('../src/renderer/src/utils/ChatUtils', () => ({ getTimestampFormat: () => '' }));
 
 let useChatStore;
 let traceProvider;

@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { computeMarkerBuckets, markerFraction, MARKER_GEOMETRY } from '../src/renderer/src/utils/messageMarkers';
 

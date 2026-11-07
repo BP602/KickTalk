@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { forwardReplyOpen, parseReplyOpenPayload } from '../src/main/replyOpen';
 import { MAIN_COMPOSER_ID, isReplyForComposer, splitComposerId } from '../src/renderer/src/components/Chat/composerIdentity';
