@@ -12,3 +12,6 @@ tests/replyThreadBadges.test.jsx	private_person	747064927ec68c71
 tests/replyThreadBadges.test.jsx	private_person	492fa201d584cc10
 tests/replyThreadBadges.test.jsx	private_person	30e93f80ca422f84
 tests/profileImageFallback.test.jsx	private_url	9d29d76f24a4fa1e
+src/main/ipcHandlers.js	secret	045206bc14803720
+src/main/ipcHandlers.js	private_url	5694d08a2e53ffca
+src/main/ipcHandlers.js	private_person	18640e38f277a2b6

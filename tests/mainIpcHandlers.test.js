@@ -1,0 +1,559 @@
+import fs from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { spawn, spawnSync } from 'child_process';
+import { registerMainIpcHandlers } from '../src/main/ipcHandlers.js';
+
+vi.mock('child_process', () => ({ spawn: vi.fn(), spawnSync: vi.fn() }));
+
+const mainDir = fileURLToPath(new URL('../src/main', import.meta.url));
+const RENDERER_INDEX_URL = pathToFileURL(join(mainDir, '../renderer/index.html')).href;
+const MAIN_METRICS = [
+  'incrementOpenWindows', 'decrementOpenWindows', 'recordError', 'recordMessageSent',
+  'recordMessageSendDuration', 'recordRendererSnapshot', 'recordConnectionError',
+  'recordMessageReceived', 'recordReconnection', 'recordAPIRequest', 'recordChatroomSwitch',
+];
+
+class FakeEmitter {
+  constructor() { this.listeners = new Map(); }
+  on(name, fn) { this.listeners.set(name, [...(this.listeners.get(name) || []), fn]); return this; }
+  once(name, fn) { return this.on(name, fn); }
+  emit(name, ...args) { (this.listeners.get(name) || []).forEach((fn) => fn(...args)); }
+}
+
+class FakeWebContents extends FakeEmitter {
+  constructor() {
+    super();
+    this.mainFrame = { url: RENDERER_INDEX_URL };
+    this.send = vi.fn();
+    this.reload = vi.fn();
+    this.setWindowOpenHandler = vi.fn();
+    this.setZoomFactor = vi.fn();
+    this.getZoomFactor = () => 1;
+    this.executeJavaScript = vi.fn();
+    this.setAudioMuted = vi.fn();
+    this.openDevTools = vi.fn();
+    this.isDestroyed = () => false;
+  }
+}
+
+const createHarness = (options = {}) => {
+  const instances = [];
+  const notifications = [];
+  const telemetry = { enabled: options.telemetryEnabled ?? false };
+
+  class FakeBrowserWindow extends FakeEmitter {
+    constructor(windowOptions) {
+      super();
+      this.options = windowOptions;
+      this.destroyed = false;
+      this.visible = true;
+      this.minimized = false;
+      this.alwaysOnTop = false;
+      this.webContents = new FakeWebContents();
+      this.loadURL = vi.fn();
+      this.loadFile = vi.fn();
+      this.show = vi.fn(() => { this.visible = true; });
+      this.hide = vi.fn(() => { this.visible = false; });
+      this.focus = vi.fn();
+      this.restore = vi.fn(() => { this.minimized = false; });
+      this.minimize = vi.fn();
+      this.maximize = vi.fn();
+      this.unmaximize = vi.fn();
+      this.close = vi.fn();
+      this.setPosition = vi.fn();
+      this.setThumbarButtons = vi.fn();
+      this.setAlwaysOnTop = vi.fn((value) => { this.alwaysOnTop = value; });
+      this.setVisibleOnAllWorkspaces = vi.fn();
+      this.setFullScreenable = vi.fn();
+      this.isDestroyed = () => this.destroyed;
+      this.isVisible = () => this.visible;
+      this.isMinimized = () => this.minimized;
+      this.isMaximized = () => false;
+      this.isAlwaysOnTop = () => this.alwaysOnTop;
+      this.isFocused = () => true;
+      this.getPosition = () => [100, 100];
+      this.getSize = () => [1200, 800];
+      this.getNormalBounds = () => ({ x: 100, y: 100, width: 1200, height: 800 });
+      this.getTitle = () => 'KickTalk';
+      instances.push(this);
+    }
+
+    static getAllWindows() { return instances.filter((win) => !win.destroyed); }
+  }
+
+  class FakeNotification extends FakeEmitter {
+    constructor(notificationOptions) {
+      super();
+      this.options = notificationOptions;
+      this.show = vi.fn();
+      notifications.push(this);
+    }
+
+    static isSupported() { return true; }
+  }
+
+  class FakeTray {
+    constructor() {
+      this.setToolTip = vi.fn();
+      this.setContextMenu = vi.fn();
+      this.on = vi.fn();
+    }
+  }
+
+  const values = { ...(options.storeData || {}) };
+  const readPath = (key) => key.split('.').reduce((node, part) => node?.[part], values);
+  const store = {
+    store: values,
+    get: vi.fn((key, fallback) => (key === undefined ? values : (readPath(key) ?? fallback))),
+    set: vi.fn((key, value) => {
+      const parts = key.split('.');
+      let node = values;
+      for (const part of parts.slice(0, -1)) {
+        node[part] ??= {};
+        node = node[part];
+      }
+      node[parts.at(-1)] = value;
+    }),
+    delete: vi.fn((key) => { delete values[key]; }),
+  };
+
+  const authValues = { ...(options.authValues || {}) };
+  const authStore = {
+    get: vi.fn(async (key) => authValues[key]),
+    set: vi.fn((key, value) => { authValues[key] = value; }),
+    clear: vi.fn(() => { for (const key of Object.keys(authValues)) delete authValues[key]; }),
+    values: authValues,
+  };
+
+  const ipcHandlers = new Map();
+  const ipcListeners = new Map();
+  const ipcMain = {
+    handle: (channel, fn) => ipcHandlers.set(channel, fn),
+    on: (channel, fn) => ipcListeners.set(channel, fn),
+    setMaxListeners: vi.fn(),
+  };
+
+  const dialog = {
+    showMessageBox: vi.fn(async () => ({ response: 0 })),
+    showOpenDialog: vi.fn(async () => ({ canceled: true, filePaths: [] })),
+  };
+  const shell = { openExternal: vi.fn() };
+  const session = {
+    defaultSession: {
+      clearStorageData: vi.fn(async () => {}),
+      cookies: { get: vi.fn(async () => []) },
+    },
+  };
+  const kickRealtime = { setRooms: vi.fn(() => true), retry: vi.fn(() => true), close: vi.fn() };
+  const metrics = Object.fromEntries(MAIN_METRICS.map((name) => [name, vi.fn()]));
+  const performanceSampler = { sync: vi.fn(), stop: vi.fn() };
+  const setAutoUpdateEnabled = vi.fn();
+
+  const api = registerMainIpcHandlers({
+    app: {
+      isPackaged: false,
+      getVersion: () => '0.0.0-test',
+      quit: vi.fn(),
+      setAppUserModelId: vi.fn(),
+      getAppMetrics: () => [],
+      on: vi.fn(),
+    },
+    BrowserWindow: FakeBrowserWindow,
+    Menu: { buildFromTemplate: vi.fn(() => ({})) },
+    Notification: FakeNotification,
+    Tray: FakeTray,
+    dialog,
+    ipcMain,
+    screen: { getDisplayNearestPoint: () => ({ bounds: { x: 0, y: 0, width: 1920, height: 1080 } }) },
+    session,
+    shell,
+    store,
+    authStore,
+    kickRealtime,
+    metrics,
+    performanceSampler,
+    isTelemetryEnabled: () => telemetry.enabled,
+    shutdownTelemetry: null,
+    shouldLogDebug: () => false,
+    getOtelRelayConfig: vi.fn(() => {
+      if (options.relayError) throw options.relayError;
+      return { url: new URL('https://otlp.example.invalid/v1/traces'), headers: options.relayHeaders || {} };
+    }),
+    setAutoUpdateEnabled,
+    appVersion: '0.0.0-test',
+    isDev: false,
+    iconPath: '/synthetic/icon.png',
+    mainDir,
+  });
+
+  return {
+    api, ipcHandlers, ipcListeners, instances, notifications, telemetry, store, authStore,
+    dialog, shell, session, kickRealtime, metrics, setAutoUpdateEnabled,
+    invoke: (channel, ...args) => ipcHandlers.get(channel)({}, ...args),
+    invokeFrom: (channel, event, ...args) => ipcHandlers.get(channel)(event, ...args),
+  };
+};
+
+const mainRendererEvent = (win) => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
+const foreignEvent = () => ({ sender: {}, senderFrame: { url: 'https://kick.com/' } });
+const flushTasks = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const fakeChild = () => {
+  const child = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.pid = 4242;
+  child.killed = false;
+  child.unref = vi.fn();
+  return child;
+};
+
+describe('main IPC handlers', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    spawn.mockReset();
+    spawnSync.mockReset();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  describe('external links', () => {
+    it('opens a clicked https link in the system browser and denies the new window', () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const [main] = h.instances;
+      const openWindow = main.webContents.setWindowOpenHandler.mock.calls[0][0];
+
+      expect(openWindow({ url: 'https://kick.com/channel-one' })).toEqual({ action: 'deny' });
+      expect(h.shell.openExternal).toHaveBeenCalledWith('https://kick.com/channel-one');
+    });
+
+    // Finding: the window-open handler passes any URL scheme to shell.openExternal, so a file: link
+    // reaches the OS shell. Expected behaviour is to refuse non-http(s) URLs. This fails today, so it is
+    // pinned with it.fails until the handler validates the scheme.
+    it.fails('does not hand non-http(s) links to the system shell', () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const openWindow = h.instances[0].webContents.setWindowOpenHandler.mock.calls[0][0];
+
+      openWindow({ url: 'file:///etc/passwd' });
+
+      expect(h.shell.openExternal).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('settings store', () => {
+    it('persists a store:set value and sends it to every open window', () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const [main] = h.instances;
+
+      h.invoke('store:set', { key: 'chatrooms', value: { showModActions: false } });
+
+      expect(h.store.store.chatrooms).toEqual({ showModActions: false });
+      expect(main.webContents.send).toHaveBeenCalledWith('store:updated', { chatrooms: { showModActions: false } });
+    });
+
+    it('turns auto-update off and dismisses the update banner when general.autoUpdate is false', () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const [main] = h.instances;
+
+      h.invoke('store:set', { key: 'general', value: { alwaysOnTop: false, autoUpdate: false } });
+
+      expect(h.setAutoUpdateEnabled).toHaveBeenCalledWith(false);
+      expect(main.webContents.send).toHaveBeenCalledWith('autoUpdater:dismiss');
+    });
+
+    it('throws for a general payload that is not an object instead of applying it', () => {
+      const h = createHarness();
+      h.api.createWindow();
+
+      expect(() => h.invoke('store:set', { key: 'general', value: null })).toThrow(TypeError);
+      expect(h.setAutoUpdateEnabled).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('sign out', () => {
+    it('clears tokens and cookies, reloads the main window and closes settings once confirmed', async () => {
+      const h = createHarness({ authValues: { SESSION_TOKEN: 'synthetic-token', KICK_SESSION: 'synthetic-session' } });
+      h.api.createWindow();
+      const [main] = h.instances;
+      h.invoke('settingsDialog:open', { data: null });
+      const settings = h.instances[1];
+
+      h.invoke('logout');
+      await vi.waitFor(() => expect(h.authStore.clear).toHaveBeenCalled());
+
+      expect(h.session.defaultSession.clearStorageData).toHaveBeenCalledWith({ storages: ['cookies'] });
+      expect(main.webContents.reload).toHaveBeenCalled();
+      expect(settings.close).toHaveBeenCalled();
+      expect(h.kickRealtime.close).toHaveBeenCalled();
+    });
+
+    it('keeps the session when the sign-out prompt is cancelled', async () => {
+      const h = createHarness({ authValues: { SESSION_TOKEN: 'synthetic-token' } });
+      h.api.createWindow();
+      h.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 });
+
+      h.invoke('logout');
+      await flushTasks();
+
+      expect(h.authStore.clear).not.toHaveBeenCalled();
+      expect(h.session.defaultSession.clearStorageData).not.toHaveBeenCalled();
+      expect(h.instances[0].webContents.reload).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Kick sign-in', () => {
+    it('stores the decoded Kick session cookies and closes the auth dialog when sign-in completes', async () => {
+      const h = createHarness();
+      h.session.defaultSession.cookies.get.mockResolvedValue([
+        { name: 'session_token', value: 'synthetic%2Btoken' },
+        { name: 'kick_session', value: 'synthetic-session' },
+      ]);
+      h.api.createWindow();
+      h.invoke('authDialog:open');
+      const authDialog = h.instances[1];
+
+      const pending = h.invoke('authDialog:auth', { data: { type: 'kick' } });
+      await vi.waitFor(() => expect(h.authStore.set).toHaveBeenCalledTimes(2), { timeout: 3000 });
+      await expect(pending).resolves.toBeUndefined();
+
+      expect(h.authStore.set).toHaveBeenCalledWith('SESSION_TOKEN', 'synthetic+token');
+      expect(h.authStore.set).toHaveBeenCalledWith('KICK_SESSION', 'synthetic-session');
+      expect(authDialog.close).toHaveBeenCalled();
+      expect(h.kickRealtime.close).toHaveBeenCalled();
+    }, 10000);
+  });
+
+  describe('live notifications', () => {
+    const livePayload = { chatroomId: '9001', streamerName: 'channel-one', streamTitle: 'Synthetic stream' };
+
+    it('raises a silent native notification for a valid payload from the main renderer', () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const main = h.instances[0];
+
+      const shown = h.invokeFrom('liveNotification:show', mainRendererEvent(main), livePayload);
+
+      expect(shown).toBe(true);
+      expect(h.notifications).toHaveLength(1);
+      expect(h.notifications[0].options).toEqual({
+        title: 'channel-one is live',
+        body: 'Synthetic stream',
+        silent: true,
+      });
+      expect(h.notifications[0].show).toHaveBeenCalled();
+    });
+
+    it('drops a payload whose chatroom id is not numeric and shows nothing', () => {
+      const h = createHarness();
+      h.api.createWindow();
+
+      const shown = h.invokeFrom('liveNotification:show', mainRendererEvent(h.instances[0]), {
+        ...livePayload,
+        chatroomId: '9001;drop',
+      });
+
+      expect(shown).toBe(false);
+      expect(h.notifications).toHaveLength(0);
+    });
+
+    it('refuses a sender that is not the main renderer frame', () => {
+      const h = createHarness();
+      h.api.createWindow();
+
+      expect(() => h.invokeFrom('liveNotification:show', foreignEvent(), livePayload))
+        .toThrow('IPC is restricted to the main renderer');
+      expect(h.notifications).toHaveLength(0);
+    });
+  });
+
+  describe('realtime room list', () => {
+    it('forwards room updates only from the main renderer frame', () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const rooms = [{ chatroomId: '9001' }];
+
+      h.invokeFrom('kick:realtime:set-rooms', mainRendererEvent(h.instances[0]), rooms);
+      expect(h.kickRealtime.setRooms).toHaveBeenCalledWith(rooms);
+
+      expect(() => h.invokeFrom('kick:realtime:set-rooms', foreignEvent(), rooms))
+        .toThrow('IPC is restricted to the main renderer');
+      expect(h.kickRealtime.setRooms).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('chat logs', () => {
+    it('keeps one entry per message id in time order and returns them for the user', async () => {
+      const h = createHarness();
+      const at = (seconds) => new Date(seconds * 1000).toISOString();
+      const add = (id, createdAt) => h.invoke('chatLogs:add', {
+        data: { chatroomId: '9001', userId: 'viewer-a', message: { id, created_at: createdAt, content: `m${id}` } },
+      });
+
+      await add(2, at(2));
+      await add(1, at(1));
+      await add(2, at(2));
+      const logs = await h.invoke('chatLogs:get', { data: { chatroomId: '9001', userId: 'viewer-a' } });
+
+      expect(logs.map((message) => message.id)).toEqual([1, 2]);
+    });
+
+    it('refuses a message with no sender id and stores nothing', async () => {
+      const h = createHarness();
+
+      const result = await h.invoke('chatLogs:add', {
+        data: { chatroomId: '9001', userId: null, message: { id: 1, content: 'synthetic' } },
+      });
+
+      expect(result).toBeNull();
+      expect(await h.invoke('chatLogs:get', { data: { chatroomId: '9001', userId: null } })).toEqual([]);
+    });
+  });
+
+  describe('telemetry relay', () => {
+    it('records renderer errors only while telemetry consent is on', () => {
+      const h = createHarness({ telemetryEnabled: false });
+
+      h.invoke('telemetry:recordError', { error: { message: 'boom' } });
+      expect(h.metrics.recordError).not.toHaveBeenCalled();
+
+      h.telemetry.enabled = true;
+      h.invoke('telemetry:recordError', { error: { message: 'boom' } });
+      expect(h.metrics.recordError).toHaveBeenCalledTimes(1);
+      expect(h.metrics.recordError.mock.calls[0][0].message).toBe('boom');
+    });
+
+    it('reports the relay as ready without sending destination headers to the renderer', async () => {
+      const h = createHarness({ relayHeaders: { Authorization: 'Basic synthetic-credential' } });
+
+      const config = await h.invoke('otel:get-config');
+
+      expect(config).toEqual({
+        ok: true,
+        useIpcRelay: true,
+        deploymentEnv: expect.any(String),
+        appVersion: '0.0.0-test',
+      });
+      expect(JSON.stringify(config)).not.toContain('synthetic-credential');
+    });
+
+    it('reports a missing relay destination as a failed export', async () => {
+      const h = createHarness({ relayError: new Error('missing_endpoint') });
+
+      const result = await h.invoke('otel:trace-export-json', { resourceSpans: [] });
+
+      expect(result).toEqual({ ok: false, reason: 'missing_endpoint', requestId: expect.any(String) });
+    });
+  });
+
+  describe('notification sounds', () => {
+    it('falls back to the default sound for a name that matches no bundled sound', () => {
+      const h = createHarness();
+
+      const url = h.invoke('notificationSounds:getSoundUrl', { soundFile: '../../etc/passwd' });
+
+      expect(url).toMatch(/^file:\/\/.*default\.wav$/);
+    });
+  });
+
+  describe('native message box', () => {
+    it('passes the request through with defaults and makes the last button the cancel button', async () => {
+      const h = createHarness();
+      h.api.createWindow();
+
+      await h.invoke('utils:showNotification', {
+        title: 'Synthetic title',
+        message: 'Synthetic message',
+        buttons: ['Yes', 'No'],
+      });
+
+      expect(h.dialog.showMessageBox).toHaveBeenCalledWith(h.instances[0], expect.objectContaining({
+        title: 'Synthetic title',
+        message: 'Synthetic message',
+        buttons: ['Yes', 'No'],
+        defaultId: 0,
+        cancelId: 1,
+      }));
+    });
+  });
+
+  describe('streamlink launch', () => {
+    const streamlinkStore = (overrides = {}) => ({
+      streamlink: { enabled: true, quality: '720p', player: 'mpv', kickLowLatency: true, customArgs: '', ...overrides },
+    });
+
+    it('rejects a username that is not a Kick slug without spawning anything', async () => {
+      const h = createHarness({ storeData: streamlinkStore() });
+
+      const result = await h.invoke('streamlink:launch', { username: 'channel-one; rm -rf /' });
+
+      expect(result).toEqual({ success: false, error: 'Invalid username provided for Streamlink' });
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    it('starts Streamlink on the channel URL with the saved quality and player', async () => {
+      vi.spyOn(fs, 'existsSync').mockReturnValue(false);
+      spawnSync.mockReturnValue({ status: 0 });
+      spawn.mockImplementation(() => {
+        const child = fakeChild();
+        setImmediate(() => child.emit('exit', 0));
+        return child;
+      });
+      const h = createHarness({ storeData: streamlinkStore() });
+
+      const result = await h.invoke('streamlink:launch', { username: 'channel-one' });
+
+      expect(result).toEqual({
+        success: true,
+        username: 'channel-one',
+        streamUrl: 'https://kick.com/channel-one',
+        quality: '720p',
+        player: 'mpv',
+        args: expect.any(String),
+      });
+      const [, args] = spawn.mock.calls[0];
+      expect(args.slice(0, 2)).toEqual(['https://kick.com/channel-one', '720p']);
+      expect(args).toEqual(expect.arrayContaining(['--player', 'mpv', '--kick-low-latency']));
+    });
+
+    it('retries at best quality when the requested quality is unavailable', async () => {
+      vi.spyOn(fs, 'existsSync').mockReturnValue(false);
+      spawnSync.mockReturnValue({ status: 0 });
+      spawn
+        .mockImplementationOnce(() => {
+          const child = fakeChild();
+          setImmediate(() => {
+            child.stderr.emit('data', Buffer.from('No playable streams found'));
+            child.emit('exit', 1);
+          });
+          return child;
+        })
+        .mockImplementationOnce(() => {
+          const child = fakeChild();
+          setImmediate(() => child.emit('exit', 0));
+          return child;
+        });
+      const h = createHarness({ storeData: streamlinkStore() });
+
+      const result = await h.invoke('streamlink:launch', { username: 'channel-one' });
+
+      expect(result).toMatchObject({
+        success: true,
+        quality: 'best',
+        fallback: true,
+        originalQuality: '720p',
+      });
+      expect(spawn).toHaveBeenCalledTimes(2);
+      expect(spawn.mock.calls[1][1][1]).toBe('best');
+    });
+  });
+});

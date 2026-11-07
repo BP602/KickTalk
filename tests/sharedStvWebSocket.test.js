@@ -1,0 +1,366 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { once } from 'node:events';
+import WebSocket, { WebSocketServer } from 'ws';
+import SharedStvWebSocket from '../utils/services/seventv/sharedStvWebSocket.js';
+
+// Captured before fake timers are installed so polling keeps running on real time.
+const realSetTimeout = globalThis.setTimeout;
+const settleReal = (ms = 30) => new Promise((resolve) => realSetTimeout(resolve, ms));
+
+async function until(predicate, description, timeout = 2000) {
+  const deadline = Date.now() + timeout;
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${description}`);
+    await settleReal(5);
+  }
+}
+
+const INVALID_STV_NULL_ID = '00000000000000000000000000';
+const ROOM_A = { id: 101, kickId: 501, stvId: 'stv-7', setId: 'set-A' };
+const ROOM_B = { id: 102, kickId: 502, stvId: 'stv-8', setId: 'set-B' };
+// Delay before each retry after a failed handshake: 1000 * 2^(step - 1), step capped at 5.
+const BACKOFF_DELAYS = [1000, 2000, 4000, 8000, 16000, 16000];
+
+const userSub = (stvId) => ({ op: 35, type: 'user.*', condition: { object_id: stvId } });
+const emoteSetSub = (setId) => ({ op: 35, type: 'emote_set.*', condition: { object_id: setId } });
+const emoteSetUnsub = (setId) => ({ op: 36, type: 'emote_set.*', condition: { object_id: setId } });
+const roomSubs = ({ kickId, setId }) => [
+  { op: 35, type: 'cosmetic.*', condition: { platform: 'KICK', ctx: 'channel', id: String(kickId) } },
+  { op: 35, type: 'entitlement.*', condition: { platform: 'KICK', ctx: 'channel', id: String(kickId) } },
+  emoteSetSub(setId),
+];
+
+// Loopback stand-in for the 7TV EventAPI. Records every client frame per connection.
+async function startLoopbackServer() {
+  const state = { handshakes: 0, rejectHandshakes: false, sessions: [] };
+  const server = new WebSocketServer({
+    host: '127.0.0.1',
+    port: 0,
+    verifyClient: (_info, done) => {
+      state.handshakes += 1;
+      if (state.rejectHandshakes) done(false, 503, 'Service Unavailable');
+      else done(true);
+    },
+  });
+  server.on('connection', (socket) => {
+    const session = { socket, frames: [], closed: false };
+    state.sessions.push(session);
+    socket.on('message', (data) => session.frames.push(JSON.parse(data.toString())));
+    socket.on('close', () => { session.closed = true; });
+  });
+  await once(server, 'listening');
+  return {
+    state,
+    port: server.address().port,
+    async stop() {
+      for (const client of server.clients) client.terminate();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+const originalWebSocket = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
+
+// The module hard-codes wss://events.7tv.io/v3, so the global WebSocket is pointed at the loopback server.
+function routeWebSocketTo(port) {
+  class LoopbackWebSocket extends WebSocket {
+    constructor(url, protocols) {
+      super(url.replace('wss://events.7tv.io', `ws://127.0.0.1:${port}`), protocols);
+    }
+  }
+  Object.defineProperty(globalThis, 'WebSocket', { value: LoopbackWebSocket, configurable: true, writable: true });
+}
+
+function restoreWebSocket() {
+  if (originalWebSocket) Object.defineProperty(globalThis, 'WebSocket', originalWebSocket);
+  else delete globalThis.WebSocket;
+}
+
+let harness;
+let sockets;
+
+const latestSession = () => harness.state.sessions.at(-1);
+const subscribedFrames = () => (latestSession()?.frames ?? [])
+  .map(({ op, d }) => ({ op, type: d.type, condition: d.condition }));
+const track = (sock) => { sockets.push(sock); return sock; };
+const addRoom = (sock, room) => sock.addChatroom(room.id, room.kickId, room.stvId, room.setId);
+const collect = (target, type) => {
+  const details = [];
+  target.addEventListener(type, (event) => details.push(event.detail));
+  return details;
+};
+const sendRaw = (payload) => latestSession().socket.send(typeof payload === 'string' ? payload : JSON.stringify(payload));
+const sendDispatch = (type, body) => sendRaw({ op: 0, d: { type, body } });
+
+async function connectAndSubscribe(sock, frameCount) {
+  sock.connect();
+  await until(() => sock.getConnectionState() === 'connected', 'socket to open');
+  // onopen waits one second before it sends subscriptions.
+  await vi.advanceTimersByTimeAsync(1000);
+  await until(() => subscribedFrames().length >= frameCount, `${frameCount} subscription frames`);
+}
+
+async function dropByServer(sock, code, reason) {
+  latestSession().socket.close(code, reason);
+  await until(() => sock.getConnectionState() === 'disconnected', 'client to notice the drop');
+}
+
+beforeEach(async () => {
+  harness = await startLoopbackServer();
+  routeWebSocketTo(harness.port);
+  sockets = [];
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+});
+
+afterEach(async () => {
+  for (const sock of sockets) sock.close();
+  vi.useRealTimers();
+  restoreWebSocket();
+  await harness.stop();
+  vi.restoreAllMocks();
+});
+
+describe('SharedStvWebSocket subscriptions', () => {
+  it('subscribes user, cosmetic, entitlement and emote-set events for every room once the socket opens', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    addRoom(sock, ROOM_B);
+
+    await connectAndSubscribe(sock, 7);
+
+    expect(subscribedFrames()).toEqual([userSub('stv-7'), ...roomSubs(ROOM_A), ...roomSubs(ROOM_B)]);
+  });
+
+  it('subscribes a room added while connected without resending existing subscriptions', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    await connectAndSubscribe(sock, 4);
+
+    addRoom(sock, ROOM_B);
+    await until(() => subscribedFrames().length >= 7, 'room B subscriptions');
+
+    expect(subscribedFrames()).toEqual([userSub('stv-7'), ...roomSubs(ROOM_A), ...roomSubs(ROOM_B)]);
+  });
+
+  it('sends nothing new when a connected room is re-added or its emote set is unchanged', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    await connectAndSubscribe(sock, 4);
+
+    addRoom(sock, ROOM_A);
+    sock.updateChatroom(ROOM_A.id, ROOM_A.kickId, ROOM_A.stvId, ROOM_A.setId);
+    // Frames arrive in send order, so room B's frames prove the duplicate calls sent nothing.
+    addRoom(sock, ROOM_B);
+    await until(() => subscribedFrames().length >= 7, 'room B subscriptions');
+
+    expect(subscribedFrames()).toEqual([userSub('stv-7'), ...roomSubs(ROOM_A), ...roomSubs(ROOM_B)]);
+  });
+
+  it('unsubscribes the old emote set and subscribes the new one when a room changes emote set', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    await connectAndSubscribe(sock, 4);
+
+    sock.updateChatroom(ROOM_A.id, ROOM_A.kickId, ROOM_A.stvId, 'set-A2');
+    await until(() => subscribedFrames().length >= 6, 'emote set change frames');
+
+    expect(subscribedFrames().slice(4)).toEqual([emoteSetUnsub('set-A'), emoteSetSub('set-A2')]);
+  });
+
+  it('skips the subscriptions that lack valid 7TV or Kick ids', async () => {
+    const sock = track(new SharedStvWebSocket());
+    sock.addChatroom(ROOM_A.id, '0', '0', INVALID_STV_NULL_ID);
+    addRoom(sock, ROOM_B);
+
+    await connectAndSubscribe(sock, 4);
+
+    expect(subscribedFrames()).toEqual([userSub('stv-8'), ...roomSubs(ROOM_B)]);
+  });
+});
+
+describe('SharedStvWebSocket reconnection', () => {
+  it('re-sends every subscription on the new socket after the server drops the connection', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    addRoom(sock, ROOM_B);
+    await connectAndSubscribe(sock, 7);
+
+    await dropByServer(sock, 1012, 'restart');
+    await vi.advanceTimersByTimeAsync(1000);
+    await until(() => harness.state.sessions.length === 2, 'reconnect');
+    await until(() => sock.getConnectionState() === 'connected', 'reconnected socket to open');
+    await vi.advanceTimersByTimeAsync(1000);
+    await until(() => subscribedFrames().length >= 7, 'resubscriptions on the new socket');
+
+    expect(subscribedFrames()).toEqual([userSub('stv-7'), ...roomSubs(ROOM_A), ...roomSubs(ROOM_B)]);
+  });
+
+  it('backs off between failed handshakes, doubling from 1s and capping at 16s', async () => {
+    harness.state.rejectHandshakes = true;
+    const sock = track(new SharedStvWebSocket());
+    sock.connect();
+
+    for (const [index, delay] of BACKOFF_DELAYS.entries()) {
+      const attempt = index + 1;
+      // A retry is only scheduled after the client has processed the rejected handshake.
+      await until(() => vi.getTimerCount() > 0, `retry ${attempt} to be scheduled`);
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(harness.state.handshakes).toBe(attempt);
+      await vi.advanceTimersByTimeAsync(1);
+      await until(() => harness.state.handshakes === attempt + 1, `handshake ${attempt + 1}`);
+    }
+  });
+
+  it('stops reconnecting after an Invalid Payload close when no room has a valid 7TV id', async () => {
+    const sock = track(new SharedStvWebSocket());
+    sock.addChatroom(ROOM_A.id, ROOM_A.kickId, '0', '0');
+    await connectAndSubscribe(sock, 2);
+
+    await dropByServer(sock, 1008, 'Invalid Payload');
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(sock.getConnectionState()).toBe('disconnected');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('reconnects after an Invalid Payload close when a room has a valid 7TV id', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    await connectAndSubscribe(sock, 4);
+
+    await dropByServer(sock, 1008, 'Invalid Payload');
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    await vi.advanceTimersByTimeAsync(1000);
+
+    await until(() => harness.state.sessions.length === 2, 'reconnect');
+  });
+});
+
+describe('SharedStvWebSocket event routing', () => {
+  it('routes an emote_set.update to the room whose emote set matches', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    addRoom(sock, ROOM_B);
+    await connectAndSubscribe(sock, 7);
+    const messages = collect(sock, 'message');
+
+    const body = { id: 'set-B', pushed: [], pulled: [], updated: [] };
+    sendDispatch('emote_set.update', body);
+    await until(() => messages.length === 1, 'routed emote set update');
+
+    expect(messages).toEqual([{ body, type: 'emote_set.update', chatroomId: 102, isPersonalEmoteSet: false }]);
+  });
+
+  it('flags a personal (kind 3) emote-set update as global with no chatroom', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    await connectAndSubscribe(sock, 4);
+    const messages = collect(sock, 'message');
+
+    const body = { id: 'personal-set', kind: 3, pushed: [], pulled: [], updated: [] };
+    sendDispatch('emote_set.update', body);
+    await until(() => messages.length === 1, 'personal emote set update');
+
+    expect(messages).toEqual([{ body, type: 'emote_set.update', chatroomId: null, isPersonalEmoteSet: true }]);
+  });
+
+  it('delivers cosmetic, entitlement and user events with the original type and no chatroom', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    addRoom(sock, ROOM_B);
+    await connectAndSubscribe(sock, 7);
+    const messages = collect(sock, 'message');
+
+    const cosmetic = { id: 'cos-1', kind: 'BADGE' };
+    const entitlement = { id: 'ent-1', object: { kind: 'BADGE' } };
+    const userBody = { id: 'stv-7', username: 'viewer' };
+    sendDispatch('cosmetic.create', cosmetic);
+    sendDispatch('entitlement.delete', entitlement);
+    sendDispatch('user.update', userBody);
+    await until(() => messages.length === 3, 'three routed events');
+
+    expect(messages).toEqual([
+      { body: cosmetic, type: 'cosmetic.create', chatroomId: null },
+      { body: entitlement, type: 'entitlement.delete', chatroomId: null },
+      { body: userBody, type: 'user.update', chatroomId: null },
+    ]);
+  });
+
+  it('drops malformed, bodiless and unknown-type frames without closing the socket', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    await connectAndSubscribe(sock, 4);
+    const messages = collect(sock, 'message');
+
+    sendRaw('{"op":0');
+    sendRaw({ op: 0, d: { type: 'cosmetic.create' } });
+    sendDispatch('emote.unknown', { id: 'x' });
+    sendDispatch('cosmetic.create', { id: 'sentinel' });
+    await until(() => messages.length === 1, 'sentinel event');
+
+    expect(messages).toEqual([{ body: { id: 'sentinel' }, type: 'cosmetic.create', chatroomId: null }]);
+    expect(sock.getConnectionState()).toBe('connected');
+  });
+
+  it('dispatches one connection-success event listing the rooms once subscriptions are sent', async () => {
+    const sock = track(new SharedStvWebSocket());
+    const connections = collect(sock, 'connection');
+    addRoom(sock, ROOM_A);
+    addRoom(sock, ROOM_B);
+
+    await connectAndSubscribe(sock, 7);
+    await until(() => connections.length >= 1, 'connection event');
+
+    expect(connections).toEqual([{ type: 'system', content: 'connection-success', chatrooms: [101, 102] }]);
+  });
+});
+
+describe('SharedStvWebSocket teardown', () => {
+  it('close() cancels a scheduled retry and never reconnects', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    await connectAndSubscribe(sock, 4);
+
+    await dropByServer(sock, 1012, 'restart');
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    sock.close();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(sock.getConnectionState()).toBe('disconnected');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('removing the last room closes the socket and does not reconnect', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    await connectAndSubscribe(sock, 4);
+
+    sock.removeChatroom(ROOM_A.id);
+    await until(() => latestSession().closed, 'server to see the socket close');
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(sock.getChatroomCount()).toBe(0);
+    expect(sock.getConnectionState()).toBe('disconnected');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('SharedStvWebSocket known bugs', () => {
+  // BUG: findChatroomForEvent returns null both for a personal set and for a channel set that matches no
+  // room. The dispatch then sets isPersonalEmoteSet = (chatroomId === null), so an unmatched channel set is
+  // treated as personal (global) by ChatProvider.handleEmoteSetUpdate.
+  // Repro: one room with set 'set-A'; server sends emote_set.update { id: 'set-unknown', kind: 1 }.
+  it.fails('does not flag a channel emote-set update that matches no room as personal', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    await connectAndSubscribe(sock, 4);
+    const messages = collect(sock, 'message');
+
+    sendDispatch('emote_set.update', { id: 'set-unknown', kind: 1, pushed: [], pulled: [], updated: [] });
+    await until(() => messages.length === 1, 'emote set update');
+
+    expect(messages[0].isPersonalEmoteSet).toBe(false);
+  });
+});
