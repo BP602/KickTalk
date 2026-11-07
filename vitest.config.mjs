@@ -5,6 +5,11 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   test: {
     exclude: [...configDefaults.exclude, '.worktrees/**', '.scratch/**'],
+    coverage: {
+      provider: 'v8',
+      include: ['src/**', 'utils/**'],
+      reporter: ['text-summary', 'html', 'json-summary'],
+    },
   },
   plugins: [react()],
   resolve: {

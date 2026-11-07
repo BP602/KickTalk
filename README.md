@@ -418,8 +418,8 @@ With telemetry enabled, `chat.send` / `chat.reply` and their API child spans ret
 
 ```bash
 npm run test:messages
-# All local regression suites:
-npx vitest run
+# All local regression suites (CI also runs this with coverage):
+npm test
 ```
 
 Verification on 2026-10-15: 51 send-failure/UI/real-SDK regressions and 71 existing realtime/tooling regressions passed. An isolated Chromium surface used the actual store, message component, parser and SCSS with synthetic bridge responses to exercise mapped/fallback/timeout text, copy, one-click retry, pending/confirmed transitions, keyboard focus and 320 px wrapping. An isolated Electron preload fixture used actual Axios over loopback HTTP for both send methods and verified safe error envelopes and stripped success responses. No saved account, live send or automatic retry was used. Production build passed; lint reported 0 errors and 319 warnings. The cause of the previously reported isolated failed send is still unknown.
