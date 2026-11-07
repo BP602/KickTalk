@@ -2,14 +2,45 @@ import { fileURLToPath } from 'node:url';
 import { configDefaults, defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
+// Test files that need a DOM. Every other test file runs in the node project.
+// Add a new DOM test here; it is excluded from the node project automatically.
+const jsdomTests = [
+  'tests/emoteImageLifecycle.test.jsx',
+  'tests/profileImageFallback.test.jsx',
+  'tests/replyComposers.test.jsx',
+  'tests/streamerCardImage.test.jsx',
+  'tests/tabAvatar.test.jsx',
+  'tests/useAccessibleKickEmotes.test.jsx',
+];
+
+const exclude = [...configDefaults.exclude, '.worktrees/**', '.scratch/**'];
+
 export default defineConfig({
   test: {
-    exclude: [...configDefaults.exclude, '.worktrees/**', '.scratch/**'],
     coverage: {
       provider: 'v8',
       include: ['src/**', 'utils/**'],
       reporter: ['text-summary', 'html', 'json-summary'],
     },
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'node',
+          environment: 'node',
+          exclude: [...exclude, ...jsdomTests],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'jsdom',
+          environment: 'jsdom',
+          include: jsdomTests,
+          exclude,
+        },
+      },
+    ],
   },
   plugins: [react()],
   resolve: {

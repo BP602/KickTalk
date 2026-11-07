@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { isHighlightedMessage, isOwnMessage } from '../src/renderer/src/utils/messageIdentity';
 

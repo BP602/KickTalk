@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { afterEach, expect, it } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import StreamerCardImage from '../src/renderer/src/components/Chat/StreamerCardImage';

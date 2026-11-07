@@ -1,43 +1,17 @@
-// @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import './support/memoryLocalStorage';
+import './support/storeIsolation';
+import './support/componentStubs';
 
-// Node's experimental localStorage shadows jsdom's and is unusable here, so the store gets an in-memory one.
-vi.hoisted(() => {
-  const values = new Map();
-  const storage = {
-    getItem: (key) => (values.has(key) ? values.get(key) : null),
-    setItem: (key, value) => values.set(key, String(value)),
-    removeItem: (key) => values.delete(key),
-    clear: () => values.clear(),
-    key: (index) => [...values.keys()][index] ?? null,
-    get length() {
-      return values.size;
-    },
-  };
-  Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true });
-  if (typeof window !== 'undefined') {
-    Object.defineProperty(window, 'localStorage', { value: storage, configurable: true });
-  }
-});
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import useChatStore from '../src/renderer/src/providers/ChatProvider';
 import EmoteDialogs from '../src/renderer/src/components/Chat/Input/EmoteDialogs';
 import User from '../src/renderer/src/components/Dialogs/User';
 
 // Keep unrelated startup services and heavy children out of these rendering tests.
-vi.mock('../utils/fetchQueue', () => ({ default: vi.fn() }));
-vi.mock('../utils/services/connectionManager', () => ({ default: vi.fn() }));
-vi.mock('../src/renderer/src/providers/CosmeticsProvider', () => ({ default: vi.fn() }));
-vi.mock('../utils/services/seventv/stvAPI', () => ({ sendUserPresence: vi.fn() }));
-vi.mock('../utils/services/kick/kickAPI', () => ({ getKickTalkDonators: vi.fn() }));
 vi.mock('../src/renderer/src/components/Chat/hooks/useAllStvEmotes', () => ({ useAllStvEmotes: () => [] }));
 vi.mock('../src/renderer/src/components/Cosmetics/EmoteImage', () => ({ default: () => null }));
 vi.mock('../src/renderer/src/components/Messages/Message', () => ({ default: () => null }));
-vi.mock('../src/renderer/src/components/Cosmetics/Badges', () => ({
-  KickBadges: () => null,
-  KickTalkBadges: () => null,
-  StvBadges: () => null,
-}));
 
 const dead = 'https://fixture.invalid/profile-old.webp';
 const defaultProfilePicture = 'https://kick.com/img/default-profile-pictures/default2.jpeg';

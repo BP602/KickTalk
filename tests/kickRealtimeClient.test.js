@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import KickRealtimeClient from '../utils/services/kick/kickRealtimeClient.js';
 

@@ -1,22 +1,8 @@
-// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import './support/storeIsolation';
+import './support/componentStubs';
+import './support/messageStubs';
 import { findChatroomId, isLiveNotificationEnabled, withLiveNotification } from '../src/renderer/src/utils/liveNotifications';
-
-// Keep unrelated startup services out of this real store/action integration test.
-vi.mock('../utils/fetchQueue', () => ({ default: vi.fn() }));
-vi.mock('../utils/services/connectionManager', () => ({ default: vi.fn() }));
-vi.mock('../src/renderer/src/providers/CosmeticsProvider', () => ({ default: vi.fn() }));
-vi.mock('../utils/services/seventv/stvAPI', () => ({ sendUserPresence: vi.fn() }));
-vi.mock('../utils/services/kick/kickAPI', () => ({ getKickTalkDonators: vi.fn() }));
-vi.mock('../src/renderer/src/utils/MessageParser', () => ({
-  clearChatroomEmoteCache: vi.fn(),
-  MessageParser: ({ message }) => message.content,
-}));
-vi.mock('../src/renderer/src/components/Cosmetics/Badges', () => ({
-  KickBadges: () => null, KickTalkBadges: () => null, StvBadges: () => null,
-}));
-vi.mock('../src/renderer/src/components/Messages/ModActions', () => ({ default: () => null }));
-vi.mock('../src/renderer/src/utils/ChatUtils', () => ({ getTimestampFormat: () => '' }));
 
 describe('live notification settings', () => {
   it('is off for every streamer by default', () => {
