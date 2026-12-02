@@ -589,6 +589,7 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
           'service.namespace': 'kicktalk',
           'service.version': appVersion,
           'service.instance.id': instanceId,
+          ...(cfg.appSessionId ? { 'app.session.id': cfg.appSessionId } : {}),
           'deployment.environment': deploymentEnv || 'development'
         })),
         spanProcessors: [new SimpleSpanProcessor({ exporter })]

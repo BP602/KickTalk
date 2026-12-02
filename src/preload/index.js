@@ -38,6 +38,19 @@ import { getUserStvProfile, getChannelEmotes, getChannelEmotesResult } from "../
 import { CHAT_ERROR_CODES } from "../../utils/constants";
 import Store from "electron-store";
 
+// Never send error messages/stacks or transport payloads through this operational boundary.
+const runtimeErrorTypes = new Set(['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'URIError', 'EvalError', 'AggregateError']);
+const reportRuntimeEvent = (event) => {
+  try {
+    return ipcRenderer.invoke('telemetry:runtime-event', event).catch(() => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+};
+const reportRuntimeFailure = (source, errorName) => reportRuntimeEvent({
+  kind: 'failure', source, errorType: runtimeErrorTypes.has(errorName) ? errorName : 'Error',
+});
+
 try {
   const authStore = new Store({
     fileExtension: "env",
@@ -75,6 +88,7 @@ const validateSessionToken = async () => {
   if (!authSession.token || !authSession.session) {
     console.log("[Session Validation]: No session tokens available");
     authStore.clear();
+    void reportRuntimeEvent({ kind: 'auth', outcome: authSession.token || authSession.session ? 'incomplete' : 'anonymous' });
     return false;
   }
 
@@ -85,6 +99,7 @@ const validateSessionToken = async () => {
     if (!data?.id) {
       console.warn("[Session Validation]: No user data received");
       authStore.clear();
+      void reportRuntimeEvent({ kind: 'auth', outcome: 'missing_identity' });
 
       return false;
     }
@@ -117,9 +132,17 @@ const validateSessionToken = async () => {
     }
 
     console.log("[Session Validation]: Session validated successfully");
+    void reportRuntimeEvent({ kind: 'auth', outcome: 'valid' });
     return true;
   } catch (error) {
     console.error("Error validating session token:", error);
+    const status = error?.response?.status;
+    const failureType = Number.isInteger(status) && status >= 100 && status <= 599
+      ? 'http_error' : ['ETIMEDOUT', 'ECONNABORTED'].includes(error?.code) ? 'timeout' : 'request_failed';
+    void reportRuntimeEvent({
+      kind: 'auth', outcome: status === 401 || status === 403 ? 'denied' : 'unavailable', failureType,
+      ...(failureType === 'http_error' ? { status } : {}),
+    });
     return false;
   }
 };
@@ -205,33 +228,24 @@ const initialLoadResult = async (load) => {
 // Simple readiness bridge for the renderer (contextIsolation-safe)
 let __preloadReady = false;
 let __preloadWaiters = [];
+const __runPreloadCallback = (cb) => {
+  try {
+    const result = cb();
+    if (result && typeof result.then === 'function') {
+      result.catch((err) => {
+        console.error('[Preload:onReady] Callback rejected:', err);
+        void reportRuntimeFailure('preload_rejection', err?.name);
+      });
+    }
+  } catch (err) {
+    console.error('[Preload:onReady] Callback threw:', err);
+    void reportRuntimeFailure('preload_exception', err?.name);
+  }
+};
 const __signalPreloadReady = () => {
   __preloadReady = true;
   try {
-    __preloadWaiters.forEach((cb) => {
-      try {
-        const result = cb();
-        if (result && typeof result.then === 'function') {
-          result.catch((err) => {
-            console.error('[Preload:onReady] Callback rejected:', err);
-            ipcRenderer.invoke('telemetry:recordError', {
-              error: err?.message || String(err),
-              stack: err?.stack,
-              component: 'preload_onReady',
-              type: 'promise_rejection',
-            }).catch(() => {});
-          });
-        }
-      } catch (err) {
-        console.error('[Preload:onReady] Callback threw:', err);
-        ipcRenderer.invoke('telemetry:recordError', {
-          error: err?.message || String(err),
-          stack: err?.stack,
-          component: 'preload_onReady',
-          type: 'exception',
-        }).catch(() => {});
-      }
-    });
+    __preloadWaiters.forEach(__runPreloadCallback);
   } finally {
     __preloadWaiters = [];
   }
@@ -260,11 +274,13 @@ const initializePreload = async () => {
       }
     } catch (e) {
       console.warn("[Preload]: Failed to sync settings to localStorage:", e?.message || e);
+      void reportRuntimeFailure('preload_settings', e?.name);
     }
 
     console.log("[Preload]: Initialization complete");
   } catch (error) {
     console.error("[Preload]: Initialization failed:", error);
+    void reportRuntimeFailure('preload_initialize', error?.name);
   } finally {
     // Always signal readiness to the renderer (success or failure)
     __signalPreloadReady();
@@ -283,7 +299,7 @@ if (process.contextIsolated) {
         try {
           if (typeof cb !== "function") return () => {};
           if (__preloadReady) {
-            try { cb(); } catch {}
+            __runPreloadCallback(cb);
             return () => {};
           }
           __preloadWaiters.push(cb);
@@ -618,6 +634,10 @@ if (process.contextIsolated) {
 
       // Telemetry utilities
       telemetry: {
+        // Fixed failure categories; current consent is enforced in main, not inferred from renderer SDK state.
+        recordRuntimeFailure: reportRuntimeFailure,
+        recordTransportEvent: ({ transport, state, attempt, delayMs, code, reason } = {}) =>
+          reportRuntimeEvent({ kind: 'transport', transport, state, attempt, delayMs, code, reason }),
         recordMessageSent: (chatroomId, messageType, duration, success, streamerName) =>
           ipcRenderer.invoke("telemetry:recordMessageSent", { chatroomId, messageType, duration, success, streamerName }),
         recordError: (error, context) =>
@@ -688,6 +708,7 @@ if (process.contextIsolated) {
     });
    } catch (error) {
     console.error("Failed to expose APIs:", error);
+    void reportRuntimeFailure('preload_initialize', error?.name);
     contextBridge.exposeInMainWorld("app", {
       store: {
         get: async () => undefined,
@@ -702,6 +723,7 @@ if (process.contextIsolated) {
   }
 } catch (error) {
   console.error("Preload script failed:", error);
+  void reportRuntimeFailure('preload_initialize', error?.name);
   if (process.contextIsolated) {
     contextBridge.exposeInMainWorld("app", {
       store: {

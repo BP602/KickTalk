@@ -5,7 +5,9 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 
 // Load telemetry only after the preload script has finished initializing
-const loadTelemetry = () => import("./telemetry/webTracing");
+const loadTelemetry = () => import("./telemetry/webTracing").catch((error) => {
+  window.app?.telemetry?.recordRuntimeFailure?.('renderer_telemetry', error?.name)?.catch?.(() => {});
+});
 
 // Attach when the preload bridge is available and ready; avoid eager fallback
 const attachWhenPreloadReady = () => {
@@ -39,23 +41,11 @@ if (!attachWhenPreloadReady()) {
 
 // Global error handlers for automatic telemetry reporting
 window.addEventListener('error', (event) => {
-  window.app?.telemetry?.recordError?.(event.error || new Error(event.message), {
-    component: 'global_error_handler',
-    operation: 'unhandled_exception',
-    filename: event.filename,
-    lineno: event.lineno,
-    colno: event.colno,
-    error_source: 'window_error'
-  });
+  window.app?.telemetry?.recordRuntimeFailure?.('renderer_exception', event.error?.name)?.catch?.(() => {});
 });
 
 window.addEventListener('unhandledrejection', (event) => {
-  const error = event.reason instanceof Error ? event.reason : new Error(String(event.reason));
-  window.app?.telemetry?.recordError?.(error, {
-    component: 'global_error_handler',
-    operation: 'unhandled_promise_rejection',
-    error_source: 'promise_rejection'
-  });
+  window.app?.telemetry?.recordRuntimeFailure?.('renderer_rejection', event.reason?.name)?.catch?.(() => {});
 });
 
 ReactDOM.createRoot(document.getElementById("root")).render(<App />);
