@@ -824,6 +824,63 @@ describe('ConnectionManager room-load stage telemetry', () => {
       expect(roomSpan.parentSpanContext.spanId).toBe(batch.spanContext().spanId);
     }
   });
+
+  it('traces every retry and the exhausted give-up, linked to the room load and tagged with network state', async () => {
+    vi.stubGlobal('navigator', { onLine: false });
+    app.kick.initialLoad.messages.mockResolvedValue({ ok: false, failure: { type: 'timeout' } });
+    const delays = manager.config.stageRetryDelays;
+
+    await manager.addChatroom(room(1));
+    await vi.advanceTimersByTimeAsync(delays.reduce((a, b) => a + b, 0));
+
+    const spans = spanExporter.getFinishedSpans();
+    const roomSpan = addChatroomSpan();
+    const retries = spans.filter((span) => span.name === 'connection_manager.retry_room_stages');
+    const [exhausted] = spans.filter((span) => span.name === 'connection_manager.room_load_retry_exhausted');
+    expect(roomSpan.attributes['network.online']).toBe(false);
+    expect(retries.map((span) => span.attributes['room_load.retry_attempt'])).toEqual([1, 2, 3, 4, 5]);
+    expect(retries.every((span) => span.attributes['room_load.stage.initial_messages'] === 'failed')).toBe(true);
+    expect(retries.every((span) => span.attributes['network.online'] === false)).toBe(true);
+    expect(exhausted.attributes).toMatchObject({
+      'room_load.failed_stages': ['initial_messages'], 'room_load.retry_attempts': delays.length, 'network.online': false,
+    });
+    expect(exhausted.status.code).toBe(2);
+    expect(exhausted.links[0].context.spanId).toBe(roomSpan.spanContext().spanId);
+  });
+
+  it('does not report exhaustion when a retry succeeds', async () => {
+    app.kick.initialLoad.messages.mockResolvedValueOnce({ ok: false, failure: { type: 'timeout' } });
+
+    await manager.addChatroom(room(1));
+    await vi.advanceTimersByTimeAsync(manager.config.stageRetryDelays.reduce((a, b) => a + b, 0));
+
+    const names = spanExporter.getFinishedSpans().map((span) => span.name);
+    expect(names.filter((name) => name === 'connection_manager.retry_room_stages')).toHaveLength(1);
+    expect(names).not.toContain('connection_manager.room_load_retry_exhausted');
+  });
+
+  it.each([
+    [null, 'missing_data', undefined, 'not_attempted'],
+    [{ data: { data: { pinned_message: null } } }, 'missing_messages', undefined, 'not_attempted'],
+    [{ data: { data: { messages: [] } } }, 'messages_array', 0, 'applied'],
+  ])('distinguishes a successful but absent history payload from a genuinely empty list (%s)', async (value, shape, count, ingest) => {
+    app.kick.initialLoad.messages.mockResolvedValueOnce({ ok: true, value });
+    await manager.addChatroom(room(1));
+    const attributes = addChatroomSpan().attributes;
+    expect(attributes['room_load.history.response_shape']).toBe(shape);
+    expect(attributes['room_load.history.message_count']).toBe(count);
+    expect(attributes['room_load.history.ingest']).toBe(ingest);
+  });
+
+  it('distinguishes store ingest failure from an HTTP or network failure without exporting raw error text', async () => {
+    callbacks.addInitialChatroomMessages.mockImplementationOnce(() => { throw new Error('private payload'); });
+    await manager.addChatroom(room(1));
+    const span = addChatroomSpan();
+    const failure = span.events.find(event => event.attributes['room_load.stage'] === 'initial_messages');
+    expect(failure.attributes['error.type']).toBe('ingest_failed');
+    expect(failure.attributes).not.toHaveProperty('http.response.status_code');
+    expect(JSON.stringify({ attrs: span.attributes, events: span.events })).not.toContain('private payload');
+  });
 });
 
 describe('7TV connection health', () => {
@@ -850,5 +907,64 @@ describe('7TV connection health', () => {
     manager.cleanup();
     expect(published(health).at(-1)).toEqual([0, 'disconnected']);
     expect(published(health).filter(([connections]) => connections > 1)).toEqual([]);
+  });
+});
+
+describe('ConnectionManager initial-load recovery', () => {
+  const failedHistory = { ok: false, failure: { type: 'timeout' } };
+
+  beforeEach(() => {
+    manager.storeCallbacks = callbacks;
+  });
+
+  it('retries a failed history load with backoff and leaves succeeded stages alone', async () => {
+    app.kick.initialLoad.messages.mockResolvedValueOnce(failedHistory);
+    const [firstDelay] = manager.config.stageRetryDelays;
+
+    await expect(manager.addChatroom(room(1))).resolves.toBe('partial');
+    expect(callbacks.addInitialChatroomMessages).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(firstDelay - 1);
+    expect(app.kick.initialLoad.messages).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(app.kick.initialLoad.messages).toHaveBeenCalledTimes(2);
+    expect(callbacks.addInitialChatroomMessages).toHaveBeenCalledExactlyOnceWith(1, [{ id: 'initial-message' }]);
+    for (const succeeded of ['chatroomInfo', 'selfChatroomInfo', 'pollInfo']) {
+      expect(app.kick.initialLoad[succeeded]).toHaveBeenCalledTimes(1);
+    }
+
+    await vi.advanceTimersByTimeAsync(manager.config.stageRetryDelays.reduce((a, b) => a + b, 0));
+    expect(app.kick.initialLoad.messages).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up after the bounded number of retries', async () => {
+    app.kick.initialLoad.messages.mockResolvedValue(failedHistory);
+    const delays = manager.config.stageRetryDelays;
+
+    await manager.addChatroom(room(1));
+    await vi.advanceTimersByTimeAsync(delays.reduce((a, b) => a + b, 0));
+    expect(app.kick.initialLoad.messages).toHaveBeenCalledTimes(1 + delays.length);
+
+    await vi.advanceTimersByTimeAsync(delays.at(-1) * 2);
+    expect(app.kick.initialLoad.messages).toHaveBeenCalledTimes(1 + delays.length);
+    expect(callbacks.addInitialChatroomMessages).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['remove', 1],
+    ['cleanup', 1],
+    ['replace', 2],
+  ])('stops retrying the old load after %s', async (action, expectedMessageLoads) => {
+    app.kick.initialLoad.messages.mockResolvedValueOnce(failedHistory);
+    await manager.addChatroom(room(1));
+
+    if (action === 'remove') await manager.removeChatroom(1);
+    if (action === 'cleanup') manager.cleanup();
+    if (action === 'replace') await manager.addChatroom(room(1));
+    await vi.advanceTimersByTimeAsync(manager.config.stageRetryDelays.reduce((a, b) => a + b, 0));
+
+    expect(app.kick.initialLoad.messages).toHaveBeenCalledTimes(expectedMessageLoads);
+    expect(callbacks.addInitialChatroomMessages).toHaveBeenCalledTimes(action === 'replace' ? 1 : 0);
   });
 });
