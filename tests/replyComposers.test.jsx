@@ -194,7 +194,7 @@ describe('split-pane reply isolation with two mounted composers', () => {
     expect(sendReplyMock).toHaveBeenCalledWith(ROOM_A, 'answer from A', {
       original_message: { id: 'm-A', content: 'Hello from A' },
       original_sender: { username: 'alice' },
-    });
+    }, expect.any(Object));
     expect(sendMessageMock).not.toHaveBeenCalled();
   });
 
@@ -254,7 +254,7 @@ describe('split-pane reply isolation with two mounted composers', () => {
     await typeDraft(b.container, 'plain B message');
     await pressEnter(b.container);
 
-    await waitFor(() => expect(sendMessageMock).toHaveBeenCalledWith(ROOM_B, 'plain B message'));
+    await waitFor(() => expect(sendMessageMock).toHaveBeenCalledWith(ROOM_B, 'plain B message', expect.any(Object)));
     expect(sendReplyMock).not.toHaveBeenCalled();
     expect(bannerText(a.container)).toContain('@alice');
   });
@@ -311,10 +311,10 @@ describe('split-pane reply isolation with two mounted composers', () => {
     await pressEnter(split.container);
     await waitFor(() => expect(sendReplyMock).toHaveBeenCalledWith(ROOM_B, 'split reply', expect.objectContaining({
       original_message: { id: 'm-B2', content: 'Second B message' },
-    })));
+    }), expect.any(Object)));
 
     await typeDraft(main.container, 'main ordinary');
     await pressEnter(main.container);
-    await waitFor(() => expect(sendMessageMock).toHaveBeenCalledWith(ROOM_B, 'main ordinary'));
+    await waitFor(() => expect(sendMessageMock).toHaveBeenCalledWith(ROOM_B, 'main ordinary', expect.any(Object)));
   });
 });

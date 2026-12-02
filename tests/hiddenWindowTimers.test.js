@@ -33,7 +33,7 @@ beforeEach(async () => {
       kick: { sendMessage: vi.fn(() => new Promise(() => {})), sendReply: vi.fn() },
       store: { get: vi.fn(async key => key === 'chatrooms' ? { batching: true, batchingInterval: 1000 } : { enabled: false }) },
       logs: { add: vi.fn() }, replyLogs: { add: vi.fn() },
-      telemetry: { recordMessageSent: vi.fn(), recordError: vi.fn() },
+      telemetry: { recordSendOutcome: vi.fn(), recordError: vi.fn() },
     },
   });
   ({ default: useChatStore } = await import('../src/renderer/src/providers/ChatProvider.jsx'));

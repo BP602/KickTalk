@@ -11,8 +11,8 @@ vi.mock('child_process', () => ({ spawn: vi.fn(), spawnSync: vi.fn() }));
 const mainDir = fileURLToPath(new URL('../src/main', import.meta.url));
 const RENDERER_INDEX_URL = pathToFileURL(join(mainDir, '../renderer/index.html')).href;
 const MAIN_METRICS = [
-  'incrementOpenWindows', 'decrementOpenWindows', 'recordError', 'recordMessageSent',
-  'recordMessageSendDuration', 'recordRendererSnapshot', 'recordConnectionError',
+  'incrementOpenWindows', 'decrementOpenWindows', 'recordError', 'recordSendOutcome',
+  'recordRendererSnapshot', 'recordConnectionError',
   'recordMessageReceived', 'recordReconnection', 'recordAPIRequest', 'recordChatroomSwitch',
 ];
 
@@ -434,8 +434,9 @@ describe('main IPC handlers', () => {
 
     it('reports the relay as ready without sending destination headers to the renderer', async () => {
       const h = createHarness({ relayHeaders: { Authorization: 'Basic synthetic-credential' } });
+      h.api.createWindow();
 
-      const config = await h.invoke('otel:get-config');
+      const config = await h.invokeFrom('otel:get-config', mainRendererEvent(h.instances[0]));
 
       expect(config).toEqual({
         ok: true,
@@ -447,11 +448,57 @@ describe('main IPC handlers', () => {
     });
 
     it('reports a missing relay destination as a failed export', async () => {
-      const h = createHarness({ relayError: new Error('missing_endpoint') });
+      const h = createHarness({ relayError: new Error('missing_endpoint'), telemetryEnabled: true });
+      h.api.createWindow();
 
-      const result = await h.invoke('otel:trace-export-json', { resourceSpans: [] });
+      const result = await h.invokeFrom('otel:trace-export-json', mainRendererEvent(h.instances[0]), { resourceSpans: [{}] });
 
-      expect(result).toEqual({ ok: false, reason: 'missing_endpoint', requestId: expect.any(String) });
+      expect(result).toEqual({ ok: false, reason: 'configuration_missing' });
+    });
+
+    it('refuses renderer exports from foreign senders and while telemetry consent is off', async () => {
+      const h = createHarness({ telemetryEnabled: false });
+      h.api.createWindow();
+      const event = mainRendererEvent(h.instances[0]);
+
+      await expect(h.invokeFrom('otel:trace-export-json', foreignEvent(), { resourceSpans: [{}] })).rejects.toThrow();
+      expect(await h.invokeFrom('otel:trace-export-json', event, { resourceSpans: [{}] })).toEqual({ ok: false, reason: 'disabled' });
+    });
+  });
+
+  describe('send outcome telemetry', () => {
+    const valid = { outcome: 'rejected', messageType: 'regular', duration: 0.1, cause: 'Unauthorized' };
+
+    it('records a valid transition from the main renderer only while telemetry consent is on', () => {
+      const h = createHarness({ telemetryEnabled: true });
+      h.api.createWindow();
+      const event = mainRendererEvent(h.instances[0]);
+
+      h.invokeFrom('telemetry:recordSendOutcome', event, valid);
+      expect(h.metrics.recordSendOutcome).toHaveBeenCalledWith(valid);
+
+      h.telemetry.enabled = false;
+      h.invokeFrom('telemetry:recordSendOutcome', event, { outcome: 'confirmed', messageType: 'reply', duration: 0.75 });
+      expect(h.metrics.recordSendOutcome).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects foreign senders and invalid or unbounded payloads before the metrics layer', () => {
+      const h = createHarness({ telemetryEnabled: true });
+      h.api.createWindow();
+      const [main] = h.instances;
+      const event = mainRendererEvent(main);
+
+      expect(() => h.invokeFrom('telemetry:recordSendOutcome', foreignEvent(), valid)).toThrow();
+      expect(() => h.invokeFrom('telemetry:recordSendOutcome', { ...event, senderFrame: { url: RENDERER_INDEX_URL } }, valid)).toThrow();
+      for (const payload of [null, [], {}, { ...valid, outcome: 'message-body' },
+        { ...valid, messageType: 'user-identifier' }, { ...valid, duration: NaN },
+        { ...valid, duration: Infinity }, { ...valid, duration: -1 }, { ...valid, duration: '1' },
+        { ...valid, cause: 'private raw error' }, { ...valid, cause: '__proto__' },
+        { ...valid, cause: 'constructor' }, { ...valid, cause: null }, { ...valid, cause: 401 },
+        { ...valid, chatroomId: 'private-room' }, { ...valid, tempId: 'private-id' }]) {
+        expect(() => h.invokeFrom('telemetry:recordSendOutcome', event, payload)).toThrow();
+      }
+      expect(h.metrics.recordSendOutcome).not.toHaveBeenCalled();
     });
   });
 

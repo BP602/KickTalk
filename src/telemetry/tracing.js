@@ -8,22 +8,32 @@ try {
   require('dotenv').config();
 } catch {}
 
+// Explicit binding keeps the copied runtime bootstrap and bundled main on the
+// same authoritative health state; this file owns no second singleton.
+module.exports = function initializeTracing({ telemetryHealth, createConsentExporter }) {
+let telemetryStore;
+const isExportEnabled = () => {
+  try { return telemetryStore?.get('telemetry', { enabled: false })?.enabled === true; }
+  catch { return false; }
+};
+telemetryHealth.setEnabledGetter(isExportEnabled);
+
 // Check if telemetry is enabled in user settings
 let telemetryEnabled = false;
 try {
   const StoreMod = require('electron-store');
   const ElectronStore = StoreMod && StoreMod.default ? StoreMod.default : StoreMod;
-  const store = new ElectronStore();
-  const telemetrySettings = store.get('telemetry', { enabled: false });
+  telemetryStore = new ElectronStore();
+  const telemetrySettings = telemetryStore.get('telemetry', { enabled: false });
   telemetryEnabled = telemetrySettings.enabled === true;
   
   if (!telemetryEnabled) {
     console.log('[Telemetry] Telemetry disabled by user settings, skipping initialization');
-    module.exports = null;
+    return null;
   }
 } catch (error) {
   console.warn('[Telemetry] Could not check user settings:', error.message);
-  module.exports = null;
+  return null;
 }
 
 // Only proceed with telemetry setup if enabled
@@ -74,11 +84,11 @@ if (telemetryEnabled) {
 
   const { isTelemetryConsented } = require('./consent');
   const { createConsentGatedMetricReader } = require('./metric-reader');
-  (() => {
+  return (() => {
    try {
     if (!__otelReady) {
-    module.exports = null;
-    return;
+    telemetryHealth.configure('main', { configured: false, reason: 'configuration_invalid' });
+    return null;
   }
    if (process.env.OTEL_DIAG_LOG_LEVEL) {
      const level = DiagLogLevel[process.env.OTEL_DIAG_LOG_LEVEL.toUpperCase()] ?? DiagLogLevel.INFO;
@@ -131,6 +141,14 @@ if (telemetryEnabled) {
     })
   ];
   console.log('[Telemetry] Using manual HTTP instrumentation');
+    const classifyTraceResult = (result) => {
+      if (result.code === 0) return 'none';
+      if (Number.isInteger(result.error?.code) && result.error.code >= 400 ||
+          result.error?.message === 'Export failed with retryable status') return 'receiver_rejected';
+      if (['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'ETIMEDOUT', 'EHOSTUNREACH'].includes(result.error?.code) ||
+          /timeout/i.test(result.error?.message || '')) return 'receiver_unavailable';
+      return 'export_error';
+    };
 
     // Metrics leave the process only while telemetry consent is on, checked at the exporter. One explicit reader
     // stops NodeSDK from adding its env reader, which would export without the gate (see metric-reader.js).
@@ -148,12 +166,16 @@ if (telemetryEnabled) {
     }) : undefined;
 
     const sdk = new NodeSDK({
-      traceExporter: new OTLPTraceExporter(),
+      traceExporter: createConsentExporter(new OTLPTraceExporter(), {
+        isEnabled: () => telemetryHealth.isEnabled(),
+        onResult: result => telemetryHealth.recordResult('main', classifyTraceResult(result))
+      }),
       ...(metricReader ? { metricReaders: [metricReader] } : {}),
       instrumentations,
     });
 
      sdk.start();
+     telemetryHealth.configure('main', { configured: true });
 
      const shutdown = async () => {
        try { await sdk.shutdown(); } catch {}
@@ -162,10 +184,12 @@ if (telemetryEnabled) {
      process.on('SIGINT', shutdown);
      process.on('exit', shutdown);
 
-     module.exports = sdk;
+     return sdk;
    } catch (e) {
+     telemetryHealth.configure('main', { configured: false, reason: 'configuration_invalid' });
      console.error('[OTEL]: NodeSDK bootstrap failed:', e?.stack || e?.message || e);
-     module.exports = null;
+     return null;
    }
   })();
 }
+};

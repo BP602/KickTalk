@@ -50,6 +50,7 @@ const { app, shell, BrowserWindow, ipcMain, screen, session, Tray, Menu, dialog,
 import { KickRealtimeController } from "./services/kickRealtime.cjs";
 import { createKickRealtimeTelemetry } from "./services/kickRealtimeTelemetry.cjs";
 import { createRealtimeSessionProvider } from "./services/kickRealtimeSession.cjs";
+import { telemetryHealth, createConsentExporter, configurationReason } from "./services/telemetryHealth.cjs";
 const appVersion = app.getVersion();
 // Resource detection happens during SDK startup, not after it.
 const resourceAttributes = (process.env.OTEL_RESOURCE_ATTRIBUTES || '')
@@ -92,8 +93,11 @@ const getOtelRelayConfig = () => {
 // Validate the effective destination before starting any exporter.
 try {
   getOtelRelayConfig();
-  require('../telemetry/tracing.js');
+  require('../telemetry/tracing.js')({ telemetryHealth, createConsentExporter });
 } catch (error) {
+  const reason = configurationReason(error);
+  telemetryHealth.configure('main', { configured: false, reason });
+  telemetryHealth.configure('renderer', { configured: false, reason });
   console.warn('[Telemetry] Invalid OTLP configuration, skipping initialization:', error.message);
 }
 
@@ -148,8 +152,8 @@ try {
   // Override the telemetry enabled check with our main process version
   isTelemetryEnabled = checkTelemetrySettings;
 
-  // NodeSDK starts unconditionally at process start; we keep isTelemetryEnabled
-  // for future conditional behavior if needed.
+  // Initialization still occurs only at startup; runtime consent gates exporters.
+  telemetryHealth.setEnabledGetter(checkTelemetrySettings);
 } catch (error) {
   console.warn('[Telemetry]: Telemetry module skipped:', error.message);
 }
@@ -198,8 +202,7 @@ try {
   metrics = {
     incrementOpenWindows: metricsModule.MetricsHelper?.incrementOpenWindows || (() => {}),
     decrementOpenWindows: metricsModule.MetricsHelper?.decrementOpenWindows || (() => {}),
-    recordMessageSent: metricsModule.MetricsHelper?.recordMessageSent || (() => {}),
-    recordMessageSendDuration: metricsModule.MetricsHelper?.recordMessageSendDuration || (() => {}),
+    recordSendOutcome: metricsModule.MetricsHelper?.recordSendOutcome || (() => {}),
     // API metrics
     recordAPIRequest: metricsModule.MetricsHelper?.recordAPIRequest || (() => {}),
     recordMessageReceived: metricsModule.MetricsHelper?.recordMessageReceived || (() => {}),
@@ -243,8 +246,7 @@ try {
   metrics = {
     incrementOpenWindows: () => {},
     decrementOpenWindows: () => {},
-    recordMessageSent: () => {},
-    recordMessageSendDuration: () => {},
+    recordSendOutcome: () => {},
     // API metrics no-op
     recordAPIRequest: () => {},
     recordMessageReceived: () => {},

@@ -15,3 +15,6 @@ tests/profileImageFallback.test.jsx	private_url	9d29d76f24a4fa1e
 src/main/ipcHandlers.js	secret	045206bc14803720
 src/main/ipcHandlers.js	private_url	5694d08a2e53ffca
 src/main/ipcHandlers.js	private_person	18640e38f277a2b6
+package-lock.json	secret	80b55716d6f713ec
+package-lock.json	private_email	b0373516d594ddd1
+scripts/otel-failure-smoke.mjs	private_person	a959828bd4bfad50
