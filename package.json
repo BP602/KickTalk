@@ -56,7 +56,7 @@
     "test:live": "vitest run tests/liveNotifications.test.jsx tests/liveNotifier.test.js",
     "test:e2e": "node scripts/e2e-isolated.mjs"
   },
-  "repository": "https://github.com/KickTalkOrg/KickTalk",
+  "repository": "https://github.com/BP602/KickTalk",
   "publish": {
     "provider": "github",
     "releaseType": "release"
