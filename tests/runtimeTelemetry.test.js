@@ -1,0 +1,231 @@
+import { EventEmitter } from 'node:events';
+import { createRequire } from 'node:module';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { TracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const { createRuntimeTelemetry } = createRequire(import.meta.url)('../src/main/services/runtimeTelemetry.cjs');
+
+const exporter = new InMemorySpanExporter();
+const tracer = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] }).getTracer('power-test');
+
+let clock;
+let enabled;
+let powerMonitor;
+let mainWindow;
+let dialog;
+let telemetry;
+let application;
+let runtimeProcess;
+
+const spans = (name) => exporter.getFinishedSpans().filter((span) => span.name === name);
+const fakeWindow = () => Object.assign(new EventEmitter(), { webContents: new EventEmitter(), isDestroyed: () => false });
+
+beforeEach(() => {
+  exporter.reset();
+  clock = 1_000_000;
+  enabled = true;
+  powerMonitor = new EventEmitter();
+  mainWindow = fakeWindow();
+  dialog = fakeWindow();
+  application = new EventEmitter();
+  runtimeProcess = new EventEmitter();
+  telemetry = createRuntimeTelemetry({
+    tracer, isEnabled: () => enabled, now: () => clock, getMainWindow: () => mainWindow,
+    sessionId: 'synthetic-session',
+  });
+  telemetry.start(powerMonitor, application, runtimeProcess);
+  telemetry.watchWindow(mainWindow);
+  telemetry.watchWindow(dialog);
+});
+
+describe('runtime telemetry', () => {
+  it('reports how long the machine was suspended on resume', () => {
+    powerMonitor.emit('suspend');
+    clock += 41_000;
+    powerMonitor.emit('resume');
+
+    expect(spans('app.power.suspend')).toHaveLength(1);
+    expect(spans('app.power.resume')[0].attributes['power.suspended_ms']).toBe(41_000);
+  });
+
+  it('marks a page load that begins during suspend, and one shortly after resume', () => {
+    powerMonitor.emit('suspend');
+    clock += 5;
+    mainWindow.webContents.emit('did-start-loading');
+    clock += 40_000;
+    powerMonitor.emit('resume');
+    clock += 3_000;
+    mainWindow.webContents.emit('did-start-loading');
+    clock += 600_000;
+    mainWindow.webContents.emit('did-start-loading');
+
+    const states = spans('app.window.load').map((span) => span.attributes['power.state']);
+    expect(states).toEqual(['suspended', 'resumed', 'awake']);
+    expect(spans('app.window.load')[0].attributes['power.ms_since_suspend']).toBe(5);
+    expect(spans('app.window.load')[1].attributes['power.ms_since_resume']).toBe(3_000);
+  });
+
+  it('records the load age on the power span when the OS announces suspend after the page reloaded', () => {
+    mainWindow.webContents.emit('did-start-loading');
+    clock += 5;
+    powerMonitor.emit('suspend');
+
+    expect(spans('app.power.suspend')[0].attributes['app.window.ms_since_load']).toBe(5);
+    expect(spans('app.window.load')[0].attributes['power.state']).toBe('awake');
+  });
+
+  it('ignores windows other than the main window', () => {
+    dialog.webContents.emit('did-start-loading');
+    dialog.webContents.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', 'https://example.invalid', true);
+    dialog.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 });
+
+    expect(exporter.getFinishedSpans()).toEqual([]);
+  });
+
+  it('flags main-frame load failures and renderer exits as errors, but not subframe failures', () => {
+    mainWindow.webContents.emit('did-fail-load', {}, -106, 'ERR_INTERNET_DISCONNECTED', 'https://example.invalid/secret', false);
+    mainWindow.webContents.emit('did-fail-load', {}, -106, 'ERR_INTERNET_DISCONNECTED', 'https://example.invalid/secret', true);
+    mainWindow.webContents.emit('render-process-gone', {}, { reason: 'oom', exitCode: 9 });
+
+    const [failed] = spans('app.window.load_failed');
+    expect(spans('app.window.load_failed')).toHaveLength(1);
+    expect(failed.attributes).toMatchObject({ 'error.code': -106, 'error.description': 'ERR_INTERNET_DISCONNECTED' });
+    expect(failed.status.code).toBe(2);
+    expect(JSON.stringify(failed.attributes)).not.toContain('secret');
+    expect(spans('app.window.renderer_gone')[0].attributes).toMatchObject({ 'renderer.reason': 'oom', 'renderer.exit_code': 9 });
+  });
+
+  it('keeps tracking state while consent is off so later spans are still correct', () => {
+    enabled = false;
+    powerMonitor.emit('suspend');
+    clock += 1_000;
+    powerMonitor.emit('resume');
+    expect(exporter.getFinishedSpans()).toEqual([]);
+
+    enabled = true;
+    clock += 10;
+    mainWindow.webContents.emit('did-start-loading');
+    expect(spans('app.window.load')[0].attributes).toMatchObject({ 'power.state': 'resumed', 'power.ms_since_resume': 10 });
+  });
+
+  it('stops listening to the power monitor', () => {
+    telemetry.stop();
+    powerMonitor.emit('suspend');
+
+    expect(powerMonitor.listenerCount('suspend')).toBe(0);
+    expect(spans('app.power.suspend')).toHaveLength(0);
+  });
+
+  it('records one renderer hang and a matching recovery duration without treating every responsive event as recovery', () => {
+    mainWindow.emit('responsive');
+    mainWindow.emit('unresponsive');
+    mainWindow.emit('unresponsive');
+    clock += 1234;
+    mainWindow.emit('responsive');
+    mainWindow.emit('responsive');
+    expect(spans('app.window.unresponsive')).toHaveLength(1);
+    expect(spans('app.window.unresponsive')[0].status.code).toBe(2);
+    expect(spans('app.window.responsive')).toHaveLength(1);
+    expect(spans('app.window.responsive')[0].attributes['app.window.unresponsive_ms']).toBe(1234);
+  });
+
+  it('classifies GPU/network child-process exits without exporting service names or unsanitized reasons', () => {
+    application.emit('child-process-gone', {}, { type: 'GPU', reason: 'crashed', exitCode: 9, name: 'secret' });
+    application.emit('child-process-gone', {}, {
+      type: 'Utility', serviceName: 'network.mojom.NetworkService', reason: 'oom', exitCode: 137,
+    });
+    application.emit('child-process-gone', {}, { type: 'secret', reason: 'secret', exitCode: 'secret' });
+    const events = spans('app.process.gone');
+    expect(events.map(span => span.attributes['process.role'])).toEqual(['gpu', 'network', 'other']);
+    expect(events.map(span => span.attributes['process.reason'])).toEqual(['crashed', 'oom', 'unknown']);
+    expect(events.every(span => span.status.code === 2)).toBe(true);
+    expect(events.every(span => span.attributes['app.session.id'] === 'synthetic-session')).toBe(true);
+    expect(JSON.stringify(events.map(span => span.attributes))).not.toContain('secret');
+  });
+
+  it('exports runtime failure types and auth outcomes without arbitrary error details', () => {
+    telemetry.recordFailure({ source: 'react_render', errorType: 'TypeError', message: 'secret' });
+    telemetry.recordFailure({ source: 'preload_initialize', errorType: 'secret' });
+    expect(telemetry.recordFailure({ source: 'secret', errorType: 'TypeError' })).toBe(false);
+    telemetry.recordAuth({ outcome: 'anonymous' });
+    telemetry.recordAuth({ outcome: 'denied', failureType: 'http_error', status: 401, token: 'secret' });
+    telemetry.recordAuth({ outcome: 'missing_identity' });
+    telemetry.recordAuth({ outcome: 'valid' });
+    expect(spans('app.runtime.failure').map(span => span.attributes['error.type'])).toEqual(['TypeError', 'Error']);
+    const auth = spans('app.auth.validation');
+    expect(auth[0].status.code).not.toBe(2);
+    expect(auth[0].attributes).not.toHaveProperty('http.response.status_code');
+    expect(auth[1].attributes['http.response.status_code']).toBe(401);
+    expect(auth[1].status.code).toBe(2);
+    expect(auth[2].attributes).not.toHaveProperty('http.response.status_code');
+    expect(auth[3].attributes).toMatchObject({ 'auth.previous_outcome': 'missing_identity', 'auth.recovered': true });
+    expect(JSON.stringify(exporter.getFinishedSpans().map(span => span.attributes))).not.toContain('secret');
+  });
+
+  it('stops new boundary/transport/native diagnostics on opt-out without losing native power state', () => {
+    enabled = false;
+    powerMonitor.emit('suspend');
+    mainWindow.emit('unresponsive');
+    application.emit('child-process-gone', {}, { type: 'GPU', reason: 'crashed', exitCode: 1 });
+    telemetry.recordFailure({ source: 'renderer_rejection', errorType: 'Error' });
+    telemetry.recordAuth({ outcome: 'unavailable', failureType: 'timeout' });
+    telemetry.recordTransport({ transport: '7tv', state: 'stopped', reason: 'invalid_payload' });
+    expect(exporter.getFinishedSpans()).toEqual([]);
+    enabled = true;
+    clock += 1000;
+    powerMonitor.emit('resume');
+    expect(spans('app.power.resume')[0].attributes['power.suspended_ms']).toBe(1000);
+  });
+
+  it('records shared transport recovery categories and only real numeric retry metadata', () => {
+    telemetry.recordTransport({ transport: '7tv', state: 'retry_scheduled', delayMs: 2000, attempt: 2, reason: 'secret' });
+    telemetry.recordTransport({ transport: '7tv', state: 'stopped', reason: 'invalid_payload' });
+    telemetry.recordTransport({ transport: '7tv', state: 'recovered', attempt: 2, delayMs: Infinity });
+    expect(telemetry.recordTransport({ transport: 'secret', state: 'recovered' })).toBe(false);
+    const recovery = spans('transport.recovery');
+    expect(recovery[0].attributes).toMatchObject({ 'transport.retry_delay_ms': 2000, 'transport.retry_attempt': 2 });
+    expect(recovery[0].attributes).not.toHaveProperty('transport.reason');
+    expect(recovery[1].status.code).toBe(2);
+    expect(recovery[2].attributes).not.toHaveProperty('transport.retry_delay_ms');
+  });
+
+  it('observes main failures without changing Node fatal unhandled-rejection behavior', () => {
+    const modulePath = fileURLToPath(new URL('../src/main/services/runtimeTelemetry.cjs', import.meta.url));
+    const child = spawnSync(process.execPath, ['--unhandled-rejections=throw', '-e', `
+      const { EventEmitter } = require('node:events');
+      const { createRuntimeTelemetry } = require(${JSON.stringify(modulePath)});
+      createRuntimeTelemetry({ isEnabled: () => false }).start(new EventEmitter(), new EventEmitter(), process);
+      Promise.reject(new Error('synthetic-fatal-rejection'));
+    `], { env: { ...process.env, NODE_OPTIONS: '' }, encoding: 'utf8' });
+    expect(child.status).not.toBe(0);
+    expect(child.stderr).toContain('synthetic-fatal-rejection');
+  });
+
+  it('releases a closed window\'s listeners without affecting other windows', () => {
+    const extra = fakeWindow();
+    telemetry.watchWindow(extra);
+    const before = [extra, extra.webContents].map((emitter) => emitter.eventNames().length);
+    expect(before.every((count) => count > 0)).toBe(true);
+    extra.emit('closed');
+    expect([extra, extra.webContents].map((emitter) => emitter.eventNames().length)).toEqual([0, 0]);
+
+    mainWindow.webContents.emit('did-start-loading');
+    expect(spans('app.window.load')).toHaveLength(1);
+    expect(mainWindow.listenerCount('show')).toBe(1);
+  });
+
+  it('feeds error metrics only with fixed categories and honors consent', () => {
+    const recorded = [];
+    const reporter = createRuntimeTelemetry({
+      tracer, isEnabled: () => enabled, onFailure: (source, type) => recorded.push([source, type]),
+    });
+    expect(reporter.recordFailure({ source: 'renderer_exception', errorType: 'TypeError' })).toBe(true);
+    expect(reporter.recordFailure({ source: 'renderer_exception', errorType: 'synthetic-secret' })).toBe(true);
+    expect(reporter.recordFailure({ source: 'synthetic-secret', errorType: 'TypeError' })).toBe(false);
+    enabled = false;
+    reporter.recordFailure({ source: 'renderer_exception', errorType: 'TypeError' });
+    expect(recorded).toEqual([['renderer_exception', 'TypeError'], ['renderer_exception', 'Error']]);
+  });
+});

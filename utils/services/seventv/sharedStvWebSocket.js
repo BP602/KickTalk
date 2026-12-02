@@ -36,6 +36,7 @@ class SharedStvWebSocket extends EventTarget {
     this.subscribedEvents = new Set(); // Track subscribed events
     this.userEventSubscribed = false; // Track global user events
     this.connectionSpan = null; // Track current connection span
+    this.recoveryAttempts = 0; // Actual scheduled shared-socket retries, independent of the backoff step.
   }
 
   addChatroom(chatroomId, channelKickID, stvId = "0", stvEmoteSetId = "0") {
@@ -234,6 +235,8 @@ class SharedStvWebSocket extends EventTarget {
         );
         if (!hasValidData) {
           console.log(`[Shared7TV]: No valid 7TV data found - stopping reconnection attempts`);
+          this.publishRecovery('stopped', { code: event.code, reason: 'invalid_payload', attempt: this.recoveryAttempts });
+          this.recoveryAttempts = 0;
           return;
         }
       }
@@ -245,6 +248,8 @@ class SharedStvWebSocket extends EventTarget {
       console.log(`[Shared7TV]: Connection opened successfully`);
       this.connectionState = 'connected';
       this.publishConnectionHealth();
+      if (this.recoveryAttempts > 0) this.publishRecovery('recovered', { attempt: this.recoveryAttempts });
+      this.recoveryAttempts = 0;
       this.reconnectAttempts = 0;
 
       // Complete the connection span successfully
@@ -303,6 +308,8 @@ class SharedStvWebSocket extends EventTarget {
     const delay = this.startDelay * Math.pow(2, step - 1);
 
     console.log(`[Shared7TV]: Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts + 1})`);
+    this.recoveryAttempts += 1;
+    this.publishRecovery('retry_scheduled', { attempt: this.recoveryAttempts, delayMs: delay });
 
     setTimeout(() => {
       this.connect();
@@ -661,6 +668,12 @@ class SharedStvWebSocket extends EventTarget {
 
   close() {
     console.log(`[Shared7TV]: Closing shared connection`);
+    if (this.recoveryAttempts > 0 || (this.chat && this.chat.readyState !== WebSocket.CLOSED)) {
+      this.publishRecovery('stopped', {
+        attempt: this.recoveryAttempts, reason: this.chatrooms.size === 0 ? 'no_rooms' : 'manual_close',
+      });
+    }
+    this.recoveryAttempts = 0;
     this.shouldReconnect = false;
     this.connectionState = 'disconnected';
     this.publishConnectionHealth();
@@ -680,6 +693,15 @@ class SharedStvWebSocket extends EventTarget {
       }
     } else {
       console.log(`[Shared7TV]: No active connection to close`);
+    }
+  }
+
+  // One event per shared recovery transition, never per room; reporting must not affect reconnect behavior.
+  publishRecovery(state, details) {
+    try {
+      window.app?.telemetry?.recordTransportEvent?.({ transport: '7tv', state, ...details })?.catch?.(() => {});
+    } catch {
+      // Telemetry is optional and may be unavailable during renderer teardown.
     }
   }
 

@@ -5,6 +5,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spawn, spawnSync } from 'child_process';
 import { registerMainIpcHandlers } from '../src/main/ipcHandlers.js';
+import { createRequire } from 'node:module';
+import { TracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace';
+
+const { createRuntimeTelemetry } = createRequire(import.meta.url)('../src/main/services/runtimeTelemetry.cjs');
+const diagnosticExporter = new InMemorySpanExporter();
+const diagnosticTracer = new TracerProvider({
+  spanProcessors: [new SimpleSpanProcessor({ exporter: diagnosticExporter })],
+}).getTracer('ipc-runtime-test');
 
 vi.mock('child_process', () => ({ spawn: vi.fn(), spawnSync: vi.fn() }));
 
@@ -175,6 +183,9 @@ const createHarness = (options = {}) => {
     kickRealtime,
     metrics,
     performanceSampler,
+    runtimeTelemetry: createRuntimeTelemetry({
+      tracer: diagnosticTracer, isEnabled: () => telemetry.enabled, sessionId: 'synthetic-process-session',
+    }),
     isTelemetryEnabled: () => telemetry.enabled,
     shutdownTelemetry: null,
     shouldLogDebug: () => false,
@@ -184,6 +195,7 @@ const createHarness = (options = {}) => {
     }),
     setAutoUpdateEnabled,
     appVersion: '0.0.0-test',
+    appSessionId: 'synthetic-process-session',
     isDev: false,
     iconPath: '/synthetic/icon.png',
     mainDir,
@@ -212,6 +224,7 @@ const fakeChild = () => {
 
 describe('main IPC handlers', () => {
   beforeEach(() => {
+    diagnosticExporter.reset();
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -443,6 +456,7 @@ describe('main IPC handlers', () => {
         useIpcRelay: true,
         deploymentEnv: expect.any(String),
         appVersion: '0.0.0-test',
+        appSessionId: 'synthetic-process-session',
       });
       expect(JSON.stringify(config)).not.toContain('synthetic-credential');
     });
@@ -499,6 +513,36 @@ describe('main IPC handlers', () => {
         expect(() => h.invokeFrom('telemetry:recordSendOutcome', event, payload)).toThrow();
       }
       expect(h.metrics.recordSendOutcome).not.toHaveBeenCalled();
+    });
+
+    it('exports fixed failure categories before renderer tracing starts, rejects arbitrary data and honors current consent', () => {
+      const h = createHarness({ telemetryEnabled: true });
+      h.api.createWindow();
+      const event = mainRendererEvent(h.instances[0]);
+      const payload = { kind: 'failure', source: 'renderer_rejection', errorType: 'TypeError', message: 'synthetic-secret' };
+      expect(h.invokeFrom('telemetry:runtime-event', event, payload)).toBe(true);
+      expect(h.invokeFrom('telemetry:runtime-event', event, { ...payload, source: 'synthetic-secret' })).toBe(false);
+      expect(h.invokeFrom('telemetry:runtime-event', event, null)).toBe(false);
+      h.telemetry.enabled = false;
+      expect(h.invokeFrom('telemetry:runtime-event', event, payload)).toBe(false);
+      const exported = diagnosticExporter.getFinishedSpans();
+      expect(exported).toHaveLength(1);
+      expect(exported[0].attributes).toMatchObject({ 'runtime.source': 'renderer_rejection', 'error.type': 'TypeError' });
+      expect(JSON.stringify(exported[0].attributes)).not.toContain('synthetic-secret');
+    });
+
+    it('does not accept runtime event injection from an untrusted sender or another document', () => {
+      const h = createHarness({ telemetryEnabled: true });
+      h.api.createWindow();
+      const main = h.instances[0];
+      const payload = { kind: 'failure', source: 'renderer_exception', errorType: 'Error' };
+      expect(() => h.invoke('telemetry:runtime-event', payload)).toThrow('restricted');
+      expect(() => h.invokeFrom('telemetry:runtime-event', {
+        sender: main.webContents, senderFrame: { url: RENDERER_INDEX_URL },
+      }, payload)).toThrow('restricted');
+      main.webContents.mainFrame.url = 'https://example.invalid/private';
+      expect(() => h.invokeFrom('telemetry:runtime-event', mainRendererEvent(main), payload)).toThrow('Invalid realtime renderer');
+      expect(diagnosticExporter.getFinishedSpans()).toEqual([]);
     });
   });
 

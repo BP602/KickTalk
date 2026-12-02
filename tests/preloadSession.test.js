@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const hoisted = vi.hoisted(() => ({
   authData: new Map(),
   authClear: vi.fn(),
   getSelfInfo: vi.fn(),
   exposed: {},
+  invoke: vi.fn(async () => null),
 }));
 
 vi.mock('electron', () => ({
@@ -12,7 +13,7 @@ vi.mock('electron', () => ({
     exposeInMainWorld: (name, api) => { hoisted.exposed[name] = api; },
   },
   ipcRenderer: {
-    invoke: vi.fn(async () => null),
+    invoke: hoisted.invoke,
     on: vi.fn(),
     send: vi.fn(),
     removeListener: vi.fn(),
@@ -87,16 +88,24 @@ async function loadPreload() {
   process.contextIsolated = true;
   await import('../src/preload/index.js');
   await vi.waitFor(() => expect(hoisted.exposed.app?.auth).toBeDefined());
-  await vi.waitFor(() => expect(hoisted.authClear).toHaveBeenCalled());
+  await vi.waitFor(() => expect(hoisted.exposed.preload?.isReady()).toBe(true));
 }
 
 describe('signed-out preload session validation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    hoisted.getSelfInfo.mockReset();
+    hoisted.invoke.mockReset().mockResolvedValue(null);
     hoisted.authData.clear();
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    delete process.contextIsolated;
   });
 
   it('preserves saved chatrooms and unrelated keys when session tokens are missing', async () => {
@@ -120,5 +129,35 @@ describe('signed-out preload session validation', () => {
     expect(storage.get('chatrooms')).toBe(SAVED_CHATROOMS);
     expect(storage.get('chatrooms_version')).toBe('2');
     expect(storage.get('unrelatedSetting')).toBe('keep-me');
+  });
+
+  it.each([
+    [{ response: { status: 401 }, message: 'secret-token' }, 'denied', 'http_error', 401],
+    [{ response: { status: 503 }, message: 'secret-token' }, 'unavailable', 'http_error', 503],
+    [{ code: 'ETIMEDOUT', message: 'secret-token' }, 'unavailable', 'timeout', undefined],
+  ])('reports authentication failures as safe structured outcomes while keeping preload ready (%s)', async (error, outcome, failureType, status) => {
+    seedLocalStorage();
+    hoisted.authData.set('SESSION_TOKEN', 'fixture-token');
+    hoisted.authData.set('KICK_SESSION', 'fixture-session');
+    hoisted.getSelfInfo.mockRejectedValueOnce(error);
+    await loadPreload();
+    const events = hoisted.invoke.mock.calls.filter(([channel]) => channel === 'telemetry:runtime-event').map(([, payload]) => payload);
+    expect(events).toContainEqual({ kind: 'auth', outcome, failureType, ...(status === undefined ? {} : { status }) });
+    expect(JSON.stringify(events)).not.toMatch(/secret-token|fixture-token|fixture-session/);
+    expect(hoisted.exposed.preload.isReady()).toBe(true);
+  });
+
+  it('reports synchronous and rejected ready callbacks even after initialization without leaking errors', async () => {
+    seedLocalStorage();
+    await loadPreload();
+    hoisted.exposed.preload.onReady(() => { throw new TypeError('private-error-message'); });
+    hoisted.exposed.preload.onReady(() => Promise.reject(new RangeError('private-error-message')));
+    await vi.waitFor(() => {
+      const events = hoisted.invoke.mock.calls.filter(([channel]) => channel === 'telemetry:runtime-event').map(([, payload]) => payload);
+      expect(events).toContainEqual({ kind: 'failure', source: 'preload_exception', errorType: 'TypeError' });
+      expect(events).toContainEqual({ kind: 'failure', source: 'preload_rejection', errorType: 'RangeError' });
+      expect(JSON.stringify(events)).not.toContain('private-error-message');
+    });
+    expect(hoisted.exposed.preload.isReady()).toBe(true);
   });
 });

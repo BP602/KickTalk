@@ -16,10 +16,21 @@ function stageErrorType(error) {
   return 'request_failed';
 }
 
+// Whether Chromium believed it was online; a load that fails while offline points at the network, not Kick.
+function networkAttributes() {
+  return typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean'
+    ? { 'network.online': navigator.onLine } : {};
+}
+
 // Records one low-cardinality stage outcome; never copies error text or payloads.
 function recordStageOutcome(span, stage, required, outcome) {
   const result = outcome.result;
   span.setAttribute(`room_load.stage.${stage}`, result);
+  if (stage === 'initial_messages') {
+    if (outcome.responseShape) span.setAttribute('room_load.history.response_shape', outcome.responseShape);
+    if (Number.isInteger(outcome.messageCount)) span.setAttribute('room_load.history.message_count', outcome.messageCount);
+    if (outcome.ingest) span.setAttribute('room_load.history.ingest', outcome.ingest);
+  }
   if (result === 'failed') {
     const attributes = {
       'room_load.stage': stage,
@@ -54,6 +65,7 @@ class ConnectionManager {
     this.activeRoomLoads = new Map();
     this.activeEmoteLoads = new Map();
     this.roomLoadSpanContexts = new Map();
+    this.stageRetryTimers = new Map();
     this.handlerCleanups = [];
     this.closed = false;
     this.stvWebSocket = new SharedStvWebSocket();
@@ -70,6 +82,8 @@ class ConnectionManager {
       staggerDelay: 200, // ms between batches
       batchSize: 3, // chatrooms per batch
       maxConcurrentEmoteFetches: 5,
+      // Backoff before each retry of failed optional initial-load stages; the list length caps attempts.
+      stageRetryDelays: [5000, 15000, 45000, 120000, 300000],
     };
   }
 
@@ -115,6 +129,7 @@ class ConnectionManager {
       // Register every Kick room before starting optional 7TV work.
       for (const load of this.activeRoomLoads.values()) load.finishCancelled();
       this.cancelEmoteSpans();
+      this.clearStageRetries();
       this.chatrooms = new Map(chatrooms.map((room) => [String(room.id), room]));
       await this.kickRealtime.setRooms(chatrooms);
       if (this.closed) return;
@@ -304,6 +319,7 @@ class ConnectionManager {
       this.cancelEmoteSpans(previousRoom);
     }
     this.chatrooms.set(String(chatroom.id), chatroom);
+    this.clearStageRetry(String(chatroom.id));
     const kickRegistration = this.kickRealtime.addChatroom(chatroom);
 
     // Register initial 7TV IDs before yielding; concurrent emote hydration may
@@ -332,7 +348,8 @@ class ConnectionManager {
         'chatroom.id': chatroom.id,
         'chatroom.username': chatroom.streamerData?.user?.username,
         'chatroom.slug': chatroom.streamerData?.slug,
-        'chatroom.kick_channel_id': chatroom.streamerData.id
+        'chatroom.kick_channel_id': chatroom.streamerData.id,
+        ...networkAttributes()
       }
     }, parentContext);
     const roomSpanContext = span.spanContext?.();
@@ -389,9 +406,13 @@ class ConnectionManager {
 
       let failedStages = 0;
       let cancelledStages = 0;
+      const failedOptionalStages = new Set();
       const recordOptionalStage = (stage, outcome) => {
         const result = recordRoomStage(stage, false, outcome);
-        if (result === 'failed') failedStages += 1;
+        if (result === 'failed') {
+          failedStages += 1;
+          failedOptionalStages.add(stage);
+        }
         if (result === 'cancelled') cancelledStages += 1;
         return result;
       };
@@ -421,6 +442,7 @@ class ConnectionManager {
         'room_load.outcome': outcome,
         'room_load.failed_stage_count': failedStages,
       });
+      if (failedOptionalStages.size > 0) this.scheduleStageRetry(chatroom, failedOptionalStages);
       console.log(`[ConnectionManager] Added chatroom ${chatroom.id} (${chatroom.streamerData?.user?.username})`);
       span.addEvent('chatroom_added_successfully');
       if (realtimeFailed) span.setStatus({ code: 2, message: 'realtime_registration_failed' }); // ERROR
@@ -451,6 +473,7 @@ class ConnectionManager {
     this.activeRoomLoads.get(this.chatrooms.get(String(chatroomId)))?.finishCancelled();
     if (this.chatrooms.has(String(chatroomId))) this.cancelEmoteSpans(this.chatrooms.get(String(chatroomId)));
     this.chatrooms.delete(String(chatroomId));
+    this.clearStageRetry(String(chatroomId));
     this.roomLoadSpanContexts.delete(String(chatroomId));
     const update = this.kickRealtime.removeChatroom(chatroomId);
     this.stvWebSocket.removeChatroom(chatroomId);
@@ -864,6 +887,7 @@ class ConnectionManager {
 
   // Fetch initial messages for a chatroom
   async fetchInitialMessages(chatroom) {
+    let phase = 'request';
     try {
       const settled = await window.app.kick.initialLoad.messages(chatroom.streamerData.id);
       if (!this.isActiveRoom(chatroom)) return { result: 'cancelled' };
@@ -875,10 +899,11 @@ class ConnectionManager {
         return { result: 'failed', failure: settled.failure };
       }
       const response = settled.value;
+      phase = 'ingest';
 
       if (!response?.data?.data) {
         console.log(`[ConnectionManager] No initial messages data for chatroom ${chatroom.id}`);
-        return { result: 'succeeded' };
+        return { result: 'succeeded', responseShape: 'missing_data', ingest: 'not_attempted' };
       }
 
       const data = response.data.data;
@@ -898,10 +923,18 @@ class ConnectionManager {
           console.log(`[ConnectionManager] Loaded ${data.messages.length} initial messages for chatroom ${chatroom.id}`);
         }
       }
-      return { result: 'succeeded' };
+      return {
+        result: 'succeeded',
+        responseShape: Array.isArray(data.messages) ? 'messages_array' : 'missing_messages',
+        ...(Array.isArray(data.messages) ? { messageCount: data.messages.length } : {}),
+        ingest: typeof this.storeCallbacks?.addInitialChatroomMessages === 'function' && Array.isArray(data.messages)
+          ? 'applied' : 'not_attempted',
+      };
     } catch (error) {
       console.error(`[ConnectionManager] Error fetching initial messages for chatroom ${chatroom.id}:`, error);
-      return this.isActiveRoom(chatroom) ? { result: 'failed', failure: { type: 'request_failed' } } : { result: 'cancelled' };
+      return this.isActiveRoom(chatroom)
+        ? { result: 'failed', failure: { type: phase === 'ingest' ? 'ingest_failed' : 'request_failed' } }
+        : { result: 'cancelled' };
     }
   }
 
@@ -979,10 +1012,84 @@ class ConnectionManager {
     return stages.map((stage, index) => [stage, results[index]]);
   }
 
+  // Initial-load stages run once per room load; retry the failed ones so a transient
+  // failure does not leave the room without history or chat-mode info until restart.
+  scheduleStageRetry(chatroom, stages, attempt = 0) {
+    const key = String(chatroom.id);
+    this.clearStageRetry(key);
+    if (!this.isActiveRoom(chatroom)) return;
+    const delay = this.config.stageRetryDelays[attempt];
+    if (delay === undefined) {
+      console.warn(`[ConnectionManager] Giving up on initial load stages for chatroom ${chatroom.id}:`, [...stages]);
+      const retainedContext = this.roomLoadSpanContexts.get(key);
+      const span = tracer.startSpan('connection_manager.room_load_retry_exhausted', {
+        attributes: {
+          'chatroom.id': chatroom.id,
+          'chatroom.slug': chatroom.streamerData?.slug,
+          'room_load.failed_stages': [...stages],
+          'room_load.retry_attempts': attempt,
+          ...networkAttributes(),
+        },
+        ...(retainedContext ? { links: [{ context: retainedContext }] } : {}),
+      });
+      span.setStatus({ code: 2, message: 'room_load_retry_exhausted' }); // ERROR
+      span.end();
+      return;
+    }
+    this.stageRetryTimers.set(key, setTimeout(() => {
+      this.stageRetryTimers.delete(key);
+      void this.retryStages(chatroom, stages, attempt);
+    }, delay));
+  }
+
+  clearStageRetry(key) {
+    clearTimeout(this.stageRetryTimers.get(key));
+    this.stageRetryTimers.delete(key);
+  }
+
+  clearStageRetries() {
+    for (const key of [...this.stageRetryTimers.keys()]) this.clearStageRetry(key);
+  }
+
+  async retryStages(chatroom, stages, attempt) {
+    if (!this.isActiveRoom(chatroom)) return;
+    const retainedContext = this.roomLoadSpanContexts.get(String(chatroom.id));
+    const span = tracer.startSpan('connection_manager.retry_room_stages', {
+      attributes: {
+        'chatroom.id': chatroom.id,
+        'chatroom.slug': chatroom.streamerData?.slug,
+        'room_load.retry_attempt': attempt + 1,
+        ...networkAttributes(),
+      },
+      ...(retainedContext ? { links: [{ context: retainedContext }] } : {}),
+    });
+    const remaining = new Set();
+    try {
+      const results = [];
+      if (stages.has('initial_messages')) results.push(['initial_messages', await this.fetchInitialMessages(chatroom)]);
+      if (stages.has('initial_chatroom_info')) results.push(['initial_chatroom_info', await this.fetchInitialChatroomInfo(chatroom)]);
+      if (stages.has('initial_user_info') || stages.has('initial_poll_info')) {
+        for (const entry of await this.fetchInitialUserAndPollInfo(chatroom)) {
+          if (stages.has(entry[0])) results.push(entry);
+        }
+      }
+      for (const [stage, outcome] of results) {
+        if (recordStageOutcome(span, stage, false, outcome) === 'failed') remaining.add(stage);
+      }
+      span.setAttribute('room_load.failed_stage_count', remaining.size);
+      if (remaining.size > 0) span.setStatus({ code: 2, message: 'room_load_retry_partial' }); // ERROR
+      else if (this.isActiveRoom(chatroom)) span.setStatus({ code: 1 }); // SUCCESS
+    } finally {
+      span.end();
+    }
+    if (remaining.size > 0) this.scheduleStageRetry(chatroom, remaining, attempt + 1);
+  }
+
   // Cleanup method
   cleanup() {
     console.log("[ConnectionManager] Cleaning up connections...");
     for (const load of this.activeRoomLoads.values()) load.finishCancelled();
+    this.clearStageRetries();
     this.cancelEmoteSpans();
     this.closed = true;
     this.chatrooms.clear();

@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { chatroomErrorHandler, getChatSendFailure } from "../utils/chatErrors";
 import { announceWentLive } from "../utils/liveNotifications";
 import { withRefreshedProfilePic } from "../utils/chatroomProfile";
+import { startPageLifecycleTelemetry } from "../telemetry/pageLifecycleTelemetry";
 
 // Helper function to safely compare chatroom IDs and report mismatches
 const safeChatroomIdMatch = (roomId, chatroomId, context = 'unknown') => {
@@ -3827,15 +3828,19 @@ if (window.location.pathname === "/" || window.location.pathname.endsWith("index
   // Initialize connections when the store is created
   useChatStore.getState().initializeConnections();
 
+  const pageLifecycle = startPageLifecycleTelemetry({ hot: import.meta.hot });
+
   // Renderer telemetry follows the main-owned consent setting (top-level `telemetry.enabled`)
   const rendererTelemetry = createRendererTelemetryReporter();
   (async () => {
     try {
       const telemetry = await window.app?.store?.get?.('telemetry');
       rendererTelemetry.sync(telemetry?.enabled === true);
+      pageLifecycle.sync(telemetry?.enabled === true);
       window.app?.store?.onUpdate?.((data) => {
         if (data && Object.prototype.hasOwnProperty.call(data, 'telemetry')) {
           rendererTelemetry.sync(data.telemetry?.enabled === true);
+          pageLifecycle.sync(data.telemetry?.enabled === true);
         }
       });
     } catch {}
@@ -3936,6 +3941,7 @@ if (window.location.pathname === "/" || window.location.pathname.endsWith("index
   // Cleanup when window is about to unload
   window.addEventListener("beforeunload", () => {
     useChatStore.getState().cleanupBatching();
+    pageLifecycle.stop();
 
     if (presenceUpdatesInterval) {
       clearInterval(presenceUpdatesInterval);

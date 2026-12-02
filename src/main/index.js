@@ -49,14 +49,17 @@ try {
 const { app, shell, BrowserWindow, ipcMain, screen, session, Tray, Menu, dialog, Notification } = require("electron");
 import { KickRealtimeController } from "./services/kickRealtime.cjs";
 import { createKickRealtimeTelemetry } from "./services/kickRealtimeTelemetry.cjs";
+import { createRuntimeTelemetry } from "./services/runtimeTelemetry.cjs";
 import { createRealtimeSessionProvider } from "./services/kickRealtimeSession.cjs";
 import { telemetryHealth, createConsentExporter, configurationReason } from "./services/telemetryHealth.cjs";
 const appVersion = app.getVersion();
+// Fresh per app process; correlates power, navigation, HTTP and renderer traces without account or host identity.
+const appSessionId = require('node:crypto').randomUUID();
 // Resource detection happens during SDK startup, not after it.
 const resourceAttributes = (process.env.OTEL_RESOURCE_ATTRIBUTES || '')
   .split(',').map((value) => value.trim()).filter(Boolean)
-  .filter((value) => !value.startsWith('service.version='));
-resourceAttributes.push(`service.version=${appVersion}`);
+  .filter((value) => !value.startsWith('service.version=') && !value.startsWith('app.session.id='));
+resourceAttributes.push(`service.version=${appVersion}`, `app.session.id=${appSessionId}`);
 if (!resourceAttributes.some((value) => value.startsWith('service.name='))) {
   resourceAttributes.push(`service.name=${process.env.OTEL_SERVICE_NAME || 'kicktalk'}`);
 }
@@ -342,6 +345,16 @@ const kickRealtime = new KickRealtimeController({
   telemetry: createKickRealtimeTelemetry({ isEnabled: isTelemetryEnabled }),
 });
 
+// Main-owned operational events share consent, power context and the app process-session identity.
+const runtimeTelemetry = createRuntimeTelemetry({
+  getMainWindow: () => mainIpc?.getMainWindow() ?? null,
+  isEnabled: isTelemetryEnabled,
+  sessionId: appSessionId,
+  onFailure: (source, type) => metrics.recordError(Object.assign(new Error(source), { name: type }), {
+    component: source, operation: 'runtime_failure',
+  }),
+});
+
 ipcMain.setMaxListeners(100);
 
 // Window state and the IPC handlers live in ipcHandlers.js. Electron objects and telemetry are injected here.
@@ -361,20 +374,24 @@ mainIpc = registerMainIpcHandlers({
   kickRealtime,
   metrics,
   performanceSampler,
+  runtimeTelemetry,
   isTelemetryEnabled,
   shutdownTelemetry,
   shouldLogDebug,
   getOtelRelayConfig,
   setAutoUpdateEnabled,
   appVersion,
+  appSessionId,
   isDev,
   iconPath,
   mainDir: __dirname,
 });
 
 app.on("before-quit", () => {
+  runtimeTelemetry.recordShutdown();
   kickRealtime.close();
   performanceSampler.stop();
+  runtimeTelemetry.stop();
 });
 
 // Startup GitHub probe. It used to run at module load; it now runs from whenReady so importing this file has no network effect.
@@ -422,6 +439,8 @@ const runStartupValidationProbe = () => {
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(async () => {
   performanceSampler.sync();
+  // powerMonitor is unavailable before the ready event.
+  runtimeTelemetry.start(require("electron").powerMonitor, app, process);
   runStartupValidationProbe();
   // IPC relay handles renderer telemetry - no proxy needed
 
@@ -440,6 +459,7 @@ app.whenReady().then(async () => {
   // see https://github.com/alex8088/electron-toolkit/tree/master/packages/utils
   app.on("browser-window-created", (_, window) => {
     optimizer.watchWindowShortcuts(window);
+    runtimeTelemetry.watchWindow(window);
   });
 
   // IPC test

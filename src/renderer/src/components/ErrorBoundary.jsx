@@ -21,6 +21,7 @@ class ErrorBoundary extends Component {
   componentDidCatch(error, errorInfo) {
     this.setState({ error, errorInfo });
     console.error("Error caught by ErrorBoundary:", error, errorInfo);
+    window.app?.telemetry?.recordRuntimeFailure?.('react_render', error?.name)?.catch?.(() => {});
   }
 
   handleShowDialog = () => {

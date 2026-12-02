@@ -228,6 +228,39 @@ Verification on 2026-10-13: Cloud main/renderer roundtrips preserved 251.3/250.3
 
 Those earlier diagnostics results are historical, not a Cloud-validation claim for the current SDK upgrade. Cross-platform packaging and live-account actions are outside the isolated checks.
 
+#### Runtime failure and lifecycle diagnostics
+
+Main and renderer telemetry share resource attribute `app.session.id`, a random ID generated for each main-process launch. Filter by it when comparing traces from the same running app; it is not an account/device ID and changes on restart.
+
+| Span | Diagnostic evidence |
+| --- | --- |
+| `app.power.suspend`, `.resume`, `.lock_screen`, `.unlock_screen`, `.shutdown` | OS power/session events, suspended duration (`power.suspended_ms`) and age of the latest main-window load |
+| `app.window.load`, `.loaded`, `.load_failed`, `.renderer_gone` | Main-window load completion/failure and renderer exit reason/code, with suspend/resume context; no page URL |
+| `app.window.unresponsive`, `.responsive`, `.visibility` | Renderer hang/recovery duration and show/hide/minimize/restore transitions |
+| `app.process.gone` | GPU/network/audio/other child-process role and fixed exit reason/code |
+| `app.runtime.failure` | Main fatal exceptions/rejections, main-page uncaught errors/rejections, React error boundaries, preload initialization/readiness/settings failures and renderer telemetry-import failures; fixed `runtime.source` and error class |
+| `app.auth.validation` | Anonymous/incomplete/valid/missing-identity/denied/unavailable validation results, actual HTTP status when available, previous outcome and `auth.recovered` on a later valid result |
+| `transport.recovery` | One shared 7TV retry schedule/recovery/stop event, actual delay/attempt count and fixed stop reason |
+| `app.lifecycle.quit` | Orderly app shutdown; absence does not prove a crash |
+| `renderer.page.load` | Observed page startup time, navigation type, dev-server flag and initial browser online state |
+| `renderer.network.online`, `renderer.network.offline` | Browser connectivity transitions; `network.online` is Chromium's belief, not proof that Kick is reachable |
+| `renderer.dev_server.disconnect`, `.connect`, `.full_reload` | Vite lifecycle events in development only; payloads/URLs are excluded |
+| `connection_manager.add_chatroom` | Per-stage results and sanitized failure category/HTTP status, plus history response shape, message count and whether ingest ran |
+| `connection_manager.retry_room_stages`, `.room_load_retry_exhausted` | Retry attempt/results and eventual give-up; linked to the original room-load span |
+
+In Tempo, start with `{ name = "app.power.resume" }`, select the app session, then query `{ resource.app.session.id = "<session-id>" }` over the surrounding time range. Inspect `room_load_stage_failed` events on room-load/retry spans: `timeout`/`http_error`/`request_failed` distinguish transport failures; `ingest_failed` means the response reached renderer processing but processing threw. `room_load.history.response_shape` distinguishes `missing_data`, `missing_messages` and `messages_array`; an empty valid list has `room_load.history.message_count=0`. A preceding Vite disconnect is evidence, not a proven reload cause.
+
+Startup lifecycle events wait briefly for SDK registration with their original observed timestamps. If a dev reload tears down IPC before export, the next page reports a single session-storage hint (`page.previous_dev_event` and its age). Only fixed event categories/timestamps are stored; consent-off clears the hint, pending events and listeners. Main power state remains tracked while opted out, but new lifecycle spans are not emitted.
+
+Unexpected renderer/preload failures use a main-owned IPC reporting path, so they remain observable before the renderer SDK starts. The main renderer sender is validated, current telemetry consent is checked in main, and only fixed categories/numeric metadata reach spans. Raw error messages/stacks, credentials, account data, URLs and transport payloads are excluded. Main fatal errors use `uncaughtExceptionMonitor`; diagnostics do not install exception/rejection handlers that keep a broken process alive. A fatal process can exit before queued telemetry exports.
+
+Kick reconnect episodes/attempts/terminal failures already use `kick.realtime.*` spans and recovery metrics. The new 7TV transition events complement its existing per-connection spans; they are not emitted once per room or per message. 7TV's current backoff delay caps but retries continue, so no retry-exhausted event is fabricated. Missing credentials and auth validation failures are recorded without changing validation, token-clearing or request/retry behavior.
+
+For an unexplained blank or frozen main window, query `{ name = "app.runtime.failure" }`, `{ name = "app.process.gone" }` or `{ name = "app.window.unresponsive" }`, then filter the surrounding time range by `resource.app.session.id`. Look for a native process exit, hang, connectivity/power transition, authentication outcome or room-load stage failure before the visible symptom. This coverage targets operational boundaries, not arbitrary console strings or click analytics.
+
+Failed optional room-load stages retry after 5 s, 15 s, 45 s, 2 min and 5 min. Removal/replacement, re-initialization and shutdown cancel pending retries. This does not backfill messages missed during a realtime disconnect. Successful responses without a history body retain their existing behavior but are distinguishable in traces. These diagnostics cannot reconstruct events from a build that did not emit them, and a receiver/network outage can still lose exports.
+
+
 #### OpenTelemetry package set
 
 The supported 2.x release train is pinned exactly: stable SDK/core/resources packages `2.12.0`, experimental exporters/instrumentations `0.223.0`, and API `1.9.0`. The API is versioned independently; `1.10.0` is outside this SDK train's peer range. Semantic conventions keep their independently versioned compatible release. Upstream [supports SDK 2.x for one year after SDK 3.0](https://github.com/open-telemetry/opentelemetry-js/blob/main/doc/3.x/migration-guide.md).

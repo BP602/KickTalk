@@ -42,12 +42,14 @@ export function registerMainIpcHandlers({
   kickRealtime,
   metrics,
   performanceSampler,
+  runtimeTelemetry,
   isTelemetryEnabled,
   shutdownTelemetry,
   shouldLogDebug,
   getOtelRelayConfig,
   setAutoUpdateEnabled,
   appVersion,
+  appSessionId,
   isDev,
   iconPath,
   mainDir,
@@ -456,7 +458,8 @@ export function registerMainIpcHandlers({
         ok: true,
         useIpcRelay: true,
         deploymentEnv,
-        appVersion
+        appVersion,
+        appSessionId,
       };
     } catch (e) {
       const reason = configurationReason(e);
@@ -1448,6 +1451,25 @@ export function registerMainIpcHandlers({
       errorObj.stack = error.stack;
       metrics.recordError(errorObj, context);
     }
+  });
+
+  // Fixed operational categories only. Main owns consent and export even before renderer tracing initializes.
+  ipcMain.handle("telemetry:runtime-event", (event, payload) => {
+    requireMainRendererSender(event);
+    if (!isTelemetryEnabled() || !payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+    if (payload.kind === 'failure') {
+      return runtimeTelemetry.recordFailure({ source: payload.source, errorType: payload.errorType });
+    }
+    if (payload.kind === 'auth') {
+      return runtimeTelemetry.recordAuth({ outcome: payload.outcome, failureType: payload.failureType, status: payload.status });
+    }
+    if (payload.kind === 'transport') {
+      return runtimeTelemetry.recordTransport({
+        transport: payload.transport, state: payload.state, attempt: payload.attempt,
+        delayMs: payload.delayMs, code: payload.code, reason: payload.reason,
+      });
+    }
+    return false;
   });
 
   ipcMain.handle("telemetry:recordRendererSnapshot", (e, snapshot) => {
