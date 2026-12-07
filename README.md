@@ -17,6 +17,8 @@ Original authorship, applicable license obligations and Git history are retained
 
 The `BP602/KickTalk` contributions are licensed under the [GNU General Public License, version 3](LICENSE). Inherited material and bundled third-party components retain their applicable licenses and notices.
 
+Packaged builds include the KickTalk license and the [SIL Open Font License for the bundled Inter fonts](resources/licenses/Inter.txt) as plain text in the app's `resources/licenses` directory.
+
 ## UI scale
 
 With the main app window focused, use `Ctrl+-` to reduce text and spacing, `Ctrl++` to enlarge them, and `Ctrl+0` to reset to 100%. Use `Cmd` instead of `Ctrl` on macOS.
