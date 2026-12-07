@@ -13,6 +13,9 @@ Developed by ftk789
 
 Original authorship, applicable license obligations and Git history are retained. GitHub's fork-network label is administrative metadata, not the project's development strategy; changing that relationship must not silently discard repository data or someone else's child fork.
 
+## License
+
+The `BP602/KickTalk` contributions are licensed under the [GNU General Public License, version 3](LICENSE). Inherited material and bundled third-party components retain their applicable licenses and notices.
 
 ## UI scale
 
