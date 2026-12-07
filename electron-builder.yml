@@ -20,6 +20,13 @@ files:
   - "!electron.vite.config.{js,ts,mjs,cjs}"
   - "!{.eslintignore,.eslintrc.cjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}"
   - "!{.env,.env.*,.npmrc}"
+  - "!LICENSE"
+  - "!resources/licenses/**"
+extraResources:
+  - from: LICENSE
+    to: licenses/KickTalk.txt
+  - from: resources/licenses
+    to: licenses
 asarUnpack:
   - resources/**
   - node_modules/@opentelemetry/**
