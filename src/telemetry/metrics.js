@@ -533,11 +533,10 @@ const MetricsHelper = {
     console.log(`[Metrics] 7TV Connection Health: ${connectionsCount} connections, ${chatroomsCount} chatrooms, state: ${state}`);
   },
 
-  recordSevenTVWebSocketCreated(chatroomId, stvId, emoteSets) {
+  recordSevenTVWebSocketCreated(chatroomId, emoteSets) {
     const attributes = {
       chatroom_id: chatroomId
     };
-    if (stvId) attributes.seventv_user_id = stvId;
     if (emoteSets) attributes.emote_sets = emoteSets;
     
     seventvWebSocketsCreated.add(1, attributes);

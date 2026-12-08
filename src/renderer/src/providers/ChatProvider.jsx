@@ -1508,7 +1508,6 @@ const useChatStore = create((set, get) => ({
           const span = startSpan('seventv.unhandled_entitlement_create');
           span?.setAttributes?.({
             'entitlement.object_kind': objectKind || 'unknown',
-            'entitlement.user_id': body?.object?.user?.id || 'unknown',
             'entitlement.ref_id': body?.object?.ref_id || 'unknown'
           });
           span?.end?.();
@@ -1531,7 +1530,6 @@ const useChatStore = create((set, get) => ({
           const span = startSpan('seventv.unhandled_entitlement_delete');
           span?.setAttributes?.({
             'entitlement.object_kind': objectKind || 'unknown',
-            'entitlement.user_id': body?.object?.user?.id || 'unknown',
             'entitlement.ref_id': body?.object?.ref_id || 'unknown'
           });
           span?.end?.();

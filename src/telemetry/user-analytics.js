@@ -435,7 +435,6 @@ const UserAnalytics = {
     featureUsage.add(1, {
       feature: featureName,
       action,
-      user_id: session.userId,
       session_id: sessionId,
       adoption_stage: this.getAdoptionStage(session.userId, featureName)
     });
@@ -460,7 +459,6 @@ const UserAnalytics = {
     if (!session) return;
 
     chatEngagement.record(engagementSeconds, {
-      user_id: session.userId,
       session_id: sessionId,
       engagement_level: engagementSeconds > 300 ? 'high' : engagementSeconds > 60 ? 'medium' : 'low'
     });
@@ -739,7 +737,6 @@ userSatisfactionScore.addCallback((observableResult) => {
   for (const [sessionId, session] of activeSessions) {
     observableResult.observe(session.satisfactionScore, {
       measurement_type: 'session',
-      user_id: session.userId,
       session_id: sessionId
     });
   }
@@ -751,7 +748,6 @@ connectionQuality.addCallback((observableResult) => {
     
     observableResult.observe(quality, {
       session_id: sessionId,
-      user_id: session.userId,
       connection_status: quality > 7 ? 'excellent' : quality > 5 ? 'good' : quality > 3 ? 'poor' : 'critical'
     });
   }

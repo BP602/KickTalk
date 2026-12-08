@@ -771,12 +771,18 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
       });
       const activeCtx = trace.setSpan(context.active(), parent);
 
+      // Request URLs can contain account IDs (for example 7TV presence paths), so only the scheme and host are exported.
+      const keepUrlOrigin = (span) => {
+        const url = span.attributes?.['url.full'];
+        if (url) span.setAttribute('url.full', new URL(url).origin);
+      };
       registerInstrumentations({
         instrumentations: [
           new FetchInstrumentation({
             propagateTraceHeaderCorsUrls: /.*/,
+            applyCustomAttributesOnSpan: keepUrlOrigin,
           }),
-          new XMLHttpRequestInstrumentation({}),
+          new XMLHttpRequestInstrumentation({ applyCustomAttributesOnSpan: keepUrlOrigin }),
         ],
       });
 

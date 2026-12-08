@@ -359,7 +359,6 @@ const KeyHandler = ({ chatroomId, onSendMessage, isReplyThread, allStvEmotes, re
   const searchEmotes = useCallback(
     (text) => {
       const searchSpan = startSpan('chat.input.emote_search', {
-        'search.query': text || '',
         'search.query_length': (text || '').length
       });
       
@@ -372,7 +371,6 @@ const KeyHandler = ({ chatroomId, onSendMessage, isReplyThread, allStvEmotes, re
         }
         
         const transformedText = text.toLowerCase();
-        searchSpan?.setAttribute?.('search.transformed_query', transformedText);
 
         const sevenTvResults =
           allStvEmotes

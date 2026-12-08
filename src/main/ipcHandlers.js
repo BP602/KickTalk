@@ -1508,9 +1508,9 @@ export function registerMainIpcHandlers({
     }
   });
 
-  ipcMain.handle("telemetry:recordSevenTVWebSocketCreated", (e, { chatroomId, stvId, emoteSets }) => {
+  ipcMain.handle("telemetry:recordSevenTVWebSocketCreated", (e, { chatroomId, emoteSets }) => {
     if (isTelemetryEnabled()) {
-      metrics.recordSevenTVWebSocketCreated(chatroomId, stvId, emoteSets);
+      metrics.recordSevenTVWebSocketCreated(chatroomId, emoteSets);
     }
   });
 
