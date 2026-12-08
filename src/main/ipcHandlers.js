@@ -1,4 +1,5 @@
 import fs from "fs";
+import os from "os";
 import http from "http";
 import https from "https";
 import { randomUUID, randomBytes } from "crypto";
@@ -9,6 +10,7 @@ import { forwardReplyOpen } from "./replyOpen";
 import { createLiveNotifier } from "./services/liveNotification.cjs";
 import { buildStreamlinkArgs } from "./services/streamlinkArgs.cjs";
 import { telemetryHealth, configurationReason } from "./services/telemetryHealth.cjs";
+import { PROBLEM_SYMPTOMS, createProblemReport } from "./services/problemReport.cjs";
 import { CHAT_ERROR_CODES } from "../../utils/constants";
 
 // Reusable crypto-grade request ID generator
@@ -682,6 +684,37 @@ export function registerMainIpcHandlers({
     requireTelemetryHealthSender(event);
     if (!diagnosticRun) diagnosticRun = runTelemetryDiagnostic().finally(() => { diagnosticRun = null; });
     return diagnosticRun;
+  });
+
+  // The main window's chat-store progress, as counts only. A hung or reloading renderer gives null.
+  const readChatPipeline = async () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return null;
+    let timer;
+    try {
+      const result = await Promise.race([
+        mainWindow.webContents.executeJavaScript('window.__KT_CHAT_PIPELINE__?.snapshot() ?? null'),
+        new Promise((resolve) => { timer = setTimeout(resolve, 2000, null); }),
+      ]);
+      const count = (value) => Number.isSafeInteger(value) && value >= 0;
+      return count(result?.rooms) && count(result?.stalled) && result.stalled <= result.rooms
+        ? { rooms: result.rooms, stalled: result.stalled } : null;
+    } catch { return null; } finally { clearTimeout(timer); }
+  };
+  ipcMain.handle('telemetry:problem-report', async (event, payload) => {
+    requireTelemetryHealthSender(event);
+    const symptom = payload?.symptom;
+    if (typeof symptom !== 'string' || !PROBLEM_SYMPTOMS.has(symptom)) throw new TypeError('Invalid problem symptom');
+    const realtime = kickRealtime.getHealthSummary();
+    const pipeline = await readChatPipeline();
+    const telemetryEnabled = isTelemetryEnabled();
+    const traceId = telemetryEnabled ? runtimeTelemetry.recordProblemReport({ symptom, realtime, pipeline }) : null;
+    return {
+      text: createProblemReport({
+        symptom, at: new Date(), appVersion, electronVersion: process.versions.electron || 'unknown',
+        platform: process.platform, osRelease: os.release(), sessionId: appSessionId, telemetryEnabled,
+        health: telemetryHealth.snapshot(), realtime, pipeline, traceId,
+      }),
+    };
   });
 
   ipcMain.handle("store:set", (e, { key, value }) => {

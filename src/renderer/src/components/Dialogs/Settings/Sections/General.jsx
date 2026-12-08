@@ -9,6 +9,7 @@ import NotificationFilePicker from "../../../Shared/NotificationFilePicker";
 import clsx from "clsx";
 import { DEFAULT_CHAT_HISTORY_LENGTH, DEFAULT_SCROLL_SEEK_VELOCITY } from "@utils/constants";
 import TelemetryHealth from "./TelemetryHealth";
+import ProblemReport from "./ProblemReport";
 
 const GeneralSection = ({ settingsData, onChange }) => {
   return (
@@ -1006,6 +1007,7 @@ const NotificationsSection = ({ settingsData, onChange }) => {
           </div>
         </div>
         <TelemetryHealth enabled={settingsData?.telemetry?.enabled === true} />
+        <ProblemReport />
       </div>
     </div>
   );

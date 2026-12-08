@@ -4,6 +4,7 @@ import { chatroomErrorHandler, getChatSendFailure } from "../utils/chatErrors";
 import { announceWentLive } from "../utils/liveNotifications";
 import { withRefreshedProfilePic } from "../utils/chatroomProfile";
 import { startPageLifecycleTelemetry } from "../telemetry/pageLifecycleTelemetry";
+import { createChatPipelineWatchdog } from "../telemetry/chatPipeline";
 
 // Helper function to safely compare chatroom IDs and report mismatches
 const safeChatroomIdMatch = (roomId, chatroomId, context = 'unknown') => {
@@ -102,6 +103,19 @@ const endSendSpanError = (span, failure) => {
   } catch {}
   try { span?.end?.(); } catch {}
 };
+
+// Kick chat messages dispatched by the realtime client must reach the store. A stall exports
+// one chat.pipeline.stalled span and its end one chat.pipeline.recovered span; healthy rooms export nothing.
+const chatPipeline = createChatPipelineWatchdog({
+  emit: (name, attributes) => {
+    const span = startSpan(name, attributes);
+    if (name === 'chat.pipeline.stalled') endSpanError(span, { message: name });
+    else endSpanOk(span);
+  },
+  context: () => ({ 'app.window.visibility': typeof document === 'undefined' ? 'unknown' : document.visibilityState }),
+});
+// Read by the main process when the user creates a problem report.
+if (typeof window !== 'undefined') window.__KT_CHAT_PIPELINE__ = Object.freeze({ snapshot: () => chatPipeline.snapshot() });
 
 const checkSendResponse = (response, span) => {
   if (response?.sendError) throw response.sendError;
@@ -974,6 +988,7 @@ const useChatStore = create((set, get) => ({
         try {
           const { chatroomId } = event.detail;
           if (chatroomId) {
+            if (/ChatMessageEvent$/.test(event.detail.event)) chatPipeline.dispatched(chatroomId);
             void get().handleKickMessage(chatroomId, event.detail).catch(() => {
               console.error("[ChatProvider] Unable to process Kick publication");
             });
@@ -1182,6 +1197,7 @@ const useChatStore = create((set, get) => ({
                 });
               }
             }
+            chatPipeline.applied(chatroomId);
             return; // suppress raw celebration chat line
           }
         }
@@ -1206,6 +1222,7 @@ const useChatStore = create((set, get) => ({
           timestamp: new Date().toISOString(),
         };
         get().addMessage(chatroomId, messageWithTimestamp);
+        chatPipeline.applied(chatroomId);
 
         if (parsedEvent?.type === "reply") {
           window.app.replyLogs.add({
@@ -1244,6 +1261,7 @@ const useChatStore = create((set, get) => ({
             if (batch && batch.length > 0) {
               batch.forEach((msg) => {
                 get().addMessage(chatroomId, msg);
+                chatPipeline.applied(chatroomId);
 
                 if (msg?.type === "reply") {
                   window.app.replyLogs.add({
@@ -1884,6 +1902,7 @@ const useChatStore = create((set, get) => ({
   removeChatroom: (chatroomId) => {
     console.log(`[ChatProvider]: Removing chatroom ${chatroomId}`);
     (get().messages[chatroomId] || []).forEach(cancelConfirmationTimeout);
+    chatPipeline.removed(chatroomId);
 
     // Use connection manager for shared connections
     if (connectionManager) {

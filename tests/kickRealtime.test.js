@@ -631,6 +631,9 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
     expect(fixture.connections).toHaveLength(1);
     expect(fixture.authRequests()).toHaveLength(1);
     expect(fixture.commands('subscribe').map((command) => command.subscribe.channel).sort()).toEqual(channels);
+    expect(controller.getHealthSummary()).toEqual({
+      rooms: 2, ready: 2, reconnecting: 0, failed: 0, gatewayConnected: true, msSinceLastPublication: null,
+    });
 
     const sharedEvent = 'App\\Events\\StreamerIsLive';
     fixture.publish('channel.501', sharedEvent, { id: 'fixture-live', channel_id: 501 });
@@ -646,6 +649,7 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
       chatroomId: 101, channel: PRIMARY_A, event: MESSAGE_EVENT, data: JSON.stringify(message),
     });
     expect(publications(102)[0]).toMatchObject({ chatroomId: 102, channel: 'channel.501', event: sharedEvent });
+    expect(controller.getHealthSummary().msSinceLastPublication).toEqual(expect.any(Number));
     expect(stateEvents(101).filter((event) => event.state === 'connected')).toHaveLength(1);
     expect(stateEvents(102).filter((event) => event.state === 'connected')).toHaveLength(1);
   });

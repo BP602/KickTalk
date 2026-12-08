@@ -155,7 +155,10 @@ const createHarness = (options = {}) => {
       cookies: { get: vi.fn(async () => []) },
     },
   };
-  const kickRealtime = { setRooms: vi.fn(() => true), retry: vi.fn(() => true), close: vi.fn() };
+  const kickRealtime = {
+    setRooms: vi.fn(() => true), retry: vi.fn(() => true), close: vi.fn(),
+    getHealthSummary: vi.fn(() => ({ rooms: 0, ready: 0, reconnecting: 0, failed: 0, gatewayConnected: false, msSinceLastPublication: null })),
+  };
   const metrics = Object.fromEntries(MAIN_METRICS.map((name) => [name, vi.fn()]));
   const performanceSampler = { sync: vi.fn(), stop: vi.fn() };
   const setAutoUpdateEnabled = vi.fn();
@@ -542,6 +545,61 @@ describe('main IPC handlers', () => {
       }, payload)).toThrow('restricted');
       main.webContents.mainFrame.url = 'https://example.invalid/private';
       expect(() => h.invokeFrom('telemetry:runtime-event', mainRendererEvent(main), payload)).toThrow('Invalid realtime renderer');
+      expect(diagnosticExporter.getFinishedSpans()).toEqual([]);
+    });
+  });
+
+  describe('problem report', () => {
+    it('reports the session, connection counts and the exported report trace when telemetry is on', async () => {
+      const h = createHarness({ telemetryEnabled: true });
+      h.api.createWindow();
+      const main = h.instances[0];
+      h.kickRealtime.getHealthSummary.mockReturnValue({
+        rooms: 2, ready: 1, reconnecting: 1, failed: 0, gatewayConnected: true, msSinceLastPublication: 4000,
+      });
+      main.webContents.executeJavaScript.mockResolvedValue({ rooms: 2, stalled: 1 });
+
+      const { text } = await h.invokeFrom('telemetry:problem-report', mainRendererEvent(main), { symptom: 'chat_stopped' });
+
+      const spans = diagnosticExporter.getFinishedSpans();
+      expect(spans.map((span) => span.name)).toEqual(['app.problem_report']);
+      expect(spans[0].attributes).toMatchObject({
+        'problem.symptom': 'chat_stopped', 'app.session.id': 'synthetic-process-session',
+        'realtime.rooms': 2, 'realtime.ready_rooms': 1, 'realtime.reconnecting_rooms': 1, 'realtime.failed_rooms': 0,
+        'realtime.ms_since_publication': 4000, 'realtime.gateway_connected': true,
+        'chat_pipeline.rooms': 2, 'chat_pipeline.stalled_rooms': 1,
+      });
+      expect(text).toContain('Problem: Chat stopped updating');
+      expect(text).toContain('Session: synthetic-process-session');
+      expect(text).toContain(`Report trace: ${spans[0].spanContext().traceId}`);
+      expect(text).toContain('Realtime: 2 rooms (1 ready, 1 reconnecting, 0 failed); gateway connected; last chat event 4 s ago');
+      expect(text).toContain('Chat pipeline: 1 of 2 receiving rooms stalled');
+    });
+
+    it('still creates the local report with telemetry off, without exporting or trusting a malformed snapshot', async () => {
+      const h = createHarness({ telemetryEnabled: false });
+      h.api.createWindow();
+      const main = h.instances[0];
+      main.webContents.executeJavaScript.mockResolvedValue({ rooms: 1, stalled: 'synthetic-secret' });
+
+      const { text } = await h.invokeFrom('telemetry:problem-report', mainRendererEvent(main), { symptom: 'other' });
+
+      expect(diagnosticExporter.getFinishedSpans()).toEqual([]);
+      expect(text).toContain('Telemetry: off');
+      expect(text).toContain('Report trace: not sent (telemetry is off)');
+      expect(text).toContain('no chat events received yet');
+      expect(text).toContain('Chat pipeline: main window did not answer');
+      expect(text).not.toContain('synthetic-secret');
+    });
+
+    it('rejects unknown symptoms and senders other than the app windows', async () => {
+      const h = createHarness({ telemetryEnabled: true });
+      h.api.createWindow();
+      const event = mainRendererEvent(h.instances[0]);
+      for (const payload of [null, {}, { symptom: 'synthetic-secret' }, { symptom: '__proto__' }]) {
+        await expect(h.invokeFrom('telemetry:problem-report', event, payload)).rejects.toThrow('Invalid problem symptom');
+      }
+      await expect(h.invokeFrom('telemetry:problem-report', foreignEvent(), { symptom: 'other' })).rejects.toThrow();
       expect(diagnosticExporter.getFinishedSpans()).toEqual([]);
     });
   });

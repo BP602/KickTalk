@@ -324,6 +324,7 @@ if (process.contextIsolated) {
         return () => ipcRenderer.removeListener('telemetry:health-changed', listener);
       },
       runDiagnostic: () => ipcRenderer.invoke('telemetry:run-diagnostic'),
+      createProblemReport: (symptom) => ipcRenderer.invoke('telemetry:problem-report', { symptom: typeof symptom === 'string' ? symptom : '' }),
       reportRendererState: (state) => ipcRenderer.invoke('telemetry:renderer-state', {
         enabled: state?.enabled === true,
         ready: state?.ready === true,

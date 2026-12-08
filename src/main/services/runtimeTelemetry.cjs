@@ -1,6 +1,7 @@
 'use strict';
 
 const { trace } = require('@opentelemetry/api');
+const { PROBLEM_SYMPTOMS } = require('./problemReport.cjs');
 
 // A resume this recent still explains a page load or failed request; an older one does not.
 const RESUME_WINDOW_MS = 60_000;
@@ -47,15 +48,17 @@ function createRuntimeTelemetry(options = {}) {
 
   const emit = (name, attributes, failed = false) => {
     // State tracking never depends on consent; export does.
-    if (!isEnabled()) return;
+    if (!isEnabled()) return null;
     try {
       const span = tracer.startSpan(name, { attributes: {
         ...attributes, ...(options.sessionId ? { 'app.session.id': options.sessionId } : {}),
       } });
       if (failed) span.setStatus({ code: 2, message: name }); // ERROR
       span.end();
+      return span;
     } catch {
       // A diagnostic failure must not change transport, crash or window behavior.
+      return null;
     }
   };
 
@@ -137,10 +140,28 @@ function createRuntimeTelemetry(options = {}) {
     return true;
   };
 
+  // One span per user-requested problem report; returns its trace ID only when it will be exported.
+  const recordProblemReport = ({ symptom, realtime, pipeline } = {}) => {
+    if (!PROBLEM_SYMPTOMS.has(symptom)) return null;
+    const attributes = { ...powerAttributes(), 'problem.symptom': symptom };
+    const counts = [
+      ['realtime.rooms', realtime?.rooms], ['realtime.ready_rooms', realtime?.ready],
+      ['realtime.reconnecting_rooms', realtime?.reconnecting], ['realtime.failed_rooms', realtime?.failed],
+      ['realtime.ms_since_publication', realtime?.msSinceLastPublication],
+      ['chat_pipeline.rooms', pipeline?.rooms], ['chat_pipeline.stalled_rooms', pipeline?.stalled],
+    ];
+    for (const [key, value] of counts) if (Number.isSafeInteger(value) && value >= 0) attributes[key] = value;
+    if (typeof realtime?.gatewayConnected === 'boolean') attributes['realtime.gateway_connected'] = realtime.gatewayConnected;
+    const context = emit('app.problem_report', attributes)?.spanContext();
+    const traceId = context?.traceId;
+    return context && (context.traceFlags & 1) && /^[0-9a-f]{32}$/.test(traceId) && !/^0+$/.test(traceId) ? traceId : null;
+  };
+
   return {
     recordFailure,
     recordAuth,
     recordTransport,
+    recordProblemReport,
     recordShutdown() { emit('app.lifecycle.quit', powerAttributes()); },
 
     start(monitor, application, runtimeProcess) {

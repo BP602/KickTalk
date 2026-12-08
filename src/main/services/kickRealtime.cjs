@@ -99,10 +99,27 @@ class KickRealtimeController {
     this.gatewayConnected = false;
     this.recoveryEpisode = null;
     this.recoveryEpisodes = 0;
+    this.lastPublicationAt = null;
   }
 
   getSnapshot() {
     return [...this.states.values()].map((state) => ({ ...state }));
+  }
+
+  // Counts only, for problem reports: no channel names, room IDs or reasons.
+  getHealthSummary() {
+    let ready = 0;
+    let reconnecting = 0;
+    let failed = 0;
+    for (const { state } of this.states.values()) {
+      if (state === 'connected' && this.gatewayConnected) ready++;
+      else if (state === 'reconnecting') reconnecting++;
+      else if (state === 'failed') failed++;
+    }
+    return {
+      rooms: this.rooms.size, ready, reconnecting, failed, gatewayConnected: this.gatewayConnected,
+      msSinceLastPublication: this.lastPublicationAt === null ? null : Date.now() - this.lastPublicationAt,
+    };
   }
 
   // Channel names and acknowledgment state only. 'pending' covers subscribing and
@@ -640,6 +657,7 @@ class KickRealtimeController {
         if (previous?.key === key && now - previous.at < 30000) continue;
         cache.lastState = { key, at: now };
       }
+      this.lastPublicationAt = now;
       this.emit({ kind: 'publication', chatroomId: id, channel, event: payload.event, data });
     }
   }
