@@ -42,8 +42,10 @@ nsis:
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
   deleteAppDataOnUninstall: false
-  oneClick: true
+  # Assisted installer: shows PRIVACY.md and the update/telemetry options from build/installer.nsh.
+  oneClick: false
   allowToChangeInstallationDirectory: false
+  include: build/installer.nsh
 mac:
   icon: resources/icons/KickTalk_v1_512.png
   entitlementsInherit: build/entitlements.mac.plist

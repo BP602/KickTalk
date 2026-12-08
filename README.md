@@ -19,6 +19,10 @@ The `BP602/KickTalk` contributions are licensed under the [GNU General Public Li
 
 Packaged builds include the KickTalk license and the [SIL Open Font License for the bundled Inter fonts](resources/licenses/Inter.txt) as plain text in the app's `resources/licenses` directory.
 
+## Privacy
+
+[PRIVACY.md](PRIVACY.md) lists what the app sends over the network. The Windows installer shows it during an interactive install, followed by options for automatic updates (on by default) and diagnostic telemetry (off by default). The app applies those choices once on its next start; Settings can change them afterwards. Silent installs and auto-updates skip both pages and leave existing settings unchanged.
+
 ## UI scale
 
 With the main app window focused, use `Ctrl+-` to reduce text and spacing, `Ctrl++` to enlarge them, and `Ctrl+0` to reset to 100%. Use `Cmd` instead of `Ctrl` on macOS.

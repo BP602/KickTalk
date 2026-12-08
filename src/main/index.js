@@ -47,6 +47,10 @@ try {
 } catch {}
 
 const { app, shell, BrowserWindow, ipcMain, screen, session, Tray, Menu, dialog, Notification } = require("electron");
+// Before telemetry initialization reads the consent setting below.
+if (app.isPackaged && process.platform === "win32") {
+  applyInstallerPreferences(store, join(dirname(process.execPath), "install-preferences.json"));
+}
 import { KickRealtimeController } from "./services/kickRealtime.cjs";
 import { createKickRealtimeTelemetry } from "./services/kickRealtimeTelemetry.cjs";
 import { createRuntimeTelemetry } from "./services/runtimeTelemetry.cjs";
@@ -124,7 +128,8 @@ try {
   console.warn('[Telemetry]: Failed to create startup span:', e?.message || e);
 }
 
-import { join } from "path";
+import { dirname, join } from "path";
+import { applyInstallerPreferences } from "./utils/installerPreferences";
 import { electronApp, optimizer } from "@electron-toolkit/utils";
 import { setAutoUpdateEnabled, update } from "./utils/update";
 import Store from "electron-store";
@@ -394,46 +399,6 @@ app.on("before-quit", () => {
   runtimeTelemetry.stop();
 });
 
-// Startup GitHub probe. It used to run at module load; it now runs from whenReady so importing this file has no network effect.
-const runStartupValidationProbe = () => {
-  // Force-sampled parent span around a real outbound HTTP call to ensure children http.client spans are recorded
-  try {
-    const { trace, context } = require('@opentelemetry/api');
-    const tracer = trace.getTracer('kicktalk-main');
-    const https = require('https');
-
-    const parent = tracer.startSpan('kicktalk.validation_http_probe', {
-      attributes: {
-        'probe.target': 'kick_health',
-        'probe.kind': 'startup_validation'
-      }
-    });
-
-    // Run a simple HTTPS GET under the parent span's context
-    context.with(trace.setSpan(context.active(), parent), () => {
-      const req = https.request(
-        // lightweight, fast endpoint; replace with a Kick/7tv endpoint if desired
-        { method: 'GET', hostname: 'api.github.com', path: '/octocat', headers: { 'User-Agent': 'kicktalk' } },
-        (res) => {
-          res.on('data', () => {});
-          res.on('end', () => {
-            try { parent.setAttribute('probe.status_code', res.statusCode || 0); } catch {}
-            try { parent.end(); } catch {}
-          });
-        }
-      );
-      req.on('error', (e) => {
-        try { parent.recordException?.(e); parent.setStatus?.({ code: 2, message: e.message }); } catch {}
-        try { parent.end(); } catch {}
-      });
-      req.end();
-    });
-  } catch (e) {
-    console.warn('[Telemetry]: HTTP probe span failed:', e?.message || e);
-  }
-};
-
-
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
@@ -441,7 +406,6 @@ app.whenReady().then(async () => {
   performanceSampler.sync();
   // powerMonitor is unavailable before the ready event.
   runtimeTelemetry.start(require("electron").powerMonitor, app, process);
-  runStartupValidationProbe();
   // IPC relay handles renderer telemetry - no proxy needed
 
   mainIpc.createTray();
