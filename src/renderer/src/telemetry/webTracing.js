@@ -786,61 +786,6 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
         ],
       });
 
-      
-
-      // Temporary sampling wrapper: ensure ALL renderer fetch/XHR run under a recording parent
-      try {
-        const tracerShim = trace.getTracer('kicktalk-renderer-wrap');
-
-        // Patch window.fetch
-        if (typeof window.fetch === 'function') {
-          const origFetch = window.fetch.bind(window);
-          window.fetch = async (...args) => {
-            const parentSpan = tracerShim.startSpan('renderer_fetch_parent', {
-              attributes: {
-                'service.name': 'kicktalk-renderer',
-                'otel.wrapper': 'fetch',
-              }
-            });
-            try {
-              return await context.with(trace.setSpan(context.active(), parentSpan), async () => {
-                return await origFetch(...args);
-              });
-            } catch (e) {
-              try { parentSpan.recordException?.(e); } catch {}
-              throw e;
-            } finally {
-              try { parentSpan.end(); } catch {}
-            }
-          };
-        }
-
-        // Patch XMLHttpRequest send
-        if (typeof window.XMLHttpRequest === 'function') {
-          const XHRProto = window.XMLHttpRequest.prototype;
-          const origSend = XHRProto.send;
-          XHRProto.send = function patchedSend(...args) {
-            const parentSpan = tracerShim.startSpan('renderer_xhr_parent', {
-              attributes: {
-                'service.name': 'kicktalk-renderer',
-                'otel.wrapper': 'xhr',
-              }
-            });
-            try {
-              return context.with(trace.setSpan(context.active(), parentSpan), () => {
-                return origSend.apply(this, args);
-              });
-            } catch (e) {
-              try { parentSpan.recordException?.(e); } catch {}
-              throw e;
-            } finally {
-              try { parentSpan.end(); } catch {}
-            }
-          };
-        }
-      } catch (e) {
-        console.warn('[Renderer OTEL]: Failed to apply sampling wrappers:', e?.message || e);
-      }
 
       try { parent.end(); } catch {}
 

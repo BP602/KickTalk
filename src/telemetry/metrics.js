@@ -545,10 +545,7 @@ const MetricsHelper = {
 
   recordSevenTVEmoteUpdate(chatroomId, pulled, pushed, updated, duration) {
     const attributes = {
-      chatroom_id: chatroomId,
-      pulled: pulled || 0,
-      pushed: pushed || 0, 
-      updated: updated || 0
+      chatroom_id: chatroomId
     };
     
     seventvEmoteUpdates.add(1, attributes);
@@ -582,8 +579,6 @@ const MetricsHelper = {
   // Chatroom navigation metrics
   recordChatroomSwitch(fromChatroomId, toChatroomId, duration) {
     const attributes = {
-      from_chatroom: fromChatroomId || 'none',
-      to_chatroom: toChatroomId || 'none',
       switch_type: toChatroomId === 'mentions' ? 'mentions' : 'chatroom'
     };
     
@@ -594,7 +589,6 @@ const MetricsHelper = {
       chatroomSwitchDuration.record(durationSeconds, attributes);
       
       // SLO monitoring for chatroom switch performance
-      SLOMonitor.recordLatency('CHATROOM_SWITCH_DURATION', durationSeconds, attributes);
       SLOMonitor.recordOperationResult('CHATROOM_SWITCH_DURATION', true, durationSeconds, attributes);
     }
     

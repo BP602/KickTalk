@@ -365,10 +365,8 @@ const ErrorMonitor = {
     const durationSeconds = duration / 1000;
 
     errorRecovery.add(1, {
-      error_id: errorId,
       recovery_action: recoveryAction,
-      success: success.toString(),
-      duration_ms: duration
+      success: success.toString()
     });
 
     if (success) {

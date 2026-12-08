@@ -119,7 +119,6 @@ const SLOMonitor = {
       sloViolations.add(1, {
         operation,
         target_seconds: sloConfig.target.toString(),
-        actual_seconds: durationSeconds.toFixed(3),
         severity: isP99Violation ? 'critical' : 'warning',
         ...attributes
       });
@@ -154,7 +153,6 @@ const SLOMonitor = {
     sloSuccessRate.add(1, {
       operation: `resource_${resourceType}`,
       status: isViolation ? 'violation' : 'success',
-      utilization_percent: Math.round(utilizationPercent).toString(),
       ...attributes
     });
 
@@ -162,8 +160,6 @@ const SLOMonitor = {
       sloViolations.add(1, {
         operation: `resource_${resourceType}`,
         threshold: threshold.target.toString(),
-        actual_value: currentValue.toString(),
-        utilization_percent: Math.round(utilizationPercent).toString(),
         severity: utilizationPercent > 150 ? 'critical' : 'warning',
         ...attributes
       });

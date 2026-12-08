@@ -127,7 +127,6 @@ class PerformanceBudgetMonitor {
       this.recordBudgetViolation('UI_INTERACTION', severity, executionTime, {
         interaction_type: interactionType,
         expected_threshold: budget.acceptable,
-        actual_time: executionTime,
         ...context
       });
 
@@ -161,7 +160,6 @@ class PerformanceBudgetMonitor {
       this.recordBudgetViolation('COMPONENT_RENDER', severity, renderTime, {
         component: componentName,
         expected_threshold: budget.acceptable,
-        actual_time: renderTime,
         ...context
       });
     }
@@ -193,7 +191,6 @@ class PerformanceBudgetMonitor {
     if (severity !== 'good') {
       this.recordBudgetViolation('WEBSOCKET_LATENCY', severity, latency, {
         expected_threshold: budget.acceptable,
-        actual_latency: latency,
         ...context
       });
 
@@ -222,7 +219,6 @@ class PerformanceBudgetMonitor {
     if (severity !== 'good') {
       this.recordBudgetViolation('MEMORY_USAGE', severity, memoryMB, {
         expected_threshold: budget.acceptable,
-        actual_usage: memoryMB,
         ...context
       });
 
@@ -260,7 +256,6 @@ class PerformanceBudgetMonitor {
     if (severity !== 'good') {
       this.recordBudgetViolation('CPU_USAGE', severity, cpuPercent, {
         expected_threshold: budget.acceptable,
-        actual_usage: cpuPercent,
         ...context
       });
 
@@ -285,7 +280,6 @@ class PerformanceBudgetMonitor {
       this.recordBudgetViolation('BUNDLE_SIZE', severity, sizeKB, {
         bundle_name: bundleName,
         expected_threshold: budget.acceptable,
-        actual_size: sizeKB
       });
     }
 
