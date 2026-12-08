@@ -272,8 +272,7 @@ const ErrorMonitor = {
       error_type: error?.name || 'UnknownError',
       error_code: error?.code || context.error_code || 'unknown',
       operation: context.operation || 'unknown',
-      component: context.component || 'unknown',
-      user_id: context.user_id || 'anonymous'
+      component: context.component || 'unknown'
     });
 
     // Add to recent errors for correlation

@@ -660,8 +660,8 @@ if (process.contextIsolated) {
           ipcRenderer.invoke("telemetry:recordRendererSnapshot", snapshot),
         recordConnectionError: (chatroomId, errorType) =>
           ipcRenderer.invoke("telemetry:recordConnectionError", { chatroomId, errorType }),
-        recordMessageReceived: (chatroomId, messageType, senderId, streamerName) =>
-          ipcRenderer.invoke("telemetry:recordMessageReceived", { chatroomId, messageType, senderId, streamerName }),
+        recordMessageReceived: (chatroomId, messageType, streamerName) =>
+          ipcRenderer.invoke("telemetry:recordMessageReceived", { chatroomId, messageType, streamerName }),
         recordReconnection: (chatroomId, reason) =>
           ipcRenderer.invoke("telemetry:recordReconnection", { chatroomId, reason }),
         recordAPIRequest: (endpoint, method, statusCode, duration) =>

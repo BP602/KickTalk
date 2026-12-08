@@ -519,6 +519,9 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
               default: return { stringValue: String(value ?? '').slice(0, 4096) };
             }
           };
+          // Packaged stack frames are file URLs of the install path, which on Windows contains the user's folder name.
+          const withoutInstallPath = (value) => typeof value === 'string'
+            ? value.replace(/file:\/\/\/\S*?\/resources\/app\.asar\//g, 'app.asar/') : value;
           const toAttributes = (attributes = {}) => {
             const result = [];
             const keys = new Set();
@@ -526,7 +529,8 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
               const key = name.slice(0, 128);
               if (!key || keys.has(key)) continue;
               keys.add(key);
-              result.push({ key, value: toAnyValue(attributes[name]) });
+              const value = key.startsWith('exception.') ? withoutInstallPath(attributes[name]) : attributes[name];
+              result.push({ key, value: toAnyValue(value) });
               if (result.length >= 128) break;
             }
             return result;
@@ -605,13 +609,8 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
         }
       }
 
-      let instanceId = crypto.randomUUID();
-      try {
-        instanceId = localStorage.getItem('kt_service_instance_id') || instanceId;
-        localStorage.setItem('kt_service_instance_id', instanceId);
-      } catch {
-        // Storage may be unavailable; use this renderer's generated instance ID.
-      }
+      // A new ID for every renderer load, so telemetry is not linked across app starts.
+      const instanceId = crypto.randomUUID();
       const exporter = new IPCSpanExporter();
       const provider = new TracerProvider({
         sampler: new AlwaysOnSampler(),

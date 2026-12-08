@@ -505,7 +505,6 @@ export const MessageParser = ({
 
     // Cache miss: create consolidated span now (sampling applied in startSpan)
     parserSpan = startSpan('message.parser_consolidated', {
-      'message.id': message?.id || '',
       'chatroom.id': chatroomId || '',
       'message.type': type || 'regular',
       'service.name': 'kicktalk-renderer',

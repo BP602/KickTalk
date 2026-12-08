@@ -165,12 +165,33 @@ if (telemetryEnabled) {
       exportTimeoutMillis: Number(process.env.OTEL_METRIC_EXPORT_TIMEOUT) || 30000,
     }) : undefined;
 
+    // Resource attributes come from OTEL_RESOURCE_ATTRIBUTES, the OS type/version and a random instance ID. The host and
+    // process detectors are left out: they add the computer name, machine ID, OS user name and home-folder paths.
+    const { envDetector, osDetector, serviceInstanceIdDetector } = safeRequire('@opentelemetry/resources');
+    // Exception events carry stack traces with install paths under the user's home folder; it is replaced by "~".
+    // The ended span is shadowed for export, not modified.
+    const home = require('os').homedir();
+    const withoutHome = (span) => {
+      if (!home || !span.events.some((event) => event.name === 'exception')) return span;
+      const events = span.events.map((event) => event.name !== 'exception' ? event : {
+        ...event,
+        attributes: Object.fromEntries(Object.entries(event.attributes ?? {})
+          .map(([key, value]) => [key, typeof value === 'string' ? value.split(home).join('~') : value])),
+      });
+      return Object.create(span, { events: { value: events, enumerable: true } });
+    };
+    const traceExporter = new OTLPTraceExporter();
     const sdk = new NodeSDK({
-      traceExporter: createConsentExporter(new OTLPTraceExporter(), {
+      traceExporter: createConsentExporter({
+        export: (spans, done) => traceExporter.export(spans.map(withoutHome), done),
+        forceFlush: () => traceExporter.forceFlush(),
+        shutdown: () => traceExporter.shutdown(),
+      }, {
         isEnabled: () => telemetryHealth.isEnabled(),
         onResult: result => telemetryHealth.recordResult('main', classifyTraceResult(result))
       }),
       ...(metricReader ? { metricReaders: [metricReader] } : {}),
+      resourceDetectors: [envDetector, osDetector, serviceInstanceIdDetector],
       instrumentations,
     });
 

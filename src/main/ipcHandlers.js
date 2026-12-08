@@ -1484,9 +1484,9 @@ export function registerMainIpcHandlers({
     }
   });
 
-  ipcMain.handle("telemetry:recordMessageReceived", (e, { chatroomId, messageType, senderId, streamerName }) => {
+  ipcMain.handle("telemetry:recordMessageReceived", (e, { chatroomId, messageType, streamerName }) => {
     if (isTelemetryEnabled()) {
-      metrics.recordMessageReceived(chatroomId, messageType, senderId, streamerName);
+      metrics.recordMessageReceived(chatroomId, messageType, streamerName);
     }
   });
 

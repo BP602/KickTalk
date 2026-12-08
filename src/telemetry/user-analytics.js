@@ -344,7 +344,6 @@ const UserAnalytics = {
     // Record session metrics
     const duration = session.getSessionDuration();
     sessionDuration.record(duration, {
-      user_id: session.userId,
       session_type: session.actions.length > 10 ? 'active' : 'passive',
       feature_count: session.featureUsage.size
     });
@@ -388,7 +387,6 @@ const UserAnalytics = {
         // Record user action metric
         userActions.add(1, {
           action_type: actionType,
-          user_id: session.userId,
           session_id: sessionId,
           feature_category: session.getFeatureFromAction(actionType) || 'other'
         });
@@ -397,8 +395,7 @@ const UserAnalytics = {
         if (context.interaction_start_time) {
           const interactionTime = Date.now() - context.interaction_start_time;
           uiInteractionTime.record(interactionTime, {
-            action_type: actionType,
-            user_id: session.userId
+            action_type: actionType
           });
 
           // Store for correlation analysis
@@ -411,7 +408,6 @@ const UserAnalytics = {
         }
 
         span.setAttributes({
-          'user.id': session.userId,
           'user.session_id': sessionId,
           'user.action': actionType,
           'user.satisfaction_score': session.satisfactionScore

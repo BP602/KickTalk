@@ -463,12 +463,11 @@ const MetricsHelper = {
     messageSendTransitionDuration.record(duration, attributes);
   },
 
-  recordMessageReceived(chatroomId, messageType = 'regular', senderId = null, streamerName = null) {
+  recordMessageReceived(chatroomId, messageType = 'regular', streamerName = null) {
     const attributes = {
       chatroom_id: chatroomId,
       message_type: messageType
     };
-    if (senderId) attributes.sender_id = senderId;
     if (streamerName) attributes.streamer_name = streamerName;
     
     messagesReceived.add(1, attributes);
