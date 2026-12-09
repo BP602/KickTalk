@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -196,7 +198,7 @@ const createHarness = (options = {}) => {
     shouldLogDebug: () => false,
     getOtelRelayConfig: vi.fn(() => {
       if (options.relayError) throw options.relayError;
-      return { url: new URL('https://otlp.example.invalid/v1/traces'), headers: options.relayHeaders || {} };
+      return { url: new URL(options.relayUrl || 'https://otlp.example.invalid/v1/traces'), headers: options.relayHeaders || {} };
     }),
     setAutoUpdateEnabled,
     appVersion: '0.0.0-test',
@@ -482,6 +484,53 @@ describe('main IPC handlers', () => {
 
       await expect(h.invokeFrom('otel:trace-export-json', foreignEvent(), { resourceSpans: [{}] })).rejects.toThrow();
       expect(await h.invokeFrom('otel:trace-export-json', event, { resourceSpans: [{}] })).toEqual({ ok: false, reason: 'disabled' });
+    });
+
+    it('forwards renderer error text with home folders as ~ and request URLs reduced to their origin', async () => {
+      const received = [];
+      const server = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', (chunk) => { body += chunk; });
+        req.on('end', () => { received.push(JSON.parse(body)); res.end('{}'); });
+      });
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      try {
+        const h = createHarness({ telemetryEnabled: true, relayUrl: `http://127.0.0.1:${server.address().port}/v1/traces` });
+        h.api.createWindow();
+        const home = os.homedir();
+        const text = (stringValue) => ({ stringValue });
+        const span = {
+          name: 'GET',
+          status: { code: 2, message: 'Failed to load https://7tv.io/v3/users/01SYNTHETICID/presences' },
+          events: [
+            { name: 'exception', attributes: [
+              { key: 'exception.type', value: text('TypeError') },
+              { key: 'exception.message', value: text('Failed https://kick.com/api/v2/channels/fixture?token=synthetic') },
+              { key: 'exception.stacktrace', value: text(
+                `TypeError: x\n    at ${pathToFileURL(join(home, 'App', 'app.asar', 'index.js')).href}:1:2\n    at ${join(home, 'App', 'x.js')}:3:4`,
+              ) },
+            ] },
+            { name: 'note', attributes: [{ key: 'note', value: text(home) }] },
+          ],
+        };
+
+        const result = await h.invokeFrom('otel:trace-export-json', mainRendererEvent(h.instances[0]),
+          { resourceSpans: [{ scopeSpans: [{ spans: [span] }] }] });
+
+        expect(result).toMatchObject({ ok: true });
+        const [sent] = received[0].resourceSpans[0].scopeSpans[0].spans;
+        expect(sent.status).toEqual({ code: 2, message: 'Failed to load https://7tv.io' });
+        const exception = Object.fromEntries(sent.events[0].attributes.map(({ key, value }) => [key, value.stringValue]));
+        expect(exception).toEqual({
+          'exception.type': 'TypeError',
+          'exception.message': 'Failed https://kick.com',
+          'exception.stacktrace': 'TypeError: x\n    at file://~/App/app.asar/index.js:1:2\n    at ~/App/x.js:3:4',
+        });
+        expect(sent.events[1].attributes[0].value.stringValue).toBe(home);
+      } finally {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+      }
     });
   });
 

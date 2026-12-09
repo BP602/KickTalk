@@ -1,6 +1,6 @@
 'use strict';
 
-const { metrics, trace } = require('@opentelemetry/api');
+const { metrics, trace, SpanStatusCode } = require('@opentelemetry/api');
 
 // Only protocol categories cross the diagnostics boundary, never private IDs.
 function channelKind(channel) {
@@ -68,7 +68,10 @@ function createKickRealtimeTelemetry(options = {}) {
     })) {
       if (value !== undefined) spanAttributes[`kick.realtime.${key}`] = value;
     }
-    tracer.startSpan(`kick.realtime.${event.kind}`, { attributes: spanAttributes }).end();
+    const span = tracer.startSpan(`kick.realtime.${event.kind}`, { attributes: spanAttributes });
+    // A room that gave up or a subscription Kick refused is an error; a reconnect that is still retrying is not.
+    if (event.state === 'failed') span.setStatus({ code: SpanStatusCode.ERROR, message: event.reason || `${event.kind}_failed` });
+    span.end();
   };
 }
 

@@ -5,7 +5,7 @@ import { registerInstrumentations } from '@opentelemetry/instrumentation';
 import { FetchInstrumentation } from '@opentelemetry/instrumentation-fetch';
 import { XMLHttpRequestInstrumentation } from '@opentelemetry/instrumentation-xml-http-request';
 import { CompositePropagator, W3CTraceContextPropagator, W3CBaggagePropagator } from '@opentelemetry/core';
-import { context, propagation, trace } from '@opentelemetry/api';
+import { context, propagation, trace, SpanStatusCode } from '@opentelemetry/api';
 
 // Check if telemetry is enabled before doing anything
 let telemetryEnabled = false;
@@ -776,6 +776,14 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
         const url = span.attributes?.['url.full'];
         if (url) span.setAttribute('url.full', new URL(url).origin);
       };
+      // The XHR instrumentation marks network errors and timeouts as errors (error.type "error"/"timeout"), but the
+      // fetch instrumentation only marks HTTP >= 400: a fetch that got no response ends unset. Mark it the same way
+      // as XHR. An abort is a deliberate cancellation in both and stays unset.
+      const markFetchWithoutResponse = (span, result) => {
+        if (result?.status > 0 || result?.name === 'AbortError') return;
+        span.setStatus({ code: SpanStatusCode.ERROR, message: 'error' });
+        span.setAttribute('error.type', 'error');
+      };
       // 7TV presence is a background heartbeat sent for every open room, so tracing it would dominate trace volume.
       const ignoreUrls = [/^https:\/\/7tv\.io\/v3\/users\/[^/]+\/presences$/];
       registerInstrumentations({
@@ -785,6 +793,8 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
             propagateTraceHeaderCorsUrls: /.*/,
             // Runs as soon as the span exists, so every end path exports the reduced URL.
             requestHook: keepUrlOrigin,
+            // Receives the Response, or the error when the request or body read failed.
+            applyCustomAttributesOnSpan: (span, _request, result) => markFetchWithoutResponse(span, result),
           }),
           new XMLHttpRequestInstrumentation({ ignoreUrls, applyCustomAttributesOnSpan: keepUrlOrigin }),
         ],

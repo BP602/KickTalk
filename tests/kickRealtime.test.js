@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import WebSocket, { WebSocketServer } from 'ws';
-import { metrics as otelMetrics } from '@opentelemetry/api';
+import { metrics as otelMetrics, SpanStatusCode } from '@opentelemetry/api';
 import { MeterProvider, MetricReader, AggregationTemporality } from '@opentelemetry/sdk-metrics';
 import { TracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace';
 
@@ -557,6 +557,14 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
     expect(spans.filter((span) => span.name === 'kick.realtime.recovery' && span.attributes['kick.realtime.state'] === 'scheduled')
       .map((span) => span.attributes['kick.realtime.delay_ms'])).toEqual([10, 10, 20]);
     expect(JSON.stringify(spans.map((span) => span.attributes))).not.toContain('SECRET_SOCKET_REASON');
+    const errors = spans.filter((span) => span.status.code === SpanStatusCode.ERROR);
+    expect(errors.map((span) => [span.name, span.attributes['kick.realtime.room_id']]).sort()).toEqual([
+      ['kick.realtime.state', 101], ['kick.realtime.state', 102],
+    ]);
+    for (const span of errors) {
+      expect(span.attributes['kick.realtime.state']).toBe('failed');
+      expect(span.status.message).toBe(span.attributes['kick.realtime.reason'] ?? 'state_failed');
+    }
     expect(await metricTotal('kicktalk_websocket_connections_active')).toBe(0);
     expect(await metricTotal('kicktalk_realtime_rooms_ready')).toBe(0);
   });
@@ -579,6 +587,10 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
     expect(await metricTotal('kicktalk_realtime_reconnect_attempts_total') - attempts).toBe(2);
     expect(spanExporter.getFinishedSpans().filter((span) => span.attributes['kick.realtime.state'] === 'ready')
       .map((span) => span.attributes['kick.realtime.episode'])).toEqual([1, 2]);
+    // Recovered reconnects stay out of error views.
+    const spans = spanExporter.getFinishedSpans();
+    expect(spans.filter((span) => span.name === 'kick.realtime.recovery').length).toBeGreaterThan(0);
+    expect(spans.filter((span) => span.status.code === SpanStatusCode.ERROR)).toEqual([]);
   });
 
   it('labels retained renderer 7TV error and retry notifications separately from Kick', async () => {

@@ -11,6 +11,7 @@ import { createLiveNotifier } from "./services/liveNotification.cjs";
 import { buildStreamlinkArgs } from "./services/streamlinkArgs.cjs";
 import { telemetryHealth, configurationReason } from "./services/telemetryHealth.cjs";
 import { PROBLEM_SYMPTOMS, createProblemReport } from "./services/problemReport.cjs";
+import { sanitizeRendererExport } from "./services/rendererTraceSanitizer.cjs";
 import { CHAT_ERROR_CODES } from "../../utils/constants";
 
 // Reusable crypto-grade request ID generator
@@ -496,7 +497,7 @@ export function registerMainIpcHandlers({
       
       const { url, headers } = getOtelRelayConfig();
       const transport = url.protocol === 'http:' ? http : https;
-      const body = Buffer.from(JSON.stringify(exportJson), "utf8");
+      const body = Buffer.from(JSON.stringify(sanitizeRendererExport(exportJson, os.homedir())), "utf8");
 
       const options = {
         method: "POST",
