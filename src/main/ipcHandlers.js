@@ -1502,7 +1502,42 @@ export function registerMainIpcHandlers({
         delayMs: payload.delayMs, code: payload.code, reason: payload.reason,
       });
     }
+    if (payload.kind === 'stv_route_anomaly') {
+      const { result, setKind, matchCount, action } = payload;
+      return runtimeTelemetry.recordStvRouteAnomaly({ result, setKind, matchCount, action });
+    }
     return false;
+  });
+
+  const isDetachedDialogSender = (event, dialog, page) => {
+    if (!dialog || dialog.isDestroyed() || event.sender !== dialog.webContents ||
+        !event.senderFrame || event.senderFrame !== dialog.webContents.mainFrame) return false;
+    const actual = URL.parse(event.senderFrame.url);
+    const expected = isDev && process.env.ELECTRON_RENDERER_URL
+      ? new URL(`${process.env.ELECTRON_RENDERER_URL.replace(/\/$/, '')}/${page}`)
+      : pathToFileURL(join(mainDir, '../renderer', page));
+    return actual?.protocol === expected.protocol && actual.host === expected.host && actual.pathname === expected.pathname;
+  };
+
+  ipcMain.handle("telemetry:detached-reply-timeout", (event, payload) => {
+    if (!isDetachedDialogSender(event, replyThreadDialog, 'replyThread.html')) {
+      throw new Error('Invalid detached reply telemetry sender');
+    }
+    return runtimeTelemetry.recordDetachedReplyTimeout(payload);
+  });
+
+  ipcMain.handle("telemetry:asset-load-failed", (event, payload) => {
+    if (mainWindow && event.sender === mainWindow.webContents) {
+      requireMainRendererSender(event);
+    } else {
+      const profile = payload?.role === 'user_profile';
+      const dialog = profile ? userDialog : payload?.role === 'emote_channel_icon' ? replyThreadDialog : null;
+      const page = profile ? 'user.html' : 'replyThread.html';
+      if (!isDetachedDialogSender(event, dialog, page)) {
+        throw new Error('Invalid image telemetry sender');
+      }
+    }
+    return runtimeTelemetry.recordAssetFailure(payload);
   });
 
   ipcMain.handle("telemetry:recordRendererSnapshot", (e, snapshot) => {

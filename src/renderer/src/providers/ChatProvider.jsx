@@ -117,6 +117,16 @@ const chatPipeline = createChatPipelineWatchdog({
 // Read by the main process when the user creates a problem report.
 if (typeof window !== 'undefined') window.__KT_CHAT_PIPELINE__ = Object.freeze({ snapshot: () => chatPipeline.snapshot() });
 
+// Keep watchdog bookkeeping out of queued messages that are also passed to the store and logs.
+let untrackedBatchMessages;
+
+const applyRealtimeMessage = (get, chatroomId, message, pending = true) => {
+  const { addMessage, messages } = get();
+  addMessage(chatroomId, message);
+  if (get().messages[chatroomId] !== messages[chatroomId]) chatPipeline.applied(chatroomId);
+  else if (pending) chatPipeline.skipped(chatroomId);
+};
+
 const checkSendResponse = (response, span) => {
   if (response?.sendError) throw response.sendError;
   const status = response?.status;
@@ -229,6 +239,14 @@ const markSendFailed = (get, chatroomId, tempId, failure) => {
   return true;
 };
 
+// Fixed categories only: which window's store owns confirmation, and the room's realtime state there.
+const REALTIME_ROOM_STATES = new Set(['connecting', 'connected', 'reconnecting', 'failed', 'disconnected']);
+const composerWindow = () => {
+  const page = typeof window === 'undefined' ? '' : (window.location?.pathname || '').split('/').pop();
+  if (page === '' || page === 'index.html') return 'main';
+  return page === 'replyThread.html' ? 'reply_thread' : 'other';
+};
+
 const recordConfirmationTimeout = (get, chatroomId, tempId, lifecycle) => {
   lifecycle.timeoutId = undefined;
   const row = get().messages[chatroomId]?.find(message => message.tempId === tempId);
@@ -236,12 +254,25 @@ const recordConfirmationTimeout = (get, chatroomId, tempId, lifecycle) => {
   const failure = getChatSendFailure({ code: 'SEND_TIMEOUT' });
   if (!markSendFailed(get, chatroomId, tempId, failure)) return;
   recordSendOutcome(lifecycle, 'unconfirmed', failure.code);
+  const page = composerWindow();
+  const apiOutcome = lifecycle.outcomes.has('api_accepted') ? 'accepted' : 'pending';
+  if (page === 'reply_thread' && lifecycle.operation === 'reply') {
+    // The detached entry point has no renderer tracer. Only the main-owned timeout span is emitted.
+    try { window.app?.telemetry?.recordDetachedReplyTimeout?.({ chatroomId, apiOutcome })?.catch?.(() => {}); } catch {}
+    return;
+  }
   // The request operation may already be ended; its context still parents this timeout.
+  const roomState = get().kickConnectionStates?.[String(chatroomId)]?.state;
+  const msSinceApply = chatPipeline.msSinceApply(chatroomId);
   const span = startSpan(`chat.${lifecycle.operation}.confirmation_timeout`, {
     'chat.id': chatroomId,
     'message.temp_id': tempId,
     'message.operation_id': lifecycle.operationId,
     'message.delivery': 'unconfirmed',
+    'app.window.page': page,
+    'send.api_outcome': apiOutcome,
+    'realtime.room_state': REALTIME_ROOM_STATES.has(roomState) ? roomState : 'none',
+    ...(msSinceApply === null ? {} : { 'chat_pipeline.ms_since_apply': msSinceApply }),
   }, lifecycle.opSpan);
   endSendSpanError(span, failure);
 };
@@ -1193,8 +1224,7 @@ const useChatStore = create((set, get) => ({
                   ...parsedEvent?.metadata,
                 },
               };
-              get().addMessage(chatroomId, supportMessage);
-              chatPipeline.applied(chatroomId);
+              applyRealtimeMessage(get, chatroomId, supportMessage, false);
               if (supportMessage?.sender?.id) {
                 window.app?.logs?.add?.({
                   chatroomId: chatroomId,
@@ -1209,7 +1239,9 @@ const useChatStore = create((set, get) => ({
       } catch (e) {
         console.warn('[ChatProvider] celebration mapping failed:', e?.message || e);
       }
-      chatPipeline.dispatched(chatroomId);
+      const messageId = parsedEvent?.id;
+      const trackPending = !get().messages[chatroomId]?.some((row) => row.id === messageId);
+      if (trackPending) chatPipeline.dispatched(chatroomId);
       // Add user to chatters list if they're not already in there
       get().addChatter(chatroomId, parsedEvent?.sender);
 
@@ -1227,8 +1259,7 @@ const useChatStore = create((set, get) => ({
           ...parsedEvent,
           timestamp: new Date().toISOString(),
         };
-        get().addMessage(chatroomId, messageWithTimestamp);
-        chatPipeline.applied(chatroomId);
+        applyRealtimeMessage(get, chatroomId, messageWithTimestamp, trackPending);
 
         if (parsedEvent?.type === "reply") {
           window.app.replyLogs.add({
@@ -1256,18 +1287,16 @@ const useChatStore = create((set, get) => ({
           };
         }
 
-        window.__chatMessageBatch[chatroomId].queue.push({
-          ...parsedEvent,
-          timestamp: new Date().toISOString(),
-        });
+        const queuedMessage = { ...parsedEvent, timestamp: new Date().toISOString() };
+        if (!trackPending) (untrackedBatchMessages ??= new WeakSet()).add(queuedMessage);
+        window.__chatMessageBatch[chatroomId].queue.push(queuedMessage);
 
         const flushBatch = () => {
           try {
             const batch = window.__chatMessageBatch[chatroomId]?.queue;
             if (batch && batch.length > 0) {
               batch.forEach((msg) => {
-                get().addMessage(chatroomId, msg);
-                chatPipeline.applied(chatroomId);
+                applyRealtimeMessage(get, chatroomId, msg, !untrackedBatchMessages?.has(msg));
 
                 if (msg?.type === "reply") {
                   window.app.replyLogs.add({

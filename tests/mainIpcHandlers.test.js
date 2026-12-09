@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spawn, spawnSync } from 'child_process';
@@ -188,6 +189,7 @@ const createHarness = (options = {}) => {
     performanceSampler,
     runtimeTelemetry: createRuntimeTelemetry({
       tracer: diagnosticTracer, isEnabled: () => telemetry.enabled, sessionId: 'synthetic-process-session',
+      elapsedNow: options.elapsedNow,
     }),
     isTelemetryEnabled: () => telemetry.enabled,
     shutdownTelemetry: null,
@@ -549,6 +551,153 @@ describe('main IPC handlers', () => {
     });
   });
 
+  describe('detached reply confirmation timeouts', () => {
+    const channel = 'telemetry:detached-reply-timeout';
+    const input = { chatroomId: 42, apiOutcome: 'accepted' };
+    const openReply = (h) => {
+      h.api.createWindow();
+      h.invoke('replyThreadDialog:open', { data: { chatroomId: 42, originalMessageId: 'fixture' } });
+      const reply = h.instances[1];
+      reply.webContents.mainFrame.url = pathToFileURL(reply.loadFile.mock.calls[0][0]).href;
+      return reply;
+    };
+
+    it('exports standalone timeout spans for both API outcomes only with current consent', () => {
+      const h = createHarness({ telemetryEnabled: true });
+      const event = mainRendererEvent(openReply(h));
+      expect(h.invokeFrom(channel, event, input)).toBe(true);
+      expect(h.invokeFrom(channel, event, { chatroomId: '42', apiOutcome: 'pending' })).toBe(true);
+      h.telemetry.enabled = false;
+      expect(h.invokeFrom(channel, event, input)).toBe(false);
+
+      const spans = diagnosticExporter.getFinishedSpans();
+      expect(spans).toHaveLength(2);
+      for (const [index, apiOutcome] of ['accepted', 'pending'].entries()) {
+        const span = spans[index];
+        expect(span.name).toBe('chat.reply.confirmation_timeout');
+        expect(span.parentSpanContext).toBeUndefined();
+        expect(span.links).toEqual([]);
+        expect(span.status.code).toBe(2); // OpenTelemetry ERROR
+        expect(span.attributes).toEqual({
+          'chat.id': 42,
+          'app.window.page': 'reply_thread',
+          'send.api_outcome': apiOutcome,
+          'realtime.room_state': 'none',
+          'message.delivery': 'unconfirmed',
+          'error.type': 'SEND_TIMEOUT',
+          'app.session.id': 'synthetic-process-session',
+        });
+      }
+    });
+
+    it('rejects invalid payloads, lookalike frames, and the reply dialog after navigation', () => {
+      const h = createHarness({ telemetryEnabled: true });
+      const reply = openReply(h);
+      const event = mainRendererEvent(reply);
+      expect(() => h.invokeFrom(channel, mainRendererEvent(h.instances[0]), input)).toThrow('Invalid detached reply telemetry sender');
+      expect(() => h.invokeFrom(channel, { ...event, sender: {} }, input)).toThrow('Invalid detached reply telemetry sender');
+      expect(() => h.invokeFrom(channel, { ...event, senderFrame: { url: event.senderFrame.url } }, input))
+        .toThrow('Invalid detached reply telemetry sender');
+      for (const payload of [null, [], {}, { chatroomId: 42 }, { apiOutcome: 'pending' },
+        { ...input, apiOutcome: 'rejected' }, { ...input, body: 'private' }, { ...input, tempId: 'private-id' }]) {
+        expect(h.invokeFrom(channel, event, payload)).toBe(false);
+      }
+      for (const chatroomId of [0, -1, 1.5, Infinity, Number.MAX_SAFE_INTEGER + 1,
+        '0', '042', '+42', ' 42', '42\n', '4.2e1', '9007199254740992']) {
+        expect(h.invokeFrom(channel, event, { ...input, chatroomId })).toBe(false);
+      }
+      reply.webContents.mainFrame.url = RENDERER_INDEX_URL;
+      expect(() => h.invokeFrom(channel, mainRendererEvent(reply), input)).toThrow('Invalid detached reply telemetry sender');
+      expect(diagnosticExporter.getFinishedSpans()).toEqual([]);
+    });
+  });
+
+  describe('7TV routing diagnostics', () => {
+    const channel = 'telemetry:runtime-event';
+    const anomaly = {
+      kind: 'stv_route_anomaly', result: 'unmatched_set', setKind: 'non_personal',
+      matchCount: 0, action: 'dispatch_as_personal',
+    };
+
+    it('exports only safe route metadata and honors sender validation and current consent', () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const event = mainRendererEvent(h.instances[0]);
+      const report = (payload) => h.invokeFrom(channel, event, payload);
+      report(anomaly);
+      expect(diagnosticExporter.getFinishedSpans()).toEqual([]);
+      h.telemetry.enabled = true;
+      expect(() => h.invokeFrom(channel, foreignEvent(), anomaly)).toThrow('restricted');
+      for (const payload of [
+        { ...anomaly, result: 'private-id' }, { ...anomaly, setKind: 'private-id' },
+        { ...anomaly, action: 'dispatch_first_room' }, { ...anomaly, matchCount: 1 },
+        { ...anomaly, result: 'ambiguous_match', action: 'dispatch_first_room', matchCount: Infinity },
+        { ...anomaly, result: 'ambiguous_match', action: 'dispatch_first_room', matchCount: 1 },
+      ]) report(payload);
+      report({ ...anomaly, setId: 'private-id', body: { viewer: 'private-viewer' } });
+      h.telemetry.enabled = false;
+      report({ ...anomaly, result: 'missing_identifier' });
+
+      const spans = diagnosticExporter.getFinishedSpans();
+      expect(spans.map(span => span.name)).toEqual(['seventv.route_anomaly']);
+      expect(spans[0].attributes).toEqual({
+        'event.type': 'emote_set.update', 'seventv.set_kind': 'non_personal',
+        'route.result': 'unmatched_set', 'route.match_count': 0, 'route.action': 'dispatch_as_personal',
+        'app.session.id': 'synthetic-process-session',
+      });
+    });
+
+    it('coalesces repeated route and kind categories for a minute and keeps a ten-span launch cap', () => {
+      let elapsed = 0;
+      const h = createHarness({ telemetryEnabled: true, elapsedNow: () => elapsed });
+      h.api.createWindow();
+      const event = mainRendererEvent(h.instances[0]);
+      const report = (payload) => h.invokeFrom(channel, event, payload);
+      const missing = { ...anomaly, result: 'missing_identifier', setKind: 'personal' };
+      const ambiguous = { ...anomaly, result: 'ambiguous_match', matchCount: 2, action: 'dispatch_first_room' };
+      report(anomaly);
+      elapsed = 59_999;
+      report(anomaly);
+      report({ ...anomaly, setKind: 'unspecified' });
+      report(missing);
+      report(ambiguous);
+      report({ ...ambiguous, matchCount: 3 });
+      elapsed = 60_000;
+      report(anomaly);
+      expect(diagnosticExporter.getFinishedSpans().map(span => span.attributes['route.match_count']))
+        .toEqual([0, 0, 0, 2, 0]);
+      for (let i = 0; i < 10; i++) {
+        elapsed += 60_000;
+        report(anomaly);
+      }
+      report({ ...anomaly, setKind: 'unknown' });
+      expect(diagnosticExporter.getFinishedSpans()).toHaveLength(10);
+    });
+
+    it('keeps both route and image cooldowns in effect across a wall-clock jump', () => {
+      const wallClock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      const elapsedClock = vi.spyOn(performance, 'now').mockReturnValue(0);
+      const h = createHarness({ telemetryEnabled: true });
+      h.api.createWindow();
+      const event = mainRendererEvent(h.instances[0]);
+      const reportBoth = () => {
+        h.invokeFrom(channel, event, anomaly);
+        h.invokeFrom('telemetry:asset-load-failed', event, {
+          role: 'stream_thumbnail', host: 'kick_stream', fallback: 'alternate_loaded', chatroomId: 42,
+        });
+      };
+      reportBoth();
+      wallClock.mockReturnValue(1_000_000 + 3_600_000);
+      reportBoth();
+      expect(diagnosticExporter.getFinishedSpans().map((span) => span.name))
+        .toEqual(['seventv.route_anomaly', 'asset.load_failed']);
+      elapsedClock.mockReturnValue(60_000);
+      reportBoth();
+      expect(diagnosticExporter.getFinishedSpans().map((span) => span.name))
+        .toEqual(['seventv.route_anomaly', 'asset.load_failed', 'seventv.route_anomaly', 'asset.load_failed']);
+    });
+  });
+
   describe('problem report', () => {
     it('reports the session, connection counts and the exported report trace when telemetry is on', async () => {
       const h = createHarness({ telemetryEnabled: true });
@@ -601,6 +750,79 @@ describe('main IPC handlers', () => {
       }
       await expect(h.invokeFrom('telemetry:problem-report', foreignEvent(), { symptom: 'other' })).rejects.toThrow();
       expect(diagnosticExporter.getFinishedSpans()).toEqual([]);
+    });
+  });
+
+  describe('image failure telemetry', () => {
+    const channel = 'telemetry:asset-load-failed';
+    const input = { role: 'stream_thumbnail', host: 'kick_stream', fallback: 'alternate_loaded', chatroomId: 42 };
+
+    it('sends only allowlisted diagnostic data, and does not spend the budget while opted out', () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const event = mainRendererEvent(h.instances[0]);
+      const report = (payload) => h.invokeFrom(channel, event, payload);
+      report(input);
+      expect(diagnosticExporter.getFinishedSpans()).toEqual([]);
+
+      h.telemetry.enabled = true;
+      for (const payload of [null, [], { ...input, role: 'private' }, { ...input, fallback: 'private' },
+        { ...input, host: 'private.example' }, { ...input, chatroomId: 'private-profile' }]) report(payload);
+      report({ ...input, src: 'https://private.example/user?secret=1', username: 'secret', status: 403 });
+      h.telemetry.enabled = false;
+      report({ ...input, chatroomId: 43 });
+      const spans = diagnosticExporter.getFinishedSpans();
+      expect(spans.map((span) => span.name)).toEqual(['asset.load_failed']);
+      expect(spans[0].attributes).toEqual({
+        'asset.role': 'stream_thumbnail', 'asset.host': 'kick_stream', 'asset.fallback': 'alternate_loaded',
+        'chatroom.id': 42, 'app.session.id': 'synthetic-process-session',
+      });
+    });
+
+    it('deduplicates role, host and room for one minute and caps the launch at ten spans', () => {
+      let elapsed = 0;
+      const h = createHarness({ telemetryEnabled: true, elapsedNow: () => elapsed });
+      h.api.createWindow();
+      const event = mainRendererEvent(h.instances[0]);
+      const report = (payload) => h.invokeFrom(channel, event, payload);
+      report(input);
+      elapsed = 59_999;
+      report({ ...input, chatroomId: '42', fallback: 'hidden' });
+      expect(diagnosticExporter.getFinishedSpans()).toHaveLength(1);
+      report({ ...input, role: 'channel_banner' });
+      report({ ...input, host: 'kick_images' });
+      report({ ...input, chatroomId: 43 });
+      elapsed = 60_000;
+      report(input);
+      expect(diagnosticExporter.getFinishedSpans()).toHaveLength(5);
+      for (let room = 100; room < 110; room++) report({ ...input, chatroomId: room });
+      elapsed = 120_000;
+      report(input);
+      expect(diagnosticExporter.getFinishedSpans().map((span) => span.attributes['chatroom.id']))
+        .toEqual([42, 42, 42, 43, 42, 100, 101, 102, 103, 104]);
+    });
+
+    it('accepts detached image failures only from their actual app documents and shares the budget', () => {
+      const h = createHarness({ telemetryEnabled: true });
+      h.api.createWindow();
+      h.invoke('userDialog:open', { data: { chatroomId: 42, sender: { id: 7 }, cords: [0, 0] } });
+      h.invoke('replyThreadDialog:open', { data: { chatroomId: 42, originalMessageId: 'fixture' } });
+      const [main, user, reply] = h.instances;
+      const profile = { role: 'user_profile', host: 'other', fallback: 'placeholder' };
+      const emote = { ...profile, role: 'emote_channel_icon' };
+      user.webContents.mainFrame.url = pathToFileURL(join(mainDir, '../renderer/user.html')).href;
+      reply.webContents.mainFrame.url = pathToFileURL(join(mainDir, '../renderer/replyThread.html')).href;
+      expect(() => h.invokeFrom(channel, foreignEvent(), profile)).toThrow('Invalid image telemetry sender');
+      expect(() => h.invokeFrom(channel, { ...mainRendererEvent(user), senderFrame: {} }, profile))
+        .toThrow('Invalid image telemetry sender');
+      h.invokeFrom(channel, mainRendererEvent(user), profile);
+      h.invokeFrom(channel, mainRendererEvent(reply), emote);
+      h.invokeFrom(channel, mainRendererEvent(main), emote);
+      user.webContents.mainFrame.url = 'https://fixture.invalid/user.html';
+      expect(() => h.invokeFrom(channel, mainRendererEvent(user), profile)).toThrow('Invalid image telemetry sender');
+      const spans = diagnosticExporter.getFinishedSpans();
+      expect(spans.map((span) => span.attributes['asset.role'])).toEqual(['user_profile', 'emote_channel_icon']);
+      for (const span of spans) expect(span.attributes).not.toHaveProperty('chatroom.id');
     });
   });
 

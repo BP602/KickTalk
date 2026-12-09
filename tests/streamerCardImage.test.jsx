@@ -1,14 +1,22 @@
-import { afterEach, expect, it } from 'vitest';
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import StreamerCardImage from '../src/renderer/src/components/Chat/StreamerCardImage';
 
-afterEach(cleanup);
+const reportAssetFailure = vi.fn();
+beforeEach(() => {
+  reportAssetFailure.mockClear();
+  vi.stubGlobal('telemetry', { reportAssetFailure });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
-const thumb = 'https://fixture.invalid/thumb.jpg';
-const banner = 'https://fixture.invalid/banner.jpg';
+const thumb = 'https://stream.kick.com/private-path/thumb.jpg?token=fixture#fragment';
+const banner = 'https://images.kick.com/banner.jpg';
 
-const setup = (sources) => {
-  const { container } = render(<StreamerCardImage sources={sources} alt="fixture" />);
+const setup = (sources, chatroomId = 42) => {
+  const { container } = render(<StreamerCardImage sources={sources} alt="fixture" chatroomId={chatroomId} />);
   const image = (src) => container.querySelector(`img[src="${src}"]`);
   const visible = () => [...container.querySelectorAll('img:not([hidden])')].map((img) => img.getAttribute('src'));
   return { container, image, visible };
@@ -32,6 +40,7 @@ it('prefers the thumbnail even when the banner finishes loading after it', () =>
   fireEvent.load(image(thumb));
   fireEvent.load(image(banner));
   expect(visible()).toEqual([thumb]);
+  expect(reportAssetFailure).not.toHaveBeenCalled();
 });
 
 it('keeps the banner and stops requesting the thumbnail after it fails', () => {
@@ -39,18 +48,56 @@ it('keeps the banner and stops requesting the thumbnail after it fails', () => {
   fireEvent.error(image(thumb));
   expect(visible()).toEqual([banner]);
   expect(image(thumb)).toBeNull();
+  expect(reportAssetFailure.mock.calls).toEqual([
+    [{ role: 'stream_thumbnail', host: 'kick_stream', fallback: 'alternate_pending', chatroomId: 42 }],
+  ]);
+});
+
+it('reports an already-loaded alternate even when React batches both image events', () => {
+  const { image, visible } = setup([thumb, banner]);
+  act(() => {
+    fireEvent.load(image(banner));
+    fireEvent.error(image(thumb));
+  });
+  expect(visible()).toEqual([banner]);
+  expect(reportAssetFailure.mock.calls).toEqual([
+    [{ role: 'stream_thumbnail', host: 'kick_stream', fallback: 'alternate_loaded', chatroomId: 42 }],
+  ]);
 });
 
 it('shows the thumbnail when there is no banner, and the banner when there is no thumbnail', () => {
   expect(setup([thumb, undefined]).visible()).toEqual([thumb]);
   cleanup();
   expect(setup([undefined, banner]).visible()).toEqual([banner]);
+  expect(reportAssetFailure).not.toHaveBeenCalled();
+});
+
+it('reports a lone banner in the banner role even when the thumbnail is missing', () => {
+  const { image, visible } = setup([undefined, banner], '42');
+  fireEvent.error(image(banner));
+  expect(visible()).toEqual([]);
+  expect(reportAssetFailure.mock.calls).toEqual([
+    [{ role: 'channel_banner', host: 'kick_images', fallback: 'hidden', chatroomId: 42 }],
+  ]);
+});
+
+it('does not count the same source twice or treat it as its own fallback', () => {
+  const { container, image, visible } = setup([thumb, thumb]);
+  expect(container.querySelectorAll('img')).toHaveLength(1);
+  fireEvent.error(image(thumb));
+  expect(visible()).toEqual([]);
+  expect(reportAssetFailure.mock.calls).toEqual([
+    [{ role: 'stream_thumbnail', host: 'kick_stream', fallback: 'hidden', chatroomId: 42 }],
+  ]);
 });
 
 it('shows the thumbnail when the banner fails first', () => {
   const { image, visible } = setup([thumb, banner]);
   fireEvent.error(image(banner));
   expect(visible()).toEqual([thumb]);
+  expect(reportAssetFailure.mock.calls).toEqual([
+    [{ role: 'channel_banner', host: 'kick_images', fallback: 'alternate_pending', chatroomId: 42 }],
+  ]);
 });
 
 it('renders nothing once every source has failed', () => {
@@ -59,4 +106,7 @@ it('renders nothing once every source has failed', () => {
   fireEvent.error(image(banner));
   expect(container.querySelector('img')).toBeNull();
   expect(container.querySelector('.chatStreamerCardHeader')).toBeNull();
+  expect(reportAssetFailure.mock.calls.at(-1)).toEqual([
+    { role: 'channel_banner', host: 'kick_images', fallback: 'hidden', chatroomId: 42 },
+  ]);
 });

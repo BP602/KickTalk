@@ -5,7 +5,7 @@
 const STALL_MS = 60_000;
 const MIN_PENDING = 5;
 
-export function createChatPipelineWatchdog({ emit, context = () => ({}), now = Date.now, stallMs = STALL_MS, minPending = MIN_PENDING }) {
+export function createChatPipelineWatchdog({ emit, context = () => ({}), now = () => Date.now(), stallMs = STALL_MS, minPending = MIN_PENDING }) {
   const rooms = new Map();
   const entry = (id) => {
     const key = String(id);
@@ -47,10 +47,24 @@ export function createChatPipelineWatchdog({ emit, context = () => ({}), now = D
       room.lastAppliedAt = at;
     },
 
+    // A dispatched duplicate was handled but did not change the store.
+    skipped(id) {
+      const room = rooms.get(String(id));
+      if (!room?.pending) return;
+      room.pending -= 1;
+      if (room.pending === 0) room.pendingSince = null;
+    },
+
     removed(id) {
       const room = rooms.get(String(id));
       if (room && room.stalledAt !== null) recovered(id, room, 'room_closed', now());
       rooms.delete(String(id));
+    },
+
+    // Time since this window's store last applied a chat message in the room; null if it never has.
+    msSinceApply(id) {
+      const at = rooms.get(String(id))?.lastAppliedAt;
+      return at == null ? null : Math.max(0, now() - at);
     },
 
     snapshot() {

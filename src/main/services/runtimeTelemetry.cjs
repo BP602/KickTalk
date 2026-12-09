@@ -1,6 +1,7 @@
 'use strict';
 
-const { trace } = require('@opentelemetry/api');
+const { performance } = require('node:perf_hooks');
+const { ROOT_CONTEXT, trace } = require('@opentelemetry/api');
 const { PROBLEM_SYMPTOMS } = require('./problemReport.cjs');
 
 // A resume this recent still explains a page load or failed request; an older one does not.
@@ -15,10 +16,27 @@ const FAILURE_TYPES = new Set(['http_error', 'timeout', 'request_failed']);
 const TRANSPORT_STATES = new Set(['retry_scheduled', 'stopped', 'recovered']);
 const TRANSPORT_REASONS = new Set(['invalid_payload', 'no_rooms', 'manual_close']);
 const EXIT_REASONS = new Set(['clean-exit', 'abnormal-exit', 'killed', 'crashed', 'oom', 'launch-failed', 'integrity-failure', 'memory-eviction']);
+const ASSET_ROLES = new Set(['stream_thumbnail', 'channel_banner', 'tab_avatar', 'emote_channel_icon', 'user_profile']);
+const ASSET_HOSTS = new Set(['kick_stream', 'kick_images', 'kick_files', 'kick', 'other']);
+const ASSET_FALLBACKS = new Set(['alternate_loaded', 'alternate_pending', 'placeholder', 'hidden']);
+const ASSET_REPORT_LIMIT = 10;
+const ASSET_REPEAT_MS = 60_000;
+const STV_ROUTE_ACTIONS = new Map([
+  ['missing_identifier', 'dispatch_as_personal'],
+  ['unmatched_set', 'dispatch_as_personal'],
+  ['ambiguous_match', 'dispatch_first_room'],
+]);
+const STV_SET_KINDS = new Set(['personal', 'non_personal', 'unspecified', 'unknown']);
+const STV_ROUTE_REPORT_LIMIT = 10;
+const STV_ROUTE_REPEAT_MS = 60_000;
 
 const errorType = (name) => ERROR_TYPES.has(name) ? name : 'Error';
 const exitReason = (reason) => EXIT_REASONS.has(reason) ? reason : 'unknown';
 const httpStatus = (status) => Number.isInteger(status) && status >= 100 && status <= 599;
+const parsePublicRoomId = (id) => {
+  const room = typeof id === 'string' && /^[1-9]\d{0,15}$/.test(id) ? Number(id) : id;
+  return Number.isSafeInteger(room) && room > 0 ? room : undefined;
+};
 const processRole = (details) => {
   if (details?.type === 'GPU') return 'gpu';
   if (details?.type !== 'Utility') return 'other';
@@ -34,25 +52,30 @@ function createRuntimeTelemetry(options = {}) {
   const isEnabled = options.isEnabled || (() => true);
   const getMainWindow = options.getMainWindow || (() => null);
   const now = options.now || Date.now;
+  const elapsedNow = options.elapsedNow || (() => performance.now());
   let suspended = false;
   let lastSuspendAt = null;
   let lastResumeAt = null;
   let lastLoadAt = null;
   let powerMonitor = null;
   let lastAuthOutcome = null;
+  const lastAssetFailures = new Map();
+  let assetReports = 0;
+  const lastStvRouteReports = new Map();
+  let stvRouteReports = 0;
   const listeners = [];
   const listen = (target, name, handler) => {
     target.on(name, handler);
     listeners.push(() => target.removeListener(name, handler));
   };
 
-  const emit = (name, attributes, failed = false) => {
+  const emit = (name, attributes, failed = false, parentContext) => {
     // State tracking never depends on consent; export does.
     if (!isEnabled()) return null;
     try {
       const span = tracer.startSpan(name, { attributes: {
         ...attributes, ...(options.sessionId ? { 'app.session.id': options.sessionId } : {}),
-      } });
+      } }, parentContext);
       if (failed) span.setStatus({ code: 2, message: name }); // ERROR
       span.end();
       return span;
@@ -140,6 +163,62 @@ function createRuntimeTelemetry(options = {}) {
     return true;
   };
 
+  const recordStvRouteAnomaly = ({ result, setKind, matchCount, action }) => {
+    if (!isEnabled() || stvRouteReports >= STV_ROUTE_REPORT_LIMIT) return false;
+    if (!STV_ROUTE_ACTIONS.has(result) || STV_ROUTE_ACTIONS.get(result) !== action || !STV_SET_KINDS.has(setKind)) return false;
+    if (result === 'ambiguous_match' ? !Number.isSafeInteger(matchCount) || matchCount < 2 : matchCount !== 0) return false;
+
+    const key = `${result}:${setKind}`;
+    const at = elapsedNow();
+    const previous = lastStvRouteReports.get(key);
+    if (previous !== undefined && at - previous < STV_ROUTE_REPEAT_MS) return false;
+    if (!emit('seventv.route_anomaly', {
+      'event.type': 'emote_set.update', 'seventv.set_kind': setKind,
+      'route.result': result, 'route.match_count': matchCount, 'route.action': action,
+    })) return false;
+    lastStvRouteReports.set(key, at);
+    stvRouteReports++;
+    return true;
+  };
+
+  const recordAssetFailure = (payload) => {
+    if (!isEnabled() || assetReports >= ASSET_REPORT_LIMIT || !payload || Array.isArray(payload)) return false;
+    const { role, host, fallback, chatroomId } = payload;
+    if (!ASSET_ROLES.has(role) || !ASSET_HOSTS.has(host) || !ASSET_FALLBACKS.has(fallback)) return false;
+    const room = parsePublicRoomId(chatroomId);
+    if (chatroomId !== undefined && room === undefined) return false;
+
+    const key = `${role}:${host}:${room ?? ''}`;
+    const at = elapsedNow();
+    const previous = lastAssetFailures.get(key);
+    if (previous !== undefined && at - previous < ASSET_REPEAT_MS) return false;
+
+    // An img error reports neither the cause nor the HTTP status.
+    const span = emit('asset.load_failed', {
+      'asset.role': role, 'asset.host': host, 'asset.fallback': fallback,
+      ...(room === undefined ? {} : { 'chatroom.id': room }),
+    }, true);
+    if (!span) return false;
+    lastAssetFailures.set(key, at);
+    assetReports++;
+    return true;
+  };
+
+  const recordDetachedReplyTimeout = (payload) => {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).length !== 2) return false;
+    const { chatroomId, apiOutcome } = payload;
+    const room = parsePublicRoomId(chatroomId);
+    if (room === undefined || (apiOutcome !== 'accepted' && apiOutcome !== 'pending')) return false;
+    return Boolean(emit('chat.reply.confirmation_timeout', {
+      'chat.id': room,
+      'app.window.page': 'reply_thread',
+      'send.api_outcome': apiOutcome,
+      'realtime.room_state': 'none',
+      'message.delivery': 'unconfirmed',
+      'error.type': 'SEND_TIMEOUT',
+    }, true, ROOT_CONTEXT));
+  };
+
   // One span per user-requested problem report; returns its trace ID only when it will be exported.
   const recordProblemReport = ({ symptom, realtime, pipeline } = {}) => {
     if (!PROBLEM_SYMPTOMS.has(symptom)) return null;
@@ -161,6 +240,9 @@ function createRuntimeTelemetry(options = {}) {
     recordFailure,
     recordAuth,
     recordTransport,
+    recordStvRouteAnomaly,
+    recordAssetFailure,
+    recordDetachedReplyTimeout,
     recordProblemReport,
     recordShutdown() { emit('app.lifecycle.quit', powerAttributes()); },
 

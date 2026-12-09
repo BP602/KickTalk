@@ -129,6 +129,7 @@ const StreamerInfo = memo(
                     <StreamerCardImage
                       sources={[streamerData?.livestream?.thumbnail?.url, streamerData?.banner_image?.url]}
                       alt={streamerData?.user?.username}
+                      chatroomId={chatroomId}
                     />
 
                     <div className="chatStreamerCardBody">

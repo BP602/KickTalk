@@ -62,7 +62,8 @@ it('keeps a delayed batch queued until an actual wake-up, then preserves order w
   expect(rows().map(row => row.id)).toEqual(['m1', 'm2', 'm3']);
 });
 
-it('does not count a deduplicated celebration as the fifth pending chat message', async () => {
+const replayCases = [['celebration', false], ['history', false], ['history', true]];
+it.each(replayCases)('does not count a %s replay as the fifth pending chat message (batching %s)', async (replay, batching) => {
   const { default: ConnectionManager } = await import('../utils/services/connectionManager.js');
   let deliver;
   ConnectionManager.mockImplementationOnce(function () {
@@ -73,14 +74,18 @@ it('does not count a deduplicated celebration as the fifth pending chat message'
   });
   const store = useChatStore.getState();
   await store.initializeConnections();
+  const history = event('history');
+  if (replay === 'history') store.addInitialChatroomMessages(42, [{ ...JSON.parse(history.data), metadata: '{}' }]);
 
   const { promise: settings, resolve: resume } = Promise.withResolvers();
   window.app.store.get.mockImplementation(() => settings);
   for (const id of ['one', 'two', 'three', 'four']) deliver(event(id));
   advanceWithoutWake(60_000);
 
-  window.app.store.get.mockResolvedValueOnce({});
-  await store.handleSubscriptionEvent(42, { id: 'sub', username: 'fixture_subscriber' });
+  if (replay === 'celebration') {
+    window.app.store.get.mockResolvedValueOnce({});
+    await store.handleSubscriptionEvent(42, { id: 'sub', username: 'fixture_subscriber' });
+  }
   const celebration = {
     event: 'ChatMessageEvent',
     data: JSON.stringify({
@@ -91,18 +96,25 @@ it('does not count a deduplicated celebration as the fifth pending chat message'
     }),
   };
   const stalled = () => window.__KT_CHAT_PIPELINE__.snapshot().stalled;
-  deliver(celebration);
-  expect(rows().map((row) => row.id)).toEqual(['sub']);
+  const duplicate = replay === 'celebration' ? celebration : history;
+  const previous = replay === 'celebration' ? ['sub'] : ['history'];
+  deliver(duplicate);
+  expect(rows().map((row) => row.id)).toEqual(previous);
   expect(stalled()).toBe(0);
 
   deliver(event('five'));
   expect(stalled()).toBe(1);
-  deliver(celebration);
+  deliver(duplicate);
   expect(stalled()).toBe(1);
 
-  resume({});
+  resume({ batching, batchingInterval: 1000 });
   await settings;
-  expect(rows().map((row) => row.id)).toEqual(['sub', 'one', 'two', 'three', 'four', 'five']);
+  if (batching) {
+    expect(stalled()).toBe(1);
+    advanceWithoutWake(1000);
+    await wake();
+  }
+  expect(rows().map((row) => row.id)).toEqual([...previous, 'one', 'two', 'three', 'four', 'five']);
   expect(stalled()).toBe(0);
 });
 

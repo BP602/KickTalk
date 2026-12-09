@@ -171,6 +171,7 @@ const ChatroomTab = memo(
                       <TabAvatar
                         src={chatroom.streamerData?.user?.profile_pic}
                         alt={`${chatroom.username}'s profile`}
+                        chatroomId={chatroom.id}
                       />
                     )}
                     {editingChatroomId === chatroom.id ? (

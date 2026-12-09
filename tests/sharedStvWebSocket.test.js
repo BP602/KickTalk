@@ -238,6 +238,15 @@ describe('SharedStvWebSocket reconnection', () => {
 });
 
 describe('SharedStvWebSocket event routing', () => {
+  const recordStvRouteAnomaly = vi.fn();
+
+  beforeEach(() => {
+    recordStvRouteAnomaly.mockReset();
+    vi.stubGlobal('window', { app: { telemetry: { recordStvRouteAnomaly } } });
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
   it('routes an emote_set.update to the room whose emote set matches', async () => {
     const sock = track(new SharedStvWebSocket());
     addRoom(sock, ROOM_A);
@@ -250,6 +259,7 @@ describe('SharedStvWebSocket event routing', () => {
     await until(() => messages.length === 1, 'routed emote set update');
 
     expect(messages).toEqual([{ body, type: 'emote_set.update', chatroomId: 102, isPersonalEmoteSet: false }]);
+    expect(recordStvRouteAnomaly).not.toHaveBeenCalled();
   });
 
   it('flags a personal (kind 3) emote-set update as global with no chatroom', async () => {
@@ -263,6 +273,72 @@ describe('SharedStvWebSocket event routing', () => {
     await until(() => messages.length === 1, 'personal emote set update');
 
     expect(messages).toEqual([{ body, type: 'emote_set.update', chatroomId: null, isPersonalEmoteSet: true }]);
+    expect(recordStvRouteAnomaly).not.toHaveBeenCalled();
+  });
+
+  it('reports missing identifiers and unmatched sets without changing personal delivery', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    await connectAndSubscribe(sock, 4);
+    const messages = collect(sock, 'message');
+
+    const cases = [
+      [{ kind: 3, pushed: [{ name: 'synthetic-emote' }] }, 'missing_identifier', 'personal'],
+      [{ id: 'unmatched-id', kind: 2 }, 'unmatched_set', 'non_personal'],
+      [{ object_id: 'unmatched-object-id' }, 'unmatched_set', 'unspecified'],
+      [{ emote_set_id: 'unmatched-set-id', kind: null }, 'unmatched_set', 'unspecified'],
+      [{ id: 'another-unmatched-id', kind: '3' }, 'unmatched_set', 'unknown'],
+    ];
+    for (const [body] of cases) sendDispatch('emote_set.update', body);
+    await until(() => messages.length === cases.length, 'updates dispatched as personal');
+
+    expect(messages).toEqual(cases.map(([body]) => ({
+      body, type: 'emote_set.update', chatroomId: null, isPersonalEmoteSet: true,
+    })));
+    expect(recordStvRouteAnomaly.mock.calls).toStrictEqual(cases.map(([, result, setKind]) => [
+      { result, setKind, matchCount: 0, action: 'dispatch_as_personal' },
+    ]));
+  });
+
+  it('reports the exact number of matching rooms and delivers once to the first room inserted', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, { ...ROOM_B, setId: ROOM_A.setId });
+    addRoom(sock, { id: 100, kickId: 500, stvId: 'stv-6', setId: 'different-set' });
+    addRoom(sock, ROOM_A);
+    addRoom(sock, { id: 103, kickId: 503, stvId: 'stv-9', setId: ROOM_A.setId });
+    await connectAndSubscribe(sock, 11);
+    const messages = collect(sock, 'message');
+
+    const body = { id: ROOM_A.setId, kind: 2, pulled: [{ name: 'synthetic-emote' }] };
+    sendDispatch('emote_set.update', body);
+    await until(() => messages.length === 1, 'ambiguous update delivered to the first match');
+
+    expect(messages).toEqual([{ body, type: 'emote_set.update', chatroomId: ROOM_B.id, isPersonalEmoteSet: false }]);
+    expect(recordStvRouteAnomaly.mock.calls).toStrictEqual([
+      [{ result: 'ambiguous_match', setKind: 'non_personal', matchCount: 3, action: 'dispatch_first_room' }],
+    ]);
+  });
+
+  it('still delivers anomalous updates if the diagnostic bridge throws or rejects', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    await connectAndSubscribe(sock, 4);
+    const messages = collect(sock, 'message');
+
+    recordStvRouteAnomaly
+      .mockImplementationOnce(() => { throw new Error('synthetic bridge failure'); })
+      .mockRejectedValueOnce(new Error('synthetic asymmetric rejection'));
+    const missing = { kind: 3 };
+    const unmatched = { id: 'unmatched-id' };
+    sendDispatch('emote_set.update', missing);
+    sendDispatch('emote_set.update', unmatched);
+    await until(() => messages.length === 2, 'updates delivered despite reporting errors');
+
+    expect(messages).toEqual([
+      { body: missing, type: 'emote_set.update', chatroomId: null, isPersonalEmoteSet: true },
+      { body: unmatched, type: 'emote_set.update', chatroomId: null, isPersonalEmoteSet: true },
+    ]);
+    expect(recordStvRouteAnomaly).toHaveBeenCalledTimes(2);
   });
 
   it('delivers cosmetic, entitlement and user events with the original type and no chatroom', async () => {
@@ -285,6 +361,7 @@ describe('SharedStvWebSocket event routing', () => {
       { body: entitlement, type: 'entitlement.delete', chatroomId: null },
       { body: userBody, type: 'user.update', chatroomId: null },
     ]);
+    expect(recordStvRouteAnomaly).not.toHaveBeenCalled();
   });
 
   it('drops malformed, bodiless and unknown-type frames without closing the socket', async () => {
@@ -296,10 +373,12 @@ describe('SharedStvWebSocket event routing', () => {
     sendRaw('{"op":0');
     sendRaw({ op: 0, d: { type: 'cosmetic.create' } });
     sendDispatch('emote.unknown', { id: 'x' });
+    sendDispatch('emote_set.create', { id: 'unmatched-id' });
     sendDispatch('cosmetic.create', { id: 'sentinel' });
     await until(() => messages.length === 1, 'sentinel event');
 
     expect(messages).toEqual([{ body: { id: 'sentinel' }, type: 'cosmetic.create', chatroomId: null }]);
+    expect(recordStvRouteAnomaly).not.toHaveBeenCalled();
     expect(sock.getConnectionState()).toBe('connected');
   });
 

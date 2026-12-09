@@ -211,7 +211,7 @@ const SevenTVEmoteDialog = memo(
 );
 
 const KickEmoteDialog = memo(
-  ({ isDialogOpen, kickEmotes, handleEmoteClick, userChatroomInfo }) => {
+  ({ isDialogOpen, kickEmotes, handleEmoteClick, userChatroomInfo, chatroomId }) => {
     const [searchTerm, setSearchTerm] = useState("");
     const [currentSection, setCurrentSection] = useState(null);
 
@@ -268,6 +268,8 @@ const KickEmoteDialog = memo(
                     title={section.sectionLabel || "Channel Emotes"}>
                     <ImageWithFallback
                       src={section?.user?.profile_pic}
+                      assetRole="emote_channel_icon"
+                      chatroomId={chatroomId}
                       height={24}
                       width={24}
                       alt={section.sectionLabel}
@@ -331,6 +333,7 @@ const KickEmoteDialog = memo(
   (prev, next) =>
     prev.kickEmotes === next.kickEmotes &&
     prev.isDialogOpen === next.isDialogOpen &&
+    prev.chatroomId === next.chatroomId &&
     prev.userChatroomInfo === next.userChatroomInfo,
 );
 
@@ -407,6 +410,7 @@ const EmoteDialogs = memo(
             kickEmotes={kickEmotes}
             handleEmoteClick={handleEmoteClick}
             userChatroomInfo={userChatroomInfo}
+            chatroomId={chatroomId}
           />
         </div>
       </TooltipProvider>

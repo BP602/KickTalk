@@ -172,6 +172,8 @@ const User = () => {
             <div className="dialogHeaderUserImage">
               <ImageWithFallback
                 src={userProfile?.profile_pic}
+                assetRole="user_profile"
+                chatroomId={dialogData?.chatroomId}
                 fallback={<img src="https://kick.com/img/default-profile-pictures/default2.jpeg" />}
               />
             </div>

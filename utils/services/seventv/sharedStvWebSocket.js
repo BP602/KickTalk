@@ -517,8 +517,8 @@ class SharedStvWebSocket extends EventTarget {
           console.log("[Shared7TV][Debug] Received event:", { type, bodyPreview: body?.id || body?.object_id || 'no-id' });
         }
 
-        // Find which chatroom this event belongs to
-        const chatroomId = this.findChatroomForEvent(type, body);
+        const route = this.resolveEventRoute(type, body);
+        const chatroomId = route === null ? null : route.chatroomId;
 
         // Debug: Log the routing result (controlled by VITE_DEBUG_7TV_WS flag)
         if (import.meta.env.VITE_DEBUG_7TV_WS === 'true') {
@@ -539,6 +539,7 @@ class SharedStvWebSocket extends EventTarget {
             break;
 
           case "emote_set.update":
+            if (route?.result) this.publishStvRouteAnomaly(route, body.kind);
             // Dispatch once - Zustand global state handles propagation to all rooms
             this.dispatchEvent(
               new CustomEvent("message", {
@@ -598,13 +599,13 @@ class SharedStvWebSocket extends EventTarget {
     };
   }
 
-  findChatroomForEvent(type, body) {
+  resolveEventRoute(type, body) {
     // Try to identify which chatroom this event belongs to
     // This is a best-effort approach since 7TV events don't always include channel context
 
     // Validate type parameter
     if (typeof type !== 'string' || !type) {
-      console.warn("[Shared7TV] findChatroomForEvent called with invalid type:", { type, body });
+      console.warn("[Shared7TV] resolveEventRoute called with invalid type:", { type, body });
       return null;
     }
 
@@ -617,10 +618,11 @@ class SharedStvWebSocket extends EventTarget {
     if (type.startsWith("emote_set.")) {
       const incomingSetId = body?.id || body?.object_id || body?.emote_set_id || null;
       const emoteSetKind = body?.kind;
+      const isUpdate = type === "emote_set.update";
 
       if (!incomingSetId) {
         console.log("[Shared7TV][Debug] emote_set event missing expected set identifier", { type, body });
-        return null;
+        return isUpdate ? { chatroomId: null, result: 'missing_identifier', matchCount: 0 } : null;
       }
 
       // Check if this is a personal emote set (kind: 3 = PERSONAL)
@@ -639,12 +641,20 @@ class SharedStvWebSocket extends EventTarget {
         console.log("[Shared7TV][Debug] Full emote_set event payload:", { type, body });
       }
 
+      let firstChatroomId;
+      let matchCount = 0;
       for (const [chatroomId, data] of this.chatrooms) {
-        if (data.stvEmoteSetId === incomingSetId) {
+        if (data.stvEmoteSetId !== incomingSetId) continue;
+        if (matchCount === 0) {
           console.log("[Shared7TV][Debug] Matched emote_set event to chatroom", { chatroomId, incomingSetId });
-          return chatroomId;
+          if (!isUpdate) return { chatroomId };
+          firstChatroomId = chatroomId;
         }
+        matchCount++;
       }
+
+      if (matchCount > 1) return { chatroomId: firstChatroomId, result: 'ambiguous_match', matchCount };
+      if (matchCount === 1) return { chatroomId: firstChatroomId };
 
       // Only log unmatched events in development to reduce noise
       if (process.env.NODE_ENV === 'development') {
@@ -655,11 +665,24 @@ class SharedStvWebSocket extends EventTarget {
         );
         console.log("[Shared7TV][Debug] Current chatroom emote set IDs:", storedEmoteSetIds);
       }
+      return isUpdate ? { chatroomId: null, result: 'unmatched_set', matchCount: 0 } : null;
     }
 
     // For cosmetic and entitlement events, they should include channel context
     // but if not, we'll broadcast to all chatrooms
     return null;
+  }
+
+  publishStvRouteAnomaly({ result, matchCount }, kind) {
+    try {
+      const setKind = kind === 3 ? 'personal'
+        : Number.isInteger(kind) ? 'non_personal'
+        : kind == null ? 'unspecified' : 'unknown';
+      const action = result === 'ambiguous_match' ? 'dispatch_first_room' : 'dispatch_as_personal';
+      window.app?.telemetry?.recordStvRouteAnomaly?.({ result, setKind, matchCount, action })?.catch?.(() => {});
+    } catch {
+      // Optional diagnostics must not interrupt delivery.
+    }
   }
 
   delay(ms) {

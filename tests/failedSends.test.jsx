@@ -486,6 +486,54 @@ it.each(['sendMessage', 'sendReply'])('exports a %s confirmation timeout linked 
   expect(window.app.kick[action]).toHaveBeenCalledTimes(1);
 });
 
+it('explains a main-window timeout with the API result, realtime state and last store progress', async () => {
+  captureSendTraces();
+  window.location.pathname = '/index.html';
+  window.app.logs = { add: vi.fn() };
+  useChatStore.setState({ kickConnectionStates: { 42: { state: 'connected', attempt: 0 } } });
+  const message = { id: 'other-viewer', type: 'message', content: 'hello', sender: { id: 5, username: 'viewer' } };
+  const store = useChatStore.getState();
+  const history = { ...message, id: 'from-history', metadata: '{}' };
+  store.addInitialChatroomMessages(42, [history]);
+  const receive = (row) => store.handleKickMessage(42, {
+    event: 'App\\Events\\ChatMessageEvent', data: JSON.stringify(row),
+  });
+  await receive(message);
+  window.app.kick.sendMessage.mockResolvedValue({ status: 200 });
+  expect(await useChatStore.getState().sendMessage(42, 'unconfirmed')).toBe(true);
+  await vi.advanceTimersByTimeAsync(29_999);
+  await receive(history);
+  await vi.advanceTimersByTimeAsync(1);
+  await flushSendTraces();
+
+  const timeout = spanExporter.getFinishedSpans().find(span => span.name === 'chat.send.confirmation_timeout');
+  expect(timeout.attributes).toMatchObject({
+    'app.window.page': 'main', 'send.api_outcome': 'accepted', 'realtime.room_state': 'connected',
+  });
+  expect(timeout.attributes['chat_pipeline.ms_since_apply']).toBe(30000);
+});
+
+it.each(['accepted', 'pending'])('reports a detached reply timeout with the API %s and no local realtime state', async (apiOutcome) => {
+  const recordDetachedReplyTimeout = vi.fn();
+  window.app.telemetry.recordDetachedReplyTimeout = recordDetachedReplyTimeout;
+  window.location.pathname = '/replyThread.html';
+  useChatStore.setState({ chatrooms: [{ id: 43, username: 'streamer' }], kickConnectionStates: {} });
+  const request = deferred();
+  window.app.kick.sendReply.mockReturnValue(request.promise);
+  const sending = useChatStore.getState().sendReply(43, 'unconfirmed');
+  if (apiOutcome === 'accepted') {
+    request.resolve({ status: 200 });
+    expect(await sending).toBe(true);
+  }
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(recordDetachedReplyTimeout.mock.calls).toEqual([[{ chatroomId: 43, apiOutcome }]]);
+  expect(useChatStore.getState().messages[43][0].failureCode).toBe('SEND_TIMEOUT');
+  if (apiOutcome === 'pending') {
+    request.resolve({ status: 200 });
+    expect(await sending).toBe(true);
+  }
+});
+
 it.each(['sendMessage', 'sendReply'].flatMap(action => ['explicit', 'websocket'].map(confirmation => [action, confirmation])))(
   'does not export stale %s delivery failure after %s confirmation',
   async (action, confirmation) => {
