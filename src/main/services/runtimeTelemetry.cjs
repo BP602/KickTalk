@@ -147,7 +147,7 @@ function createRuntimeTelemetry(options = {}) {
     const counts = [
       ['realtime.rooms', realtime?.rooms], ['realtime.ready_rooms', realtime?.ready],
       ['realtime.reconnecting_rooms', realtime?.reconnecting], ['realtime.failed_rooms', realtime?.failed],
-      ['realtime.ms_since_publication', realtime?.msSinceLastPublication],
+      ['realtime.ms_since_chat_message', realtime?.msSinceLastChatMessage],
       ['chat_pipeline.rooms', pipeline?.rooms], ['chat_pipeline.stalled_rooms', pipeline?.stalled],
     ];
     for (const [key, value] of counts) if (Number.isSafeInteger(value) && value >= 0) attributes[key] = value;

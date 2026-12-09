@@ -988,7 +988,6 @@ const useChatStore = create((set, get) => ({
         try {
           const { chatroomId } = event.detail;
           if (chatroomId) {
-            if (/ChatMessageEvent$/.test(event.detail.event)) chatPipeline.dispatched(chatroomId);
             void get().handleKickMessage(chatroomId, event.detail).catch(() => {
               console.error("[ChatProvider] Unable to process Kick publication");
             });
@@ -1149,9 +1148,15 @@ const useChatStore = create((set, get) => ({
 
   // Shared connection event handlers
   handleKickMessage: async (chatroomId, eventDetail) => {
-    const parsedEvent = JSON.parse(eventDetail.data);
     if (!get().chatrooms.some((room) => String(room.id) === String(chatroomId))) return;
     const eventName = eventDetail.event.split("\\").pop();
+    let parsedEvent;
+    try {
+      parsedEvent = JSON.parse(eventDetail.data);
+    } catch (error) {
+      if (eventName === "ChatMessageEvent") chatPipeline.dispatched(chatroomId);
+      throw error;
+    }
 
     if (eventName === "ChatMessageEvent") {
       // Normalize celebration → subscription support message (Kick sometimes
@@ -1189,6 +1194,7 @@ const useChatStore = create((set, get) => ({
                 },
               };
               get().addMessage(chatroomId, supportMessage);
+              chatPipeline.applied(chatroomId);
               if (supportMessage?.sender?.id) {
                 window.app?.logs?.add?.({
                   chatroomId: chatroomId,
@@ -1197,13 +1203,13 @@ const useChatStore = create((set, get) => ({
                 });
               }
             }
-            chatPipeline.applied(chatroomId);
             return; // suppress raw celebration chat line
           }
         }
       } catch (e) {
         console.warn('[ChatProvider] celebration mapping failed:', e?.message || e);
       }
+      chatPipeline.dispatched(chatroomId);
       // Add user to chatters list if they're not already in there
       get().addChatter(chatroomId, parsedEvent?.sender);
 

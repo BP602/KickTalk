@@ -780,7 +780,8 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
         instrumentations: [
           new FetchInstrumentation({
             propagateTraceHeaderCorsUrls: /.*/,
-            applyCustomAttributesOnSpan: keepUrlOrigin,
+            // Runs as soon as the span exists, so every end path exports the reduced URL.
+            requestHook: keepUrlOrigin,
           }),
           new XMLHttpRequestInstrumentation({ applyCustomAttributesOnSpan: keepUrlOrigin }),
         ],

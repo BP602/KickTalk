@@ -11,10 +11,10 @@ const SYMPTOMS = {
 };
 const PROBLEM_SYMPTOMS = new Set(Object.keys(SYMPTOMS));
 
-const publicationAge = (ms) => {
-  if (ms === null) return 'no chat events received yet';
+const chatMessageAge = (ms) => {
+  if (ms === null) return 'no chat messages received yet';
   const seconds = Math.round(ms / 1000);
-  return seconds < 120 ? `last chat event ${seconds} s ago` : `last chat event ${Math.round(seconds / 60)} min ago`;
+  return seconds < 120 ? `last chat message ${seconds} s ago` : `last chat message ${Math.round(seconds / 60)} min ago`;
 };
 
 function createProblemReport({
@@ -32,7 +32,7 @@ function createProblemReport({
     `Telemetry: ${telemetryEnabled ? `on (main ${exporter(health?.main)}, renderer ${exporter(health?.renderer)})` : 'off'}`,
     `Report trace: ${trace}`,
     `Realtime: ${realtime.rooms} rooms (${realtime.ready} ready, ${realtime.reconnecting} reconnecting, ${realtime.failed} failed); ` +
-      `gateway ${realtime.gatewayConnected ? 'connected' : 'disconnected'}; ${publicationAge(realtime.msSinceLastPublication)}`,
+      `gateway ${realtime.gatewayConnected ? 'connected' : 'disconnected'}; ${chatMessageAge(realtime.msSinceLastChatMessage)}`,
     `Chat pipeline: ${pipeline ? `${pipeline.stalled} of ${pipeline.rooms} receiving rooms stalled` : 'main window did not answer'}`,
     'This report contains no account names, messages or channel names.',
   ].join('\n');

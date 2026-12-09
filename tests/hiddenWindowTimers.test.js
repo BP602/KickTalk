@@ -62,6 +62,50 @@ it('keeps a delayed batch queued until an actual wake-up, then preserves order w
   expect(rows().map(row => row.id)).toEqual(['m1', 'm2', 'm3']);
 });
 
+it('does not count a deduplicated celebration as the fifth pending chat message', async () => {
+  const { default: ConnectionManager } = await import('../utils/services/connectionManager.js');
+  let deliver;
+  ConnectionManager.mockImplementationOnce(function () {
+    this.initializeConnections = async (_rooms, handlers) => {
+      deliver = (publication) => handlers.onKickMessage({ detail: { chatroomId: 42, ...publication } });
+    };
+    this.getConnectionStatus = () => ({});
+  });
+  const store = useChatStore.getState();
+  await store.initializeConnections();
+
+  const { promise: settings, resolve: resume } = Promise.withResolvers();
+  window.app.store.get.mockImplementation(() => settings);
+  for (const id of ['one', 'two', 'three', 'four']) deliver(event(id));
+  advanceWithoutWake(60_000);
+
+  window.app.store.get.mockResolvedValueOnce({});
+  await store.handleSubscriptionEvent(42, { id: 'sub', username: 'fixture_subscriber' });
+  const celebration = {
+    event: 'ChatMessageEvent',
+    data: JSON.stringify({
+      id: 'celebration',
+      type: 'celebration',
+      sender: { username: 'fixture_subscriber' },
+      celebration: { type: 'subscription_started' },
+    }),
+  };
+  const stalled = () => window.__KT_CHAT_PIPELINE__.snapshot().stalled;
+  deliver(celebration);
+  expect(rows().map((row) => row.id)).toEqual(['sub']);
+  expect(stalled()).toBe(0);
+
+  deliver(event('five'));
+  expect(stalled()).toBe(1);
+  deliver(celebration);
+  expect(stalled()).toBe(1);
+
+  resume({});
+  await settings;
+  expect(rows().map((row) => row.id)).toEqual(['sub', 'one', 'two', 'three', 'four', 'five']);
+  expect(stalled()).toBe(0);
+});
+
 it('applies an overdue unconfirmed-send deadline at the next wake-up', async () => {
   void useChatStore.getState().sendMessage(42, 'unconfirmed');
   advanceWithoutWake(60000);

@@ -99,7 +99,7 @@ class KickRealtimeController {
     this.gatewayConnected = false;
     this.recoveryEpisode = null;
     this.recoveryEpisodes = 0;
-    this.lastPublicationAt = null;
+    this.lastChatMessageAt = null;
   }
 
   getSnapshot() {
@@ -118,7 +118,7 @@ class KickRealtimeController {
     }
     return {
       rooms: this.rooms.size, ready, reconnecting, failed, gatewayConnected: this.gatewayConnected,
-      msSinceLastPublication: this.lastPublicationAt === null ? null : Date.now() - this.lastPublicationAt,
+      msSinceLastChatMessage: this.lastChatMessageAt === null ? null : Date.now() - this.lastChatMessageAt,
     };
   }
 
@@ -652,12 +652,12 @@ class KickRealtimeController {
         if (cache.messageIds.has(key)) continue;
         cache.messageIds.add(key);
         if (cache.messageIds.size > 512) cache.messageIds.delete(cache.messageIds.values().next().value);
+        this.lastChatMessageAt = now;
       } else {
         const previous = cache.lastState;
         if (previous?.key === key && now - previous.at < 30000) continue;
         cache.lastState = { key, at: now };
       }
-      this.lastPublicationAt = now;
       this.emit({ kind: 'publication', chatroomId: id, channel, event: payload.event, data });
     }
   }

@@ -157,7 +157,7 @@ const createHarness = (options = {}) => {
   };
   const kickRealtime = {
     setRooms: vi.fn(() => true), retry: vi.fn(() => true), close: vi.fn(),
-    getHealthSummary: vi.fn(() => ({ rooms: 0, ready: 0, reconnecting: 0, failed: 0, gatewayConnected: false, msSinceLastPublication: null })),
+    getHealthSummary: vi.fn(() => ({ rooms: 0, ready: 0, reconnecting: 0, failed: 0, gatewayConnected: false, msSinceLastChatMessage: null })),
   };
   const metrics = Object.fromEntries(MAIN_METRICS.map((name) => [name, vi.fn()]));
   const performanceSampler = { sync: vi.fn(), stop: vi.fn() };
@@ -555,7 +555,7 @@ describe('main IPC handlers', () => {
       h.api.createWindow();
       const main = h.instances[0];
       h.kickRealtime.getHealthSummary.mockReturnValue({
-        rooms: 2, ready: 1, reconnecting: 1, failed: 0, gatewayConnected: true, msSinceLastPublication: 4000,
+        rooms: 2, ready: 1, reconnecting: 1, failed: 0, gatewayConnected: true, msSinceLastChatMessage: 4000,
       });
       main.webContents.executeJavaScript.mockResolvedValue({ rooms: 2, stalled: 1 });
 
@@ -566,13 +566,13 @@ describe('main IPC handlers', () => {
       expect(spans[0].attributes).toMatchObject({
         'problem.symptom': 'chat_stopped', 'app.session.id': 'synthetic-process-session',
         'realtime.rooms': 2, 'realtime.ready_rooms': 1, 'realtime.reconnecting_rooms': 1, 'realtime.failed_rooms': 0,
-        'realtime.ms_since_publication': 4000, 'realtime.gateway_connected': true,
+        'realtime.ms_since_chat_message': 4000, 'realtime.gateway_connected': true,
         'chat_pipeline.rooms': 2, 'chat_pipeline.stalled_rooms': 1,
       });
       expect(text).toContain('Problem: Chat stopped updating');
       expect(text).toContain('Session: synthetic-process-session');
       expect(text).toContain(`Report trace: ${spans[0].spanContext().traceId}`);
-      expect(text).toContain('Realtime: 2 rooms (1 ready, 1 reconnecting, 0 failed); gateway connected; last chat event 4 s ago');
+      expect(text).toContain('Realtime: 2 rooms (1 ready, 1 reconnecting, 0 failed); gateway connected; last chat message 4 s ago');
       expect(text).toContain('Chat pipeline: 1 of 2 receiving rooms stalled');
     });
 
@@ -587,7 +587,7 @@ describe('main IPC handlers', () => {
       expect(diagnosticExporter.getFinishedSpans()).toEqual([]);
       expect(text).toContain('Telemetry: off');
       expect(text).toContain('Report trace: not sent (telemetry is off)');
-      expect(text).toContain('no chat events received yet');
+      expect(text).toContain('no chat messages received yet');
       expect(text).toContain('Chat pipeline: main window did not answer');
       expect(text).not.toContain('synthetic-secret');
     });
