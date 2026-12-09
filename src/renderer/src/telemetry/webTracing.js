@@ -776,14 +776,17 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
         const url = span.attributes?.['url.full'];
         if (url) span.setAttribute('url.full', new URL(url).origin);
       };
+      // 7TV presence is a background heartbeat sent for every open room, so tracing it would dominate trace volume.
+      const ignoreUrls = [/^https:\/\/7tv\.io\/v3\/users\/[^/]+\/presences$/];
       registerInstrumentations({
         instrumentations: [
           new FetchInstrumentation({
+            ignoreUrls,
             propagateTraceHeaderCorsUrls: /.*/,
             // Runs as soon as the span exists, so every end path exports the reduced URL.
             requestHook: keepUrlOrigin,
           }),
-          new XMLHttpRequestInstrumentation({ applyCustomAttributesOnSpan: keepUrlOrigin }),
+          new XMLHttpRequestInstrumentation({ ignoreUrls, applyCustomAttributesOnSpan: keepUrlOrigin }),
         ],
       });
 

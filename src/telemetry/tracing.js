@@ -150,12 +150,11 @@ if (telemetryEnabled) {
       return 'export_error';
     };
 
-    // Metrics leave the process only while telemetry consent is on, checked at the exporter. One explicit reader
-    // stops NodeSDK from adding its env reader, which would export without the gate (see metric-reader.js).
-    // Same default as NodeSDK: an unset OTEL_METRICS_EXPORTER means otlp; "none" disables metrics.
-    const metricExporters = (process.env.OTEL_METRICS_EXPORTER || '').split(',').map((value) => value.trim()).filter(Boolean);
-    const otlpMetrics = !metricExporters.includes('none') && (metricExporters.length === 0 || metricExporters.includes('otlp'));
-    const metricReader = otlpMetrics ? createConsentGatedMetricReader({
+    // Metrics are opt-in: only an explicit OTEL_METRICS_EXPORTER=otlp exports them; packaged builds do not set it.
+    // When on, they leave the process only while telemetry consent is on, checked at the exporter. The explicit
+    // reader list (empty when off) stops NodeSDK from adding its own ungated env reader (see metric-reader.js).
+    const otlpMetrics = (process.env.OTEL_METRICS_EXPORTER || '').split(',').map((value) => value.trim()).includes('otlp');
+    const metricReaders = otlpMetrics ? [createConsentGatedMetricReader({
       PeriodicExportingMetricReader,
       AggregationTemporality,
       InstrumentType,
@@ -163,7 +162,7 @@ if (telemetryEnabled) {
       isConsented: isTelemetryConsented,
       exportIntervalMillis: Number(process.env.OTEL_METRIC_EXPORT_INTERVAL) || 60000,
       exportTimeoutMillis: Number(process.env.OTEL_METRIC_EXPORT_TIMEOUT) || 30000,
-    }) : undefined;
+    })] : [];
 
     // Resource attributes come from OTEL_RESOURCE_ATTRIBUTES, the OS type/version and a random instance ID. The host and
     // process detectors are left out: they add the computer name, machine ID, OS user name and home-folder paths.
@@ -190,7 +189,7 @@ if (telemetryEnabled) {
         isEnabled: () => telemetryHealth.isEnabled(),
         onResult: result => telemetryHealth.recordResult('main', classifyTraceResult(result))
       }),
-      ...(metricReader ? { metricReaders: [metricReader] } : {}),
+      metricReaders,
       resourceDetectors: [envDetector, osDetector, serviceInstanceIdDetector],
       instrumentations,
     });

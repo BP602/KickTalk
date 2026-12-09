@@ -1053,9 +1053,9 @@ const useChatStore = create((set, get) => ({
           if (chatroomId) {
             get().handleStvMessage(chatroomId, event.detail);
           } else {
-            // Handle global cosmetic events once instead of broadcasting to all chatrooms
-            if (type === 'cosmetic.create' || type === 'entitlement.create' || type === 'entitlement.delete') {
-              // Handle once with a null chatroomId to indicate global event
+            // Global events (cosmetics, entitlements, personal emote-set updates) are handled once, not once per chatroom
+            if (type === 'cosmetic.create' || type === 'entitlement.create' || type === 'entitlement.delete' ||
+                (type === 'emote_set.update' && event.detail.isPersonalEmoteSet)) {
               get().handleStvMessage(null, event.detail);
             } else {
               // Broadcast to all chatrooms if no specific chatroom (for non-cosmetic events)
@@ -2595,9 +2595,7 @@ const useChatStore = create((set, get) => ({
   },
 
   handleEmoteSetUpdate: (chatroomId, body, isPersonalEmoteSet) => {
-    const updateSpan = startSpan('seventv.emote_set_update', {
-      'chatroom.id': chatroomId
-    });
+    const updateSpan = startSpan('seventv.emote_set_update', chatroomId == null ? {} : { 'chatroom.id': chatroomId });
 
     const startTime = performance.now();
 

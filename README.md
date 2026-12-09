@@ -196,6 +196,8 @@ $ npm run dev or npm run dev-hr (hot reload)
 
 Enable telemetry in app Settings. Grafana Cloud remains the default destination from private `.env` settings; the main process holds exporter and Tempo query credentials. Renderer spans travel through the preload IPC bridge. Standard runtime `OTEL_*` endpoint/header overrides take precedence over compiled `MAIN_VITE_*` defaults.
 
+Traces are exported when telemetry is enabled. Metrics are exported only when `OTEL_METRICS_EXPORTER=otlp` is set at runtime; release builds do not set it, so they send no metrics. 7TV presence heartbeats are not traced, and a personal 7TV emote-set update is handled and traced once rather than once per open room.
+
 #### Settings telemetry health
 
 The active **Settings → General → Telemetry & Analytics** surface retains the existing telemetry opt-in and shows main-process and renderer export health separately. Disabled, not configured (including invalid configuration), and no export result yet are not successful exports. “Receiver accepted” means only that the receiver accepted an export; it does not prove backend storage. A later accepted export replaces the current failure state while the last failure timestamp remains visible alongside the last-result timestamp. Reasons are fixed, safe classifications; endpoint details and raw exceptions are not displayed.
