@@ -6,7 +6,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "description": "KickTalk failures, chat delivery, connections and free-tier usage from Tempo traces. TraceQL metrics panels cover at most 24 hours.",
+  "description": "KickTalk health from Tempo traces: failures, speed, chat delivery, connections and free-tier usage. Trace panels cover at most 24 hours. Paste a session ID from Copy problem report to see one launch.",
   "time": {
     "from": "now-24h",
     "to": "now"
@@ -28,13 +28,48 @@
         "options": [],
         "includeAll": false,
         "multi": false
+      },
+      {
+        "type": "query",
+        "name": "version",
+        "label": "Version",
+        "datasource": {
+          "type": "tempo",
+          "uid": "grafanacloud-traces"
+        },
+        "query": {
+          "type": 1,
+          "label": "resource.service.version",
+          "refId": "TempoDatasourceVariableQueryEditor-VariableQuery"
+        },
+        "definition": "resource.service.version",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false,
+        "refresh": 2,
+        "sort": 2,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "type": "textbox",
+        "name": "session",
+        "label": "Session ID (.* = all)",
+        "query": ".*",
+        "current": {
+          "text": ".*",
+          "value": ".*"
+        },
+        "description": "Paste the session from a Copy problem report to see only that launch."
       }
     ]
   },
   "panels": [
     {
       "type": "row",
-      "title": "Free tier and volume",
+      "title": "Health",
       "id": 1,
       "collapsed": false,
       "gridPos": {
@@ -47,266 +82,12 @@
     },
     {
       "type": "stat",
-      "title": "Traces used this month",
-      "description": "Trace ingest this billing month as a share of the free 50 GB. On the Free plan, usage above the allowance is not billed.",
-      "id": 2,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "grafanacloud-usage"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 0,
-        "y": 1
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "grafanacloud-usage"
-          },
-          "expr": "100 * sum(grafanacloud_org_traces_usage) / sum(grafanacloud_org_traces_included_usage)",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "decimals": 1,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 70
-              },
-              {
-                "color": "red",
-                "value": 90
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value"
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Metric series used",
-      "description": "Billable active series as a share of the free 10,000. App metrics are off unless OTEL_METRICS_EXPORTER=otlp; current series come from Tempo span metrics.",
-      "id": 3,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "grafanacloud-usage"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 4,
-        "y": 1
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "grafanacloud-usage"
-          },
-          "expr": "100 * sum(grafanacloud_org_metrics_billable_series) / sum(grafanacloud_org_metrics_included_series)",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "decimals": 1,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 70
-              },
-              {
-                "color": "red",
-                "value": 90
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value"
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Logs used this month",
-      "description": "Log ingest as a share of the free 50 GB. KickTalk does not export logs.",
-      "id": 4,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "grafanacloud-usage"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 8,
-        "y": 1
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "grafanacloud-usage"
-          },
-          "expr": "100 * sum(grafanacloud_org_logs_usage) / sum(grafanacloud_org_logs_included_usage)",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "decimals": 1,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 70
-              },
-              {
-                "color": "red",
-                "value": 90
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value"
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Trace ingest rate",
-      "description": "Current trace bytes received per second. 50 GB/month is about 19 kB/s sustained.",
-      "id": 5,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "grafanacloud-usage"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 12,
-        "y": 1
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "grafanacloud-usage"
-          },
-          "expr": "sum(grafanacloud_traces_instance_bytes_received_per_second)",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "Bps",
-          "decimals": null,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value"
-      }
-    },
-    {
-      "type": "stat",
       "title": "Errors",
-      "description": "Spans with status ERROR in the selected range (at most 24 h).",
-      "id": 6,
+      "description": "Spans that ended with status ERROR. Click the title menu to open them.",
+      "id": 2,
       "datasource": {
         "type": "tempo",
         "uid": "grafanacloud-traces"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 16,
-        "y": 1
       },
       "targets": [
         {
@@ -316,16 +97,20 @@
             "uid": "grafanacloud-traces"
           },
           "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && status = error } | count_over_time()",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (status = error) } | count_over_time()",
           "metricsQueryType": "range",
           "limit": 20,
-          "tableType": "traces"
+          "tableType": "traces",
+          "exemplars": 5
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "decimals": null,
+          "noValue": "0",
+          "color": {
+            "mode": "thresholds"
+          },
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -350,25 +135,33 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "value",
+        "colorMode": "background",
         "graphMode": "none",
-        "textMode": "value"
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28status%20%3D%20error%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 0,
+        "y": 1
       }
     },
     {
       "type": "stat",
-      "title": "Window loads by version",
-      "description": "Main window loads per app version: a rough count of launches and reloads.",
-      "id": 7,
+      "title": "Sends confirmed",
+      "description": "Messages and replies whose realtime echo confirmed delivery.",
+      "id": 3,
       "datasource": {
         "type": "tempo",
         "uid": "grafanacloud-traces"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 20,
-        "y": 1
       },
       "targets": [
         {
@@ -378,16 +171,20 @@
             "uid": "grafanacloud-traces"
           },
           "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && name = \"app.window.load\" } | count_over_time() by (resource.service.version)",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name =~ \"chat[.](send|reply)[.]confirmed\") } | count_over_time()",
           "metricsQueryType": "range",
           "limit": 20,
-          "tableType": "traces"
+          "tableType": "traces",
+          "exemplars": 5
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "decimals": null,
+          "noValue": "0",
+          "color": {
+            "mode": "thresholds"
+          },
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -408,25 +205,33 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "value",
+        "colorMode": "background",
         "graphMode": "none",
-        "textMode": "value_and_name"
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D~%20%5C%22chat%5B.%5D%28send%7Creply%29%5B.%5Dconfirmed%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 3,
+        "y": 1
       }
     },
     {
-      "type": "timeseries",
-      "title": "Span volume: top 10",
-      "description": "Spans per span name. Trace cost follows this; one line dominating means noise.",
-      "id": 8,
+      "type": "stat",
+      "title": "Send timeouts",
+      "description": "Messages still unconfirmed after 30 seconds.",
+      "id": 4,
       "datasource": {
         "type": "tempo",
         "uid": "grafanacloud-traces"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 24,
-        "x": 0,
-        "y": 5
       },
       "targets": [
         {
@@ -436,24 +241,489 @@
             "uid": "grafanacloud-traces"
           },
           "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") } | count_over_time() by (resource.service.name, name) | topk(10)",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name =~ \"chat[.](send|reply)[.]confirmation_timeout\") } | count_over_time()",
           "metricsQueryType": "range",
           "limit": 20,
-          "tableType": "traces"
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D~%20%5C%22chat%5B.%5D%28send%7Creply%29%5B.%5Dconfirmation_timeout%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 6,
+        "y": 1
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Send failures",
+      "description": "Sends Kick rejected or that failed before reaching Kick.",
+      "id": 5,
+      "datasource": {
+        "type": "tempo",
+        "uid": "grafanacloud-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "queryType": "traceql",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name =~ \"chat[.](send|reply)\" && status = error) } | count_over_time()",
+          "metricsQueryType": "range",
+          "limit": 20,
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D~%20%5C%22chat%5B.%5D%28send%7Creply%29%5C%22%20%26%26%20status%20%3D%20error%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 9,
+        "y": 1
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Chat stalls",
+      "description": "Rooms where messages stopped reaching the chat store for over 60 seconds.",
+      "id": 6,
+      "datasource": {
+        "type": "tempo",
+        "uid": "grafanacloud-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "queryType": "traceql",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name = \"chat.pipeline.stalled\") } | count_over_time()",
+          "metricsQueryType": "range",
+          "limit": 20,
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D%20%5C%22chat.pipeline.stalled%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 12,
+        "y": 1
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Kick rooms gave up",
+      "description": "Rooms that stopped reconnecting, and subscriptions Kick refused.",
+      "id": 7,
+      "datasource": {
+        "type": "tempo",
+        "uid": "grafanacloud-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "queryType": "traceql",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name =~ \"kick[.]realtime[.].*\" && status = error) } | count_over_time()",
+          "metricsQueryType": "range",
+          "limit": 20,
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D~%20%5C%22kick%5B.%5Drealtime%5B.%5D.%2A%5C%22%20%26%26%20status%20%3D%20error%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 15,
+        "y": 1
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Crashes and hangs",
+      "description": "Uncaught exceptions, crashed processes, unresponsive windows and failed page loads.",
+      "id": 8,
+      "datasource": {
+        "type": "tempo",
+        "uid": "grafanacloud-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "queryType": "traceql",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name =~ \"app[.](runtime[.]failure|process[.]gone|window[.](unresponsive|renderer_gone|load_failed))\") } | count_over_time()",
+          "metricsQueryType": "range",
+          "limit": 20,
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D~%20%5C%22app%5B.%5D%28runtime%5B.%5Dfailure%7Cprocess%5B.%5Dgone%7Cwindow%5B.%5D%28unresponsive%7Crenderer_gone%7Cload_failed%29%29%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 18,
+        "y": 1
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Kick reconnects",
+      "description": "Connections lost and retried. Normal in small numbers; a high count means unstable chat.",
+      "id": 9,
+      "datasource": {
+        "type": "tempo",
+        "uid": "grafanacloud-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "queryType": "traceql",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name = \"kick.realtime.state\" && span.kick.realtime.state = \"reconnecting\") } | count_over_time()",
+          "metricsQueryType": "range",
+          "limit": 20,
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D%20%5C%22kick.realtime.state%5C%22%20%26%26%20span.kick.realtime.state%20%3D%20%5C%22reconnecting%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 21,
+        "y": 1
+      }
+    },
+    {
+      "type": "row",
+      "title": "Speed",
+      "id": 10,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Room load time",
+      "description": "Time to add one room (info, history, emotes, realtime), p50 and p95.",
+      "id": 11,
+      "datasource": {
+        "type": "tempo",
+        "uid": "grafanacloud-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "queryType": "traceql",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name = \"connection_manager.add_chatroom\") } | quantile_over_time(duration, .5, .95) by (name)",
+          "metricsQueryType": "range",
+          "limit": 20,
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D%20%5C%22connection_manager.add_chatroom%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
         }
       ],
       "fieldConfig": {
         "defaults": {
           "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 80,
-            "stacking": {
-              "mode": "normal"
-            },
-            "lineWidth": 1
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": true
           },
-          "unit": "short",
-          "min": 0
+          "unit": "s",
+          "min": 0,
+          "noValue": "No rooms loaded"
         },
         "overrides": []
       },
@@ -462,27 +732,172 @@
           "displayMode": "table",
           "placement": "right",
           "calcs": [
-            "sum"
+            "mean",
+            "max"
           ],
-          "sortBy": "Total",
+          "sortBy": "Max",
           "sortDesc": true
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 6
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "All rooms ready at startup",
+      "description": "Time from startup until every saved room finished loading, p50 and p95.",
+      "id": 12,
+      "datasource": {
+        "type": "tempo",
+        "uid": "grafanacloud-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "queryType": "traceql",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name = \"connection_manager.initialize\") } | quantile_over_time(duration, .5, .95) by (name)",
+          "metricsQueryType": "range",
+          "limit": 20,
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D%20%5C%22connection_manager.initialize%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": true
+          },
+          "unit": "s",
+          "min": 0,
+          "noValue": "No startups"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "sortBy": "Max",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 6
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Send round trip",
+      "description": "Time for Kick to accept a message or reply, p50 and p95. Confirmation by echo is separate.",
+      "id": 13,
+      "datasource": {
+        "type": "tempo",
+        "uid": "grafanacloud-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "queryType": "traceql",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name =~ \"chat[.](send|reply)\") } | quantile_over_time(duration, .5, .95) by (name)",
+          "metricsQueryType": "range",
+          "limit": 20,
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D~%20%5C%22chat%5B.%5D%28send%7Creply%29%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": true
+          },
+          "unit": "s",
+          "min": 0,
+          "noValue": "No sends"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "sortBy": "Max",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 6
       }
     },
     {
       "type": "row",
       "title": "Failures",
-      "id": 9,
+      "id": 14,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 13
+        "y": 14
       },
       "panels": []
     },
@@ -490,16 +905,10 @@
       "type": "timeseries",
       "title": "Errors by span",
       "description": "Every span that ended with status ERROR, by service and span name.",
-      "id": 10,
+      "id": 15,
       "datasource": {
         "type": "tempo",
         "uid": "grafanacloud-traces"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 14
       },
       "targets": [
         {
@@ -509,10 +918,18 @@
             "uid": "grafanacloud-traces"
           },
           "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && status = error } | count_over_time() by (resource.service.name, name)",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (status = error) } | count_over_time() by (resource.service.name, name)",
           "metricsQueryType": "range",
           "limit": 20,
-          "tableType": "traces"
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28status%20%3D%20error%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
         }
       ],
       "fieldConfig": {
@@ -526,7 +943,8 @@
             "lineWidth": 1
           },
           "unit": "short",
-          "min": 0
+          "min": 0,
+          "noValue": "No failures"
         },
         "overrides": []
       },
@@ -537,65 +955,67 @@
           "calcs": [
             "sum"
           ],
-          "sortBy": "Total",
+          "sortBy": "Sum",
           "sortDesc": true
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 15
       }
     },
     {
       "type": "table",
       "title": "Recent error traces",
-      "description": "Click a trace ID to open it in Tempo.",
-      "id": 11,
+      "description": "Click a trace ID to open it.",
+      "id": 16,
       "datasource": {
         "type": "tempo",
         "uid": "grafanacloud-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "queryType": "traceql",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (status = error) }",
+          "limit": 20,
+          "tableType": "traces"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No error traces"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
       },
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 14
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "tempo",
-            "uid": "grafanacloud-traces"
-          },
-          "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && status = error }",
-          "limit": 20,
-          "tableType": "traces"
-        }
-      ],
-      "options": {
-        "showHeader": true
-      },
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": []
+        "y": 15
       }
     },
     {
       "type": "timeseries",
-      "title": "HTTP requests that failed",
-      "description": "Client requests with HTTP >= 400 or no response, by host and error.type (error, timeout or status code). Aborted requests are not counted.",
-      "id": 12,
+      "title": "Failed HTTP requests",
+      "description": "Client requests with HTTP >= 400 or no response, by host and error.type. Aborts are not counted.",
+      "id": 17,
       "datasource": {
         "type": "tempo",
         "uid": "grafanacloud-traces"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 0,
-        "y": 22
       },
       "targets": [
         {
@@ -605,10 +1025,18 @@
             "uid": "grafanacloud-traces"
           },
           "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && kind = client && status = error } | count_over_time() by (span.server.address, span.error.type)",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (kind = client && status = error) } | count_over_time() by (span.server.address, span.error.type)",
           "metricsQueryType": "range",
           "limit": 20,
-          "tableType": "traces"
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28kind%20%3D%20client%20%26%26%20status%20%3D%20error%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
         }
       ],
       "fieldConfig": {
@@ -622,7 +1050,8 @@
             "lineWidth": 1
           },
           "unit": "short",
-          "min": 0
+          "min": 0,
+          "noValue": "No failures"
         },
         "overrides": []
       },
@@ -633,283 +1062,30 @@
           "calcs": [
             "sum"
           ],
-          "sortBy": "Total",
+          "sortBy": "Sum",
           "sortDesc": true
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 23
       }
     },
     {
       "type": "timeseries",
       "title": "Room load failures",
       "description": "Room initialization stages, batches and retries that failed.",
-      "id": 13,
-      "datasource": {
-        "type": "tempo",
-        "uid": "grafanacloud-traces"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 22
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "tempo",
-            "uid": "grafanacloud-traces"
-          },
-          "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && name =~ \"connection_manager[.].*\" && status = error } | count_over_time() by (name)",
-          "metricsQueryType": "range",
-          "limit": 20,
-          "tableType": "traces"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 80,
-            "stacking": {
-              "mode": "normal"
-            },
-            "lineWidth": 1
-          },
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "sum"
-          ],
-          "sortBy": "Total",
-          "sortDesc": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "Runtime failures",
-      "description": "Uncaught exceptions and rejections, crashed processes, unresponsive windows and failed page loads.",
-      "id": 14,
-      "datasource": {
-        "type": "tempo",
-        "uid": "grafanacloud-traces"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 22
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "tempo",
-            "uid": "grafanacloud-traces"
-          },
-          "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && name =~ \"app[.](runtime[.]failure|process[.]gone|window[.](unresponsive|renderer_gone|load_failed))\" } | count_over_time() by (name)",
-          "metricsQueryType": "range",
-          "limit": 20,
-          "tableType": "traces"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 80,
-            "stacking": {
-              "mode": "normal"
-            },
-            "lineWidth": 1
-          },
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "sum"
-          ],
-          "sortBy": "Total",
-          "sortDesc": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "type": "row",
-      "title": "Chat",
-      "id": 15,
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 30
-      },
-      "panels": []
-    },
-    {
-      "type": "timeseries",
-      "title": "Send confirmations",
-      "description": "Sent messages and replies confirmed by their realtime echo, versus 30-second confirmation timeouts.",
-      "id": 16,
-      "datasource": {
-        "type": "tempo",
-        "uid": "grafanacloud-traces"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 0,
-        "y": 31
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "tempo",
-            "uid": "grafanacloud-traces"
-          },
-          "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && name =~ \"chat[.](send|reply)[.](confirmed|confirmation_timeout)\" } | count_over_time() by (name)",
-          "metricsQueryType": "range",
-          "limit": 20,
-          "tableType": "traces"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 80,
-            "stacking": {
-              "mode": "normal"
-            },
-            "lineWidth": 1
-          },
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "sum"
-          ],
-          "sortBy": "Total",
-          "sortDesc": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "Send failures",
-      "description": "Send and reply operations that failed, by error.type.",
-      "id": 17,
-      "datasource": {
-        "type": "tempo",
-        "uid": "grafanacloud-traces"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 31
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "tempo",
-            "uid": "grafanacloud-traces"
-          },
-          "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && name =~ \"chat[.](send|reply)\" && status = error } | count_over_time() by (name, span.error.type)",
-          "metricsQueryType": "range",
-          "limit": 20,
-          "tableType": "traces"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 80,
-            "stacking": {
-              "mode": "normal"
-            },
-            "lineWidth": 1
-          },
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "sum"
-          ],
-          "sortBy": "Total",
-          "sortDesc": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "Chat pipeline stalls",
-      "description": "Rooms where five or more messages waited over 60 s to reach the store, and their recovery.",
       "id": 18,
       "datasource": {
         "type": "tempo",
         "uid": "grafanacloud-traces"
       },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 31
-      },
       "targets": [
         {
           "refId": "A",
@@ -918,10 +1094,18 @@
             "uid": "grafanacloud-traces"
           },
           "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && name =~ \"chat[.]pipeline[.](stalled|recovered)\" } | count_over_time() by (name, span.pipeline.outcome)",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name =~ \"connection_manager[.].*\" && status = error) } | count_over_time() by (name)",
           "metricsQueryType": "range",
           "limit": 20,
-          "tableType": "traces"
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D~%20%5C%22connection_manager%5B.%5D.%2A%5C%22%20%26%26%20status%20%3D%20error%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
         }
       ],
       "fieldConfig": {
@@ -935,7 +1119,8 @@
             "lineWidth": 1
           },
           "unit": "short",
-          "min": 0
+          "min": 0,
+          "noValue": "No failures"
         },
         "overrides": []
       },
@@ -946,102 +1131,29 @@
           "calcs": [
             "sum"
           ],
-          "sortBy": "Total",
+          "sortBy": "Sum",
           "sortDesc": true
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
-      }
-    },
-    {
-      "type": "row",
-      "title": "Connections",
-      "id": 19,
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 39
-      },
-      "panels": []
-    },
-    {
-      "type": "timeseries",
-      "title": "Kick reconnects",
-      "description": "Kick rooms that lost their connection and started reconnecting, by reason. Not errors unless they give up.",
-      "id": 20,
-      "datasource": {
-        "type": "tempo",
-        "uid": "grafanacloud-traces"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 0,
-        "y": 40
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "tempo",
-            "uid": "grafanacloud-traces"
-          },
-          "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && name = \"kick.realtime.state\" && span.kick.realtime.state = \"reconnecting\" } | count_over_time() by (span.kick.realtime.reason)",
-          "metricsQueryType": "range",
-          "limit": 20,
-          "tableType": "traces"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 80,
-            "stacking": {
-              "mode": "normal"
-            },
-            "lineWidth": 1
-          },
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "sum"
-          ],
-          "sortBy": "Total",
-          "sortDesc": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "Kick rooms that gave up",
-      "description": "Kick rooms that stopped reconnecting and subscriptions Kick refused, by reason.",
-      "id": 21,
-      "datasource": {
-        "type": "tempo",
-        "uid": "grafanacloud-traces"
       },
       "gridPos": {
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 40
+        "y": 23
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Crashes and hangs",
+      "description": "Uncaught exceptions and rejections, crashed processes, unresponsive windows and failed page loads.",
+      "id": 19,
+      "datasource": {
+        "type": "tempo",
+        "uid": "grafanacloud-traces"
       },
       "targets": [
         {
@@ -1051,10 +1163,18 @@
             "uid": "grafanacloud-traces"
           },
           "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && name =~ \"kick[.]realtime[.].*\" && status = error } | count_over_time() by (name, span.kick.realtime.reason)",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name =~ \"app[.](runtime[.]failure|process[.]gone|window[.](unresponsive|renderer_gone|load_failed))\") } | count_over_time() by (name)",
           "metricsQueryType": "range",
           "limit": 20,
-          "tableType": "traces"
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D~%20%5C%22app%5B.%5D%28runtime%5B.%5Dfailure%7Cprocess%5B.%5Dgone%7Cwindow%5B.%5D%28unresponsive%7Crenderer_gone%7Cload_failed%29%29%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
         }
       ],
       "fieldConfig": {
@@ -1068,7 +1188,8 @@
             "lineWidth": 1
           },
           "unit": "short",
-          "min": 0
+          "min": 0,
+          "noValue": "No failures"
         },
         "overrides": []
       },
@@ -1079,29 +1200,318 @@
           "calcs": [
             "sum"
           ],
-          "sortBy": "Total",
+          "sortBy": "Sum",
           "sortDesc": true
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 23
+      }
+    },
+    {
+      "type": "row",
+      "title": "Chat and connections",
+      "id": 20,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 31
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Send outcomes",
+      "description": "Confirmed, timed out and failed sends and replies.",
+      "id": 21,
+      "datasource": {
+        "type": "tempo",
+        "uid": "grafanacloud-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "queryType": "traceql",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && ((name =~ \"chat[.](send|reply)[.]confirmed\") || (name =~ \"chat[.](send|reply)[.]confirmation_timeout\") || (name =~ \"chat[.](send|reply)\" && status = error)) } | count_over_time() by (name, status)",
+          "metricsQueryType": "range",
+          "limit": 20,
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28%28name%20%3D~%20%5C%22chat%5B.%5D%28send%7Creply%29%5B.%5Dconfirmed%5C%22%29%20%7C%7C%20%28name%20%3D~%20%5C%22chat%5B.%5D%28send%7Creply%29%5B.%5Dconfirmation_timeout%5C%22%29%20%7C%7C%20%28name%20%3D~%20%5C%22chat%5B.%5D%28send%7Creply%29%5C%22%20%26%26%20status%20%3D%20error%29%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            },
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0,
+          "noValue": "No sends"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "sum"
+          ],
+          "sortBy": "Sum",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 32
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Chat pipeline stalls",
+      "description": "Stalled rooms and how they recovered.",
+      "id": 22,
+      "datasource": {
+        "type": "tempo",
+        "uid": "grafanacloud-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "queryType": "traceql",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name =~ \"chat[.]pipeline[.](stalled|recovered)\") } | count_over_time() by (name, span.pipeline.outcome)",
+          "metricsQueryType": "range",
+          "limit": 20,
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D~%20%5C%22chat%5B.%5Dpipeline%5B.%5D%28stalled%7Crecovered%29%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            },
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0,
+          "noValue": "No failures"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "sum"
+          ],
+          "sortBy": "Sum",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 32
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Kick reconnects",
+      "description": "Kick rooms that lost their connection and reconnected, by reason.",
+      "id": 23,
+      "datasource": {
+        "type": "tempo",
+        "uid": "grafanacloud-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "queryType": "traceql",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name = \"kick.realtime.state\" && span.kick.realtime.state = \"reconnecting\") } | count_over_time() by (span.kick.realtime.reason)",
+          "metricsQueryType": "range",
+          "limit": 20,
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D%20%5C%22kick.realtime.state%5C%22%20%26%26%20span.kick.realtime.state%20%3D%20%5C%22reconnecting%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            },
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0,
+          "noValue": "No reconnects"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "sum"
+          ],
+          "sortBy": "Sum",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 32
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Kick rooms that gave up",
+      "description": "Rooms that stopped reconnecting and subscriptions Kick refused, by reason.",
+      "id": 24,
+      "datasource": {
+        "type": "tempo",
+        "uid": "grafanacloud-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "queryType": "traceql",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name =~ \"kick[.]realtime[.].*\" && status = error) } | count_over_time() by (name, span.kick.realtime.reason)",
+          "metricsQueryType": "range",
+          "limit": 20,
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D~%20%5C%22kick%5B.%5Drealtime%5B.%5D.%2A%5C%22%20%26%26%20status%20%3D%20error%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            },
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0,
+          "noValue": "No failures"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "sum"
+          ],
+          "sortBy": "Sum",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 40
       }
     },
     {
       "type": "timeseries",
       "title": "7TV connection recovery",
       "description": "7TV event socket retries, recoveries and stops.",
-      "id": 22,
+      "id": 25,
       "datasource": {
         "type": "tempo",
         "uid": "grafanacloud-traces"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 40
       },
       "targets": [
         {
@@ -1111,10 +1521,18 @@
             "uid": "grafanacloud-traces"
           },
           "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && name = \"transport.recovery\" } | count_over_time() by (span.transport.state)",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name = \"transport.recovery\") } | count_over_time() by (span.transport.state)",
           "metricsQueryType": "range",
           "limit": 20,
-          "tableType": "traces"
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D%20%5C%22transport.recovery%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
         }
       ],
       "fieldConfig": {
@@ -1128,7 +1546,8 @@
             "lineWidth": 1
           },
           "unit": "short",
-          "min": 0
+          "min": 0,
+          "noValue": "No 7TV reconnects"
         },
         "overrides": []
       },
@@ -1139,267 +1558,803 @@
           "calcs": [
             "sum"
           ],
-          "sortBy": "Total",
+          "sortBy": "Sum",
           "sortDesc": true
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 40
       }
     },
     {
       "type": "row",
       "title": "Media, 7TV and account",
-      "id": 23,
-      "collapsed": false,
+      "id": 26,
+      "collapsed": true,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
         "y": 48
       },
-      "panels": []
+      "panels": [
+        {
+          "type": "timeseries",
+          "title": "Image fallbacks",
+          "description": "Images that failed to load, by role and what was shown instead.",
+          "id": 27,
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "tempo",
+                "uid": "grafanacloud-traces"
+              },
+              "queryType": "traceql",
+              "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name = \"asset.load_failed\") } | count_over_time() by (span.asset.role, span.asset.fallback)",
+              "metricsQueryType": "range",
+              "limit": 20,
+              "tableType": "traces",
+              "exemplars": 5
+            }
+          ],
+          "links": [
+            {
+              "title": "Open matching traces in Explore",
+              "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D%20%5C%22asset.load_failed%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+              "targetBlank": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 80,
+                "stacking": {
+                  "mode": "normal"
+                },
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0,
+              "noValue": "No failures"
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "sum"
+              ],
+              "sortBy": "Sum",
+              "sortDesc": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 6,
+            "x": 0,
+            "y": 49
+          }
+        },
+        {
+          "type": "timeseries",
+          "title": "Slow emote fetches",
+          "description": "Kick and 7TV emote fetch time per room, p50 and p95.",
+          "id": 28,
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "tempo",
+                "uid": "grafanacloud-traces"
+              },
+              "queryType": "traceql",
+              "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name =~ \"connection_manager[.]fetch_(chatroom_emotes|channel_7tv_emotes)\") } | quantile_over_time(duration, .5, .95) by (name)",
+              "metricsQueryType": "range",
+              "limit": 20,
+              "tableType": "traces",
+              "exemplars": 5
+            }
+          ],
+          "links": [
+            {
+              "title": "Open matching traces in Explore",
+              "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D~%20%5C%22connection_manager%5B.%5Dfetch_%28chatroom_emotes%7Cchannel_7tv_emotes%29%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+              "targetBlank": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "line",
+                "lineWidth": 2,
+                "fillOpacity": 10,
+                "showPoints": "auto",
+                "spanNulls": true
+              },
+              "unit": "s",
+              "min": 0,
+              "noValue": "No fetches"
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "mean",
+                "max"
+              ],
+              "sortBy": "Max",
+              "sortDesc": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 6,
+            "x": 6,
+            "y": 49
+          }
+        },
+        {
+          "type": "timeseries",
+          "title": "7TV route anomalies",
+          "description": "7TV emote-set updates without an identifier, without a matching room, or matching several rooms.",
+          "id": 29,
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "tempo",
+                "uid": "grafanacloud-traces"
+              },
+              "queryType": "traceql",
+              "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name = \"seventv.route_anomaly\") } | count_over_time() by (span.route.result)",
+              "metricsQueryType": "range",
+              "limit": 20,
+              "tableType": "traces",
+              "exemplars": 5
+            }
+          ],
+          "links": [
+            {
+              "title": "Open matching traces in Explore",
+              "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D%20%5C%22seventv.route_anomaly%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+              "targetBlank": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 80,
+                "stacking": {
+                  "mode": "normal"
+                },
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0,
+              "noValue": "None"
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "sum"
+              ],
+              "sortBy": "Sum",
+              "sortDesc": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 6,
+            "x": 12,
+            "y": 49
+          }
+        },
+        {
+          "type": "timeseries",
+          "title": "Problem reports",
+          "description": "Reports created with Copy problem report, by symptom.",
+          "id": 30,
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "tempo",
+                "uid": "grafanacloud-traces"
+              },
+              "queryType": "traceql",
+              "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name = \"app.problem_report\") } | count_over_time() by (span.problem.symptom)",
+              "metricsQueryType": "range",
+              "limit": 20,
+              "tableType": "traces",
+              "exemplars": 5
+            }
+          ],
+          "links": [
+            {
+              "title": "Open matching traces in Explore",
+              "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D%20%5C%22app.problem_report%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+              "targetBlank": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 80,
+                "stacking": {
+                  "mode": "normal"
+                },
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0,
+              "noValue": "No reports"
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "sum"
+              ],
+              "sortBy": "Sum",
+              "sortDesc": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 6,
+            "x": 18,
+            "y": 49
+          }
+        },
+        {
+          "type": "timeseries",
+          "title": "Auth checks",
+          "description": "Session validation outcomes. Anything other than valid or anonymous is an error.",
+          "id": 31,
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "tempo",
+                "uid": "grafanacloud-traces"
+              },
+              "queryType": "traceql",
+              "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name = \"app.auth.validation\") } | count_over_time() by (span.auth.outcome)",
+              "metricsQueryType": "range",
+              "limit": 20,
+              "tableType": "traces",
+              "exemplars": 5
+            }
+          ],
+          "links": [
+            {
+              "title": "Open matching traces in Explore",
+              "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D%20%5C%22app.auth.validation%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+              "targetBlank": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 80,
+                "stacking": {
+                  "mode": "normal"
+                },
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0,
+              "noValue": "No checks"
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "sum"
+              ],
+              "sortBy": "Sum",
+              "sortDesc": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 57
+          }
+        },
+        {
+          "type": "timeseries",
+          "title": "Window loads by version",
+          "description": "Main window loads per app version: launches and reloads.",
+          "id": 32,
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "tempo",
+                "uid": "grafanacloud-traces"
+              },
+              "queryType": "traceql",
+              "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name = \"app.window.load\") } | count_over_time() by (resource.service.version)",
+              "metricsQueryType": "range",
+              "limit": 20,
+              "tableType": "traces",
+              "exemplars": 5
+            }
+          ],
+          "links": [
+            {
+              "title": "Open matching traces in Explore",
+              "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D%20%5C%22app.window.load%5C%22%29%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+              "targetBlank": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 80,
+                "stacking": {
+                  "mode": "normal"
+                },
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0,
+              "noValue": "No launches"
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "sum"
+              ],
+              "sortBy": "Sum",
+              "sortDesc": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 57
+          }
+        }
+      ]
     },
     {
-      "type": "timeseries",
-      "title": "Image fallbacks",
-      "description": "Thumbnails, banners, avatars and emote icons that failed to load, by role and what was shown instead.",
-      "id": 24,
-      "datasource": {
-        "type": "tempo",
-        "uid": "grafanacloud-traces"
-      },
+      "type": "row",
+      "title": "Free tier and volume",
+      "id": 33,
+      "collapsed": true,
       "gridPos": {
-        "h": 8,
-        "w": 6,
+        "h": 1,
+        "w": 24,
         "x": 0,
-        "y": 49
+        "y": 65
       },
-      "targets": [
+      "panels": [
         {
-          "refId": "A",
+          "type": "stat",
+          "title": "Traces used this month",
+          "description": "Share of the free 50 GB of traces. Free plan usage above it is not billed.",
+          "id": 34,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-usage"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "grafanacloud-usage"
+              },
+              "expr": "100 * sum(grafanacloud_org_traces_usage) / sum(grafanacloud_org_traces_included_usage)",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 1,
+              "noValue": "0",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 70
+                  },
+                  {
+                    "color": "red",
+                    "value": 90
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 0,
+            "y": 66
+          }
+        },
+        {
+          "type": "stat",
+          "title": "Metric series used",
+          "description": "Share of the free 10,000 active series.",
+          "id": 35,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-usage"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "grafanacloud-usage"
+              },
+              "expr": "100 * sum(grafanacloud_org_metrics_billable_series) / sum(grafanacloud_org_metrics_included_series)",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 1,
+              "noValue": "0",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 70
+                  },
+                  {
+                    "color": "red",
+                    "value": 90
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 6,
+            "y": 66
+          }
+        },
+        {
+          "type": "stat",
+          "title": "Logs used this month",
+          "description": "Share of the free 50 GB of logs. KickTalk exports none.",
+          "id": 36,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-usage"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "grafanacloud-usage"
+              },
+              "expr": "100 * sum(grafanacloud_org_logs_usage) / sum(grafanacloud_org_logs_included_usage)",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 1,
+              "noValue": "0",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 70
+                  },
+                  {
+                    "color": "red",
+                    "value": 90
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 12,
+            "y": 66
+          }
+        },
+        {
+          "type": "stat",
+          "title": "Trace ingest rate",
+          "description": "Trace bytes per second now. 50 GB/month is about 19 kB/s sustained.",
+          "id": 37,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-usage"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "grafanacloud-usage"
+              },
+              "expr": "sum(grafanacloud_traces_instance_bytes_received_per_second)",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "Bps",
+              "decimals": 1,
+              "noValue": "0",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 13000
+                  },
+                  {
+                    "color": "red",
+                    "value": 19000
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 18,
+            "y": 66
+          }
+        },
+        {
+          "type": "timeseries",
+          "title": "Span volume: top 10",
+          "description": "Spans per span name. Trace cost follows this; one line dominating means noise.",
+          "id": 38,
           "datasource": {
             "type": "tempo",
             "uid": "grafanacloud-traces"
           },
-          "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && name = \"asset.load_failed\" } | count_over_time() by (span.asset.role, span.asset.fallback)",
-          "metricsQueryType": "range",
-          "limit": 20,
-          "tableType": "traces"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 80,
-            "stacking": {
-              "mode": "normal"
-            },
-            "lineWidth": 1
-          },
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "sum"
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "tempo",
+                "uid": "grafanacloud-traces"
+              },
+              "queryType": "traceql",
+              "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" } | count_over_time() by (resource.service.name, name) | topk(10)",
+              "metricsQueryType": "range",
+              "limit": 20,
+              "tableType": "traces",
+              "exemplars": 5
+            }
           ],
-          "sortBy": "Total",
-          "sortDesc": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "7TV route anomalies",
-      "description": "7TV emote-set updates without an identifier, without a matching room, or matching several rooms.",
-      "id": 25,
-      "datasource": {
-        "type": "tempo",
-        "uid": "grafanacloud-traces"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 6,
-        "x": 6,
-        "y": 49
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "tempo",
-            "uid": "grafanacloud-traces"
-          },
-          "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && name = \"seventv.route_anomaly\" } | count_over_time() by (span.route.result)",
-          "metricsQueryType": "range",
-          "limit": 20,
-          "tableType": "traces"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 80,
-            "stacking": {
-              "mode": "normal"
-            },
-            "lineWidth": 1
-          },
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "sum"
+          "links": [
+            {
+              "title": "Open matching traces in Explore",
+              "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%7D%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+              "targetBlank": true
+            }
           ],
-          "sortBy": "Total",
-          "sortDesc": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "Problem reports",
-      "description": "Reports created with Copy problem report, by symptom. Search the trace ID from a user report in Tempo.",
-      "id": 26,
-      "datasource": {
-        "type": "tempo",
-        "uid": "grafanacloud-traces"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 6,
-        "x": 12,
-        "y": 49
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "tempo",
-            "uid": "grafanacloud-traces"
-          },
-          "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && name = \"app.problem_report\" } | count_over_time() by (span.problem.symptom)",
-          "metricsQueryType": "range",
-          "limit": 20,
-          "tableType": "traces"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 80,
-            "stacking": {
-              "mode": "normal"
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 80,
+                "stacking": {
+                  "mode": "normal"
+                },
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0,
+              "noValue": "No spans"
             },
-            "lineWidth": 1
+            "overrides": []
           },
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "sum"
-          ],
-          "sortBy": "Total",
-          "sortDesc": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "Auth checks",
-      "description": "Session validation outcomes. Anything other than valid or anonymous is an error.",
-      "id": 27,
-      "datasource": {
-        "type": "tempo",
-        "uid": "grafanacloud-traces"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 6,
-        "x": 18,
-        "y": 49
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "tempo",
-            "uid": "grafanacloud-traces"
-          },
-          "queryType": "traceql",
-          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && name = \"app.auth.validation\" } | count_over_time() by (span.auth.outcome)",
-          "metricsQueryType": "range",
-          "limit": 20,
-          "tableType": "traces"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 80,
-            "stacking": {
-              "mode": "normal"
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "sum"
+              ],
+              "sortBy": "Sum",
+              "sortDesc": true
             },
-            "lineWidth": 1
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
           },
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "sum"
-          ],
-          "sortBy": "Total",
-          "sortDesc": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 70
+          }
         }
-      }
+      ]
     }
   ]
 }
