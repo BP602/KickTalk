@@ -1,136 +1,37 @@
-import { useMemo, memo, useState } from "react";
-import clsx from "clsx";
-import { convertSecondsToHumanReadable, isModeEnabled, chatModeMatches } from "../../../utils/ChatUtils";
-import { InfoIcon } from "@phosphor-icons/react";
+import { memo, useEffect, useReducer } from "react";
+import { canChatInFollowersMode, followersModeLabel, slowModeLabel } from "./chatModes";
 
-const InfoBar = memo(
-  ({ chatroomInfo, initialChatroomInfo }) => {
-    const [showInfoBarTooltip, setShowInfoBarTooltip] = useState(false);
+// Full-width notice above the composer, shown only when a restriction blocks this user right now:
+// followers-only without an eligible follow, or slow mode after Kick rejected a send as too fast.
+// `sendBlock` is the last blocking rejection: { code: 'FOLLOWERS_ONLY_ERROR' } or { code: 'SLOW_MODE_ERROR', until }.
+const InfoBar = memo(({ modes, userChatroomInfo, sendBlock }) => {
+  const [, tick] = useReducer((count) => count + 1, 0);
+  const slowUntil = sendBlock?.code === "SLOW_MODE_ERROR" ? sendBlock.until : 0;
 
-    const { modeLabel: chatroomMode, activeModes, accountAgeSeconds } = useMemo(() => {
-      const initialChatroom = initialChatroomInfo?.chatroom ?? {};
+  useEffect(() => {
+    if (!(slowUntil > Date.now())) return undefined;
+    const id = setInterval(() => {
+      tick();
+      if (Date.now() >= slowUntil) clearInterval(id);
+    }, 250);
+    return () => clearInterval(id);
+  }, [slowUntil]);
 
-      const chatModeValue =
-        chatroomInfo?.chat_mode ??
-        initialChatroom?.chat_mode ??
-        initialChatroomInfo?.chat_mode ??
-        initialChatroomInfo?.chatroom?.chat_mode;
+  const followersBlocked =
+    sendBlock?.code === "FOLLOWERS_ONLY_ERROR" ||
+    (modes.followers && !canChatInFollowersMode(userChatroomInfo, modes.followersMinutes));
+  const slowRemainingSeconds = Math.ceil((slowUntil - Date.now()) / 1000);
 
-      const emoteModeEnabled =
-        isModeEnabled(chatroomInfo?.emotes_mode) ||
-        isModeEnabled(initialChatroom?.emotes_mode) ||
-        chatModeMatches(chatModeValue, "emote");
-      const followersModeEnabled =
-        isModeEnabled(chatroomInfo?.followers_mode) ||
-        isModeEnabled(initialChatroom?.followers_mode) ||
-        chatModeMatches(chatModeValue, "follower");
-      const subscribersModeEnabled =
-        isModeEnabled(chatroomInfo?.subscribers_mode) ||
-        isModeEnabled(initialChatroom?.subscribers_mode) ||
-        chatModeMatches(chatModeValue, "subscriber");
-      const accountAgeModeEnabled =
-        isModeEnabled(chatroomInfo?.account_age) ||
-        isModeEnabled(initialChatroom?.account_age) ||
-        chatModeMatches(chatModeValue, "account");
-      const slowModeEnabled =
-        isModeEnabled(chatroomInfo?.slow_mode) ||
-        isModeEnabled(initialChatroom?.slow_mode) ||
-        chatModeMatches(chatModeValue, "slow");
+  let notice = "";
+  if (followersBlocked) notice = followersModeLabel(modes);
+  else if (slowRemainingSeconds > 0) notice = `${slowModeLabel(modes)}: wait ${slowRemainingSeconds}s`;
 
-      const followersDurationMinutes =
-        chatroomInfo?.followers_mode?.min_duration ??
-        initialChatroom?.followers_mode?.min_duration ??
-        initialChatroom?.following_min_duration ??
-        0;
-
-      const accountAgeDurationMinutes =
-        chatroomInfo?.account_age?.min_duration ??
-        initialChatroom?.account_age?.min_duration ??
-        0;
-
-      const slowModeIntervalSeconds =
-        chatroomInfo?.slow_mode?.message_interval ??
-        initialChatroom?.slow_mode?.message_interval ??
-        initialChatroom?.message_interval ??
-        0;
-
-      let label = "";
-
-      if (emoteModeEnabled) {
-        label = "Emote Only Mode";
-      } else if (followersModeEnabled) {
-        label = `Followers Only Mode [${convertSecondsToHumanReadable(followersDurationMinutes * 60)}]`;
-      } else if (subscribersModeEnabled) {
-        label = "Subscribers Only Mode";
-      } else if (accountAgeModeEnabled) {
-        label = `Account Age Mode [${convertSecondsToHumanReadable(accountAgeDurationMinutes * 60)}]`;
-      } else if (slowModeEnabled) {
-        label = `Slow Mode [${convertSecondsToHumanReadable(slowModeIntervalSeconds)}]`;
-      }
-
-      return {
-        modeLabel: label,
-        activeModes: {
-          emotes: emoteModeEnabled,
-          followers: followersModeEnabled,
-          subscribers: subscribersModeEnabled,
-          accountAge: accountAgeModeEnabled,
-          slow: slowModeEnabled,
-        },
-        accountAgeSeconds: accountAgeDurationMinutes * 60,
-      };
-    }, [chatroomInfo, initialChatroomInfo]);
-
-    return (
-      <>
-        {chatroomMode && (
-          <div className="chatInfoBar">
-            <span>{chatroomMode}</span>
-
-            <div className="chatInfoBarIcon">
-              <div className={clsx("chatInfoBarIconTooltipContent", showInfoBarTooltip && "show")}>
-                {activeModes.followers && (
-                  <div className="chatInfoBarTooltipItem">
-                    <span>Followers Only Mode Enabled</span>
-                  </div>
-                )}
-                {activeModes.accountAge && (
-                  <div className="chatInfoBarTooltipItem">
-                    <span>
-                      Account Age Restriction Enabled [
-                      {convertSecondsToHumanReadable(accountAgeSeconds)}]
-                    </span>
-                  </div>
-                )}
-                {activeModes.subscribers && (
-                  <div className="chatInfoBarTooltipItem">
-                    <span>Subscribers Only Mode Enabled</span>
-                  </div>
-                )}
-                {activeModes.emotes && (
-                  <div className="chatInfoBarTooltipItem">
-                    <span>Emote Only Mode Enabled</span>
-                  </div>
-                )}
-                {activeModes.slow && (
-                  <div className="chatInfoBarTooltipItem">
-                    <span>Slow Mode Enabled</span>
-                  </div>
-                )}
-              </div>
-              <div
-                className="chatInfoBarIconTooltip"
-                onMouseOver={() => setShowInfoBarTooltip(true)}
-                onMouseLeave={() => setShowInfoBarTooltip(false)}>
-                <InfoIcon size={16} weight="fill" aria-label="InfoIcon" />
-              </div>
-            </div>
-          </div>
-        )}
-      </>
-    );
-  },
-  (prev, next) => prev.chatroomInfo === next.chatroomInfo && prev.initialChatroomInfo === next.initialChatroomInfo,
-);
+  if (!notice) return null;
+  return (
+    <div className="chatInfoBar">
+      <span>{notice}</span>
+    </div>
+  );
+});
 
 export default InfoBar;

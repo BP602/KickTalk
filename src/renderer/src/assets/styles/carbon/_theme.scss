@@ -1,0 +1,98 @@
+// Maps Carbon's component tokens onto KickTalk's theme variables so Carbon controls follow every app theme.
+@use "@carbon/react/scss/utilities/layout";
+
+@mixin palette {
+  --cds-background: var(--bg-tertiary);
+  --cds-background-hover: var(--bg-hover);
+  --cds-background-active: var(--bg-active);
+  --cds-background-selected: var(--bg-selected);
+  --cds-text-primary: var(--text-primary);
+  --cds-text-secondary: var(--text-secondary);
+  --cds-text-disabled: var(--text-muted);
+  --cds-icon-primary: var(--text-primary);
+  --cds-icon-secondary: var(--text-secondary);
+  --cds-icon-disabled: var(--text-muted);
+  --cds-icon-on-color: var(--text-primary);
+  --cds-support-success: var(--switch-checked);
+  --cds-toggle-off: var(--switch-unchecked);
+  --cds-interactive: var(--slider-range);
+  --cds-layer-selected-inverse: var(--slider-thumb);
+  --cds-border-interactive: var(--slider-range);
+  --cds-border-disabled: var(--border-primary);
+  --cds-focus: var(--text-accent);
+  --cds-field: var(--bg-input);
+  --cds-field-02: var(--bg-input);
+  --cds-field-hover: var(--bg-hover);
+  --cds-border-strong: var(--border-secondary);
+  --cds-border-subtle: var(--border-primary);
+  --cds-border-subtle-01: var(--border-primary);
+  --cds-layer: var(--dropdown-bg);
+  --cds-layer-hover: var(--bg-hover);
+  --cds-layer-selected: var(--bg-selected);
+  --cds-layer-selected-hover: var(--bg-active);
+  --cds-text-placeholder: var(--text-tertiary);
+  --cds-text-helper: var(--text-tertiary);
+  --cds-text-on-color: var(--text-primary);
+  --cds-text-on-color-disabled: var(--text-tertiary);
+  --cds-icon-on-color-disabled: var(--text-tertiary);
+  --cds-focus-inset: var(--bg-tertiary);
+  --cds-link-primary: var(--text-secondary);
+  --cds-link-primary-hover: var(--text-primary);
+  --cds-button-secondary: var(--bg-secondary);
+  --cds-button-secondary-hover: var(--bg-active);
+  --cds-button-secondary-active: var(--bg-hover);
+  --cds-button-disabled: var(--bg-tertiary);
+  // Carbon tooltips (slider values, icon buttons) match the app's Radix tooltips.
+  --cds-background-inverse: var(--tooltip-bg);
+  --cds-text-inverse: var(--tooltip-text);
+  --cds-icon-inverse: var(--tooltip-text);
+  --cds-tag-background-gray: var(--bg-secondary);
+  --cds-tag-color-gray: var(--text-secondary);
+  --cds-tag-hover-gray: var(--bg-active);
+  --cds-tag-border-gray: var(--border-primary);
+  --cds-tag-background-green: var(--bg-secondary);
+  --cds-tag-color-green: var(--text-success);
+  --cds-tag-hover-green: var(--bg-active);
+  --cds-tag-border-green: var(--border-primary);
+  // No theme defines an error colour; these are Carbon's dark (g100) values.
+  --cds-support-error: #fa4d56;
+  --cds-text-error: #ff8389;
+  --cds-tag-background-red: #a2191f;
+  --cds-tag-color-red: #ffd7d9;
+  --cds-tag-hover-red: #c21e25;
+  --cds-tag-border-red: #fa4d56;
+  // Primary actions keep KickTalk's brand button per theme, including its dark-on-light text.
+  --cds-button-primary: var(--btn-primary-bg);
+  --cds-button-primary-hover: var(--btn-primary-hover);
+  --cds-button-primary-active: var(--btn-primary-hover);
+  --cds-button-danger-primary: #da1e28;
+  --cds-button-danger-secondary: #ff8389;
+  --cds-button-danger-hover: #b81921;
+  --cds-button-danger-active: #750e13;
+
+  .cds--btn--primary {
+    --cds-text-on-color: var(--btn-primary-text);
+    --cds-icon-on-color: var(--btn-primary-text);
+  }
+}
+
+@mixin slider-track {
+  inline-size: 100%;
+  min-inline-size: 0;
+  max-inline-size: none;
+  --cds-border-subtle: var(--slider-track);
+
+  .cds--slider__thumb-wrapper {
+    // The thumb is also a Carbon tooltip, whose container otherwise becomes relative.
+    position: absolute;
+  }
+}
+
+// Selective component imports need Carbon's size tokens and `cds--layout--size-*` classes, or `size="sm"` has no effect.
+@mixin layout-support {
+  @include layout.emit-layout-context-classes;
+
+  :root {
+    @include layout.emit-layout-tokens;
+  }
+}

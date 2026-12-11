@@ -17,13 +17,17 @@ Original authorship, applicable license obligations and Git history are retained
 
 The `BP602/KickTalk` contributions are licensed under the [GNU General Public License, version 3](LICENSE). Inherited material and bundled third-party components retain their applicable licenses and notices.
 
-Packaged builds include the KickTalk license and the [SIL Open Font License for the bundled Inter fonts](resources/licenses/Inter.txt) as plain text in the app's `resources/licenses` directory.
+Packaged builds include the KickTalk license and the SIL Open Font Licenses for [Inter](resources/licenses/Inter.txt) and [IBM Plex Sans](resources/licenses/IBM-Plex-Sans.txt) in the app's `resources/licenses` directory. The Plex WOFF2 assets are from IBM's published `@ibm/plex-sans-variable@1.0.0` and `@ibm/plex-sans@2.0.0` packages.
+
+The [Carbon Design System](https://carbondesignsystem.com/) controls used in Settings, chat and its dialogs include the [Apache-2.0 license](resources/licenses/Carbon.txt) and [third-party notices](resources/licenses/Carbon-Third-Party.txt) in the same directory.
 
 ## Privacy
 
 [PRIVACY.md](PRIVACY.md) lists what the app sends over the network. The Windows installer shows it during an interactive install, followed by options for automatic updates (on by default) and diagnostic telemetry (off by default). The app applies those choices once on its next start; Settings can change them afterwards. Silent installs and auto-updates skip both pages and leave existing settings unchanged.
 
 ## UI scale
+
+Chat, tabs, Settings and dialogs use tighter spacing. Chat messages and drafts use IBM Plex Sans at 14 px with a 20 px line height at 100% zoom. The rest of the interface uses Inter.
 
 With the main app window focused, use `Ctrl+-` to reduce text and spacing, `Ctrl++` to enlarge them, and `Ctrl+0` to reset to 100%. Use `Cmd` instead of `Ctrl` on macOS.
 
@@ -110,10 +114,12 @@ That snapshot includes changes already integrated into the checkpoint; do not ap
 ### Install
 
 ```bash
-$ npm ci
+$ IBM_TELEMETRY_DISABLED=true npm ci
 ```
 
 Use `npm ci` for contributor setup and CI. It installs `package-lock.json` without rewriting it and runs the project install/rebuild scripts; do not use `--ignore-scripts`, `--legacy-peer-deps`, or `--force` for the normal install. Commit manifest and lockfile changes together when deliberately updating dependencies. The project `postinstall` runs Electron's official `install-electron` command before rebuilding app dependencies. This supplies the executable and `path.txt` required by electron-vite 4 without a manual first invocation. Installation needs network access unless the binary is cached.
+
+Keep `IBM_TELEMETRY_DISABLED=true` when installing or updating dependencies. Carbon's npm install hook uses this to skip IBM's development and CI telemetry; it does not affect KickTalk's in-app diagnostics setting. Both GitHub workflows set it automatically. In PowerShell, run `$env:IBM_TELEMETRY_DISABLED = 'true'` before `npm ci`.
 
 Electron 44 tooling requires Node.js >=22.12.0. The Linux checks use Node 24.21.0 and npm 11.19.0. The old `.npmrc` contained only pnpm hoisting settings; these were removed because npm does not support them.
 

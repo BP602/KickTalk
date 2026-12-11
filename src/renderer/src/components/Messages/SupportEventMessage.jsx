@@ -376,7 +376,7 @@ const SupportEventMessage = memo(({ message, handleOpenUserDialog }) => {
               <img
                 src={supportMessage.imageUrl}
                 alt={supportMessage.giftName || 'Kick gift'}
-                style={{ width: 32, height: 32, borderRadius: 6, objectFit: 'cover' }}
+                style={{ width: 32, height: 32, objectFit: 'cover' }}
               />
             ) : (
               <GiftIcon size={24} weight="fill" aria-label="kick gift" />

@@ -97,7 +97,7 @@ export const getTimestampFormat = (timestamp, format) => {
     case "h:mm a":
       return dayjs(timestamp).format("h:mm A");
     case "hh:mm a":
-      return dayjs(timestamp).format("HH:mm A");
+      return dayjs(timestamp).format("hh:mm A");
     case "h:mm:ss":
       return dayjs(timestamp).format("h:mm:ss");
     case "hh:mm:ss":
@@ -105,8 +105,20 @@ export const getTimestampFormat = (timestamp, format) => {
     case "h:mm:ss a":
       return dayjs(timestamp).format("h:mm:ss A");
     case "hh:mm:ss a":
-      return dayjs(timestamp).format("HH:mm:ss A");
+      return dayjs(timestamp).format("hh:mm:ss A");
     default:
       return "";
   }
+};
+
+// Compact age of a past moment: "12 sec ago", "5 min ago", "3 hr ago", "2 days ago".
+export const formatTimeAgo = (timestamp, now = Date.now()) => {
+  const seconds = Math.max(0, Math.floor((now - new Date(timestamp).getTime()) / 1000));
+  if (seconds < 60) return `${seconds} sec ago`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} ${days === 1 ? "day" : "days"} ago`;
 };

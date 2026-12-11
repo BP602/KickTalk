@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react';
 // Test files that need a DOM. Every other test file runs in the node project.
 // Add a new DOM test here; it is excluded from the node project automatically.
 const jsdomTests = [
+  'tests/infoBar.test.jsx',
   'tests/emoteImageLifecycle.test.jsx',
   'tests/profileImageFallback.test.jsx',
   'tests/messagesHandler.test.jsx',

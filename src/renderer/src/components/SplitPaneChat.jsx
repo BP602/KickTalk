@@ -1,4 +1,5 @@
 import "@assets/styles/components/SplitPaneChat.scss";
+import { IconButton } from "@carbon/react";
 import { XIcon } from "@phosphor-icons/react";
 import Chat from "./Chat";
 import { splitComposerId } from "./Chat/composerIdentity";
@@ -12,9 +13,9 @@ const SplitPaneChat = ({ chatroomId, kickUsername, kickId, settings, updateSetti
       <div className="splitPaneChat">
         <div className="splitPaneChatHeader">
           <span className="splitPaneChatTitle">Chatroom not found</span>
-          <button className="splitPaneChatClose" onClick={onClose} aria-label="Close split pane">
-            <XIcon size={16} />
-          </button>
+          <IconButton kind="ghost" size="sm" label="Close split pane" align="bottom-end" className="splitPaneChatClose" onClick={onClose}>
+            <XIcon size={16} aria-hidden="true" />
+          </IconButton>
         </div>
         <div className="splitPaneChatContent">
           <div className="splitPaneChatEmpty">

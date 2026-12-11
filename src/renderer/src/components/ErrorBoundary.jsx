@@ -1,6 +1,6 @@
 import "@assets/styles/components/ErrorBoundary.scss";
 import { Component } from "react";
-import clsx from "clsx";
+import { Button, IconButton } from "@carbon/react";
 
 class ErrorBoundary extends Component {
   constructor(props) {
@@ -58,21 +58,21 @@ class ErrorBoundary extends Component {
             <p>An error occurred while rendering the application.</p>
 
             <div className="errorBoundaryActions">
-              <button onClick={this.handleShowDialog} className={clsx("errorButton", this.state.showDialog && "success")}>
+              <Button kind="secondary" size="sm" onClick={this.handleShowDialog} aria-expanded={this.state.showDialog}>
                 Show Error Details
-              </button>
-              <button onClick={this.handleReload} className="errorButton primary">
+              </Button>
+              <Button kind="primary" size="sm" onClick={this.handleReload}>
                 Reload App
-              </button>
+              </Button>
             </div>
 
             {this.state.showDialog && (
               <div className="errorDialog">
                 <div className="errorDialogHeader">
                   <h2>Error Details</h2>
-                  <button onClick={this.handleCloseDialog} className="closeButton">
-                    &times;
-                  </button>
+                  <IconButton kind="ghost" size="sm" label="×" align="top-end" autoAlign onClick={this.handleCloseDialog}>
+                    <span aria-hidden="true">&times;</span>
+                  </IconButton>
                 </div>
 
                 <div className="errorDialogContent">
@@ -84,9 +84,9 @@ class ErrorBoundary extends Component {
                 </div>
 
                 <div className="errorDialogFooter">
-                  <button onClick={this.handleCopyErrors} className={clsx("errorButton", this.state.copySuccess && "success")}>
+                  <Button kind="secondary" size="sm" onClick={this.handleCopyErrors}>
                     {this.state.copySuccess ? "Copied!" : "Copy Error"}
-                  </button>
+                  </Button>
                 </div>
               </div>
             )}

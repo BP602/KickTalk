@@ -8,22 +8,23 @@
   .mentionsHeader {
     display: flex;
     align-items: center;
-    min-height: 48px;
-    padding: 0 12px;
+    min-height: 40px;
+    padding-inline: var(--space-03);
+    gap: var(--space-03);
     justify-content: space-between;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.075);
-    background: rgba(255, 255, 255, 0.075);
+    border-bottom: 1px solid var(--cds-border-subtle);
+    background: var(--cds-layer);
     cursor: default;
 
     .mentionsTitle {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: var(--space-03);
 
       h2 {
-        font-size: 16px;
+        font-size: var(--type-body-lg);
         font-weight: 600;
-        color: rgba(255, 255, 255, 0.5);
+        color: var(--cds-text-secondary);
       }
     }
 
@@ -32,47 +33,10 @@
       display: flex;
       justify-content: flex-end;
       align-items: center;
-      gap: 8px;
-
-      .mentionsCloseBtn {
-        background: none;
-        border: none;
-        padding: 4px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        border-radius: 4px;
-        cursor: pointer;
-        opacity: 0.5;
-        transition: opacity 0.2s ease;
-
-        &:hover {
-          opacity: 1;
-        }
-      }
+      gap: var(--space-02);
 
       .mentionsGlobalActionBtn {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        height: 28px;
-        padding: 0 8px;
-        border-radius: 4px;
-        cursor: pointer;
-        background: rgba(255, 255, 255, 0.075);
-        color: rgba(255, 255, 255, 0.7);
-        font-size: 14px;
-        font-weight: 600;
-        transition: all 0.2s;
-
-        &:hover {
-          background: rgba(255, 255, 255, 0.1);
-          color: rgba(255, 255, 255, 0.85);
-        }
-
-        svg {
-          opacity: 0.7;
-        }
+        white-space: nowrap;
       }
     }
   }
@@ -80,39 +44,13 @@
   .mentionsFilters {
     display: flex;
     justify-content: space-between;
-    gap: 24px;
-    padding: 12px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.075);
-    background: rgba(255, 255, 255, 0.075);
+    gap: var(--space-04);
+    padding: var(--space-03);
+    border-bottom: 1px solid var(--cds-border-subtle);
+    background: var(--cds-layer);
 
-    .mentionsFilterBtn {
-      background: rgba(255, 255, 255, 0.075);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      padding: 4px 6px;
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      justify-content: space-between;
-      border-radius: 4px;
-      cursor: pointer;
-      color: rgba(255, 255, 255, 0.7);
-      font-size: 14px;
-      font-weight: 500;
-      transition: background 0.2s ease;
-
-      &:hover {
-        background: rgba(255, 255, 255, 0.1);
-        img,
-        svg {
-          opacity: 1;
-        }
-      }
-
-      img,
-      svg {
-        opacity: 0.5;
-        transition: opacity 0.2s ease;
-      }
+    .mentionsFilter {
+      min-width: 0;
     }
   }
 
@@ -126,10 +64,10 @@
       align-items: center;
       justify-content: center;
       flex-direction: column;
-      gap: 24px;
+      gap: var(--space-05);
       height: 100%;
-      color: rgba(255, 255, 255, 0.7);
-      font-size: 16px;
+      color: var(--cds-text-secondary);
+      font-size: var(--type-body-lg);
       font-weight: 500;
 
       img {
@@ -145,87 +83,57 @@
   }
 
   .mentionItem {
-    padding: 16px 20px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.075);
+    padding: var(--space-03) var(--space-04);
+    border-bottom: 1px solid var(--cds-border-subtle);
     transition: background 0.2s;
 
     &:hover {
-      background: rgba(255, 255, 255, 0.05);
+      background: var(--cds-background-hover);
     }
 
     &.unread {
-      background: rgba(255, 255, 255, 0.05);
-      border-left: 4px solid rgba(255, 255, 255, 0.7);
+      background: var(--cds-layer-selected);
+      border-left: 4px solid var(--cds-border-strong);
     }
 
     .mentionHeader {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 12px;
+      gap: var(--space-03);
+      margin-bottom: var(--space-03);
 
       .mentionMeta {
         display: flex;
         align-items: center;
-        gap: 8px;
+        flex-wrap: wrap;
+        gap: var(--space-02) var(--space-03);
         flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
 
         .mentionType {
-          padding: 4px 8px;
-          border-radius: 4px;
-          font-size: 12px;
-          font-weight: 700;
+          border-radius: var(--radius-02);
           text-transform: uppercase;
-          background: rgba(255, 255, 255, 0.1);
-          color: rgba(255, 255, 255, 0.5);
         }
 
         .mentionChatroom {
           color: var(--text-secondary);
-          font-size: 16px;
+          font-size: var(--type-body-lg);
           font-weight: 600;
         }
 
         .mentionTime {
           color: var(--text-muted);
-          font-size: 14px;
+          font-size: var(--type-body);
           font-weight: 600;
         }
       }
 
       .mentionActions {
         display: flex;
-        gap: 4px;
-
-        .mentionActionBtn {
-          background: transparent;
-          border: 1px solid rgba(255, 255, 255, 0.1);
-          border-radius: 4px;
-          padding: 4px;
-          cursor: pointer;
-          transition: all 0.2s;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          transition: all 0.2s;
-
-          img,
-          svg {
-            width: 14px;
-            height: 14px;
-            filter: invert(1);
-            opacity: 0.3;
-            transition: opacity 0.2s ease;
-          }
-
-          &:hover {
-            background: rgba(255, 255, 255, 0.1);
-            img,
-            svg {
-              opacity: 1;
-            }
-          }
-        }
+        gap: var(--space-02);
+        flex-shrink: 0;
       }
     }
 
@@ -233,7 +141,7 @@
       margin-left: 0;
       display: flex;
       align-items: flex-start;
-      gap: 4px;
+      gap: var(--space-02);
       flex-wrap: wrap;
       word-break: break-word;
       overflow-wrap: anywhere;
@@ -253,7 +161,7 @@
       .mentionSender {
         color: var(--text-primary);
         font-weight: 700;
-        margin-right: 4px;
+        margin-right: var(--space-02);
         flex-shrink: 0;
       }
 

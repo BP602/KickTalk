@@ -1,7 +1,6 @@
-import { Tooltip, TooltipContent, TooltipTrigger } from "../../../Shared/Tooltip";
-import { InfoIcon } from "@phosphor-icons/react";
+import SettingsInfo from "./SettingsInfo";
 import clsx from "clsx";
-import { Switch } from "../../../Shared/Switch";
+import { Toggle } from "@carbon/react";
 
 const ModerationSection = ({ settingsData, onChange }) => {
   return (
@@ -18,23 +17,22 @@ const ModerationSection = ({ settingsData, onChange }) => {
               active: settingsData?.moderation?.quickModTools,
             })}>
             <div className="settingsItemTitleWithInfo">
-              <span className="settingsItemTitle">Quick Mod Tools</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <InfoIcon size={14} weight="fill" aria-label="Quick Mod Tools" />
-                  <p>Enable quick moderation tools in chat messages</p>
-                </TooltipContent>
-              </Tooltip>
+              <label id="settings-quick-mod-tools-label" className="settingsItemTitle" htmlFor="settings-quick-mod-tools">
+                Quick Mod Tools
+              </label>
+              <SettingsInfo label="Quick Mod Tools">
+                <p>Enable quick moderation tools in chat messages</p>
+              </SettingsInfo>
             </div>
 
-            <Switch
-              checked={settingsData?.moderation?.quickModTools || false}
-              onCheckedChange={(checked) =>
+            <Toggle
+              id="settings-quick-mod-tools"
+              aria-labelledby="settings-quick-mod-tools-label"
+              className="settingsCarbonControl settingsCarbonToggle"
+              size="sm"
+              hideLabel
+              toggled={settingsData?.moderation?.quickModTools || false}
+              onToggle={(checked) =>
                 onChange("moderation", {
                   ...settingsData?.moderation,
                   quickModTools: checked,

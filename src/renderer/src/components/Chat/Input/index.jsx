@@ -1,5 +1,6 @@
 import "../../../assets/styles/components/Chat/Input.scss";
 import clsx from "clsx";
+import { Button, IconButton } from "@carbon/react";
 import {
   $getRoot,
   KEY_ENTER_COMMAND,
@@ -17,7 +18,7 @@ import {
   $getNodeByKey,
   $createParagraphNode,
 } from "lexical";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAllStvEmotes } from "../hooks/useAllStvEmotes";
 import { AutoFocusPlugin } from "@lexical/react/LexicalAutoFocusPlugin";
 import { LexicalComposer } from "@lexical/react/LexicalComposer";
@@ -36,6 +37,8 @@ import EmoteImage from "../../Cosmetics/EmoteImage";
 import { kickEmoteInputRegex, CHAT_ERROR_CODES } from "@utils/constants";
 import { XIcon, LockIcon } from "@phosphor-icons/react";
 import InfoBar from "./InfoBar";
+import ChatModeIndicator from "./ChatModeIndicator";
+import { getChatModes } from "./chatModes";
 import { MessageParser } from "../../../utils/MessageParser";
 import { isModeEnabled, chatModeMatches } from "../../../utils/ChatUtils";
 import { recordChatModeFeatureUsage } from "../../../telemetry/chatModeTelemetry";
@@ -1202,9 +1205,15 @@ const ReplyHandler = ({ chatroomId, getReplyData, clearReplyData, allStvEmotes, 
               Replying to <b>@{replyData?.sender?.username}</b>
             </span>
 
-            <button className="replyInputCloseButton" onClick={() => clearReplyData()}>
-              <XIcon size={16} weight="bold" aria-label="Close" />
-            </button>
+            <IconButton
+              kind="ghost"
+              size="sm"
+              label="Close"
+              align="top-end"
+              className="replyInputCloseButton"
+              onClick={clearReplyData}>
+              <XIcon size={16} weight="bold" aria-hidden="true" />
+            </IconButton>
           </div>
           <div className="replyInputBoxContent">
             <span>
@@ -1236,6 +1245,29 @@ const ChatInput = memo(
     const replyDataRef = useRef(null);
     const [, setReplyUIUpdate] = useState(0); // Force re-renders when reply data changes
     const chatInputRef = useRef(null); // Ref for the chat input element
+    const chatModes = useMemo(
+      () => getChatModes(chatroom?.chatroomInfo, chatroom?.initialChatroomInfo),
+      [chatroom?.chatroomInfo, chatroom?.initialChatroomInfo],
+    );
+    // Last accepted send in this room, and the last rejection that blocks chatting (see InfoBar).
+    const lastSentAtRef = useRef(0);
+    const [sendBlock, setSendBlock] = useState(null);
+
+    const noteSendBlock = useCallback(
+      (code) => {
+        if (code === "FOLLOWERS_ONLY_ERROR") {
+          setSendBlock({ code });
+        } else if (code === "SLOW_MODE_ERROR") {
+          // Kick does not report the remaining wait; estimate it from our last accepted send,
+          // else one full interval (5s when the room info lacks it).
+          const now = Date.now();
+          const intervalMs = (chatModes.slowSeconds || 5) * 1000;
+          const nextAllowed = lastSentAtRef.current + intervalMs;
+          setSendBlock({ code, until: nextAllowed > now ? nextAllowed : now + intervalMs });
+        }
+      },
+      [chatModes.slowSeconds],
+    );
 
     // Helper functions for managing reply data. Each reply is stored with the room it was raised in,
     // so this composer never reads or sends a reply that belongs to another room.
@@ -1311,6 +1343,8 @@ const ChatInput = memo(
     useEffect(() => {
       const history = messageHistory.get(chatroomId);
       clearReplyData();
+      lastSentAtRef.current = 0;
+      setSendBlock(null);
       if (history) {
         messageHistory.set(chatroomId, {
           ...history,
@@ -1415,6 +1449,8 @@ const ChatInput = memo(
         });
 
         if (res) {
+          lastSentAtRef.current = Date.now();
+          setSendBlock(null);
           const history = messageHistory.get(chatroomId);
           messageHistory.set(chatroomId, {
             sentMessages: [...(history?.sentMessages || []), content],
@@ -1428,6 +1464,7 @@ const ChatInput = memo(
         } else {
           messageSpan?.addEvent?.('message_send_failed');
           const failure = sendContext.failure || getChatSendFailure();
+          noteSendBlock(failure.code);
           messageSpan?.setAttribute?.('error.type', failure.code);
           if (failure.status !== undefined) messageSpan?.setAttribute?.('http.response.status_code', failure.status);
           endSpanError(messageSpan, { message: failure.reason });
@@ -1435,6 +1472,7 @@ const ChatInput = memo(
       } catch (error) {
         console.error('Error sending message:', error);
         const failure = sendContext.failure || getChatSendFailure(error);
+        noteSendBlock(failure.code);
         messageSpan?.addEvent?.('message_send_error', { 'error.type': failure.code });
         messageSpan?.setAttribute?.('error.type', failure.code);
         if (failure.status !== undefined) messageSpan?.setAttribute?.('http.response.status_code', failure.status);
@@ -1442,7 +1480,7 @@ const ChatInput = memo(
         throw error;
       }
     },
-      [chatroomId, chatroom, sendMessage, sendReply, getReplyData, replyMessage, isReplyThread, clearDraftMessage],
+      [chatroomId, chatroom, sendMessage, sendReply, getReplyData, replyMessage, isReplyThread, clearDraftMessage, noteSendBlock],
     );
 
     return (
@@ -1450,31 +1488,35 @@ const ChatInput = memo(
         <div className="chatInputInfoBar">
           {showTelemetryPrompt && (
             <div className="chatTelemetryPrompt" role="alert">
-              <button
-                type="button"
+              <IconButton
+                kind="ghost"
+                size="sm"
+                label="Dismiss analytics prompt"
+                align="top-end"
                 className="chatTelemetryPromptDismiss"
-                onClick={handleDismissTelemetryPrompt}
-                aria-label="Dismiss analytics prompt">
+                wrapperClasses="chatTelemetryPromptDismissSlot"
+                onClick={handleDismissTelemetryPrompt}>
                 <XIcon size={14} weight="bold" aria-hidden="true" />
-              </button>
+              </IconButton>
               <div className="chatTelemetryPromptContent">
                 <div className="chatTelemetryPromptText">
                   <strong>Help improve KickTalk</strong>
                   <span>Share anonymous usage analytics so we can spot bugs sooner and polish the chat experience.</span>
                 </div>
                 <div className="chatTelemetryPromptActions">
-                  <button
-                    type="button"
+                  <Button
+                    kind="secondary"
+                    size="sm"
                     className="chatTelemetryPromptEnable"
                     onClick={handleEnableTelemetry}>
                     Share Analytics
-                  </button>
+                  </Button>
                 </div>
               </div>
             </div>
           )}
           {settings?.chatrooms?.showInfoBar && (
-            <InfoBar chatroomInfo={chatroom?.chatroomInfo} initialChatroomInfo={chatroom?.initialChatroomInfo} />
+            <InfoBar modes={chatModes} userChatroomInfo={chatroom?.userChatroomInfo} sendBlock={sendBlock} />
           )}
           <ReplyHandler 
             chatroomId={chatroomId} 
@@ -1506,6 +1548,7 @@ const ChatInput = memo(
             </div>
 
             <div className={clsx("chatInputActions")}>
+              {settings?.chatrooms?.showInfoBar && <ChatModeIndicator modes={chatModes} />}
               <EmoteHandler chatroomId={chatroomId} userChatroomInfo={chatroom?.userChatroomInfo} />
             </div>
             <KeyHandler

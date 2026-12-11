@@ -1,6 +1,10 @@
 import KickTalkLogo from "../../../assets/logos/KickTalkLogo.svg?asset";
+import { Button } from "@carbon/react";
 import { SignOutIcon } from "@phosphor-icons/react";
 import clsx from "clsx";
+
+// Carbon passes the icon class and aria-hidden; the button's text names it.
+const SignOutButtonIcon = (props) => <SignOutIcon size={16} weight="bold" {...props} />;
 
 const SettingsMenu = ({ activeSection, setActiveSection, onLogout }) => (
   <div className="settingsMenu">
@@ -74,10 +78,9 @@ const SettingsMenu = ({ activeSection, setActiveSection, onLogout }) => (
     </div>
 
     <div className="settingsMenuFooter">
-      <button className="settingsMenuFooterBtn" onClick={onLogout}>
-        <span>Sign Out</span>
-        <SignOutIcon size={16} weight="bold" aria-label="Sign Out" />
-      </button>
+      <Button kind="ghost" size="md" className="settingsMenuFooterBtn" renderIcon={SignOutButtonIcon} onClick={onLogout}>
+        Sign Out
+      </Button>
     </div>
   </div>
 );

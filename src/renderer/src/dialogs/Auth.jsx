@@ -1,4 +1,5 @@
 import "@assets/styles/main.scss";
+import "@assets/styles/components/CarbonChat.scss";
 import "@utils/themeUtils";
 
 import React from "react";

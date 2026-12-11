@@ -650,7 +650,6 @@ const getInitialState = () => {
     }
   }
   
-  const savedMentionsTab = localStorage.getItem("hasMentionsTab") === "true";
   const savedPersonalEmoteSets = JSON.parse(localStorage.getItem("stvPersonalEmoteSets")) || [];
 
   const chatrooms = savedChatrooms.map((room) => {
@@ -670,7 +669,6 @@ const getInitialState = () => {
     isChatroomPaused: {}, // Store for all Chatroom Pauses
     mentions: {}, // Store for all Mentions
     currentChatroomId: null, // Track the currently active chatroom
-    hasMentionsTab: savedMentionsTab, // Track if mentions tab is enabled
     currentUser: null, // Cache current user info for optimistic messages
     chatHistorySettings: { // Default chat history settings
       chatHistoryLength: DEFAULT_CHAT_HISTORY_LENGTH
@@ -3405,18 +3403,6 @@ const useChatStore = create((set, get) => ({
   // Set the current active chatroom
   setCurrentChatroom: (chatroomId) => {
     set({ currentChatroomId: chatroomId });
-  },
-
-  // Mentions Tab Management
-  addMentionsTab: () => {
-    if (get().hasMentionsTab) return;
-    set({ hasMentionsTab: true });
-    localStorage.setItem("hasMentionsTab", "true");
-  },
-
-  removeMentionsTab: () => {
-    set({ hasMentionsTab: false });
-    localStorage.setItem("hasMentionsTab", "false");
   },
 
   // Draft message management

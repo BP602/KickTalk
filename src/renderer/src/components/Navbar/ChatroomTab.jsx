@@ -1,4 +1,5 @@
 import { memo, useMemo, useState, useEffect, useRef } from "react";
+import { IconButton, TextInput } from "@carbon/react";
 import { draggable, dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import { combine } from "@atlaskit/pragmatic-drag-and-drop/combine";
 import {
@@ -150,7 +151,7 @@ const ChatroomTab = memo(
                     `chatroom-connection-${chatroom.id}`,
                     unreadCount > 0 ? `chatroom-unread-${chatroom.id}` : null,
                   ].filter(Boolean).join(" ")}
-                  onDoubleClick={(e) =>
+                  onDoubleClick={() =>
                     onRename({ chatroomId: chatroom.id, currentDisplayName: chatroom.displayName || chatroom.username })
                   }
                   onClick={() => onSelectChatroom(chatroom.id)}
@@ -175,7 +176,12 @@ const ChatroomTab = memo(
                       />
                     )}
                     {editingChatroomId === chatroom.id ? (
-                      <input
+                      <TextInput
+                        className="chatroomRenameInput"
+                        id={`chatroom-rename-${chatroom.id}`}
+                        labelText="Rename Tab"
+                        hideLabel
+                        size="sm"
                         value={editingName}
                         onChange={(e) => setEditingName(e.target.value)}
                         onBlur={() => onRenameSubmit(chatroom.id)}
@@ -216,7 +222,7 @@ const ChatroomTab = memo(
                     {connectionDescription}
                   </span>
                   {ConnectionIcon && <TooltipProvider>
-                    <span className="kickConnectionControls" data-connection-state={connectionState}>
+                    <div className="kickConnectionControls" data-connection-state={connectionState}>
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <span
@@ -230,36 +236,44 @@ const ChatroomTab = memo(
                         <TooltipContent>{connectionDescription}</TooltipContent>
                       </Tooltip>
                       {connectionState === "failed" && (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <button
-                              type="button"
-                              className="retryKickConnection"
-                              aria-label={`Retry Kick connection for ${chatroom.displayName || chatroom.username}`}
-                              onMouseDown={(e) => e.stopPropagation()}
-                              onDoubleClick={(e) => e.stopPropagation()}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                retryKickConnection(chatroom.id);
-                              }}
-                            >
-                              <ArrowClockwiseIcon size={14} aria-hidden="true" />
-                            </button>
-                          </TooltipTrigger>
-                          <TooltipContent>Retry Kick connection</TooltipContent>
-                        </Tooltip>
+                        <IconButton
+                          kind="secondary"
+                          size="sm"
+                          align="bottom-start"
+                          autoAlign
+                          className="retryKickConnection"
+                          label="Retry Kick connection"
+                          aria-labelledby={`chatroom-retry-${chatroom.id}`}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            retryKickConnection(chatroom.id);
+                          }}
+                        >
+                          <span className="cds--visually-hidden" id={`chatroom-retry-${chatroom.id}`}>
+                            Retry Kick connection for {chatroom.displayName || chatroom.username}
+                          </span>
+                          <ArrowClockwiseIcon size={16} aria-hidden="true" />
+                        </IconButton>
                       )}
-                    </span>
+                    </div>
                   </TooltipProvider>}
-                  <button
+                  <IconButton
+                    kind="ghost"
+                    size="sm"
+                    label="Remove chatroom"
+                    align="bottom-end"
+                    autoAlign
+                    wrapperClasses="closeChatroomTooltip"
                     className="closeChatroom"
                     onClick={(e) => {
                       e.stopPropagation();
                       onRemoveChatroom(chatroom.id);
                     }}
-                    aria-label="Remove chatroom">
-                    <XIcon size={12} aria-label="Remove chatroom" />
-                  </button>
+                  >
+                    <XIcon size={16} aria-hidden="true" />
+                  </IconButton>
                 </div>
               </ContextMenuTrigger>
               <ContextMenuContent>

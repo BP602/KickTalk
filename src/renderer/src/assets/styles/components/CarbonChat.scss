@@ -1,0 +1,52 @@
+@use "@carbon/react/scss/components/button";
+@use "@carbon/react/scss/components/checkbox";
+@use "@carbon/react/scss/components/dropdown";
+@use "@carbon/react/scss/components/search";
+@use "@carbon/react/scss/components/slider";
+@use "@carbon/react/scss/components/tag";
+@use "@carbon/react/scss/components/text-input";
+@use "@carbon/react/scss/components/tooltip";
+@use "../carbon/theme";
+
+@include theme.layout-support;
+
+// Every window except Settings loads this sheet; Carbon controls and their floating menus follow KickTalk's palette.
+body {
+  @include theme.palette;
+  --cds-popover-border-radius: var(--radius-01);
+}
+
+body .cds--tooltip {
+  --cds-popover-border-radius: var(--radius-01);
+}
+
+.mentionsCarbonFilter {
+  inline-size: 200px;
+  max-inline-size: 100%;
+
+  .cds--list-box__menu {
+    // Floating UI positions this fixed menu from the top; Carbon's upward inset would stretch it.
+    inset-block-end: auto;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+}
+
+.timeoutCarbonSlider {
+  inline-size: 100%;
+  max-inline-size: none;
+  min-inline-size: 0;
+
+  .cds--slider-container {
+    inline-size: 100%;
+    min-inline-size: 0;
+  }
+
+  .cds--slider {
+    @include theme.slider-track;
+  }
+
+  // The duration is already displayed above the slider.
+  .cds--slider__range-label {
+    display: none;
+  }
+}

@@ -10,17 +10,17 @@ import TelemetryHealth from '../src/renderer/src/components/Dialogs/Settings/Sec
 describe('initial telemetry health presentation', () => {
   it('presents opt-out as disabled, never an export failure or success', () => {
     const html = renderToStaticMarkup(createElement(TelemetryHealth, { enabled: false }));
-    expect(html.match(/<p>Disabled<\/p>/g)).toHaveLength(2);
-    expect(html).not.toContain('<p>Receiver accepted</p>');
-    expect(html).not.toContain('<p>Export failed</p>');
+    expect(html.match(/>Disabled</g)).toHaveLength(2);
+    expect(html).not.toContain('Receiver accepted');
+    expect(html).not.toContain('Export failed');
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Run diagnostic<\/button>/);
     expect(html).not.toContain('id="telemetry-synthetic-trace"');
   });
 
   it('does not claim success or permit a diagnostic before health is known', () => {
     const html = renderToStaticMarkup(createElement(TelemetryHealth, { enabled: true }));
-    expect(html.match(/Loading health…/g)).toHaveLength(2);
-    expect(html).not.toContain('<p>Receiver accepted</p>');
+    expect(html.match(/>Loading health…</g)).toHaveLength(2);
+    expect(html).not.toContain('Receiver accepted');
     expect(html).not.toContain('Backend storage/readback: Verified');
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Run diagnostic<\/button>/);
     expect(html).toContain('Receiver acceptance does not verify backend storage.');

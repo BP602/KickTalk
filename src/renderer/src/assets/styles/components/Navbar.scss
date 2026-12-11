@@ -1,5 +1,5 @@
 .navbarContainer {
-  min-height: 80px;
+  min-height: calc(var(--space-07) + var(--space-05));
   height: auto;
   width: 100%;
   overflow-x: auto;
@@ -11,12 +11,12 @@
   justify-content: space-between;
 
   &::-webkit-scrollbar {
-    height: 8px;
+    height: var(--space-03);
   }
 
   &::-webkit-scrollbar-thumb {
     background-color: var(--scrollbar-thumb);
-    border-radius: 2px;
+    border-radius: var(--radius-01);
     background-clip: content-box;
     min-width: 32px;
     min-height: 32px;
@@ -28,15 +28,14 @@
 
   > .chatroomsList {
     display: flex;
-    padding: 0 0 0 12px;
-    gap: 12px;
+    padding: 0 var(--space-03);
+    gap: var(--space-02);
     height: auto;
     align-items: center;
-    padding-right: 132px;
 
     .chatroomsContainer {
       display: flex;
-      gap: 12px;
+      gap: var(--space-02);
       height: auto;
       align-items: center;
     }
@@ -44,19 +43,20 @@
 
   &.wrapChatroomList {
     height: auto;
+    max-height: max(calc(var(--space-07) + var(--space-05)), 33vh);
     align-items: flex-start;
 
     .chatroomsList {
       display: flex;
       flex-wrap: wrap;
       align-items: flex-start;
-      gap: 8px 12px;
-      padding: 16px 12px;
+      gap: var(--space-02) var(--space-03);
+      padding: var(--space-03);
       width: 100%;
 
       .chatroomsContainer {
         flex-wrap: wrap;
-        gap: 8px;
+        gap: var(--space-02);
         flex: 1 1 auto;
         min-width: 0;
 
@@ -64,84 +64,14 @@
           align-content: flex-start;
         }
       }
-
-      .chatroomsTrailingControls {
-        display: flex;
-        flex-wrap: nowrap;
-        align-items: center;
-        gap: 8px;
-        margin-left: auto;
-        flex: 0 0 auto;
-      }
-
-      .chatroomsSeparator {
-        flex: 0 0 1px;
-        height: 28px;
-        margin: 0;
-      }
-
-      .navbarAddChatroomContainer {
-        position: static;
-        background: none;
-        height: auto;
-        width: auto;
-        padding: 0;
-        display: flex;
-        align-items: center;
-
-        .navbarAddChatroomButton {
-          height: 40px;
-          width: 40px;
-          padding: 0;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          background-color: rgba(255, 255, 255, 0.1);
-
-          &:hover {
-            background-color: rgba(255, 255, 255, 0.2);
-          }
-
-          span {
-            display: none;
-          }
-        }
-      }
-
-      .splitPaneDropZoneContainer {
-        position: static;
-        height: 40px;
-        width: auto;
-        display: flex;
-        align-items: center;
-        flex: 0 0 auto;
-      }
-
-      .splitPaneDropZone {
-        position: static;
-        height: 40px;
-        width: 40px;
-        padding: 0;
-        justify-content: center;
-        outline: none;
-
-        &:focus-visible {
-          border: 2px solid var(--focus-ring, #9fd1ff);
-          background: rgba(255, 255, 255, 0.18);
-        }
-
-        span {
-          display: none;
-        }
-      }
     }
   }
 
   &.compactChatroomList {
     .chatroomStreamer {
-      min-width: 40px;
-      width: 40px;
-      padding: 0 8px;
+      min-width: var(--space-07);
+      width: var(--space-07);
+      padding: 0 var(--space-01);
       justify-content: center;
       position: relative;
 
@@ -154,8 +84,6 @@
           margin-right: 0;
           width: 24px;
           height: 24px;
-          border-radius: 4px;
-          transition: border 0.2s ease-in-out;
         }
 
         .unreadCountIndicator {
@@ -166,7 +94,7 @@
         }
       }
 
-      .closeChatroom {
+      .closeChatroomTooltip {
         display: none;
       }
 
@@ -174,132 +102,67 @@
         position: absolute;
         bottom: 0;
         left: 0;
-        gap: 0;
-        border-radius: 3px;
         background: var(--navbar-bg);
       }
 
-      &:has(.retryKickConnection) {
-        min-width: 56px;
-        width: 56px;
-      }
+      &:has(.retryKickConnection, .chatroomRenameInput) {
+        inline-size: auto;
+        min-inline-size: max-content;
 
-      // Live indicator for compact mode
-      &.chatroomStreamerLive {
-        border-color: rgba(255, 35, 35, 0.3);
-
-        &.chatroomStreamerActive {
-          background: rgba(255, 84, 84, 0.2);
+        .kickConnectionControls {
+          position: static;
+          background: none;
         }
       }
     }
-
-    .chatroomsSeparator {
-      display: none;
-    }
-
-    &.wrapChatroomList {
-      .chatroomsList {
-        .navbarAddChatroomContainer {
-          .navbarAddChatroomButton {
-            height: 40px;
-            width: 40px;
-            padding: 0;
-
-            span {
-              display: none;
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-// Give mentions tab its own opacity behavior like other UI icons
-.chatroomStreamer:has(.profileImage[aria-label="Mentions"]) {
-  opacity: 1;
-
-  .streamerInfo .profileImage[aria-label="Mentions"] {
-    opacity: 0.5;
-    transition: opacity 0.2s ease-in-out;
-  }
-
-  &:hover .streamerInfo .profileImage[aria-label="Mentions"] {
-    opacity: 0.8;
-  }
-
-  &.chatroomStreamerActive .streamerInfo .profileImage[aria-label="Mentions"] {
-    opacity: 0.8;
   }
 }
 
 .chatroomStreamer {
-  opacity: 0.6;
-  padding: 0 8px;
-  min-height: 40px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0);
+  position: relative;
+  padding-inline: var(--space-02);
+  min-height: calc(var(--space-07) + 2px);
   min-width: max-content;
-  border-width: 1px 1px 4px 1px;
-  border-style: solid;
-  gap: 24px;
-  border-color: transparent;
+  border-block-end: 2px solid transparent;
+  color: var(--cds-text-secondary);
+  gap: var(--space-02);
   cursor: pointer;
   display: flex;
   align-items: center;
-  user-select: none;
-  transition:
-    0.2s ease-in-out opacity,
-    0.2s ease-in-out border-color,
-    0.2s ease-in-out background,
-    0.2s ease-in-out border-width;
   justify-content: space-between;
+  user-select: none;
+  transition: background-color 0.2s ease-in-out, border-color 0.2s ease-in-out, color 0.2s ease-in-out;
 
-  &.chatroomStreamerActive {
-    background: rgba(217, 217, 217, 0.08);
-    border-color: rgba(255, 255, 255, 0.1);
-    opacity: 1;
-    transition: all 0.2s ease-in-out;
-
-    .closeChatroom > img {
-      opacity: 0.6;
-    }
-
-    .streamerInfo {
-      color: rgba(255, 255, 255, 0.7);
-    }
-
-    &.chatroomStreamerLive {
-      background: rgba(255, 84, 84, 0.2);
-
-      .streamerInfo {
-        color: #ffe2e1;
-      }
-    }
-  }
-
-  &.chatroomStreamerLive {
-    border-color: rgba(255, 35, 35, 0.3);
-
-    &:hover {
-      background: rgba(255, 84, 84, 0.2);
-    }
-
-    .streamerInfo {
-      color: rgba(255, 222, 222, 0.4);
-    }
+  &:focus-visible {
+    outline: 2px solid var(--cds-focus);
+    outline-offset: -2px;
   }
 
   &:hover {
-    background: rgba(255, 255, 255, 0.1);
+    color: var(--cds-text-primary);
+    background-color: var(--cds-background-hover);
+  }
+
+  &.chatroomStreamerActive {
+    background-color: var(--cds-layer-selected);
+    border-block-end-color: var(--cds-border-interactive);
+    color: var(--cds-text-primary);
+
+    &:hover {
+      background-color: var(--cds-layer-selected-hover);
+    }
+  }
+
+  &.hasUnread {
+    color: var(--cds-text-primary);
+    font-weight: 600;
   }
 
   .kickConnectionControls {
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
-    gap: 4px;
+    gap: var(--space-02);
     color: var(--text-secondary);
 
     &[data-connection-state="connecting"],
@@ -313,30 +176,16 @@
     }
   }
 
-  .kickConnectionIndicator,
-  .retryKickConnection {
+  .kickConnectionIndicator {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     width: 22px;
     height: 22px;
-    border-radius: 3px;
 
     &:focus-visible {
-      outline: 2px solid var(--focus-ring, var(--text-accent));
-      outline-offset: 2px;
-    }
-  }
-
-  .retryKickConnection {
-    padding: 0;
-    border: 1px solid var(--border-primary);
-    background: var(--btn-secondary-bg);
-    color: var(--text-primary);
-    cursor: pointer;
-
-    &:hover {
-      border-color: var(--text-accent);
+      outline: 2px solid var(--cds-focus);
+      outline-offset: -2px;
     }
   }
 
@@ -352,143 +201,62 @@
     border: 0;
   }
 
-  .closeChatroom {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    cursor: pointer;
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: 2px;
-    width: 16px;
-    height: 16px;
-    border: none;
-    transition: background-color 0.2s ease-in-out;
-
-    &:hover {
-      background-color: rgba(255, 255, 255, 0.3);
-      > img,
-      > svg {
-        opacity: 0.8;
-      }
-    }
-
-    > img,
-    > svg {
-      opacity: 0.4;
-      transition: opacity 0.2s ease-in-out;
-    }
-  }
-
   .streamerInfo {
     display: flex;
     align-items: center;
-    color: rgba(255, 255, 255, 0.3);
-    transition: color 0.2s ease-in-out;
 
     > span {
-      font-size: 14px;
+      font-size: var(--type-body);
       max-width: 180px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
 
-    input {
-      border-radius: 3px;
-      border: 1px solid rgba(255, 255, 255, 0.2);
-      background: rgba(255, 255, 255, 0.08);
-      color: rgba(255, 255, 255, 0.7);
-      outline: none;
-      padding: 2px 4px;
-      transition: border 0.3s ease;
-      font-size: 14px;
-
-      &:focus {
-        border-color: rgb(177, 195, 171);
-      }
+    .chatroomRenameInput {
+      inline-size: 180px;
     }
 
     .unreadCountIndicator {
+      flex: 0 0 auto;
       width: 6px;
       height: 6px;
       border-radius: 50%;
-      background-color: transparent;
-      margin-left: 6px;
-      transition: background-color 0.2s ease-in-out;
+      margin-left: var(--space-02);
+      color: transparent;
 
       &.hasUnread {
-        background-color: rgba(255, 255, 255, 0.5);
+        background-color: var(--cds-icon-primary);
       }
     }
-  }
 
-  &.hasUnread {
-    opacity: 1;
-    background-color: rgba(255, 255, 255, 0.03);
+    .profileImage {
+      transition: filter 0.2s ease-in-out, opacity 0.2s ease-in-out;
+    }
 
-    .streamerInfo {
-      color: rgba(255, 255, 255, 0.8);
+    > span:first-of-type {
+      color: var(--cds-text-primary);
+      transition: color 0.2s ease-in-out;
     }
   }
-}
 
-.chatroomsSeparator {
-  width: 1px;
-  height: 28px;
-  background-color: rgba(255, 255, 255, 0.05);
-  margin: auto 4px;
+  &:not(.chatroomStreamerLive) {
+    .profileImage {
+      filter: grayscale(1);
+      opacity: 0.45;
+    }
+
+    &:not(:hover, :focus-within) .streamerInfo > span:first-of-type {
+      color: var(--cds-text-secondary);
+    }
+  }
 }
 
 .profileImage {
-  margin-right: 8px;
+  margin-right: var(--space-02);
   width: 20px;
   height: 20px;
   object-fit: cover;
-  border-radius: 3px;
-}
-
-.navbarAddChatroomContainer {
-  position: absolute;
-  right: 0px;
-  display: flex;
-  padding: 0 16px;
-  padding-left: 24px;
-  align-items: center;
-  height: 72px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, var(--navbar-bg) 25%);
-}
-
-.navbarAddChatroomButton {
-  height: 32px;
-  padding: 1px 16px;
-  font-size: 15px;
-  align-items: center;
-  display: flex;
-  gap: 8px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.2);
-  color: rgba(255, 255, 255, 0.5);
-  border: none;
-  cursor: pointer;
-  transition:
-    0.2s ease-in-out color,
-    0.2s ease-in-out background;
-
-  &:hover {
-    background: rgba(255, 255, 255, 0.3);
-    color: rgba(255, 255, 255, 0.8);
-
-    > img,
-    > svg {
-      opacity: 0.8;
-    }
-  }
-
-  > img,
-  > svg {
-    opacity: 0.5;
-    transition: opacity 0.2s ease-in-out;
-  }
 }
 
 .navbarDialog {
@@ -502,309 +270,70 @@
 .navbarDialogBody {
   max-width: 90%;
   width: 480px;
+  max-height: calc(100% - 2 * var(--space-03));
+  overflow: auto;
   position: fixed;
-  z-index: 9999;
+  z-index: var(--z-05);
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 0;
-  border-radius: 6px;
+  background-color: var(--cds-layer);
+  border: 1px solid var(--cds-border-subtle);
+  padding: var(--space-04);
 
   .navbarDialogOptions {
     display: flex;
     align-items: center;
     justify-content: space-between;
-  }
-
-  .navbarDialogOptionBtns {
-    display: flex;
-    gap: 8px;
-
-    .navbarDialogOptionBtn {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      min-width: 124px;
-      padding: 12px;
-      border-radius: 6px;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid transparent;
-      cursor: pointer;
-      font-size: 16px;
-      font-weight: 600;
-      color: rgba(255, 255, 255, 0.7);
-      transition: all 0.2s ease-in-out;
-
-      img {
-        opacity: 0.7;
-        transition: opacity 0.2s ease-in-out;
-      }
-
-      &.active {
-        background: var(--btn-secondary-bg);
-        border: 1px solid var(--btn-secondary-border);
-        color: white;
-
-        > img {
-          opacity: 1;
-        }
-      }
-    }
+    gap: var(--space-02);
+    border-bottom: 1px solid var(--cds-border-subtle);
+    padding-bottom: var(--space-04);
   }
 }
 
-.navbarAddForm,
-.navbarAddMentionsForm {
-  display: flex;
-  align-items: center;
-  min-height: 48px;
-  padding-top: 24px;
-  width: 100%;
-  flex-wrap: wrap;
-  
+.navbarAddForm {
+  display: grid;
+  gap: var(--space-04);
+  padding-top: var(--space-04);
+
   .navbarAddError {
-    width: 100%;
-    margin: 8px 16px 0 16px;
-    padding: 8px 12px;
-    background-color: rgba(255, 99, 99, 0.1);
-    border: 1px solid rgba(255, 99, 99, 0.3);
-    border-radius: 5px;
-    color: #ff6b6b;
-    font-size: 14px;
+    padding: var(--space-02) var(--space-03);
+    border: 1px solid var(--cds-support-error);
+    color: var(--cds-text-error);
+    font-size: var(--type-body);
     text-align: center;
   }
-  input {
-    max-height: 48px;
-    min-height: 48px;
+
+  .navbarDialogBtn {
     width: 100%;
-    padding: 0 12px;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    background: rgba(255, 255, 255, 0.08);
-    border-radius: 5px;
-    color: white;
-    font-size: 16px;
-    outline: none;
-    transition: border 0.3s ease;
-
-    &:focus {
-      border-color: var(--border-focus);
-    }
-
-    &::placeholder {
-      color: rgba(255, 255, 255, 0.3);
-    }
-  }
-
-  > div {
-    width: 100%;
-    border-bottom: 1.5px solid #ffffff1c;
-    padding: 0 16px;
-    padding-bottom: 16px;
-  }
-
-  .navbarAddMentionsBtn {
-    margin: 0;
-  }
-
-  button {
-    background: var(--btn-primary-bg);
-    border: 1px solid rgba(255, 255, 255, 0.257);
-    color: var(--btn-primary-text);
-    margin: 16px;
-    height: 48px;
-    min-width: 140px;
-    width: 100%;
-    font-weight: 600;
-    padding: 0 24px;
-    border-radius: 5px;
-    cursor: pointer;
-    font-size: 16px;
-    transition:
-      background 0.2s ease-in-out,
-      color 0.2s ease-in-out;
-
-    &:hover {
-      background: var(--btn-primary-hover);
-      border: 1px solid var(--btn-primary-hover);
-      color: var(--btn-primary-text);
-    }
-
-    &:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
+    max-width: none;
   }
 }
 
-.navbarAddChatroomDialog,
-.navbarAddMentionsDialog {
-  display: none;
-  flex-direction: column;
-  border-radius: 6px;
-  background: var(--bg-overlay);
-  border: 1px solid var(--border-primary);
-
-  &.active {
-    display: flex;
-
-    .navbarDialogBtn {
-      background: var(--btn-primary-bg);
-      border: 1px solid var(--btn-primary-hover);
-      color: var(--btn-primary-text);
-      transition: all 0.2s ease-in-out;
-
-      &:hover {
-        background: var(--btn-primary-hover);
-        border: 1px solid var(--btn-primary-hover);
-        color: var(--btn-primary-text);
-      }
-    }
-  }
-}
-
-.navbarAddChatroomDialogHead,
-.navbarAddMentionsDialogHead {
-  display: flex;
-  justify-content: space-between;
-  flex-direction: column;
-  padding: 24px 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.navbarAddChatroomDialogHeadInfo,
-.navbarAddMentionsDialogHeadInfo {
+.navbarAddChatroomDialogHeadInfo {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-02);
 
   > h2 {
-    font-size: 18px;
+    font-size: var(--type-heading);
     font-weight: 600;
   }
 
   > p {
-    font-size: 14px;
-    padding-right: 16px;
-    color: rgba(255, 255, 255, 0.5);
-  }
-}
-
-.navbarDialogClose {
-  height: 32px;
-  width: 32px;
-  align-items: center;
-  font-size: 20px;
-  border-radius: 6px;
-  cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: rgba(255, 255, 255, 0.5);
-  background-color: rgba(255, 255, 255, 0.2);
-  justify-content: center;
-  display: flex;
-  transition: background-color 0.2s ease-in-out;
-
-  &:hover {
-    background-color: rgba(255, 255, 255, 0.3);
-
-    > img {
-      opacity: 0.8;
-    }
-  }
-
-  > img {
-    opacity: 0.5;
-    transition: opacity 0.2s ease-in-out;
+    font-size: var(--type-body);
+    color: var(--cds-text-secondary);
   }
 }
 
 .dialogBackgroundOverlay {
   background-color: var(--bg-overlay);
-  z-index: 999;
+  z-index: var(--z-04);
   height: 100%;
   width: 100%;
   top: 0;
   left: 0;
   position: absolute;
-}
-
-.navbarAddChatroom:hover {
-  color: white;
-  background: rgba(255, 255, 255, 0.3);
-}
-
-@keyframes AddChatroomDialogSlideIn {
-  0% {
-    transform: translate(-50%, -55%);
-    opacity: 0;
-  }
-  100% {
-    transform: translate(-50%, -50%);
-    opacity: 1;
-  }
-}
-
-// Split Pane Drop Zone - styled like navbarAddChatroomContainer
-.splitPaneDropZoneContainer {
-  position: relative;
-  background: none;
-  height: 32px;
-  width: 80px;
-  padding: 0;
-  flex-shrink: 0;
-}
-
-.splitPaneDropZone {
-  position: absolute;
-  top: 0;
-  left: 0;
-  height: 32px;
-  width: 80px;
-  padding: 1px 16px;
-  font-size: 15px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border-radius: 4px;
-  background: transparent;
-  color: rgba(255, 255, 255, 0.5);
-  border: 2px solid transparent;
-  cursor: default;
-  transition: border 0.2s ease-in-out, background 0.2s ease-in-out, color 0.2s ease-in-out;
-  user-select: none;
-  outline: none;
-
-  &:focus-visible {
-    border: 2px solid var(--focus-ring, #9fd1ff);
-    background: rgba(255, 255, 255, 0.18);
-    color: rgba(255, 255, 255, 0.9);
-  }
-
-  &.active {
-    border: 2px dashed rgba(255, 255, 255, 0.4);
-    background: rgba(255, 255, 255, 0.2);
-    color: rgba(255, 255, 255, 0.8);
-    cursor: copy;
-  }
-
-  &.disabled {
-    cursor: not-allowed;
-    opacity: 0.4;
-    pointer-events: none;
-  }
-
-  svg {
-    flex-shrink: 0;
-    pointer-events: none;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    &.active svg {
-      transform: scale(1.1);
-      transition: transform 120ms ease-out;
-    }
-  }
 }

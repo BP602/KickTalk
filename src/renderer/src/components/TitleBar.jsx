@@ -1,15 +1,14 @@
 import { useState, useEffect, useCallback } from "react";
-
-import { MinusIcon, SquareIcon, XIcon, GearIcon } from "@phosphor-icons/react";
+import { IconButton } from "@carbon/react";
+import { MinusIcon, SquareIcon, XIcon, GearIcon, SignInIcon, BellIcon, PlusIcon } from "@phosphor-icons/react";
 
 import "@assets/styles/components/TitleBar.scss";
-import clsx from "clsx";
 import Updater from "./Updater";
+import SplitPaneDropButton from "./SplitPaneDropButton";
 import useChatStore from "../providers/ChatProvider";
 import { getLiveNotificationRoster } from "../utils/liveNotifications";
 
-const TitleBar = () => {
-  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+const TitleBar = ({ mentionsOpen = false, onToggleMentions, onToggleAddChatroom }) => {
   const [appInfo, setAppInfo] = useState({});
   const currentUser = useChatStore((state) => state.currentUser);
   const cacheCurrentUser = useChatStore((state) => state.cacheCurrentUser);
@@ -51,38 +50,57 @@ const TitleBar = () => {
         <span>KickTalk {appInfo.appVersion}</span>
       </div>
 
-      <div className={clsx("titleBarSettings", settingsModalOpen && "open")}>
-        {currentUser?.id ? (
-          <button
-            className="titleBarSettingsBtn"
-            onClick={openSettings}>
-            <span className="titleBarUsername">{currentUser?.username || "Loading..."}</span>
-            <div className="titleBarDivider" />
-            <GearIcon weight="fill" className="titleBarSettingsIcon" size={16} aria-label="Settings" />
-          </button>
-        ) : (
-          <div className="titleBarLoginBtn">
-            <button className="titleBarSignInBtn" onClick={handleAuthBtn}>
-              Sign In
-            </button>
-            <div className="titleBarDivider" />
-            <button
-              className="titleBarSettingsBtn"
-              onClick={openSettings}>
-              <GearIcon weight="fill" size={16} aria-label="Settings" />
-            </button>
-          </div>
-        )}
-
-        {settingsModalOpen && (
-          <Settings settingsModalOpen={settingsModalOpen} setSettingsModalOpen={setSettingsModalOpen} appInfo={appInfo} />
-        )}
-      </div>
-
       <Updater />
 
       <div className="titleBarRight">
         <div className="titleBarControls">
+          <IconButton
+            className="titleBarAddChatroomBtn"
+            wrapperClasses="titleBarIconSlot"
+            kind="ghost"
+            size="sm"
+            label="Add chatroom"
+            align="bottom-end"
+            aria-haspopup="dialog"
+            onClick={onToggleAddChatroom}>
+            <PlusIcon weight="bold" size={14} aria-hidden="true" />
+          </IconButton>
+          <SplitPaneDropButton />
+          {!currentUser?.id && (
+            <IconButton
+              className="titleBarSignInBtn"
+              wrapperClasses="titleBarIconSlot"
+              kind="ghost"
+              size="sm"
+              label="Sign In"
+              align="bottom-end"
+              onClick={handleAuthBtn}>
+              <SignInIcon weight="bold" size={14} aria-hidden="true" />
+            </IconButton>
+          )}
+          {currentUser?.id && (
+            <IconButton
+              className="titleBarMentionsBtn"
+              wrapperClasses="titleBarIconSlot"
+              kind="ghost"
+              size="sm"
+              label="Mentions"
+              align="bottom-end"
+              aria-pressed={mentionsOpen}
+              onClick={onToggleMentions}>
+              <BellIcon weight={mentionsOpen ? "fill" : "bold"} size={14} aria-hidden="true" />
+            </IconButton>
+          )}
+          <IconButton
+            className="titleBarSettingsBtn"
+            wrapperClasses="titleBarIconSlot"
+            kind="ghost"
+            size="sm"
+            label="Settings"
+            align="bottom-end"
+            onClick={openSettings}>
+            <GearIcon weight="bold" size={14} aria-hidden="true" />
+          </IconButton>
           <button className="minimize" onClick={() => window.app.minimize()}>
             <MinusIcon weight="bold" size={12} aria-label="Minimize" />
           </button>

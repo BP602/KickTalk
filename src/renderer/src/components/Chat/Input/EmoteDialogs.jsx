@@ -1,13 +1,12 @@
 import { useRef, useEffect, useMemo } from "react";
 import clsx from "clsx";
+import { IconButton, Search } from "@carbon/react";
 import KickLogoFull from "../../../assets/logos/kickLogoFull.svg?asset";
 import { memo, useCallback, useState } from "react";
 import STVLogo from "../../../assets/logos/stvLogo.svg?asset";
 import { CaretDownIcon, GlobeIcon, LockIcon, UserIcon } from "@phosphor-icons/react";
 import useClickOutside from "../../../utils/useClickOutside";
 import KickLogoIcon from "../../../assets/logos/kickLogoIcon.svg?asset";
-import useChatStore from "../../../providers/ChatProvider";
-import { useShallow } from "zustand/react/shallow";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../Shared/Tooltip";
 import ImageWithFallback from "../../Shared/ImageWithFallback";
 import { useAccessibleKickEmotes } from "./useAccessibleKickEmotes";
@@ -148,8 +147,9 @@ const SevenTVEmoteDialog = memo(
                 <img src={STVLogo} height={20} alt="7TV Emotes" />
               </div>
               <div className="dialogHeadSearch">
-                <input
-                  type="text"
+                <Search
+                  size="sm"
+                  labelText="Search emotes..."
                   placeholder="Search emotes..."
                   onChange={(e) => setSearchTerm(e.target.value.trim())}
                   value={searchTerm}
@@ -157,25 +157,40 @@ const SevenTVEmoteDialog = memo(
               </div>
               <div className="dialogHeadMenuItems">
                 {sevenTVEmotes?.find((set) => set.type === "personal" && set?.emotes?.length > 0) && (
-                  <button
-                    className={clsx("dialogHeadMenuItem", currentSection === "personal" && "active")}
+                  <IconButton
+                    kind="ghost"
+                    size="sm"
+                    label="Personal Emotes"
+                    align="bottom-end"
+                    className="dialogHeadMenuItem"
+                    isSelected={currentSection === "personal"}
                     onClick={() => setCurrentSection(currentSection === "personal" ? null : "personal")}>
-                    <UserIcon size={24} weight="fill" aria-label="Personal Emotes" />
-                  </button>
+                    <UserIcon size={24} weight="fill" aria-hidden="true" />
+                  </IconButton>
                 )}
                 {sevenTVEmotes?.find((set) => set.type === "channel" && set?.emotes?.length > 0) && (
-                  <button
-                    className={clsx("dialogHeadMenuItem", currentSection === "channel" && "active")}
+                  <IconButton
+                    kind="ghost"
+                    size="sm"
+                    label="Channel Emotes"
+                    align="bottom-end"
+                    className="dialogHeadMenuItem"
+                    isSelected={currentSection === "channel"}
                     onClick={() => setCurrentSection(currentSection === "channel" ? null : "channel")}>
-                    <img src={channelAvatarSrc} height={24} width={24} alt="Channel Emotes" />
-                  </button>
+                    <img src={channelAvatarSrc} height={24} width={24} alt="" />
+                  </IconButton>
                 )}
                 {sevenTVEmotes?.find((set) => set.type === "global" && set?.emotes?.length > 0) && (
-                  <button
-                    className={clsx("dialogHeadMenuItem", currentSection === "global" && "active")}
+                  <IconButton
+                    kind="ghost"
+                    size="sm"
+                    label="Global Emotes"
+                    align="bottom-end"
+                    className="dialogHeadMenuItem"
+                    isSelected={currentSection === "global"}
                     onClick={() => setCurrentSection(currentSection === "global" ? null : "global")}>
-                    <GlobeIcon size={24} weight="fill" aria-label="Global Emotes" />
-                  </button>
+                    <GlobeIcon size={24} weight="fill" aria-hidden="true" />
+                  </IconButton>
                 )}
               </div>
             </div>
@@ -250,18 +265,20 @@ const KickEmoteDialog = memo(
                 <img src={KickLogoFull} height={16} alt="Kick.com" />
               </div>
               <div className="dialogHeadSearch">
-                <input
-                  type="text"
+                <Search
+                  size="sm"
+                  labelText="Search..."
                   placeholder="Search..."
                   onChange={(e) => setSearchTerm(e.target.value.trim())}
                   value={searchTerm}
                 />
               </div>
-              <div className="dialogHeadMenuItems">
+              <div className="dialogHeadMenuItems kickEmoteSections">
                 {channelSections.map((section) => (
                   <button
                     key={section.sectionKey}
-                    className={clsx("dialogHeadMenuItem", currentSection === section.sectionKey && "active")}
+                    className="dialogHeadMenuItem"
+                    aria-pressed={currentSection === section.sectionKey}
                     onClick={() =>
                       setCurrentSection(currentSection === section.sectionKey ? null : section.sectionKey)
                     }
@@ -280,7 +297,8 @@ const KickEmoteDialog = memo(
                 {globalSections.map((section) => (
                   <button
                     key={section.sectionKey}
-                    className={clsx("dialogHeadMenuItem", currentSection === section.sectionKey && "active")}
+                    className="dialogHeadMenuItem"
+                    aria-pressed={currentSection === section.sectionKey}
                     onClick={() =>
                       setCurrentSection(currentSection === section.sectionKey ? null : section.sectionKey)
                     }
@@ -291,7 +309,8 @@ const KickEmoteDialog = memo(
                 {emojiSections.map((section) => (
                   <button
                     key={section.sectionKey}
-                    className={clsx("dialogHeadMenuItem", currentSection === section.sectionKey && "active")}
+                    className="dialogHeadMenuItem"
+                    aria-pressed={currentSection === section.sectionKey}
                     onClick={() =>
                       setCurrentSection(currentSection === section.sectionKey ? null : section.sectionKey)
                     }
@@ -377,29 +396,41 @@ const EmoteDialogs = memo(
 
     return (
       <TooltipProvider>
-        <div className={clsx("chatEmoteBtns", activeDialog !== null && "activeDialog")}>
-          <button
-            className={clsx("emoteBtn", activeDialog === "7tv" && "activeDialog")}
-            onClick={() => setActiveDialog(activeDialog === "7tv" ? null : "7tv")}>
-            <img src={STVLogo} height="24px" width="24px" alt="7TV Emotes" />
-          </button>
-          <span className="emoteBtnSeparator" />
-          <button
-            className={clsx("emoteBtn", "kickEmoteButton", activeDialog === "kick" && "activeDialog")}
-            onMouseEnter={getRandomKickEmote}
-            onClick={() => setActiveDialog(activeDialog === "kick" ? null : "kick")}>
-            <EmoteImage
-              type="kick"
-              id={currentHoverEmote?.id || "1730762"}
-              className="kickEmote emote"
-              loading="lazy"
-              fetchpriority="low"
-              decoding="async"
-            />
-          </button>
-        </div>
-
         <div className="emoteDialogs" ref={emoteDialogRef}>
+          <div className="chatEmoteBtns">
+            <IconButton
+              kind="ghost"
+              size="sm"
+              label="7TV Emotes"
+              align="top-end"
+              className="emoteBtn"
+              isSelected={activeDialog === "7tv"}
+              aria-expanded={activeDialog === "7tv"}
+              onClick={() => setActiveDialog(activeDialog === "7tv" ? null : "7tv")}>
+              <img src={STVLogo} height={24} width={24} alt="" />
+            </IconButton>
+            <IconButton
+              kind="ghost"
+              size="sm"
+              label="Kick Emotes"
+              align="top-end"
+              className="emoteBtn kickEmoteButton"
+              isSelected={activeDialog === "kick"}
+              aria-expanded={activeDialog === "kick"}
+              onMouseEnter={getRandomKickEmote}
+              onClick={() => setActiveDialog(activeDialog === "kick" ? null : "kick")}>
+              <EmoteImage
+                type="kick"
+                id={currentHoverEmote?.id || "1730762"}
+                className="kickEmote emote"
+                alt=""
+                loading="lazy"
+                fetchpriority="low"
+                decoding="async"
+              />
+            </IconButton>
+          </div>
+
           <SevenTVEmoteDialog
             isDialogOpen={activeDialog === "7tv"}
             sevenTVEmotes={allStvEmotes}

@@ -1,9 +1,8 @@
 import React from "react";
-import "../../assets/styles/dialogs/AuthDialog.scss";
-import GoogleIcon from "../../assets/logos/googleLogo.svg?asset";
-import AppleIcon from "../../assets/logos/appleLogo.svg?asset";
-import KickIconIcon from "../../assets/logos/kickLogoIcon.svg?asset";
+import { Button } from "@carbon/react";
 import { GhostIcon } from "@phosphor-icons/react";
+import "../../assets/styles/dialogs/AuthDialog.scss";
+
 const Auth = () => {
   const handleAuthLogin = (type) => {
     switch (type) {
@@ -31,27 +30,27 @@ const Auth = () => {
       <div className="authLoginOptions">
         <div className="authLoginOption">
           <p>Use username and password for login? Continue to Kick.com</p>
-          <button className="authLoginButton kick" onClick={() => handleAuthLogin("kick")}>
+          <Button kind="primary" size="sm" className="authLoginButton kick" onClick={() => handleAuthLogin("kick")}>
             Login with Kick
-            <img src={KickIconIcon} height="16px" className="icon" alt="Kick" />
-          </button>
+            <span className="icon" role="img" aria-label="Kick" />
+          </Button>
         </div>
         <div className="authLoginOption">
           <p>Already have a Kick account with Google or Apple login?</p>
-          <button className="authLoginButton google" onClick={() => handleAuthLogin("google")}>
+          <Button kind="secondary" size="sm" className="authLoginButton google" onClick={() => handleAuthLogin("google")}>
             Login with Google
-            <img src={GoogleIcon} className="icon" alt="Google" />
-          </button>
-          <button className="authLoginButton apple" onClick={() => handleAuthLogin("apple")}>
+            <span className="icon" role="img" aria-label="Google" />
+          </Button>
+          <Button kind="secondary" size="sm" className="authLoginButton apple" onClick={() => handleAuthLogin("apple")}>
             Login with Apple
-            <img src={AppleIcon} className="icon" alt="Apple" />
-          </button>
+            <span className="icon" role="img" aria-label="Apple" />
+          </Button>
         </div>
         <div className="authLoginOption">
-          <button className="authAnonymousButton" onClick={() => handleAuthLogin("anonymous")}>
+          <Button kind="ghost" size="sm" className="authAnonymousButton" onClick={() => handleAuthLogin("anonymous")}>
             Continue anonymous
-            <GhostIcon size={20} weight="fill" aria-label="GhostIcon" />
-          </button>
+            <GhostIcon size={16} weight="fill" aria-hidden="true" />
+          </Button>
         </div>
       </div>
       <p className="authDisclaimer">

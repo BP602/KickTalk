@@ -120,3 +120,6 @@ scripts/event-collection/kick-events-*.jsonl
 # Local agent and code index state
 .omp/
 .codegraph/
+
+# Workspace-local agent scratch files
+/.scratch/

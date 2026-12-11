@@ -1,8 +1,9 @@
 import { memo, useMemo, useEffect, useState, useRef, useCallback } from "react";
+import { Button } from "@carbon/react";
 import { Virtuoso } from "react-virtuoso";
 import useChatStore from "../../providers/ChatProvider";
 import Message from "./Message";
-import { MouseScroll } from "@phosphor-icons/react";
+import { ArrowDownIcon } from "@phosphor-icons/react";
 import { DEFAULT_SCROLL_SEEK_VELOCITY } from "@utils/constants";
 import { isHighlightedMessage, isOwnMessage } from "../../utils/messageIdentity";
 import { computeMarkerBuckets, markerTrackStyle } from "../../utils/messageMarkers";
@@ -14,6 +15,12 @@ const DONATOR_BADGE = Object.freeze([
     title: "KickTalk Donator",
   },
 ]);
+
+// Carbon passes the icon class and aria-hidden; the button's text names it.
+const ScrollToBottomIcon = (props) => <ArrowDownIcon size={16} weight="bold" {...props} />;
+
+// The streamer header overlays the list; this keeps the first message reachable below it.
+const ChatHeaderSpacer = () => <div className="chatHeaderSpacer" aria-hidden="true" />;
 
 const ScrollSeekPlaceholder = ({ height = 48 }) => (
   <div
@@ -30,8 +37,7 @@ const ScrollSeekPlaceholder = ({ height = 48 }) => (
       style={{
         width: 28,
         height: 28,
-        borderRadius: "50%",
-        background: "var(--surface-3, rgba(255, 255, 255, 0.08))",
+        background: "var(--cds-layer)",
       }}
     />
     <div style={{ flex: 1 }}>
@@ -39,8 +45,7 @@ const ScrollSeekPlaceholder = ({ height = 48 }) => (
         style={{
           width: "45%",
           height: 10,
-          borderRadius: 6,
-          background: "var(--surface-3, rgba(255, 255, 255, 0.08))",
+          background: "var(--cds-layer)",
           marginBottom: 6,
         }}
       />
@@ -48,8 +53,7 @@ const ScrollSeekPlaceholder = ({ height = 48 }) => (
         style={{
           width: "70%",
           height: 10,
-          borderRadius: 6,
-          background: "var(--surface-3, rgba(255, 255, 255, 0.06))",
+          background: "var(--cds-layer)",
         }}
       />
     </div>
@@ -188,7 +192,7 @@ const MessagesHandler = memo(
     }, [resolvedScrollSeekVelocity]);
 
     const virtuosoComponents = useMemo(
-      () => (scrollSeekConfiguration ? { ScrollSeekPlaceholder } : {}),
+      () => (scrollSeekConfiguration ? { Header: ChatHeaderSpacer, ScrollSeekPlaceholder } : { Header: ChatHeaderSpacer }),
       [scrollSeekConfiguration],
     );
 
@@ -381,10 +385,14 @@ const MessagesHandler = memo(
         />
 
         {!atBottom && (
-          <div className="scrollToBottomBtn" onClick={togglePause}>
-            Scroll To Bottom
-            <MouseScroll weight="fill" size={24} aria-label="MouseScroll To Bottom" />
-          </div>
+          <Button
+            className="scrollToBottomBtn"
+            kind="secondary"
+            size="sm"
+            renderIcon={ScrollToBottomIcon}
+            onClick={togglePause}>
+            Scroll to bottom
+          </Button>
         )}
       </div>
     );

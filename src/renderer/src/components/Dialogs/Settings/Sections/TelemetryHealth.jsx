@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Button, Tag, TextInput } from "@carbon/react";
 
 const states = {
   disabled: "Disabled",
@@ -7,6 +8,7 @@ const states = {
   accepted: "Receiver accepted",
   failed: "Export failed",
 };
+const stateTagTypes = { accepted: "green", failed: "red" };
 const reasons = {
   configuration_missing: "No receiver is configured.",
   configuration_invalid: "Receiver configuration is invalid.",
@@ -96,17 +98,23 @@ const TelemetryHealth = ({ enabled }) => {
     [health.main, health.renderer].some((entry) => !entry || ["disabled", "not_configured"].includes(entry.state));
 
   return (
-    <section className="telemetryHealth" aria-label="Telemetry health">
-      <h5>Telemetry health</h5>
-      <p>Receiver acceptance does not verify backend storage. Opening Settings never runs a diagnostic.</p>
-      <div aria-live="polite" aria-atomic="true">
+    <section className="telemetryPanel" aria-label="Telemetry health">
+      <div className="telemetryPanelHeader">
+        <h5>Telemetry health</h5>
+        <p>Receiver acceptance does not verify backend storage. Opening Settings never runs a diagnostic.</p>
+      </div>
+      <div className="telemetryHealthProcesses" aria-live="polite" aria-atomic="true">
         {["main", "renderer"].map((process) => {
           const entry = health?.[process];
           const state = !enabled ? "disabled" : entry?.state;
           return (
-            <div key={process} className="telemetryHealthProcess" data-process={process}>
-              <h6>{process === "main" ? "Main process" : "Renderer process"}</h6>
-              <p>{Object.hasOwn(states, state) ? states[state] : unavailable ? "Health unavailable" : "Loading health…"}</p>
+            <div key={process} className="telemetryHealthProcess" data-process={process} data-state={state}>
+              <div className="telemetryHealthProcessHead">
+                <h6>{process === "main" ? "Main process" : "Renderer process"}</h6>
+                <Tag className="telemetryHealthState" size="sm" type={stateTagTypes[state] ?? "gray"}>
+                  {Object.hasOwn(states, state) ? states[state] : unavailable ? "Health unavailable" : "Loading health…"}
+                </Tag>
+              </div>
               {state !== "disabled" && Object.hasOwn(reasons, entry?.reason) && <p>{reasons[entry.reason]}</p>}
               <dl>
                 <dt>Last result</dt><dd>{timestamp(entry?.lastResultAt)}</dd>
@@ -116,22 +124,34 @@ const TelemetryHealth = ({ enabled }) => {
           );
         })}
       </div>
-      <p>Diagnostics require telemetry opt-in and valid configuration. They send only a synthetic trace when requested.</p>
-      <button type="button" onClick={runDiagnostic} disabled={blocked || running} aria-busy={running}>
-        {running ? "Running diagnostic…" : "Run diagnostic"}
-      </button>
+      <div className="telemetryPanelRow">
+        <p>Diagnostics require telemetry opt-in and valid configuration. They send only a synthetic trace when requested.</p>
+        <Button kind="secondary" size="sm" onClick={runDiagnostic} disabled={blocked || running} aria-busy={running}>
+          {running ? "Running diagnostic…" : "Run diagnostic"}
+        </Button>
+      </div>
       {diagnostic && (
         <div className="telemetryDiagnostic" aria-label="Diagnostic result" aria-live="polite" aria-atomic="true">
           <p>Receiver acceptance: {{ accepted: "Accepted", rejected: "Rejected", unavailable: "Unavailable", not_run: "Not run" }[diagnostic.receiver]}</p>
           <p>Backend storage/readback: {{ available: "Verified", unavailable: "Unavailable — storage not verified", not_run: "Not run — storage not verified" }[diagnostic.readback]}</p>
-          {diagnostic.traceId && <>
-            <label htmlFor="telemetry-synthetic-trace">Synthetic trace ID</label>
-            <input id="telemetry-synthetic-trace" ref={traceInput} value={diagnostic.traceId} readOnly spellCheck={false} />
-            <button type="button" onClick={copyTrace}>Copy synthetic trace ID</button>
-          </>}
+          {diagnostic.traceId && (
+            <div className="telemetryPanelControls">
+              <TextInput
+                id="telemetry-synthetic-trace"
+                labelText="Synthetic trace ID"
+                className="telemetryPanelField"
+                size="sm"
+                ref={traceInput}
+                value={diagnostic.traceId}
+                readOnly
+                spellCheck={false}
+              />
+              <Button kind="secondary" size="sm" onClick={copyTrace}>Copy synthetic trace ID</Button>
+            </div>
+          )}
         </div>
       )}
-      <p role="status" aria-live="polite" aria-atomic="true">{notice}</p>
+      <p className="telemetryPanelNotice" role="status" aria-live="polite" aria-atomic="true">{notice}</p>
     </section>
   );
 };

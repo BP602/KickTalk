@@ -25,6 +25,41 @@
   src: url("../fonts/Inter/Inter-ExtraBold.ttf");
 }
 
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-weight: 100 700;
+  font-display: swap;
+  src: url("../fonts/IBMPlexSans/IBMPlexSans-Roman.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../fonts/IBMPlexSans/IBMPlexSans-Italic.woff2") format("woff2");
+}
+
+.chatMessageItem,
+.chatInputBox,
+.replyThreadOriginalMessage,
+.searchResultItemContent {
+  --font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-size: var(--type-body);
+  line-height: 20px;
+  letter-spacing: 0.16px;
+}
+
+// Chat text uses Inter, Kick's body typeface. Carbon's +0.16px tracking is tuned for Plex, so it is reset.
+.chatMessageItem,
+.chatInputBox,
+.pinnedMessage,
+.replyThreadOriginalMessage,
+.searchResultItemContent {
+  --font-family: "Inter", sans-serif;
+  letter-spacing: normal;
+}
+
 #main {
   background: var(--bg-primary);
 }
@@ -34,7 +69,7 @@
 #settings,
 #replyThread {
   height: 100vh;
-  border-radius: 4px;
+  border-radius: var(--radius-02);
 }
 
 #root {
@@ -149,7 +184,7 @@ button {
 }
 
 * {
-  font-family: "Inter", sans-serif;
+  font-family: var(--font-family, "Inter", sans-serif);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-synthesis: none;
@@ -178,7 +213,7 @@ body {
 }
 
 .message {
-  padding: 4px;
+  padding: var(--space-02);
 }
 
 .chatMessageSender {

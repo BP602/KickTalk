@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { Switch } from "../../../Shared/Switch";
+import { Toggle } from "@carbon/react";
 import { isLiveNotificationEnabled, setLiveNotification } from "../../../../utils/liveNotifications";
 
 // `rooms` is the `{ id, name }` roster the main window passes when it opens this dialog.
@@ -15,13 +15,21 @@ const LiveNotificationsSection = ({ settingsData, rooms = [] }) => {
         {rooms.length === 0 && <p>No chatrooms added.</p>}
         {rooms.map((room) => {
           const enabled = isLiveNotificationEnabled(settingsData?.liveNotifications, room.id);
+          const toggleId = `settings-live-${String(room.id).replace(/[^A-Za-z0-9_-]/g, "_")}`;
           return (
             <div className="settingsItem" key={room.id}>
               <div className={clsx("settingSwitchItem", { active: enabled })}>
-                <span className="settingsItemTitle">{room.name}</span>
-                <Switch
-                  checked={enabled}
-                  onCheckedChange={(checked) =>
+                <label id={`${toggleId}-label`} className="settingsItemTitle" htmlFor={toggleId}>
+                  {room.name}
+                </label>
+                <Toggle
+                  id={toggleId}
+                  aria-labelledby={`${toggleId}-label`}
+                  className="settingsCarbonControl settingsCarbonToggle"
+                  size="sm"
+                  hideLabel
+                  toggled={enabled}
+                  onToggle={(checked) =>
                     setLiveNotification(room.id, checked).catch((error) =>
                       console.error("Failed to update live notification setting:", error),
                     )
