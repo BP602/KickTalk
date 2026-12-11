@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const controls = vi.hoisted(() => ({ decode: vi.fn(), revoke: vi.fn(), cache: null, publish: null }));
 vi.mock('../src/renderer/src/components/Cosmetics/firstFrameCache', async importOriginal => {
@@ -29,6 +29,20 @@ it('reports a failed first-frame decode to the existing visible emote error plac
   render(<SettingsProvider><Emote type="kick" emote={{ id: 'failed-fixture', name: 'BrokenEmote' }} /></SettingsProvider>);
   expect((await screen.findByTitle('BrokenEmote (failed to load)')).textContent).toBe('Br');
   expect(screen.getByAltText('BrokenEmote').getAttribute('src')).toBeNull();
+});
+
+it('keeps an emote that already loaded when its still fails after it turns static', async () => {
+  const url = 'https://files.kick.com/emotes/shown-fixture/fullsize';
+  window.app.store.get = async () => ({ general: { animateEmotes: true } });
+  render(<SettingsProvider><Emote type="kick" emote={{ id: 'shown-fixture', name: 'ShownEmote' }} /></SettingsProvider>);
+  await waitFor(() => expect(screen.getByAltText('ShownEmote').getAttribute('src')).toBe(url));
+  fireEvent.load(screen.getByAltText('ShownEmote'));
+  controls.decode.mockRejectedValueOnce(new Error('Unsupported image'));
+  await act(async () => { controls.publish({ general: { animateEmotes: false } }); });
+  await waitFor(() => expect(controls.decode).toHaveBeenCalledWith(url));
+  await act(async () => {});
+  expect(screen.queryByTitle('ShownEmote (failed to load)')).toBeNull();
+  expect(screen.getByAltText('ShownEmote').getAttribute('src')).toBe(url);
 });
 
 it('does not render a revoked snapshot from a previous static lifetime during the replacement decode', async () => {

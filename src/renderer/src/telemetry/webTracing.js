@@ -790,7 +790,9 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
         instrumentations: [
           new FetchInstrumentation({
             ignoreUrls,
-            propagateTraceHeaderCorsUrls: /.*/,
+            // No propagateTraceHeaderCorsUrls: every cross-origin target is Kick or 7TV, which cannot join our traces.
+            // A traceparent header there forces a CORS preflight, and files.kick.com answers preflights with 403, so
+            // the first-frame emote fetch failed whenever the renderer ran from an http origin (dev server).
             // Runs as soon as the span exists, so every end path exports the reduced URL.
             requestHook: keepUrlOrigin,
             // Receives the Response, or the error when the request or body read failed.
