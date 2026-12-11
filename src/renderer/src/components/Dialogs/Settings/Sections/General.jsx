@@ -7,7 +7,7 @@ import CarbonSlider from "../../../Shared/CarbonSlider";
 import ColorPicker from "../../../Shared/ColorPicker";
 import NotificationFilePicker from "../../../Shared/NotificationFilePicker";
 import clsx from "clsx";
-import { DEFAULT_CHAT_HISTORY_LENGTH, DEFAULT_SCROLL_SEEK_VELOCITY } from "@utils/constants";
+import { CHAT_MUTING_SETTINGS, DEFAULT_CHAT_HISTORY_LENGTH, DEFAULT_SCROLL_SEEK_VELOCITY } from "@utils/constants";
 import { useDebounceCallback } from "../../../../utils/hooks";
 import TelemetryHealth from "./TelemetryHealth";
 import ProblemReport from "./ProblemReport";
@@ -447,6 +447,34 @@ const ChatroomSection = ({ settingsData, onChange }) => {
             />
           </div>
         </div>
+        {CHAT_MUTING_SETTINGS.map(({ key, fallback, label, subject }) => {
+          const percent = settingsData?.chatrooms?.[key] ?? fallback;
+          return (
+            <div className="settingsItem" key={key}>
+              <div
+                className={clsx("settingSwitchItem", {
+                  active: percent > 0,
+                })}>
+                <div className="settingsItemTitleWithInfo">
+                  <span className="settingsItemTitle">{label}</span>
+                  <SettingsInfo label={label}>
+                    <p>How faded {subject} look until you hover the message, in percent. 0 keeps them fully visible.</p>
+                  </SettingsInfo>
+                </div>
+
+                <SettingsSlider
+                  id={`settings-${key}`}
+                  label={label}
+                  value={percent}
+                  min={0}
+                  max={100}
+                  step={10}
+                  onCommit={(value) => onChange("chatrooms", { ...settingsData?.chatrooms, [key]: value })}
+                />
+              </div>
+            </div>
+          );
+        })}
         <div className="settingsItem">
           <div
             className={clsx("settingSwitchItem", {

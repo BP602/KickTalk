@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useEffect } from "react";
 import { applyTheme } from "@utils/themeUtils";
-import { DEFAULT_CHAT_HISTORY_LENGTH } from "@utils/constants";
+import { CHAT_MUTING_SETTINGS, DEFAULT_CHAT_HISTORY_LENGTH } from "@utils/constants";
 
 const SettingsContext = createContext({});
 
@@ -66,6 +66,12 @@ const SettingsProvider = ({ children }) => {
 
     return () => cleanup();
   }, []);
+
+  const mutingOpacities = CHAT_MUTING_SETTINGS.map(({ key, fallback }) => (100 - (settings?.chatrooms?.[key] ?? fallback)) / 100).join("|");
+  useEffect(() => {
+    const opacities = mutingOpacities.split("|");
+    CHAT_MUTING_SETTINGS.forEach(({ cssVar }, i) => document.documentElement.style.setProperty(cssVar, opacities[i]));
+  }, [mutingOpacities]);
 
   const updateSettings = async (key, value) => {
     try {
