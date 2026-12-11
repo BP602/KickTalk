@@ -46,8 +46,13 @@
 .searchResultItemContent {
   --font-family: "IBM Plex Sans", "Inter", sans-serif;
   font-size: var(--type-body);
-  line-height: 20px;
+  line-height: var(--chat-line-height);
   letter-spacing: 0.16px;
+}
+
+// The composer keeps its compact line; its emotes are editor nodes, not message emotes.
+.chatInputBox {
+  line-height: 20px;
 }
 
 // Chat text uses Inter, Kick's body typeface. Carbon's +0.16px tracking is tuned for Plex, so it is reset.

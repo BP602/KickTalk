@@ -166,7 +166,7 @@ const Mentions = ({ setActiveChatroom, chatroomId, showCloseButton = false, onCl
                       <KickBadges badges={mention?.message?.sender?.identity?.badges} />
                     )}
                     <span className="mentionSender" style={{ color: mention?.message?.sender?.identity?.color }}>
-                      {mention?.message?.sender?.username}:{" "}
+                      {mention?.message?.sender?.username}{" "}
                     </span>
 
                     <MessageParser

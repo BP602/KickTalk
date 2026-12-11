@@ -1,22 +1,11 @@
-import { memo, useCallback, useState, useMemo } from "react";
+import { memo, useCallback, useState } from "react";
 import EmoteTooltip from "./EmoteTooltip";
 import EmoteImage from "./EmoteImage";
 
 // Progressive Loading Hook for Emotes
-const useProgressiveEmoteLoading = (emote, type) => {
+const useProgressiveEmoteLoading = () => {
   const [loadState, setLoadState] = useState('loading'); // loading, loaded, error
   const [showFallback, setShowFallback] = useState(false);
-
-  // Define fallback placeholder (prevents layout shift)
-  const placeholder = useMemo(() => {
-    const placeholderWidth = type === "stv" ? (emote.width || 28) : 32;
-    const placeholderHeight = type === "stv" ? (emote.height || 28) : 32;
-
-    return {
-      width: placeholderWidth,
-      height: placeholderHeight,
-    };
-  }, [emote, type]);
 
   const handleImageLoad = useCallback(() => {
     setLoadState('loaded');
@@ -31,7 +20,6 @@ const useProgressiveEmoteLoading = (emote, type) => {
   return {
     loadState,
     showFallback,
-    placeholder,
     handleImageLoad,
     handleImageError
   };
@@ -47,10 +35,9 @@ const Emote = memo(({ emote, overlaidEmotes = [], scale = 1, type }) => {
   const {
     loadState,
     showFallback,
-    placeholder,
     handleImageLoad,
     handleImageError
-  } = useProgressiveEmoteLoading(emote, type);
+  } = useProgressiveEmoteLoading();
 
   // Optimize event handlers with useCallback
   const handleMouseEnter = useCallback((e) => {
@@ -82,10 +69,8 @@ const Emote = memo(({ emote, overlaidEmotes = [], scale = 1, type }) => {
       />
       <div
         className="chatroomEmoteWrapper"
-        style={{
-          width: type === "stv" ? width : "32px",
-          height: type === "stv" ? height : "32px",
-        }}>
+        // Height comes from --chat-emote-size; the ratio sets the width so wide 7TV emotes keep their shape.
+        style={{ aspectRatio: type === "stv" && width && height ? `${width} / ${height}` : "1 / 1" }}>
         <div
           className={`chatroomEmote emote-progressive ${loadState}`}
           onMouseEnter={handleMouseEnter}
@@ -95,7 +80,6 @@ const Emote = memo(({ emote, overlaidEmotes = [], scale = 1, type }) => {
             // Fallback placeholder to prevent layout shift
             <div
               className={`emote-placeholder error`}
-              style={placeholder}
               title={`${name} (failed to load)`}
             >
               {name.slice(0, 2)}
