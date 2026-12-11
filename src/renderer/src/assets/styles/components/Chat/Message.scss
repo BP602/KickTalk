@@ -405,6 +405,36 @@
   }
 }
 
+// Settings > Chatroom muting sliders set these opacities so badges, emotes and usernames can step back
+// from the message text; hovering the row restores them. Old and deleted rows keep their own dimming.
+.chatMessageItem:not(.old, .deleted) {
+  .chatMessageBadges > .chatroomBadge > .chatroomBadgeIcon {
+    opacity: var(--chat-badge-opacity, 1);
+  }
+
+  .chatroomEmoteWrapper {
+    opacity: var(--chat-emote-opacity, 1);
+  }
+
+  .chatMessageUser > .chatMessageUsername {
+    opacity: var(--chat-username-opacity, 1);
+  }
+
+  .chatMessageBadges > .chatroomBadge > .chatroomBadgeIcon,
+  .chatroomEmoteWrapper,
+  .chatMessageUser > .chatMessageUsername {
+    transition: opacity 0.15s ease;
+  }
+
+  &:hover {
+    .chatMessageBadges > .chatroomBadge > .chatroomBadgeIcon,
+    .chatroomEmoteWrapper,
+    .chatMessageUser > .chatMessageUsername {
+      opacity: 1;
+    }
+  }
+}
+
 /** [End of Badges] **/
 /** [Emotes] **/
 
