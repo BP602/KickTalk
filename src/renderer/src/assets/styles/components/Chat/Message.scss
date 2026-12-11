@@ -425,6 +425,8 @@
 .chatroomEmoteWrapper {
   position: relative;
   display: inline-grid;
+  // A fixed row keeps the emote one line tall even when a broken image lays out its wrapped alt text.
+  grid-template-rows: 100%;
   block-size: var(--chat-emote-size);
   vertical-align: top;
   margin-inline: 1px;
@@ -432,6 +434,7 @@
   > .chatroomEmote {
     display: grid;
     grid-area: 1 / 1;
+    grid-template-rows: 100%;
     block-size: 100%;
     inline-size: 100%;
 
