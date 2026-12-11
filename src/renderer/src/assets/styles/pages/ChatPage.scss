@@ -533,12 +533,6 @@
       text-overflow: unset;
     }
   }
-
-  .pinnedMessageTop {
-    gap: var(--space-02);
-    display: flex;
-    flex-direction: column;
-  }
 }
 
 .pinnedMessageFooterContent {
@@ -564,10 +558,9 @@
 
 .pinnedMessageFooter {
   display: none;
-  justify-content: space-between;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: flex-start;
   gap: var(--space-02);
-  align-items: center;
   font-size: var(--type-label);
   border-top: 1px solid var(--cds-border-subtle);
   padding-top: var(--space-03);
@@ -577,49 +570,15 @@
   }
 }
 
+// The message shares its row with the controls; expanded, the controls stay at the top of the wrapped text.
 .pinnedMessageHeader {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: var(--space-02);
 
-  .pinnedMessageHeaderInfo {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: var(--space-02);
-    color: var(--pin-poll-text);
-    font-size: var(--type-label);
-    flex-grow: 0;
-    flex-basis: auto;
-    min-width: 0;
-    // Minor like the header text: dimmed at rest, full while the pinned message is hovered or expanded.
-    opacity: 0.55;
-    transition: opacity 0.15s ease;
-
-    .pinnedMessage:hover &,
-    .pinnedMessage.expanded & {
-      opacity: 1;
-    }
-
-    .chatroomBadge {
-      width: 14px;
-      height: 14px;
-
-      > img {
-        width: inherit;
-        height: inherit;
-      }
-    }
-
-    span {
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      transition: max-width 0.15s ease-in-out;
-      color: var(--pin-poll-text);
-      font-weight: 600;
-    }
+  .pinnedMessage.expanded & {
+    align-items: flex-start;
   }
 }
 
@@ -634,7 +593,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
 
   > a {
     color: var(--text-secondary) !important;
