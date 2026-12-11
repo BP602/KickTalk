@@ -25,48 +25,39 @@ const Pin = memo(
 
     return (
       <div className={clsx("pinnedMessage", showPinnedMessage && !showChatters && "open", isPinnedMessageOpen && "expanded")}>
-        <div className="pinnedMessageTop">
-          <div className="pinnedMessageHeader">
-            <div className="pinnedMessageHeaderInfo">
-              <span>Pinned by</span>
-              {pinnedBy?.identity?.badges?.length > 0 && (
-                <KickBadges badges={pinnedBy?.identity?.badges} subscriberBadges={subscriberBadges} />
-              )}
-              <span style={{ color: pinnedBy?.identity?.color }}>{pinnedBy?.message?.sender?.username || pinnedBy?.username}</span>
-            </div>
-            <div className="pinnedMessageActions">
+        <div className="pinnedMessageHeader">
+          <div className="pinnedMessageContent">
+            <MessageParser message={pinDetails?.message} type="minified" />
+          </div>
+          <div className="pinnedMessageActions">
+            <IconButton
+              kind="ghost"
+              className="chatMinorIconBtn"
+              size="sm"
+              label="Expand Pinned Message"
+              align="bottom-end"
+              autoAlign
+              aria-expanded={isPinnedMessageOpen}
+              onClick={() => setIsPinnedMessageOpen(!isPinnedMessageOpen)}>
+              <CaretDownIcon
+                size={14}
+                weight="bold"
+                aria-hidden="true"
+                style={{ transform: isPinnedMessageOpen ? "rotate(180deg)" : "none" }}
+              />
+            </IconButton>
+            {canModerate && (
               <IconButton
                 kind="ghost"
                 className="chatMinorIconBtn"
                 size="sm"
-                label="Expand Pinned Message"
+                label="Hide Pinned Message"
                 align="bottom-end"
                 autoAlign
-                aria-expanded={isPinnedMessageOpen}
-                onClick={() => setIsPinnedMessageOpen(!isPinnedMessageOpen)}>
-                <CaretDownIcon
-                  size={14}
-                  weight="bold"
-                  aria-hidden="true"
-                  style={{ transform: isPinnedMessageOpen ? "rotate(180deg)" : "none" }}
-                />
+                onClick={() => setShowPinnedMessage(false)}>
+                <PushPinSlashIcon size={14} weight="fill" aria-hidden="true" />
               </IconButton>
-              {canModerate && (
-                <IconButton
-                  kind="ghost"
-                  className="chatMinorIconBtn"
-                  size="sm"
-                  label="Hide Pinned Message"
-                  align="bottom-end"
-                  autoAlign
-                  onClick={() => setShowPinnedMessage(false)}>
-                  <PushPinSlashIcon size={14} weight="fill" aria-hidden="true" />
-                </IconButton>
-              )}
-            </div>
-          </div>
-          <div className="pinnedMessageContent">
-            <MessageParser message={pinDetails?.message} type="minified" />
+            )}
           </div>
         </div>
         <div className={clsx("pinnedMessageFooter", isPinnedMessageOpen && "open")}>
@@ -78,7 +69,14 @@ const Pin = memo(
             <span style={{ color: originalSender?.identity?.color }}>{originalSender?.username}</span>
             <span>at {dayjs(pinDetails?.message?.created_at).format("h:mm A")}</span>
           </div>
-          <span>{pinDetails?.finishs_at && `Pin expires ${dayjs(pinDetails?.finish_at).fromNow()}`}</span>
+          <div className="pinnedMessageFooterContent">
+            <span>Pinned by</span>
+            {pinnedBy?.identity?.badges?.length > 0 && (
+              <KickBadges badges={pinnedBy?.identity?.badges} subscriberBadges={subscriberBadges} />
+            )}
+            <span style={{ color: pinnedBy?.identity?.color }}>{pinnedBy?.message?.sender?.username || pinnedBy?.username}</span>
+          </div>
+          {pinDetails?.finishs_at && <span>{`Pin expires ${dayjs(pinDetails?.finish_at).fromNow()}`}</span>}
         </div>
       </div>
     );
