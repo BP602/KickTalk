@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, useMemo } from "react";
 import { Virtuoso } from "react-virtuoso";
+import { IconButton, Search } from "@carbon/react";
 import { XIcon } from "@phosphor-icons/react";
 import { useDebounceValue } from "../../utils/hooks";
 import { KickBadges } from "../Cosmetics/Badges";
@@ -96,13 +97,27 @@ const Chatters = () => {
           </p>
         </h2>
 
-        <button className="chattersCloseBtn" onClick={() => window.app.chattersDialog.close()}>
-          <XIcon weight="bold" size={18} aria-label="Close" />
-        </button>
+        <IconButton
+          kind="ghost"
+          size="sm"
+          label="Close"
+          align="bottom-end"
+          wrapperClasses="chattersCloseBtn"
+          onClick={() => window.app.chattersDialog.close()}
+        >
+          <XIcon weight="bold" size={16} aria-hidden="true" />
+        </IconButton>
       </div>
 
       <div className="chattersSearch">
-        <input type="text" placeholder="Search..." onChange={(e) => setDebouncedValue(e.target.value.trim())} />
+        <Search
+          id="chatters-search"
+          size="sm"
+          labelText="Search chatters"
+          placeholder="Search..."
+          closeButtonLabelText="Clear search"
+          onChange={(e) => setDebouncedValue(e.target.value.trim())}
+        />
       </div>
 
       {chattersData?.chatters?.length ? (

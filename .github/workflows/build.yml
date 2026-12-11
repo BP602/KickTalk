@@ -5,6 +5,9 @@ on:
     tags:
       - 'v*'
 
+env:
+  IBM_TELEMETRY_DISABLED: 'true'
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

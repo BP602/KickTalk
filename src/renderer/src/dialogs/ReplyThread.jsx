@@ -1,4 +1,5 @@
 import "@assets/styles/main.scss";
+import "@assets/styles/components/CarbonChat.scss";
 import "@assets/styles/dialogs/ReplyThreadDialog.scss";
 import "@utils/themeUtils";
 

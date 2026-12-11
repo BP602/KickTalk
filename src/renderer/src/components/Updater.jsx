@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Button } from "@carbon/react";
 import clsx from "clsx";
 import log from "electron-log";
 import { CloudArrowDownIcon } from "@phosphor-icons/react";
@@ -87,19 +88,17 @@ const Updater = () => {
   const { text, action, disabled, show } = getButtonConfig();
 
   return (
-    <>
-      <div className={clsx("updater", (updateInfo?.files?.length || show) && "updateAvailable")}>
-        {show && (
-          <button onClick={action} disabled={disabled}>
-            <span>v {updateInfo?.version}</span>
-            <div className="updaterMainContent">
-              <h4>{text}</h4>
-              <CloudArrowDownIcon weight="fill" size={16} aria-label="download" />
-            </div>
-          </button>
-        )}
-      </div>
-    </>
+    <div className={clsx("updater", (updateInfo?.files?.length || show) && "updateAvailable")}>
+      {show && (
+        <Button kind="secondary" size="md" onClick={action} disabled={disabled}>
+          <span>v {updateInfo?.version}</span>
+          <div className="updaterMainContent">
+            <h4>{text}</h4>
+            <CloudArrowDownIcon weight="fill" size={16} aria-label="download" />
+          </div>
+        </Button>
+      )}
+    </div>
   );
 };
 

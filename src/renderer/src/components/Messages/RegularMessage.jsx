@@ -1,12 +1,31 @@
-import { memo, useCallback, useContext, useMemo } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { MessageParser } from "../../utils/MessageParser";
 import { KickBadges, KickTalkBadges, StvBadges } from "../Cosmetics/Badges";
-import { getTimestampFormat } from "../../utils/ChatUtils";
+import { formatTimeAgo, getTimestampFormat } from "../../utils/ChatUtils";
 import { CopyIcon, ArrowBendUpLeft, PushPinIcon, ArrowClockwiseIcon } from "@phosphor-icons/react";
 import clsx from "clsx";
 import ModActions from "./ModActions";
 import useChatStore from "../../providers/ChatProvider";
 import { ComposerIdentityContext } from "../Chat/composerIdentity";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../Shared/Tooltip";
+
+// Mounted only while the tooltip is open, so nothing ticks for the rest of the list.
+// Uses the chat timestamp setting; when timestamps are hidden it falls back to "h:mm a".
+const SentTime = ({ createdAt, timestampFormat }) => {
+  const [now, setNow] = useState(Date.now);
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const format = !timestampFormat || timestampFormat === "disabled" ? "h:mm a" : timestampFormat;
+  return (
+    <p>
+      {getTimestampFormat(createdAt, format)} · {formatTimeAgo(createdAt, now)}
+    </p>
+  );
+};
 
 const RegularMessage = memo(
   ({
@@ -104,6 +123,22 @@ const RegularMessage = memo(
       );
     }, [canModerate, settings?.moderation?.quickModTools, message?.deleted, message?.sender?.username, chatroomName, username]);
 
+    const usernameButton = (
+      <button
+        onClick={(e) => {
+          e.preventDefault();
+          if (isSearch) {
+            return handleOpenUserDialog(e, message.sender.username);
+          } else {
+            return handleOpenUserDialog(e);
+          }
+        }}
+        className={clsx("chatMessageUsername", userStyle?.paint && "chatMessageUsernamePaint")}
+        style={usernameStyle}>
+        <span>{message.sender.username}:&nbsp;</span>
+      </button>
+    );
+
     return (
       <span className={clsx("chatMessageContainer", {
         deleted: message.deleted
@@ -119,19 +154,18 @@ const RegularMessage = memo(
             <KickBadges badges={message?.sender?.identity?.badges} subscriberBadges={subscriberBadges} />
           </div>
 
-          <button
-            onClick={(e) => {
-              e.preventDefault();
-              if (isSearch) {
-                return handleOpenUserDialog(e, message.sender.username);
-              } else {
-                return handleOpenUserDialog(e);
-              }
-            }}
-            className={clsx("chatMessageUsername", userStyle?.paint && "chatMessageUsernamePaint")}
-            style={usernameStyle}>
-            <span>{message.sender.username}:&nbsp;</span>
-          </button>
+          {message?.created_at ? (
+            <TooltipProvider delayDuration={300} disableHoverableContent>
+              <Tooltip>
+                <TooltipTrigger asChild>{usernameButton}</TooltipTrigger>
+                <TooltipContent side="top" sideOffset={5}>
+                  <SentTime createdAt={message.created_at} timestampFormat={settings?.general?.timestampFormat} />
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          ) : (
+            usernameButton
+          )}
         </div>
 
         <div className="chatMessageContent">{messageContent}</div>

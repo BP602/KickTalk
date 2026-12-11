@@ -1,17 +1,89 @@
-import React, { useState, useCallback, useEffect } from "react";
-import { Switch } from "../../../Shared/Switch";
-import { Slider } from "../../../Shared/Slider";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../../../Shared/Tooltip";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../../Shared/Dropdown";
-import { InfoIcon, CaretDownIcon, FolderOpen } from "@phosphor-icons/react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
+import { Button, DismissibleTag, Dropdown, NumberInput, TextInput, Toggle } from "@carbon/react";
+import "@assets/styles/dialogs/SettingsCarbon.scss";
+import SettingsInfo from "./SettingsInfo";
+import { FolderOpen } from "@phosphor-icons/react";
+import CarbonSlider from "../../../Shared/CarbonSlider";
 import ColorPicker from "../../../Shared/ColorPicker";
 import NotificationFilePicker from "../../../Shared/NotificationFilePicker";
 import clsx from "clsx";
 import { DEFAULT_CHAT_HISTORY_LENGTH, DEFAULT_SCROLL_SEEK_VELOCITY } from "@utils/constants";
+import { useDebounceCallback } from "../../../../utils/hooks";
 import TelemetryHealth from "./TelemetryHealth";
 import ProblemReport from "./ProblemReport";
 
+const THEME_OPTIONS = [
+  { value: "default", label: "Default" },
+  { value: "dark", label: "Dark" },
+  { value: "blue", label: "Blue" },
+  { value: "purple", label: "Purple" },
+  { value: "red", label: "Red" },
+];
+
+const TIMESTAMP_OPTIONS = [
+  "disabled",
+  "h:mm",
+  "hh:mm",
+  "h:mm a",
+  "hh:mm a",
+  "h:mm:ss",
+  "hh:mm:ss",
+  "h:mm:ss a",
+  "hh:mm:ss a",
+].map((value) => ({ value, label: value === "disabled" ? "Disabled" : value }));
+
+const QUALITY_OPTIONS = ["best", "1080p60", "1080p", "720p60", "720p", "480p", "360p", "160p", "audio_only", "worst"].map(
+  (value) => ({ value, label: value }),
+);
+
+const optionToString = (item) => item?.label ?? "";
+
+// Keep dragging responsive without writing every intermediate value to disk.
+const SettingsSlider = ({ id, label, value, min, max, step, disabled = false, showValue = true, onCommit }) => {
+  const [current, setCurrent] = useState(value);
+  const latest = useRef(value);
+  const commitRef = useRef(onCommit);
+  commitRef.current = onCommit;
+  const persist = useDebounceCallback(
+    useCallback((next) => commitRef.current(next), []),
+    300,
+  );
+  const decimals = (String(step).split(".")[1] || "").length;
+
+  useEffect(() => {
+    latest.current = value;
+    setCurrent(value);
+  }, [value]);
+
+  return (
+    <div className="settingsCarbonSlider">
+      <CarbonSlider
+        id={id}
+        labelText={label}
+        hideLabel
+        hideTextInput
+        className="settingsCarbonControl"
+        min={min}
+        max={max}
+        step={step}
+        disabled={disabled}
+        value={current}
+        onChange={({ value: raw }) => {
+          const next = Number(Number(raw).toFixed(decimals));
+          if (!Number.isFinite(next) || next === latest.current) return;
+          latest.current = next;
+          setCurrent(next);
+          persist(next);
+        }}
+      />
+      {showValue && <span className="settingsCarbonSliderValue">{current}</span>}
+    </div>
+  );
+};
+
 const GeneralSection = ({ settingsData, onChange }) => {
+  const selectedTheme = THEME_OPTIONS.find(({ value }) => value === settingsData?.customTheme?.current) ?? THEME_OPTIONS[0];
+
   return (
     <div className="settingsContentGeneral">
       <div className="settingsContentSection">
@@ -27,22 +99,20 @@ const GeneralSection = ({ settingsData, onChange }) => {
                 active: settingsData?.general?.alwaysOnTop,
               })}>
               <div className="settingsItemTitleWithInfo">
-                <span className="settingsItemTitle">Always on Top</span>
-                <Tooltip delayDuration={100}>
-                  <TooltipTrigger asChild>
-                    <button className="settingsInfoIcon">
-                      <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>Keep the KickTalk window always visible above other applications</p>
-                  </TooltipContent>
-                </Tooltip>
+                <label id="settings-always-on-top-label" className="settingsItemTitle" htmlFor="settings-always-on-top">Always on Top</label>
+                <SettingsInfo label="Always on Top">
+                  <p>Keep the KickTalk window always visible above other applications</p>
+                </SettingsInfo>
               </div>
 
-              <Switch
-                checked={settingsData?.general?.alwaysOnTop || false}
-                onCheckedChange={(checked) =>
+              <Toggle
+                id="settings-always-on-top"
+                aria-labelledby="settings-always-on-top-label"
+                className="settingsCarbonControl settingsCarbonToggle"
+                size="sm"
+                hideLabel
+                toggled={settingsData?.general?.alwaysOnTop || false}
+                onToggle={(checked) =>
                   onChange("general", {
                     ...settingsData?.general,
                     alwaysOnTop: checked,
@@ -57,22 +127,20 @@ const GeneralSection = ({ settingsData, onChange }) => {
                 active: settingsData?.general?.autoUpdate !== false,
               })}>
               <div className="settingsItemTitleWithInfo">
-                <span className="settingsItemTitle">Auto Update</span>
-                <Tooltip delayDuration={100}>
-                  <TooltipTrigger asChild>
-                    <button className="settingsInfoIcon">
-                      <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>Automatically check for and download KickTalk updates on startup</p>
-                  </TooltipContent>
-                </Tooltip>
+                <label id="settings-auto-update-label" className="settingsItemTitle" htmlFor="settings-auto-update">Auto Update</label>
+                <SettingsInfo label="Auto Update">
+                  <p>Automatically check for and download KickTalk updates on startup</p>
+                </SettingsInfo>
               </div>
 
-              <Switch
-                checked={settingsData?.general?.autoUpdate !== false}
-                onCheckedChange={(checked) =>
+              <Toggle
+                id="settings-auto-update"
+                aria-labelledby="settings-auto-update-label"
+                className="settingsCarbonControl settingsCarbonToggle"
+                size="sm"
+                hideLabel
+                toggled={settingsData?.general?.autoUpdate !== false}
+                onToggle={(checked) =>
                   onChange("general", {
                     ...settingsData?.general,
                     autoUpdate: checked,
@@ -87,22 +155,20 @@ const GeneralSection = ({ settingsData, onChange }) => {
                 active: settingsData?.general?.wrapChatroomsList,
               })}>
               <div className="settingsItemTitleWithInfo">
-                <span className="settingsItemTitle">Wrap Chatrooms List</span>
-                <Tooltip delayDuration={100}>
-                  <TooltipTrigger asChild>
-                    <button className="settingsInfoIcon">
-                      <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>Allow chatroom tabs to wrap to multiple lines when there are many open</p>
-                  </TooltipContent>
-                </Tooltip>
+                <label id="settings-wrap-chatrooms-label" className="settingsItemTitle" htmlFor="settings-wrap-chatrooms">Wrap Chatrooms List</label>
+                <SettingsInfo label="Wrap Chatrooms List">
+                  <p>Allow chatroom tabs to wrap to multiple lines when there are many open</p>
+                </SettingsInfo>
               </div>
 
-              <Switch
-                checked={settingsData?.general?.wrapChatroomsList || false}
-                onCheckedChange={(checked) =>
+              <Toggle
+                id="settings-wrap-chatrooms"
+                aria-labelledby="settings-wrap-chatrooms-label"
+                className="settingsCarbonControl settingsCarbonToggle"
+                size="sm"
+                hideLabel
+                toggled={settingsData?.general?.wrapChatroomsList || false}
+                onToggle={(checked) =>
                   onChange("general", {
                     ...settingsData?.general,
                     wrapChatroomsList: checked,
@@ -118,25 +184,23 @@ const GeneralSection = ({ settingsData, onChange }) => {
               })}
             >
               <div className="settingsItemTitleWithInfo">
-                <span className="settingsItemTitle">Compact Chatroom List</span>
-                <Tooltip delayDuration={100}>
-                  <TooltipTrigger asChild>
-                    <button className="settingsInfoIcon">
-                      <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>
-                      Display chatroom tabs in a more compact layout to save
-                      space
-                    </p>
-                  </TooltipContent>
-                </Tooltip>
+                <label id="settings-compact-chatrooms-label" className="settingsItemTitle" htmlFor="settings-compact-chatrooms">Compact Chatroom List</label>
+                <SettingsInfo label="Compact Chatroom List">
+                  <p>
+                    Display chatroom tabs in a more compact layout to save
+                    space
+                  </p>
+                </SettingsInfo>
               </div>
 
-              <Switch
-                checked={settingsData?.general?.compactChatroomsList || false}
-                onCheckedChange={(checked) =>
+              <Toggle
+                id="settings-compact-chatrooms"
+                aria-labelledby="settings-compact-chatrooms-label"
+                className="settingsCarbonControl settingsCarbonToggle"
+                size="sm"
+                hideLabel
+                toggled={settingsData?.general?.compactChatroomsList || false}
+                onToggle={(checked) =>
                   onChange("general", {
                     ...settingsData?.general,
                     compactChatroomsList: checked,
@@ -151,22 +215,22 @@ const GeneralSection = ({ settingsData, onChange }) => {
                 active: settingsData?.general?.showTabImages,
               })}>
               <div className="settingsItemTitleWithInfo">
-                <span className="settingsItemTitle">Show Tab Images</span>
-                <Tooltip delayDuration={100}>
-                  <TooltipTrigger asChild>
-                    <button className="settingsInfoIcon">
-                      <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>Display streamer profile pictures in chatroom tabs</p>
-                  </TooltipContent>
-                </Tooltip>
+                <label id="settings-tab-images-label" className="settingsItemTitle" htmlFor="settings-tab-images">
+                  Show Tab Images
+                </label>
+                <SettingsInfo label="Show Tab Images">
+                  <p>Display streamer profile pictures in chatroom tabs</p>
+                </SettingsInfo>
               </div>
 
-              <Switch
-                checked={settingsData?.general?.showTabImages || false}
-                onCheckedChange={(checked) =>
+              <Toggle
+                id="settings-tab-images"
+                aria-labelledby="settings-tab-images-label"
+                className="settingsCarbonControl settingsCarbonToggle"
+                size="sm"
+                hideLabel
+                toggled={settingsData?.general?.showTabImages ?? false}
+                onToggle={(checked) =>
                   onChange("general", {
                     ...settingsData?.general,
                     showTabImages: checked,
@@ -181,22 +245,20 @@ const GeneralSection = ({ settingsData, onChange }) => {
                 active: settingsData?.general?.animateEmotes !== false,
               })}>
               <div className="settingsItemTitleWithInfo">
-                <span className="settingsItemTitle">Animate Emotes</span>
-                <Tooltip delayDuration={100}>
-                  <TooltipTrigger asChild>
-                    <button className="settingsInfoIcon">
-                      <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>Off shows Kick and 7TV emotes as a still frame. Animation also pauses while KickTalk is hidden or minimized.</p>
-                  </TooltipContent>
-                </Tooltip>
+                <label id="settings-animate-emotes-label" className="settingsItemTitle" htmlFor="settings-animate-emotes">Animate Emotes</label>
+                <SettingsInfo label="Animate Emotes">
+                  <p>Off shows Kick and 7TV emotes as a still frame. Animation also pauses while KickTalk is hidden or minimized.</p>
+                </SettingsInfo>
               </div>
 
-              <Switch
-                checked={settingsData?.general?.animateEmotes !== false}
-                onCheckedChange={(checked) =>
+              <Toggle
+                id="settings-animate-emotes"
+                aria-labelledby="settings-animate-emotes-label"
+                className="settingsCarbonControl settingsCarbonToggle"
+                size="sm"
+                hideLabel
+                toggled={settingsData?.general?.animateEmotes !== false}
+                onToggle={(checked) =>
                   onChange("general", {
                     ...settingsData?.general,
                     animateEmotes: checked,
@@ -212,131 +274,57 @@ const GeneralSection = ({ settingsData, onChange }) => {
               })}>
               <div className="settingsItemTitleWithInfo">
                 <span className="settingsItemTitle">Show Timestamps</span>
-                <Tooltip delayDuration={100}>
-                  <TooltipTrigger asChild>
-                    <button className="settingsInfoIcon">
-                      <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>Display timestamps next to chat messages (12-hour vs 24-hour, with/without seconds)</p>
-                  </TooltipContent>
-                </Tooltip>
+                <SettingsInfo label="Show Timestamps">
+                  <p>Display timestamps next to chat messages (12-hour vs 24-hour, with/without seconds)</p>
+                </SettingsInfo>
               </div>
 
-              <DropdownMenu value={settingsData?.general?.timestampFormat}>
-                <DropdownMenuTrigger asChild>
-                  <button className="timestampFormat">
-                    {settingsData?.general?.timestampFormat === "disabled" ? "Disabled" : settingsData?.general?.timestampFormat}
-                    <CaretDownIcon size={14} weight="fill" aria-label="Chevron" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent side="bottom">
-                  <DropdownMenuItem
-                    onClick={() => onChange("general", { ...settingsData?.general, timestampFormat: "disabled" })}
-                    value="disabled">
-                    Disabled
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("general", { ...settingsData?.general, timestampFormat: "h:mm" })}
-                    value="h:mm">
-                    h:mm
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("general", { ...settingsData?.general, timestampFormat: "hh:mm" })}
-                    value="hh:mm">
-                    hh:mm
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("general", { ...settingsData?.general, timestampFormat: "h:mm a" })}
-                    value="h:mm a">
-                    h:mm a
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("general", { ...settingsData?.general, timestampFormat: "hh:mm a" })}
-                    value="hh:mm a">
-                    hh:mm a
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("general", { ...settingsData?.general, timestampFormat: "h:mm:ss" })}
-                    value="h:mm:ss">
-                    h:mm:ss
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("general", { ...settingsData?.general, timestampFormat: "hh:mm:ss" })}
-                    value="hh:mm:ss">
-                    hh:mm:ss
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("general", { ...settingsData?.general, timestampFormat: "h:mm:ss a" })}
-                    value="h:mm:ss a">
-                    h:mm:ss a
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("general", { ...settingsData?.general, timestampFormat: "hh:mm:ss a" })}
-                    value="hh:mm:ss a">
-                    hh:mm:ss a
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <Dropdown
+                id="settings-timestamp-format"
+                titleText="Show Timestamps"
+                label="Show Timestamps"
+                className="settingsCarbonControl settingsCarbonDropdown"
+                size="sm"
+                hideLabel
+                autoAlign
+                items={TIMESTAMP_OPTIONS}
+                itemToString={optionToString}
+                selectedItem={TIMESTAMP_OPTIONS.find(({ value }) => value === settingsData?.general?.timestampFormat) ?? null}
+                onChange={({ selectedItem }) =>
+                  selectedItem && onChange("general", { ...settingsData?.general, timestampFormat: selectedItem.value })
+                }
+              />
             </div>
           </div>
           <div className="settingsItem">
             <div
               className={clsx("settingSwitchItem", {
-                active: settingsData?.customTheme?.current !== "default",
+                active: selectedTheme.value !== "default",
               })}>
               <div className="settingsItemTitleWithInfo">
                 <span className="settingsItemTitle">Theme</span>
-                <Tooltip delayDuration={100}>
-                  <TooltipTrigger asChild>
-                    <button className="settingsInfoIcon">
-                      <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>Select the theme you want to use for the app</p>
-                  </TooltipContent>
-                </Tooltip>
+                <SettingsInfo label="Theme">
+                  <p>Select the theme you want to use for the app</p>
+                </SettingsInfo>
               </div>
 
-              <DropdownMenu value={settingsData?.customTheme?.current || "default"}>
-                <DropdownMenuTrigger asChild>
-                  <button className="timestampFormat">
-                    {settingsData?.customTheme?.current === "default"
-                      ? "Default"
-                      : settingsData?.customTheme?.current.charAt(0).toUpperCase() + settingsData?.customTheme?.current.slice(1)}
-                    <CaretDownIcon size={14} weight="fill" aria-label="Chevron" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent side="bottom">
-                  <DropdownMenuItem
-                    onClick={() => onChange("customTheme", { ...settingsData?.customTheme, current: "default" })}
-                    value="default">
-                    Default
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("customTheme", { ...settingsData?.customTheme, current: "dark" })}
-                    value="dark">
-                    Dark
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("customTheme", { ...settingsData?.customTheme, current: "blue" })}
-                    value="blue">
-                    Blue
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("customTheme", { ...settingsData?.customTheme, current: "purple" })}
-                    value="purple">
-                    Purple
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("customTheme", { ...settingsData?.customTheme, current: "red" })}
-                    value="red">
-                    Red
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <Dropdown
+                id="settings-theme"
+                titleText="Theme"
+                label="Theme"
+                className="settingsCarbonControl settingsCarbonDropdown"
+                size="sm"
+                hideLabel
+                autoAlign
+                direction="top"
+                items={THEME_OPTIONS}
+                selectedItem={selectedTheme}
+                onChange={({ selectedItem }) => {
+                  if (selectedItem) {
+                    onChange("customTheme", { ...settingsData?.customTheme, current: selectedItem.value });
+                  }
+                }}
+              />
             </div>
           </div>
         </div>
@@ -363,25 +351,23 @@ const ChatroomSection = ({ settingsData, onChange }) => {
               active: settingsData?.chatrooms?.batching,
             })}>
             <div className="settingsItemTitleWithInfo">
-              <span className="settingsItemTitle">Enable Batching</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>
-                    Enable <b>Visual</b> batching of messages. This means that messages will be displayed in a batch, rather than
-                    one by one.
-                  </p>
-                </TooltipContent>
-              </Tooltip>
+              <label id="settings-batching-label" className="settingsItemTitle" htmlFor="settings-batching">Enable Batching</label>
+              <SettingsInfo label="Enable Batching">
+                <p>
+                  Enable <b>Visual</b> batching of messages. This means that messages will be displayed in a batch, rather than
+                  one by one.
+                </p>
+              </SettingsInfo>
             </div>
 
-            <Switch
-              checked={settingsData?.chatrooms?.batching || false}
-              onCheckedChange={(checked) =>
+            <Toggle
+              id="settings-batching"
+              aria-labelledby="settings-batching-label"
+              className="settingsCarbonControl settingsCarbonToggle"
+              size="sm"
+              hideLabel
+              toggled={settingsData?.chatrooms?.batching || false}
+              onToggle={(checked) =>
                 onChange("chatrooms", {
                   ...settingsData?.chatrooms,
                   batching: checked,
@@ -397,30 +383,20 @@ const ChatroomSection = ({ settingsData, onChange }) => {
             })}>
             <div className="settingsItemTitleWithInfo">
               <span className="settingsItemTitle">Batching Interval</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>The interval at which the chatroom will batch messages (in milliseconds)</p>
-                </TooltipContent>
-              </Tooltip>
+              <SettingsInfo label="Batching Interval">
+                <p>The interval at which the chatroom will batch messages (in milliseconds)</p>
+              </SettingsInfo>
             </div>
 
-            <Slider
-              className="settingsSlider"
-              defaultValue={[settingsData?.chatrooms?.batchingInterval || 0]}
-              max={1000}
+            <SettingsSlider
+              id="settings-batching-interval"
+              label="Batching Interval"
+              value={settingsData?.chatrooms?.batchingInterval || 0}
               min={0}
+              max={1000}
               step={100}
               disabled={!settingsData?.chatrooms?.batching}
-              showTooltip={true}
-              onValueChange={(value) => {
-                if (!value.length) return;
-                onChange("chatrooms", { ...settingsData?.chatrooms, batchingInterval: value[0] });
-              }}
+              onCommit={(value) => onChange("chatrooms", { ...settingsData?.chatrooms, batchingInterval: value })}
             />
           </div>
         </div>
@@ -441,32 +417,24 @@ const ChatroomSection = ({ settingsData, onChange }) => {
                   {scrollSeekVelocity === 0 ? "Off" : `${scrollSeekVelocity}`}
                 </span>
               </span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>
-                    Adjust how quickly chat switches to lightweight placeholders while scrolling. Set to 0 to
-                    disable placeholders entirely.
-                  </p>
-                </TooltipContent>
-              </Tooltip>
+              <SettingsInfo label="Scroll Placeholder Sensitivity">
+                <p>
+                  Adjust how quickly chat switches to lightweight placeholders while scrolling. Set to 0 to
+                  disable placeholders entirely.
+                </p>
+              </SettingsInfo>
             </div>
 
-            <Slider
-              className="settingsSlider"
-              defaultValue={[scrollSeekVelocity]}
-              max={2000}
+            <SettingsSlider
+              id="settings-scroll-seek-velocity"
+              label="Scroll Placeholder Sensitivity"
+              value={scrollSeekVelocity}
               min={0}
+              max={2000}
               step={50}
-              showTooltip={true}
-              onValueChange={(value) => {
-                if (!value.length) return;
-
-                const nextValue = Number(value[0]);
+              showValue={false}
+              onCommit={(value) => {
+                const nextValue = Number(value);
                 if (!Number.isFinite(nextValue)) return;
 
                 const clampedValue = Math.max(0, Math.min(Math.round(nextValue), 2000));
@@ -485,22 +453,20 @@ const ChatroomSection = ({ settingsData, onChange }) => {
               active: settingsData?.chatrooms?.showModActions,
             })}>
             <div className="settingsItemTitleWithInfo">
-              <span className="settingsItemTitle">Show Mod Actions</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>Display moderation actions (timeouts, bans, etc.) in chat</p>
-                </TooltipContent>
-              </Tooltip>
+              <label id="settings-mod-actions-label" className="settingsItemTitle" htmlFor="settings-mod-actions">Show Mod Actions</label>
+              <SettingsInfo label="Show Mod Actions">
+                <p>Display moderation actions (timeouts, bans, etc.) in chat</p>
+              </SettingsInfo>
             </div>
 
-            <Switch
-              checked={settingsData?.chatrooms?.showModActions || false}
-              onCheckedChange={(checked) =>
+            <Toggle
+              id="settings-mod-actions"
+              aria-labelledby="settings-mod-actions-label"
+              className="settingsCarbonControl settingsCarbonToggle"
+              size="sm"
+              hideLabel
+              toggled={settingsData?.chatrooms?.showModActions || false}
+              onToggle={(checked) =>
                 onChange("chatrooms", {
                   ...settingsData?.chatrooms,
                   showModActions: checked,
@@ -515,22 +481,20 @@ const ChatroomSection = ({ settingsData, onChange }) => {
               active: settingsData?.chatrooms?.showInfoBar,
             })}>
             <div className="settingsItemTitleWithInfo">
-              <span className="settingsItemTitle">Show Chat Mode Bar</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>Display the info bar above chat input showing current chat modes (emote only, followers only, etc.)</p>
-                </TooltipContent>
-              </Tooltip>
+              <label id="settings-info-bar-label" className="settingsItemTitle" htmlFor="settings-info-bar">Show Chat Mode Bar</label>
+              <SettingsInfo label="Show Chat Mode Bar">
+                <p>Show an icon beside the emote buttons for active chat modes (slow mode, followers only, etc.), and a notice above chat input when a mode blocks you from sending</p>
+              </SettingsInfo>
             </div>
 
-            <Switch
-              checked={settingsData?.chatrooms?.showInfoBar || false}
-              onCheckedChange={(checked) =>
+            <Toggle
+              id="settings-info-bar"
+              aria-labelledby="settings-info-bar-label"
+              className="settingsCarbonControl settingsCarbonToggle"
+              size="sm"
+              hideLabel
+              toggled={settingsData?.chatrooms?.showInfoBar || false}
+              onToggle={(checked) =>
                 onChange("chatrooms", {
                   ...settingsData?.chatrooms,
                   showInfoBar: checked,
@@ -545,34 +509,29 @@ const ChatroomSection = ({ settingsData, onChange }) => {
           })}>
             <div className="settingsItemTitleWithInfo">
               <span className="settingsItemTitle">Chat History Length</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>Number of messages to keep in chat history. Higher values use more memory but let you scroll back further.</p>
-                </TooltipContent>
-              </Tooltip>
+              <SettingsInfo label="Chat History Length">
+                <p>Number of messages to keep in chat history. Higher values use more memory but let you scroll back further.</p>
+              </SettingsInfo>
             </div>
 
-            <input
-              type="number"
-              min="1"
-              max="2000"
-              step="1"
+            <NumberInput
+              id="settings-chat-history-length"
+              label="Chat History Length"
+              hideLabel
+              className="settingsCarbonField narrow"
+              size="sm"
+              min={1}
+              max={2000}
+              step={1}
+              disableWheel
               value={settingsData?.chatHistory?.chatHistoryLength || DEFAULT_CHAT_HISTORY_LENGTH}
-              onChange={(e) => {
-                const value = Math.min(2000, Math.max(1, parseInt(e.target.value) || DEFAULT_CHAT_HISTORY_LENGTH));
-                onChange("chatHistory", { 
-                  ...settingsData?.chatHistory, 
-                  chatHistoryLength: value 
+              onChange={(_event, { value }) => {
+                const length = Math.min(2000, Math.max(1, parseInt(value) || DEFAULT_CHAT_HISTORY_LENGTH));
+                onChange("chatHistory", {
+                  ...settingsData?.chatHistory,
+                  chatHistoryLength: length,
                 });
               }}
-              className={clsx("numericInput", {
-                active: (settingsData?.chatHistory?.chatHistoryLength || DEFAULT_CHAT_HISTORY_LENGTH) !== DEFAULT_CHAT_HISTORY_LENGTH,
-              })}
             />
           </div>
         </div>
@@ -596,22 +555,20 @@ const CosmeticsSection = ({ settingsData, onChange }) => {
               active: settingsData?.sevenTV?.emotes,
             })}>
             <div className="settingsItemTitleWithInfo">
-              <span className="settingsItemTitle">7TV Emotes</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>Enable 7TV emotes in chat messages and emote picker</p>
-                </TooltipContent>
-              </Tooltip>
+              <label id="settings-seventv-emotes-label" className="settingsItemTitle" htmlFor="settings-seventv-emotes">7TV Emotes</label>
+              <SettingsInfo label="7TV Emotes">
+                <p>Enable 7TV emotes in chat messages and emote picker</p>
+              </SettingsInfo>
             </div>
 
-            <Switch
-              checked={settingsData?.sevenTV?.emotes || false}
-              onCheckedChange={(checked) =>
+            <Toggle
+              id="settings-seventv-emotes"
+              aria-labelledby="settings-seventv-emotes-label"
+              className="settingsCarbonControl settingsCarbonToggle"
+              size="sm"
+              hideLabel
+              toggled={settingsData?.sevenTV?.emotes || false}
+              onToggle={(checked) =>
                 onChange("sevenTV", {
                   ...settingsData?.sevenTV,
                   emotes: checked,
@@ -627,9 +584,14 @@ const CosmeticsSection = ({ settingsData, onChange }) => {
                       })}>
                       <span className="settingsItemTitle">7TV Paints</span>
 
-                      <Switch
-                        checked={settingsData?.sevenTV?.paints || false}
-                        onCheckedChange={(checked) =>
+                      <Toggle
+                        id="settings-seventv-paints"
+                        aria-labelledby="settings-seventv-paints-label"
+                        className="settingsCarbonControl settingsCarbonToggle"
+                        size="sm"
+                        hideLabel
+                        toggled={settingsData?.sevenTV?.paints || false}
+                        onToggle={(checked) =>
                           changeSetting("sevenTV", {
                             ...settingsData?.sevenTV,
                             paints: checked,
@@ -645,9 +607,14 @@ const CosmeticsSection = ({ settingsData, onChange }) => {
                       })}>
                       <span className="settingsItemTitle">7TV Badges</span>
 
-                      <Switch
-                        checked={settingsData?.sevenTV?.badges || false}
-                        onCheckedChange={(checked) =>
+                      <Toggle
+                        id="settings-seventv-badges"
+                        aria-labelledby="settings-seventv-badges-label"
+                        className="settingsCarbonControl settingsCarbonToggle"
+                        size="sm"
+                        hideLabel
+                        toggled={settingsData?.sevenTV?.badges || false}
+                        onToggle={(checked) =>
                           changeSetting("sevenTV", {
                             ...settingsData?.sevenTV,
                             badges: checked,
@@ -689,6 +656,16 @@ const NotificationsSection = ({ settingsData, onChange }) => {
     [settingsData?.notifications?.phrases, onChange],
   );
 
+  const removePhrase = useCallback(
+    (phrase) => {
+      onChange("notifications", {
+        ...settingsData?.notifications,
+        phrases: settingsData?.notifications?.phrases.filter((p) => p !== phrase),
+      });
+    },
+    [settingsData?.notifications, onChange],
+  );
+
   const getNotificationFiles = useCallback(async () => {
     const files = await window.app.notificationSounds.getAvailable();
     return files;
@@ -708,22 +685,20 @@ const NotificationsSection = ({ settingsData, onChange }) => {
               active: settingsData?.notifications?.enabled,
             })}>
             <div className="settingsItemTitleWithInfo">
-              <span className="settingsItemTitle">Enable Notifications</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>Enable desktop notifications when mentioned or highlighted phrases are detected</p>
-                </TooltipContent>
-              </Tooltip>
+              <label id="settings-notifications-enabled-label" className="settingsItemTitle" htmlFor="settings-notifications-enabled">Enable Notifications</label>
+              <SettingsInfo label="Enable Notifications">
+                <p>Enable desktop notifications when mentioned or highlighted phrases are detected</p>
+              </SettingsInfo>
             </div>
 
-            <Switch
-              checked={settingsData?.notifications?.enabled || false}
-              onCheckedChange={(checked) =>
+            <Toggle
+              id="settings-notifications-enabled"
+              aria-labelledby="settings-notifications-enabled-label"
+              className="settingsCarbonControl settingsCarbonToggle"
+              size="sm"
+              hideLabel
+              toggled={settingsData?.notifications?.enabled || false}
+              onToggle={(checked) =>
                 onChange("notifications", {
                   ...settingsData?.notifications,
                   enabled: checked,
@@ -739,22 +714,20 @@ const NotificationsSection = ({ settingsData, onChange }) => {
               active: settingsData?.notifications?.sound,
             })}>
             <div className="settingsItemTitleWithInfo">
-              <span className="settingsItemTitle">PlayIcon Sound</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>PlayIcon a sound when notifications are triggered</p>
-                </TooltipContent>
-              </Tooltip>
+              <label id="settings-notifications-sound-label" className="settingsItemTitle" htmlFor="settings-notifications-sound">Play Sound</label>
+              <SettingsInfo label="Play Sound">
+                <p>Play a sound when notifications are triggered</p>
+              </SettingsInfo>
             </div>
 
-            <Switch
-              checked={settingsData?.notifications?.sound || false}
-              onCheckedChange={(checked) =>
+            <Toggle
+              id="settings-notifications-sound"
+              aria-labelledby="settings-notifications-sound-label"
+              className="settingsCarbonControl settingsCarbonToggle"
+              size="sm"
+              hideLabel
+              toggled={settingsData?.notifications?.sound || false}
+              onToggle={(checked) =>
                 onChange("notifications", {
                   ...settingsData?.notifications,
                   sound: checked,
@@ -769,33 +742,20 @@ const NotificationsSection = ({ settingsData, onChange }) => {
             })}>
             <div className="settingsItemTitleWithInfo">
               <span className="settingsItemTitle">Volume</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>Adjust the volume level for notification sounds</p>
-                </TooltipContent>
-              </Tooltip>
+              <SettingsInfo label="Volume">
+                <p>Adjust the volume level for notification sounds</p>
+              </SettingsInfo>
             </div>
 
-            <Slider
-              className="settingsSlider"
-              defaultValue={[settingsData?.notifications?.volume || 0.1]}
-              max={1}
+            <SettingsSlider
+              id="settings-notifications-volume"
+              label="Volume"
+              value={settingsData?.notifications?.volume ?? 0.1}
               min={0}
+              max={1}
               step={0.1}
               disabled={!settingsData?.notifications?.sound}
-              showTooltip={true}
-              onValueChange={(value) => {
-                if (!value.length) return;
-                onChange("notifications", {
-                  ...settingsData?.notifications,
-                  volume: value[0],
-                });
-              }}
+              onCommit={(value) => onChange("notifications", { ...settingsData?.notifications, volume: value })}
             />
           </div>
           <div
@@ -804,24 +764,19 @@ const NotificationsSection = ({ settingsData, onChange }) => {
             })}>
             <div className="settingsItemTitleWithInfo">
               <span className="settingsItemTitle">Upload Sound</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>Upload a custom sound file to play when notifications are triggered (mp3 or wav)</p>
-                </TooltipContent>
-              </Tooltip>
+              <SettingsInfo label="Upload Sound">
+                <p>Upload a custom sound file to play when notifications are triggered (mp3 or wav)</p>
+              </SettingsInfo>
             </div>
 
-            <button
-              className="soundFileName"
+            <Button
+              kind="secondary"
+              size="sm"
+              renderIcon={FolderOpen}
               disabled={!settingsData?.notifications?.sound}
               onClick={() => window.app.notificationSounds.openFolder()}>
-              Select File <FolderOpen size={14} weight="fill" aria-label="Open Folder" />
-            </button>
+              Select File
+            </Button>
           </div>
           <div
             className={clsx("settingSliderItem settingsExtendedItem", {
@@ -829,16 +784,9 @@ const NotificationsSection = ({ settingsData, onChange }) => {
             })}>
             <div className="settingsItemTitleWithInfo">
               <span className="settingsItemTitle">Sound File</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>Select the sound file to play when notifications are triggered</p>
-                </TooltipContent>
-              </Tooltip>
+              <SettingsInfo label="Sound File">
+                <p>Select the sound file to play when notifications are triggered</p>
+              </SettingsInfo>
             </div>
 
             <NotificationFilePicker
@@ -856,22 +804,20 @@ const NotificationsSection = ({ settingsData, onChange }) => {
               active: settingsData?.notifications?.background,
             })}>
             <div className="settingsItemTitleWithInfo">
-              <span className="settingsItemTitle">Show Highlights</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>Highlight messages containing your username or custom phrases with a background color</p>
-                </TooltipContent>
-              </Tooltip>
+              <label id="settings-notifications-background-label" className="settingsItemTitle" htmlFor="settings-notifications-background">Show Highlights</label>
+              <SettingsInfo label="Show Highlights">
+                <p>Highlight messages containing your username or custom phrases with a background color</p>
+              </SettingsInfo>
             </div>
 
-            <Switch
-              checked={settingsData?.notifications?.background || false}
-              onCheckedChange={(checked) =>
+            <Toggle
+              id="settings-notifications-background"
+              aria-labelledby="settings-notifications-background-label"
+              className="settingsCarbonControl settingsCarbonToggle"
+              size="sm"
+              hideLabel
+              toggled={settingsData?.notifications?.background || false}
+              onToggle={(checked) =>
                 onChange("notifications", {
                   ...settingsData?.notifications,
                   background: checked,
@@ -886,16 +832,9 @@ const NotificationsSection = ({ settingsData, onChange }) => {
             })}>
             <div className="settingsItemTitleWithInfo">
               <span className="settingsItemTitle">Highlight Color</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>Choose the background color for highlighted messages</p>
-                </TooltipContent>
-              </Tooltip>
+              <SettingsInfo label="Highlight Color">
+                <p>Choose the background color for highlighted messages</p>
+              </SettingsInfo>
             </div>
 
             <ColorPicker
@@ -914,49 +853,34 @@ const NotificationsSection = ({ settingsData, onChange }) => {
             <div className="highlightPhrasesHeader">
               <div className="settingsItemTitleWithInfo">
                 <span className="settingsItemTitle">Highlight Phrases</span>
-                <Tooltip delayDuration={100}>
-                  <TooltipTrigger asChild>
-                    <button className="settingsInfoIcon">
-                      <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>Add custom words or phrases that will trigger highlights and notifications</p>
-                  </TooltipContent>
-                </Tooltip>
+                <SettingsInfo label="Highlight Phrases">
+                  <p>Add custom words or phrases that will trigger highlights and notifications</p>
+                </SettingsInfo>
               </div>
-              <div className="highlightAddPhrase">
-                <input type="text" placeholder="Add new phrase..." onKeyDown={handleAddPhrase} />
-              </div>
+              <TextInput
+                id="settings-highlight-phrase"
+                labelText="Add highlight phrase"
+                hideLabel
+                className="settingsCarbonField"
+                size="sm"
+                placeholder="Add new phrase..."
+                onKeyDown={handleAddPhrase}
+              />
             </div>
 
             <div className="highlightPhrases">
               {settingsData?.notifications?.phrases.length > 0 ? (
                 <>
                   {settingsData?.notifications?.phrases.map((phrase) => (
-                    <div
+                    <DismissibleTag
                       key={phrase}
-                      onMouseDown={(e) => {
-                        if (e.button === 1) {
-                          onChange("notifications", {
-                            ...settingsData?.notifications,
-                            phrases: settingsData?.notifications?.phrases.filter((p) => p !== phrase),
-                          });
-                        }
-                      }}
-                      className="highlightPhrase"
-                      title={phrase}>
-                      <span>{phrase}</span>
-                      <button
-                        onClick={() => {
-                          onChange("notifications", {
-                            ...settingsData?.notifications,
-                            phrases: settingsData?.notifications?.phrases.filter((p) => p !== phrase),
-                          });
-                        }}>
-                        &times;
-                      </button>
-                    </div>
+                      type="gray"
+                      text={phrase}
+                      title={`Remove ${phrase}`}
+                      dismissTooltipLabel={`Remove ${phrase}`}
+                      onMouseDown={(e) => e.button === 1 && removePhrase(phrase)}
+                      onClose={() => removePhrase(phrase)}
+                    />
                   ))}
                 </>
               ) : (
@@ -966,52 +890,51 @@ const NotificationsSection = ({ settingsData, onChange }) => {
           </div>
         </div>
       </div>
-
-      {/* Telemetry Section */}
-      <div className="settingsContentSection">
-        <div className="settingsSectionHeader">
-          <h4>Telemetry & Analytics</h4>
-          <p>Control data collection and usage analytics.</p>
-        </div>
-
-        <div className="settingsItems">
-          <div className="settingsItem">
-            <div
-              className={clsx("settingSwitchItem", {
-                active: settingsData?.telemetry?.enabled,
-              })}>
-              <div className="settingsItemTitleWithInfo">
-                <span className="settingsItemTitle">Enable Telemetry</span>
-                <Tooltip delayDuration={100}>
-                  <TooltipTrigger asChild>
-                    <button className="settingsInfoIcon">
-                      <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>Allow KickTalk to collect anonymous usage data to help improve the application. This includes app performance metrics, error reports, and feature usage statistics. No personal chat data is collected.</p>
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-
-              <Switch
-                checked={settingsData?.telemetry?.enabled || false}
-                onCheckedChange={(checked) =>
-                  onChange("telemetry", {
-                    ...settingsData?.telemetry,
-                    enabled: checked,
-                  })
-                }
-              />
-            </div>
-          </div>
-        </div>
-        <TelemetryHealth enabled={settingsData?.telemetry?.enabled === true} />
-        <ProblemReport />
-      </div>
     </div>
   );
 };
+
+const TelemetrySection = ({ settingsData, onChange }) => (
+  <div className="settingsContentSection">
+    <div className="settingsSectionHeader">
+      <h4>Telemetry & Analytics</h4>
+      <p>Control data collection and usage analytics.</p>
+    </div>
+
+    <div className="settingsItems">
+      <div className="settingsItem">
+        <div
+          className={clsx("settingSwitchItem", {
+            active: settingsData?.telemetry?.enabled,
+          })}>
+          <div className="settingsItemTitleWithInfo">
+            <label id="settings-telemetry-enabled-label" className="settingsItemTitle" htmlFor="settings-telemetry-enabled">Enable Telemetry</label>
+            <SettingsInfo label="Enable Telemetry">
+              <p>Allow KickTalk to collect anonymous usage data to help improve the application. This includes app performance metrics, error reports, and feature usage statistics. No personal chat data is collected.</p>
+            </SettingsInfo>
+          </div>
+
+          <Toggle
+            id="settings-telemetry-enabled"
+            aria-labelledby="settings-telemetry-enabled-label"
+            className="settingsCarbonControl settingsCarbonToggle"
+            size="sm"
+            hideLabel
+            toggled={settingsData?.telemetry?.enabled || false}
+            onToggle={(checked) =>
+              onChange("telemetry", {
+                ...settingsData?.telemetry,
+                enabled: checked,
+              })
+            }
+          />
+        </div>
+      </div>
+    </div>
+    <TelemetryHealth enabled={settingsData?.telemetry?.enabled === true} />
+    <ProblemReport />
+  </div>
+);
 
 const ExternalPlayersSection = ({ settingsData, onChange }) => {
   const [streamlinkInfo, setStreamlinkInfo] = useState({ available: false, path: "", checking: false });
@@ -1055,22 +978,20 @@ const ExternalPlayersSection = ({ settingsData, onChange }) => {
               active: settingsData?.streamlink?.enabled,
             })}>
             <div className="settingsItemTitleWithInfo">
-              <span className="settingsItemTitle">Enable Streamlink</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>Enable Streamlink integration to open streams in external media players. Requires Streamlink to be installed.</p>
-                </TooltipContent>
-              </Tooltip>
+              <label id="settings-streamlink-enabled-label" className="settingsItemTitle" htmlFor="settings-streamlink-enabled">Enable Streamlink</label>
+              <SettingsInfo label="Enable Streamlink">
+                <p>Enable Streamlink integration to open streams in external media players. Requires Streamlink to be installed.</p>
+              </SettingsInfo>
             </div>
 
-            <Switch
-              checked={settingsData?.streamlink?.enabled || false}
-              onCheckedChange={async (checked) => {
+            <Toggle
+              id="settings-streamlink-enabled"
+              aria-labelledby="settings-streamlink-enabled-label"
+              className="settingsCarbonControl settingsCarbonToggle"
+              size="sm"
+              hideLabel
+              toggled={settingsData?.streamlink?.enabled || false}
+              onToggle={async (checked) => {
                 if (checked) {
                   try {
                     const { available, path } = await window.app.utils.checkStreamlinkAvailable();
@@ -1109,24 +1030,21 @@ const ExternalPlayersSection = ({ settingsData, onChange }) => {
               active: settingsData?.streamlink?.enabled && (settingsData?.streamlink?.kickLowLatency ?? true),
             })}>
             <div className="settingsItemTitleWithInfo">
-              <label className="settingsItemTitle" htmlFor="streamlink-kick-low-latency">Kick Low Latency</label>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="About Kick Low Latency" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>Enable Kick low-latency mode on the next stream launch. On by default. This toggle controls --kick-low-latency, including any saved copies in Custom Arguments.</p>
-                </TooltipContent>
-              </Tooltip>
+              <label id="streamlink-kick-low-latency-label" className="settingsItemTitle" htmlFor="streamlink-kick-low-latency">Kick Low Latency</label>
+              <SettingsInfo label="Kick Low Latency">
+                <p>Enable Kick low-latency mode on the next stream launch. On by default. This toggle controls --kick-low-latency, including any saved copies in Custom Arguments.</p>
+              </SettingsInfo>
             </div>
 
-            <Switch
+            <Toggle
               id="streamlink-kick-low-latency"
-              checked={settingsData?.streamlink?.kickLowLatency ?? true}
+              aria-labelledby="streamlink-kick-low-latency-label"
+              className="settingsCarbonControl settingsCarbonToggle"
+              size="sm"
+              hideLabel
+              toggled={settingsData?.streamlink?.kickLowLatency ?? true}
               disabled={!settingsData?.streamlink?.enabled}
-              onCheckedChange={(checked) =>
+              onToggle={(checked) =>
                 onChange("streamlink", {
                   ...settingsData?.streamlink,
                   kickLowLatency: checked,
@@ -1140,42 +1058,37 @@ const ExternalPlayersSection = ({ settingsData, onChange }) => {
           <div className={clsx("settingNumericItem")}> 
             <div className="settingsItemTitleWithInfo">
               <span className="settingsItemTitle">Streamlink Path</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>Detected Streamlink executable path. Click Refresh after installing or updating your PATH.</p>
-                </TooltipContent>
-              </Tooltip>
+              <SettingsInfo label="Streamlink Path">
+                <p>Detected Streamlink executable path. Click Refresh after installing or updating your PATH.</p>
+              </SettingsInfo>
             </div>
 
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <input
-                type="text"
+            <div className="settingsCarbonFieldGroup">
+              <TextInput
+                id="settings-streamlink-path"
+                labelText="Streamlink Path"
+                hideLabel
+                className="settingsCarbonField wide"
+                size="sm"
                 readOnly
                 placeholder={streamlinkInfo.checking ? "Checking..." : (streamlinkInfo.available ? streamlinkInfo.path : "Not installed")}
                 value={streamlinkInfo.available ? (streamlinkInfo.path || "") : ""}
                 disabled={!settingsData?.streamlink?.enabled}
-                className={clsx("settingTextInput")}
-                style={{ width: 300 }}
               />
-              <button
-                className="timestampFormat"
+              <Button
+                kind="secondary"
+                size="sm"
                 disabled={!settingsData?.streamlink?.enabled || streamlinkInfo.checking}
-                onClick={checkAvailability}
-              >
-                {streamlinkInfo.checking ? 'Refreshing...' : 'Refresh'}
-              </button>
+                onClick={checkAvailability}>
+                {streamlinkInfo.checking ? "Refreshing..." : "Refresh"}
+              </Button>
               {!streamlinkInfo.available && (
-                <button
-                  className="timestampFormat"
-                  onClick={() => window.app.utils.openExternal('https://streamlink.github.io/install.html')}
-                >
+                <Button
+                  kind="secondary"
+                  size="sm"
+                  onClick={() => window.app.utils.openExternal("https://streamlink.github.io/install.html")}>
                   Install Streamlink
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -1188,85 +1101,29 @@ const ExternalPlayersSection = ({ settingsData, onChange }) => {
             })}>
             <div className="settingsItemTitleWithInfo">
               <span className="settingsItemTitle">Stream Quality</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>Select preferred stream quality. Falls back to "best" if unavailable.</p>
-                </TooltipContent>
-              </Tooltip>
+              <SettingsInfo label="Stream Quality">
+                <p>Select preferred stream quality. Falls back to "best" if unavailable.</p>
+              </SettingsInfo>
             </div>
 
-            {settingsData?.streamlink?.enabled ? (
-              <DropdownMenu value={settingsData?.streamlink?.quality || "best"}>
-                <DropdownMenuTrigger asChild>
-                  <button className="timestampFormat">
-                    {settingsData?.streamlink?.quality || "best"}
-                    <CaretDownIcon size={14} weight="fill" aria-label="Chevron" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent side="bottom">
-                  <DropdownMenuItem
-                    onClick={() => onChange("streamlink", { ...settingsData?.streamlink, quality: "best" })}
-                    value="best">
-                    best
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("streamlink", { ...settingsData?.streamlink, quality: "1080p60" })}
-                    value="1080p60">
-                    1080p60
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("streamlink", { ...settingsData?.streamlink, quality: "1080p" })}
-                    value="1080p">
-                    1080p
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("streamlink", { ...settingsData?.streamlink, quality: "720p60" })}
-                    value="720p60">
-                    720p60
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("streamlink", { ...settingsData?.streamlink, quality: "720p" })}
-                    value="720p">
-                    720p
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("streamlink", { ...settingsData?.streamlink, quality: "480p" })}
-                    value="480p">
-                    480p
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("streamlink", { ...settingsData?.streamlink, quality: "360p" })}
-                    value="360p">
-                    360p
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("streamlink", { ...settingsData?.streamlink, quality: "160p" })}
-                    value="160p">
-                    160p
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("streamlink", { ...settingsData?.streamlink, quality: "audio_only" })}
-                    value="audio_only">
-                    audio_only
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => onChange("streamlink", { ...settingsData?.streamlink, quality: "worst" })}
-                    value="worst">
-                    worst
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : (
-              <button className="timestampFormat" disabled>
-                {settingsData?.streamlink?.quality || "best"}
-                <CaretDownIcon size={14} weight="fill" aria-label="Chevron" />
-              </button>
-            )}
+            <Dropdown
+              id="settings-stream-quality"
+              titleText="Stream Quality"
+              label="Stream Quality"
+              className="settingsCarbonControl settingsCarbonDropdown"
+              size="sm"
+              hideLabel
+              autoAlign
+              disabled={!settingsData?.streamlink?.enabled}
+              items={QUALITY_OPTIONS}
+              itemToString={optionToString}
+              selectedItem={
+                QUALITY_OPTIONS.find(({ value }) => value === (settingsData?.streamlink?.quality || "best")) ?? QUALITY_OPTIONS[0]
+              }
+              onChange={({ selectedItem }) =>
+                selectedItem && onChange("streamlink", { ...settingsData?.streamlink, quality: selectedItem.value })
+              }
+            />
           </div>
         </div>
 
@@ -1276,20 +1133,17 @@ const ExternalPlayersSection = ({ settingsData, onChange }) => {
           })}>
             <div className="settingsItemTitleWithInfo">
               <span className="settingsItemTitle">Player Command</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>Specify the media player command (default: "mpv"; e.g., "vlc", "/usr/bin/vlc"). Leave empty to use Streamlink's automatic player detection.</p>
-                </TooltipContent>
-              </Tooltip>
+              <SettingsInfo label="Player Command">
+                <p>Specify the media player command (default: "mpv"; e.g., "vlc", "/usr/bin/vlc"). Leave empty to use Streamlink's automatic player detection.</p>
+              </SettingsInfo>
             </div>
 
-            <input
-              type="text"
+            <TextInput
+              id="settings-streamlink-player"
+              labelText="Player Command"
+              hideLabel
+              className="settingsCarbonField wide"
+              size="sm"
               placeholder="Default: mpv (empty uses auto-detect)"
               value={settingsData?.streamlink?.player ?? "mpv"}
               disabled={!settingsData?.streamlink?.enabled}
@@ -1299,9 +1153,6 @@ const ExternalPlayersSection = ({ settingsData, onChange }) => {
                   player: e.target.value,
                 })
               }
-              className={clsx("settingTextInput", {
-                active: settingsData?.streamlink?.enabled && settingsData?.streamlink?.player,
-              })}
             />
           </div>
         </div>
@@ -1312,20 +1163,17 @@ const ExternalPlayersSection = ({ settingsData, onChange }) => {
           })}>
             <div className="settingsItemTitleWithInfo">
               <span className="settingsItemTitle">Custom Arguments</span>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <button className="settingsInfoIcon">
-                    <InfoIcon size={14} weight="fill" aria-label="InfoIcon" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>Additional Streamlink arguments, including player options via --player-args. Defaults to --player-args="--cache=no --speed=1.01" for mpv. Use the Kick Low Latency toggle for --kick-low-latency; it takes precedence over saved copies here. Leave empty to add no custom arguments.</p>
-                </TooltipContent>
-              </Tooltip>
+              <SettingsInfo label="Custom Arguments">
+                <p>Additional Streamlink arguments, including player options via --player-args. Defaults to --player-args="--cache=no --speed=1.01" for mpv. Use the Kick Low Latency toggle for --kick-low-latency; it takes precedence over saved copies here. Leave empty to add no custom arguments.</p>
+              </SettingsInfo>
             </div>
 
-            <input
-              type="text"
+            <TextInput
+              id="settings-streamlink-custom-args"
+              labelText="Custom Arguments"
+              hideLabel
+              className="settingsCarbonField wide"
+              size="sm"
               placeholder={'Default: --player-args="--cache=no --speed=1.01" (low latency uses toggle)'}
               value={settingsData?.streamlink?.customArgs ?? '--player-args="--cache=no --speed=1.01"'}
               disabled={!settingsData?.streamlink?.enabled}
@@ -1335,9 +1183,6 @@ const ExternalPlayersSection = ({ settingsData, onChange }) => {
                   customArgs: e.target.value,
                 })
               }
-              className={clsx("settingTextInput", {
-                active: settingsData?.streamlink?.enabled && settingsData?.streamlink?.customArgs,
-              })}
             />
           </div>
         </div>
@@ -1346,4 +1191,4 @@ const ExternalPlayersSection = ({ settingsData, onChange }) => {
   );
 };
 
-export { GeneralSection, ChatroomSection, CosmeticsSection, NotificationsSection, ExternalPlayersSection };
+export { GeneralSection, ChatroomSection, CosmeticsSection, NotificationsSection, TelemetrySection, ExternalPlayersSection };

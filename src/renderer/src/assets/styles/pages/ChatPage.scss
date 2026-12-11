@@ -1,7 +1,3 @@
-:root {
-  --chat-message-font-size: 16px;
-}
-
 .chatPageContainer {
   display: flex;
   flex-direction: column;
@@ -29,6 +25,8 @@
 }
 
 .chatContainer {
+  --chat-header-height: calc(var(--space-07) + var(--space-03));
+
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -42,38 +40,71 @@
 }
 
 .chatVirtuoso {
-  margin-bottom: 4px;
+  margin-bottom: var(--space-02);
 }
 
+// Messages fade out under the overlaid header, reaching the solid chat background at the top. The fade eases in
+// so most of it happens high in the header, and ends at the header's bottom so the oldest message stays fully
+// visible when scrolled to the top.
+.chatMessageScroller {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    rgb(0 0 0 / 0.1) calc(var(--chat-header-height) * 0.25),
+    rgb(0 0 0 / 0.3) calc(var(--chat-header-height) * 0.5),
+    rgb(0 0 0 / 0.6) calc(var(--chat-header-height) * 0.75),
+    #000 var(--chat-header-height)
+  );
+}
+
+// Keeps the oldest loaded message clear of the overlaid header when scrolled to the top.
+.chatHeaderSpacer {
+  height: var(--chat-header-height);
+}
+
+// Overlays the top of the message list so chat scrolls underneath the translucent header.
 .chatStreamerInfo {
   display: flex;
   align-items: center;
-  min-height: 48px;
-  padding: 0 16px;
+  min-height: var(--chat-header-height);
+  padding-inline: var(--space-03);
+  gap: var(--space-02);
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 10;
   justify-content: space-between;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.075);
-  background: rgba(255, 255, 255, 0.075);
   cursor: default;
 
+  // Same treatment as the pinned message: 55% layer with a blur, solid while hovered. It lives on a
+  // pseudo-element so the header does not become a backdrop root for the streamer card's own blur.
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: color-mix(in srgb, var(--cds-layer) 55%, transparent);
+    backdrop-filter: blur(8px);
+    transition: background-color 0.15s ease;
+  }
+
+  &:hover::before {
+    background: var(--cds-layer);
+  }
+
   .chatStreamerInfoContent {
-    flex: 1 1 25%;
+    flex: 0 1 25%;
+    min-width: 0;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-02);
 
     .streamerName {
-      font-size: 16px;
+      font-size: var(--type-body-lg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
       font-weight: 600;
-      color: rgba(255, 255, 255, 0.7);
-    }
-
-    .liveBadgeDot {
-      display: inline-block;
-      vertical-align: middle;
-      min-width: 6px;
-      min-height: 6px;
-      border-radius: 50%;
-      background-color: rgba(255, 0, 0, 0.7);
+      color: var(--cds-text-secondary);
     }
   }
 
@@ -81,14 +112,13 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    flex: 0 1 100%;
-    padding: 0 16px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    align-self: stretch;
+    flex: 1 1 0;
+    min-width: 0;
     text-align: center;
-    span {
-      color: rgba(255, 255, 255, 0.7);
+
+    > .chatStreamerLiveStatusTitle {
+      color: var(--cds-text-secondary);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -97,26 +127,26 @@
 
   .chatStreamerCard {
     position: absolute;
-    top: 40px;
+    top: 100%;
     left: 0;
     right: 0;
     width: 75%;
     max-width: 350px;
     height: max-content;
     overflow: hidden;
-    background: var(--bg-overlay);
-    border: 1px solid var(--border-primary);
+    background: color-mix(in srgb, var(--cds-layer) 60%, transparent);
+    border: 1px solid var(--cds-border-subtle);
     box-shadow: var(--shadow-dialog);
-    backdrop-filter: blur(3px);
-    border-radius: 6px;
-    padding: 16px;
-    z-index: 9999;
+    backdrop-filter: blur(8px);
+    border-radius: var(--radius-03);
+    padding: var(--space-04);
+    z-index: var(--z-05);
     margin: 0 auto;
 
     .chatStreamerCardContent {
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: var(--space-03);
 
       .chatStreamerCardHeader {
         display: flex;
@@ -126,8 +156,8 @@
         height: 100%;
 
         img {
-          border-radius: 6px;
-          border: 1px solid var(--border-primary);
+          border-radius: var(--radius-03);
+          border: 1px solid var(--cds-border-subtle);
           width: 90%;
           max-width: 250px;
           aspect-ratio: 16 / 9;
@@ -140,147 +170,94 @@
     .chatStreamerCardBody {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: var(--space-02);
 
       .chatStreamerCardTitle {
-        font-size: 16px;
+        font-size: var(--type-body-lg);
         line-height: 1.5;
         font-weight: 600;
         color: var(--text-secondary);
-        white-space: wrap;
+        overflow-wrap: anywhere;
       }
 
       p {
         font-size: 15px;
         color: var(--text-tertiary);
-        white-space: wrap;
+        overflow-wrap: anywhere;
       }
     }
   }
 
   .chatStreamerInfoActions {
-    flex: 1 1 25%;
+    flex: 0 1 25%;
     display: flex;
     justify-content: end;
+  }
 
-    button {
-      background: none;
-      border: none;
-      padding: 4px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border-radius: 4px;
-      cursor: pointer;
-    }
+  // Header text rests dimmed and comes up to full strength while the header is hovered.
+  .streamerName,
+  .chatStreamerLiveStatusTitle {
+    opacity: 0.55;
+    transition: opacity 0.15s ease;
+  }
 
-    .chattersBtn {
-      opacity: 0.5;
-      transition: opacity 0.2s ease;
-
-      &:hover {
-        opacity: 1;
-      }
-    }
-
-    .chatStreamerInfoModeratorBtn {
-      opacity: 1;
-      cursor: pointer;
-      transition: opacity 0.2s ease;
-
-      &.disabled {
-        opacity: 0.5;
-      }
-    }
-
-    .splitPaneCloseBtn {
-      opacity: 0.5;
-      transition: opacity 0.2s ease;
-
-      &:hover {
-        opacity: 1;
-      }
-    }
+  &:hover .streamerName,
+  &:hover .chatStreamerLiveStatusTitle {
+    opacity: 1;
   }
 }
 
-/** [Pinned Message] **/
-.pinnedMessageBtn {
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 4px;
-  border-radius: 4px;
-  display: none;
+// Chatters, pin and the pinned-message controls are minor actions: small, muted and dimmed at rest like the
+// chat-mode icon. The two-class prefix outranks Carbon's `.cds--btn--ghost:not([disabled]) svg`, which loads later.
+.chatStreamerInfoActions .chatMinorIconBtn.cds--btn--ghost,
+.pinnedMessageActions .chatMinorIconBtn.cds--btn--ghost {
+  opacity: 0.4;
+  transition: opacity 0.15s ease;
 
-  &:disabled {
-    opacity: 0.5;
-    pointer-events: none;
+  svg {
+    fill: var(--cds-icon-secondary);
   }
 
-  &.show {
-    display: flex;
-  }
+  &:hover,
+  &:focus-visible {
+    opacity: 1;
 
-  &.open {
-    &:hover img {
-      opacity: 1;
+    svg {
+      fill: var(--cds-icon-primary);
     }
-    img {
-      opacity: 1;
-    }
-  }
-
-  &:hover img {
-    opacity: 0.8;
-  }
-
-  img {
-    opacity: 0.4;
-    transition: opacity 0.2s ease;
   }
 }
 
 /** [Poll] **/
 
-.pollMessageBtn {
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 4px;
-  border-radius: 4px;
-
-  img {
-    opacity: 0.4;
-    transition: opacity 0.2s ease;
-  }
-
-  &.open {
-    img {
-      opacity: 1;
-    }
-  }
-}
-
 .poll {
-  background: linear-gradient(to bottom, #1d2621, #1f2d25);
-  border: 1px solid rgba(255, 255, 255, 0.1019607843);
+  background: color-mix(in srgb, var(--cds-layer) 55%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--cds-border-subtle);
   position: absolute;
   margin: 0 auto;
   left: 0;
   right: 0;
-  width: calc(100% - 16px);
-  box-shadow: 0px 4px 12px #030a04;
-  top: 56px;
-  border-radius: 6px;
+  width: calc(100% - 2 * var(--space-03));
+  box-shadow: 0px 4px 12px var(--poll-shadow-color);
+  top: calc(var(--chat-header-height) + var(--space-03));
+  border-radius: var(--radius-03);
   display: none;
-  gap: 16px;
+  gap: var(--space-03);
   flex-direction: column;
   overflow: hidden;
-  padding: 16px;
+  padding: var(--space-04);
   z-index: 9;
   max-height: 80px;
-  transition: max-height 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    max-height 0.2s cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 0.15s ease;
+
+  // Chat shows through while collapsed; reading or voting makes it solid.
+  &:hover,
+  &.expanded {
+    background: var(--cds-layer);
+  }
 
   &.expanded {
     max-height: 100%;
@@ -306,10 +283,11 @@
   .pollHeader {
     display: flex;
     justify-content: space-between;
+    gap: var(--space-02);
 
     > .pollHeaderInfo {
       display: flex;
-      gap: 8px;
+      gap: var(--space-03);
       flex-direction: column;
       flex-grow: 0;
       flex-basis: auto;
@@ -320,8 +298,8 @@
       }
 
       span {
-        color: #ccedda;
-        font-size: 20px;
+        color: var(--text-soft);
+        font-size: var(--type-title);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -331,39 +309,15 @@
 
     > .pollActions {
       display: flex;
-      gap: 4px;
-
-      button {
-        background: none;
-        border: 1px solid #39463f;
-        border-radius: 4px;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 40px;
-        height: 20px;
-        transition: border-color 0.2s ease;
-
-        &:hover {
-          border-color: #8fa99a;
-          > img {
-            opacity: 1;
-          }
-        }
-
-        > img {
-          opacity: 0.4;
-          transition: opacity 0.2s ease;
-        }
-      }
+      gap: var(--space-02);
+      flex: none;
     }
   }
 
   .pollOptions {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--space-02);
     opacity: 0;
     transition: opacity 0.15s ease-in-out;
 
@@ -378,132 +332,97 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    background-color: #2e3933;
-    border-radius: 6px;
-    border: 1px solid transparent;
-    padding: 12px;
+    background-color: var(--cds-button-secondary);
+    border-radius: var(--radius-03);
+    border: 1px solid var(--cds-border-subtle);
+    padding: var(--space-03);
     position: relative;
-    gap: 12px;
+    gap: var(--space-03);
     cursor: pointer;
     transition:
       background-color 0.2s ease,
       border-color 0.2s ease;
 
     &:hover {
-      background-color: #39453f;
+      background-color: var(--cds-button-secondary-hover);
+    }
 
-      .pollOptionBtn {
-        border-color: #7d9186;
-      }
+    &:active {
+      background-color: var(--cds-button-secondary-active);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--cds-focus);
+      outline-offset: -2px;
     }
 
     &.pollOptionVoted {
-      background-color: #ffe45d29;
-      border-color: #ffe45d;
+      background-color: var(--cds-layer-selected);
+      border-color: var(--cds-border-strong);
       cursor: default;
 
       .pollOptionBar > .pollOptionBarFill {
-        background-color: #ae930c;
+        background-color: color-mix(in srgb, var(--cds-text-primary) 12%, transparent);
       }
     }
 
     &.pollOptionWon {
-      background-color: #1a96452a;
-      border-color: #1a9645;
+      background-color: color-mix(in srgb, var(--cds-support-success) 10%, transparent);
+      border-color: color-mix(in srgb, var(--cds-support-success) 50%, transparent);
       overflow: hidden;
 
       &:hover {
-        background-color: #1a96452a;
+        background-color: color-mix(in srgb, var(--cds-support-success) 10%, transparent);
       }
 
       .pollOptionBar > .pollOptionBarFill {
-        background-color: #088d46;
-      }
-
-      .pollOptionVotedLabel {
-        span {
-          font-weight: 700;
-          border: 1px solid rgba(255, 255, 255, 0.163);
-          background: rgba(255, 255, 255, 0.163);
-          color: rgb(255, 255, 255, 0.8);
-          padding: 2px 4px;
-          font-size: 11px;
-          border-radius: 6px;
-        }
+        background-color: color-mix(in srgb, var(--cds-support-success) 22%, transparent);
       }
 
       .pollOptionLabel span {
-        color: #ffffff;
+        color: var(--cds-text-primary);
       }
     }
 
     .pollOptionLabel {
-      &.pollOptionLabelVoted,
-      &.pollOptionLabelWon {
-        > span {
-          color: #ffffff;
-        }
-      }
-
       .pollOptionLabelContent {
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: var(--space-02);
+        flex-wrap: wrap;
 
         > p {
-          color: #ffffff;
+          color: var(--cds-text-primary);
         }
 
         .pollOptionLabelStatus {
           display: flex;
           align-items: center;
-          gap: 2px;
-          border-radius: 4px;
+          gap: var(--space-01);
+          border-radius: var(--radius-02);
           font-size: 11px;
           font-weight: 700;
-          color: #ffffff;
+          color: var(--cds-text-primary);
 
           #pollOptionWonLabel,
           #pollOptionVotedLabel {
-            background-color: #ffffff38;
-            border: 1px solid #ffffff33;
+            background-color: var(--cds-tag-background-gray);
+            border: 1px solid var(--cds-tag-border-gray);
             font-weight: 800;
             display: flex;
             align-items: center;
             width: fit-content;
-            gap: 8px;
-            color: rgb(255, 255, 255, 0.9);
-            padding: 2px 4px;
-            font-size: 12px;
-            border-radius: 4px;
+            gap: var(--space-03);
+            color: var(--cds-tag-color-gray);
+            padding: var(--space-01) var(--space-02);
+            font-size: var(--type-caption);
+            border-radius: var(--radius-02);
           }
 
           #pollOptionWonLabel {
-            background-color: #15e73438;
-            border: 1px solid #15e73438;
-            font-weight: 800;
-            color: rgb(255, 255, 255, 0.9);
-            padding: 2px 4px;
+            background-color: color-mix(in srgb, var(--cds-support-success) 18%, transparent);
+            border-color: color-mix(in srgb, var(--cds-support-success) 18%, transparent);
           }
-        }
-      }
-    }
-
-    &.pollOptionSelected {
-      background-color: #61746a;
-      border-color: #95b6a4;
-
-      .pollOptionBar > .pollOptionBarFill {
-        background-color: #088d4661;
-      }
-
-      .pollOptionLabel {
-        > p {
-          color: #ccedda;
-        }
-
-        > span {
-          color: #ccedda;
         }
       }
     }
@@ -517,8 +436,8 @@
       overflow: hidden;
 
       .pollOptionBarFill {
-        background-color: #ffffff0f;
-        border-radius: 6px;
+        background-color: color-mix(in srgb, var(--cds-text-primary) 6%, transparent);
+        border-radius: var(--radius-03);
         height: 100%;
         width: 0;
         left: 0;
@@ -527,33 +446,16 @@
       }
     }
 
-    .pollOptionBtn {
-      background: none;
-      border: 1.5px solid #516058;
-      cursor: pointer;
-      padding: 4px;
-      width: 20px;
-      height: 20px;
-      z-index: 2;
-      border-radius: 4px;
-      display: flex;
-      align-items: center;
-      transition: border-color 0.2s ease;
-
-      &.selected {
-        background-color: #1a96452a;
-        border-color: #1a9645;
-      }
-    }
-
     .pollOptionLabel {
       z-index: 2;
       display: flex;
       justify-content: space-between;
       flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
       align-items: center;
       font-weight: 500;
-      color: #8ba496;
+      color: var(--cds-text-secondary);
       transition: color 0.2s ease;
 
       > p {
@@ -566,32 +468,25 @@
     display: flex;
     flex-direction: column;
     opacity: 0;
-    gap: 16px;
+    gap: var(--space-03);
     transition: opacity 0.15s ease-in-out;
 
     .pollVoteButton {
-      width: 104px;
-      height: 40px;
-      background-color: #d0f8d8;
-      border-radius: 4px;
-      color: #18221a;
-      font-size: 13px;
-      font-weight: 700;
-      cursor: pointer;
+      align-self: flex-start;
     }
 
     .pollTimer {
-      background-color: #2e3933;
-      border-radius: 4px;
+      background-color: var(--cds-field);
+      border-radius: var(--radius-02);
       width: 100%;
       position: relative;
       height: 12px;
 
       span {
-        background-color: #b6e7cb;
+        background-color: var(--poll-timer-fill);
         height: 100%;
         width: 40px;
-        border-radius: 4px;
+        border-radius: var(--radius-02);
       }
     }
   }
@@ -604,19 +499,25 @@
   margin: 0 auto;
   left: 0;
   right: 0;
-  background: var(--pin-poll-message-bg);
-  backdrop-filter: blur(3px);
-  border: var(--pin-poll-message-border);
+  background: color-mix(in srgb, var(--cds-layer) 55%, transparent);
+  backdrop-filter: blur(8px);
+  transition: background-color 0.15s ease;
+  border: 1px solid var(--cds-border-subtle);
   box-shadow: var(--shadow-secondary);
-  width: calc(100% - 16px);
-  top: 56px;
-  border-radius: 6px;
+  width: calc(100% - 2 * var(--space-03));
+  top: calc(var(--chat-header-height) + var(--space-03));
+  border-radius: var(--radius-03);
   display: none;
-  gap: 4px;
+  gap: var(--space-02);
   flex-direction: column;
   overflow: hidden;
-  padding: 16px;
+  padding: var(--space-04);
   z-index: 9;
+
+  &:hover,
+  &.expanded {
+    background: var(--cds-layer);
+  }
 
   &.open {
     display: flex;
@@ -624,7 +525,8 @@
 
   &.expanded .pinnedMessageContent {
     white-space: normal;
-    margin-bottom: 8px;
+    overflow-wrap: anywhere;
+    margin-bottom: var(--space-02);
 
     > span {
       white-space: normal;
@@ -633,7 +535,7 @@
   }
 
   .pinnedMessageTop {
-    gap: 8px;
+    gap: var(--space-02);
     display: flex;
     flex-direction: column;
   }
@@ -641,15 +543,17 @@
 
 .pinnedMessageFooterContent {
   display: flex;
-  gap: 4px;
+  gap: var(--space-02);
+  flex-wrap: wrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--pin-poll-text);
-  font-size: 16px;
   font-weight: 600;
   align-items: center;
 
   > .chatroomBadge {
-    width: 18px;
-    height: 18px;
+    width: 14px;
+    height: 14px;
 
     > img {
       width: inherit;
@@ -661,9 +565,12 @@
 .pinnedMessageFooter {
   display: none;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-02);
   align-items: center;
-  border-top: 1px solid #ffffff19;
-  padding-top: 16px;
+  font-size: var(--type-label);
+  border-top: 1px solid var(--cds-border-subtle);
+  padding-top: var(--space-03);
 
   &.open {
     display: flex;
@@ -674,19 +581,30 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: var(--space-02);
 
   .pinnedMessageHeaderInfo {
     display: flex;
     flex-direction: row;
-    gap: 4px;
+    align-items: center;
+    gap: var(--space-02);
     color: var(--pin-poll-text);
+    font-size: var(--type-label);
     flex-grow: 0;
     flex-basis: auto;
     min-width: 0;
+    // Minor like the header text: dimmed at rest, full while the pinned message is hovered or expanded.
+    opacity: 0.55;
+    transition: opacity 0.15s ease;
+
+    .pinnedMessage:hover &,
+    .pinnedMessage.expanded & {
+      opacity: 1;
+    }
 
     .chatroomBadge {
-      width: 18px;
-      height: 18px;
+      width: 14px;
+      height: 14px;
 
       > img {
         width: inherit;
@@ -707,35 +625,8 @@
 
 .pinnedMessageActions {
   display: flex;
-  gap: 4px;
-
-  button {
-    background-color: transparent;
-    border: 1px solid var(--border-primary);
-    border-radius: 4px;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 40px;
-    height: 20px;
-    transition:
-      border-color 0.2s ease,
-      background-color 0.2s ease;
-
-    &:hover {
-      border-color: var(--border-hover);
-      background-color: var(--border-bg-hover);
-      > img {
-        opacity: 0.7;
-      }
-    }
-
-    > img {
-      opacity: 0.4;
-      transition: opacity 0.2s ease;
-    }
-  }
+  gap: var(--space-02);
+  flex: none;
 }
 
 .pinnedMessageContent {
@@ -747,7 +638,7 @@
 
   > a {
     color: var(--text-secondary) !important;
-    font-size: 20px;
+    font-size: var(--chat-message-font-size);
     text-decoration: underline;
     transition: color 0.15s ease;
 
@@ -758,7 +649,7 @@
 
   > span {
     color: var(--text-secondary);
-    font-size: 20px;
+    font-size: var(--chat-message-font-size);
     line-height: 1.5;
   }
 }
@@ -772,7 +663,7 @@
   justify-content: center;
   text-align: center;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-04);
   p {
     opacity: 0.5;
   }
@@ -780,6 +671,7 @@
 
 .chatBody {
   flex: 1 1 auto;
+  min-height: 0;
   margin-right: 0;
   display: flex;
   max-width: 100%;
@@ -788,37 +680,26 @@
 }
 
 /** [Scroll to Bottom Component] **/
-.scrollToBottomBtn {
+.chatContainer > .scrollToBottomBtn {
   position: absolute;
   bottom: 24px;
   left: 0;
   right: 0;
-  width: 196px;
+  inline-size: max-content;
+  max-inline-size: calc(100% - 2 * var(--space-03));
   margin: 0 auto;
-  height: 40px;
-  padding: 0 6px 0 8px;
-  font-size: 16px;
-  color: #000000;
-  cursor: pointer;
-  border-radius: 4px;
-  border: 1px solid var(--border-primary);
-  background-color: var(--btn-primary-bg);
-  box-shadow: 0px 8px 5px var(--shadow-primary);
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  transition:
-    background-color 0.2s ease-in-out,
-    box-shadow 0.2s ease-in-out;
+  // Same translucent surface as the pinned message; text stays quiet until hovered.
+  background: color-mix(in srgb, var(--cds-layer) 55%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--cds-border-subtle);
+  color: var(--cds-text-secondary);
+  --cds-icon-on-color: currentColor;
+  transition: background-color 0.15s ease, color 0.15s ease;
 
-  &:hover {
-    background-color: var(--btn-primary-hover);
-    box-shadow: 0px 8px 10px var(--shadow-primary);
-  }
-
-  > img {
-    filter: invert(1);
+  &:hover,
+  &:focus-visible {
+    background: var(--cds-layer-hover);
+    color: var(--cds-text-primary);
   }
 }
 
@@ -830,17 +711,6 @@
   background-size: var(--scroll-marker-size, auto);
   background-position: var(--scroll-marker-position, 0 0);
   background-repeat: no-repeat;
-}
-
-@keyframes scrollToBottomBtn {
-  0% {
-    transform: translateY(10px);
-    opacity: 0;
-  }
-  100% {
-    transform: translateY(0);
-    opacity: 1;
-  }
 }
 
 @keyframes fadeIn {
@@ -859,18 +729,18 @@
 }
 
 .resize-handle {
-  width: 4px;
-  background: var(--border-primary);
+  width: var(--space-02);
+  background: var(--cds-border-subtle);
   cursor: col-resize;
   position: relative;
   transition: background-color 0.2s ease-in-out;
 
   &:hover {
-    background: var(--accent-color);
+    background: var(--cds-border-strong);
   }
 
   &:active {
-    background: var(--accent-color);
+    background: var(--cds-border-strong);
   }
 
   // Add a larger hover area for easier interaction

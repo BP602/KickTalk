@@ -1,14 +1,23 @@
 import "../../assets/styles/dialogs/UserDialog.scss";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createKickTalkBadgeMap, getKickTalkBadgesForUsername, userKickTalkBadges } from "@utils/kickTalkBadges";
-import clsx from "clsx";
+import { Button, Checkbox, IconButton } from "@carbon/react";
 import Message from "../Messages/Message";
-import { PushPinIcon, ArrowUpRightIcon, CopyIcon, GavelIcon, UserPlusIcon, CheckIcon } from "@phosphor-icons/react";
+import { PushPinIcon, ArrowUpRightIcon, CopyIcon, GavelIcon, UserPlusIcon } from "@phosphor-icons/react";
 import { KickBadges, KickTalkBadges, StvBadges } from "../Cosmetics/Badges";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../Shared/Tooltip";
+import { TooltipProvider } from "../Shared/Tooltip";
 import ImageWithFallback from "../Shared/ImageWithFallback";
 
 const kickTalkBadgeMap = createKickTalkBadgeMap(userKickTalkBadges);
+
+const TIMEOUT_PRESETS = [
+  { label: "1m", minutes: 1 },
+  { label: "5m", minutes: 5 },
+  { label: "30m", minutes: 30 },
+  { label: "1h", minutes: 60 },
+  { label: "1d", minutes: 1440 },
+  { label: "1w", minutes: 10080 },
+];
 
 // TODO: Add Kick Talk Badges to UserIcon Dialog
 // TODO: Add Paints to UserIcon Dialog
@@ -226,95 +235,83 @@ const User = () => {
 
           <div className="dialogHeaderOptions">
             <div className="dialogHeaderOptionsTop">
-              <button
-                className={clsx("dialogHeaderOptionsButton", isUserSilenced && "muted")}
+              <Checkbox
+                id="dialogMuteUser"
+                className="dialogHeaderOptionsCheckbox"
+                labelText={isUserSilenced ? "Unmute User" : "Mute User"}
+                checked={isUserSilenced}
                 disabled={
                   kickUsername?.replaceAll("-", "_").toLowerCase() === dialogData?.sender?.username?.toLowerCase() ||
                   !kickUsername
                 }
-                onClick={silenceUser}>
-                <span>{isUserSilenced ? "Unmute User" : "Mute User"}</span>
-                <div className="checkBox">
-                  <CheckIcon weight="bold" size={14} aria-label="Check" />
-                </div>
-              </button>
-              <button
-                className="dialogHeaderOptionsButton"
+                onChange={silenceUser}
+              />
+              <Button
+                kind="secondary"
+                size="sm"
+                renderIcon={ArrowUpRightIcon}
                 onClick={() => {
                   // TODO: Fix different underscores effects
                   const transformedUsername = dialogData?.sender?.username.toLowerCase();
                   window.open(`https://kick.com/${transformedUsername}`, "_blank", "noopener,noreferrer");
                 }}>
-                Open Channel <ArrowUpRightIcon weight="bold" size={18} aria-hidden="true" />
-              </button>
+                Open Channel
+              </Button>
             </div>
 
             {canModerate && dialogData?.sender?.username !== dialogData?.chatroom?.username && (
               <div className="dialogHeaderModActions">
-                <Tooltip delayDuration={100}>
-                  <TooltipTrigger asChild>
-                    <button
-                      className="dialogHeaderModActionsBtn"
-                      onClick={() => {
-                        window.app.modActions.getUnbanUser(dialogData?.chatroom?.username, dialogData?.sender?.username);
-                      }}>
-                      <UserPlusIcon size={16} aria-label="Unban" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>Unban User</p>
-                  </TooltipContent>
-                </Tooltip>
+                <IconButton
+                  kind="ghost"
+                  size="sm"
+                  label="Unban User"
+                  aria-labelledby="dialogUnbanUserIcon"
+                  align="top-start"
+                  onClick={() => {
+                    window.app.modActions.getUnbanUser(dialogData?.chatroom?.username, dialogData?.sender?.username);
+                  }}>
+                  <UserPlusIcon id="dialogUnbanUserIcon" size={16} aria-label="Unban" />
+                </IconButton>
                 <div className="dialogHeaderModActionsTimeout">
-                  <button className="dialogHeaderModActionsTimeoutBtn" onClick={() => handleTimeoutUser(1)}>
-                    1m
-                  </button>
-                  <button className="dialogHeaderModActionsTimeoutBtn" onClick={() => handleTimeoutUser(5)}>
-                    5m
-                  </button>
-                  <button className="dialogHeaderModActionsTimeoutBtn" onClick={() => handleTimeoutUser(30)}>
-                    30m
-                  </button>
-                  <button className="dialogHeaderModActionsTimeoutBtn" onClick={() => handleTimeoutUser(60)}>
-                    1h
-                  </button>
-                  <button className="dialogHeaderModActionsTimeoutBtn" onClick={() => handleTimeoutUser(1440)}>
-                    1d
-                  </button>
-                  <button className="dialogHeaderModActionsTimeoutBtn" onClick={() => handleTimeoutUser(10080)}>
-                    1w
-                  </button>
-                  {/* <div className="dialogHeaderModActionsTimeoutCustom">
-                <input type="number" placeholder="Custom" />
-              </div> */}
+                  {TIMEOUT_PRESETS.map(({ label, minutes }) => (
+                    <Button key={label} kind="ghost" size="sm" onClick={() => handleTimeoutUser(minutes)}>
+                      {label}
+                    </Button>
+                  ))}
                 </div>
-                <Tooltip delayDuration={100}>
-                  <TooltipTrigger asChild>
-                    <button
-                      className="dialogHeaderModActionsBtn"
-                      onClick={() => {
-                        window.app.modActions.getBanUser(dialogData?.chatroom?.username, dialogData?.sender?.username);
-                      }}>
-                      <GavelIcon weight="fill" size={16} aria-label="Ban" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>Ban User</p>
-                  </TooltipContent>
-                </Tooltip>
+                <IconButton
+                  kind="danger--ghost"
+                  size="sm"
+                  label="Ban User"
+                  aria-labelledby="dialogBanUserIcon"
+                  align="top-end"
+                  onClick={() => {
+                    window.app.modActions.getBanUser(dialogData?.chatroom?.username, dialogData?.sender?.username);
+                  }}>
+                  <GavelIcon id="dialogBanUserIcon" weight="fill" size={16} aria-label="Ban" />
+                </IconButton>
               </div>
             )}
           </div>
 
           <div className="dialogOptions">
-            <button className={clsx("dialogOptionsButton", isDialogPinned ? "pinned" : "")} onClick={handlePinToggle}>
-              <PushPinIcon weight="fill" size={16} aria-label="Pin" />
-            </button>
-            <button
-              className="dialogOptionsButton"
+            <IconButton
+              kind="ghost"
+              size="sm"
+              label="Pin"
+              align="left"
+              isSelected={isDialogPinned}
+              onClick={handlePinToggle}>
+              <PushPinIcon weight="fill" size={16} aria-hidden="true" />
+            </IconButton>
+            <IconButton
+              kind="ghost"
+              size="sm"
+              label="Copy"
+              align="left"
               onClick={() => navigator.clipboard.writeText(dialogData?.sender?.username ?? "N/A")}>
-              <CopyIcon weight="fill" size={16} aria-label="Copy" />
-            </button>
+              <CopyIcon weight="fill" size={16} aria-hidden="true" />
+            </IconButton>
           </div>
         </div>
 

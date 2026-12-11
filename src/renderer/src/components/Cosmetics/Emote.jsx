@@ -15,14 +15,6 @@ const useProgressiveEmoteLoading = (emote, type) => {
     return {
       width: placeholderWidth,
       height: placeholderHeight,
-      backgroundColor: '#2a2a2a',
-      display: 'inline-flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderRadius: '4px',
-      color: '#666',
-      fontSize: '10px',
-      fontFamily: 'monospace'
     };
   }, [emote, type]);
 

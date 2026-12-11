@@ -2,6 +2,16 @@
 
 .chatBoxContainer {
   position: relative;
+  flex: none;
+}
+
+.chatTelemetryPrompt,
+.chatInfoBar,
+.replyInputContainer,
+.emoteDialog,
+.inputSuggestionsWrapper {
+  background: var(--cds-layer);
+  border: 1px solid var(--cds-border-subtle);
 }
 
 .chatInputWrapper {
@@ -9,25 +19,22 @@
   flex-direction: column;
   align-items: center;
   position: relative;
-  padding-top: 8px;
+  padding: var(--space-02) var(--space-03);
 
   > .chatInputContainer {
-    width: calc(100% - 16px);
-    margin-bottom: 8px;
+    width: 100%;
     margin-top: -1px;
     display: flex;
     position: relative;
-    min-height: 64px;
-    padding: 8px 0 8px 16px;
+    min-height: 52px;
+    padding: var(--space-02) 0 var(--space-02) var(--space-04);
     z-index: 3;
     align-items: center;
-    background: var(--bg-input);
-    border: 1px solid var(--border-primary);
-    border-radius: 4px;
-    box-shadow: var(--shadow-secondary);
+    background: var(--cds-field);
+    border-bottom: 1px solid var(--cds-border-strong);
 
-    input:focus-visible {
-      outline: none;
+    &:focus-within {
+      border-bottom-color: color-mix(in srgb, var(--cds-focus) 45%, var(--cds-border-strong));
     }
   }
 }
@@ -43,96 +50,57 @@
   z-index: 1;
 
   > .chatTelemetryPrompt {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 12px;
-    width: calc(100% - 16px);
-    margin: 0 8px 8px;
-    padding: 10px 12px;
-    border: 1px solid var(--border-secondary);
-    border-radius: 6px;
-    background: var(--bg-tertiary);
-    color: var(--text-primary);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    column-gap: var(--space-02);
+    width: 100%;
+    margin-bottom: var(--space-02);
+    padding: var(--space-03);
+    color: var(--cds-text-primary);
     animation: slideAndFadeIn 0.2s ease-in-out forwards;
 
-    > .chatTelemetryPromptDismiss {
-      position: absolute;
-      top: 8px;
-      right: 8px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      width: 28px;
-      height: 28px;
-      padding: 0;
-      background: transparent;
-      border-color: transparent;
-      color: var(--text-secondary);
-
-      &:hover {
-        background: var(--bg-hover);
-        color: var(--text-primary);
-        border-color: var(--border-hover);
-      }
-
-      &:focus-visible {
-        outline: 2px solid var(--border-focus);
-        outline-offset: 2px;
-      }
+    > .chatTelemetryPromptDismissSlot {
+      grid-area: 1 / 2;
     }
 
     > .chatTelemetryPromptContent {
+      grid-area: 1 / 1;
       display: flex;
+      flex-wrap: wrap;
       align-items: flex-end;
       justify-content: space-between;
-      gap: 12px;
+      gap: var(--space-03);
 
       > .chatTelemetryPromptText {
         display: flex;
         flex-direction: column;
-        gap: 4px;
-        font-size: 13px;
+        flex: 1 1 15rem;
+        min-width: 0;
+        overflow-wrap: anywhere;
+        gap: var(--space-02);
+        font-size: var(--type-label);
         line-height: 1.4;
 
         > strong {
-          font-size: 14px;
-          color: var(--text-primary);
+          font-size: var(--type-body);
         }
 
         > span {
-          color: var(--text-secondary);
+          color: var(--cds-text-secondary);
         }
       }
 
       > .chatTelemetryPromptActions {
         display: flex;
         align-items: center;
-        gap: 8px;
-        margin-top: 0;
+        gap: var(--space-03);
         flex-shrink: 0;
-
-        > button {
-          cursor: pointer;
-          border-radius: 4px;
-          padding: 4px 10px;
-          font-size: 12px;
-          white-space: nowrap;
-          transition: background-color 0.2s ease-in-out, border-color 0.2s ease-in-out, color 0.2s ease-in-out;
-          border: 1px solid transparent;
-        }
+        max-width: 100%;
 
         > .chatTelemetryPromptEnable {
-          align-self: flex-start;
-          background: var(--btn-primary-bg);
-          color: var(--btn-primary-text);
-          border-color: var(--btn-primary-bg);
-
-          &:hover {
-            background: var(--btn-primary-hover);
-            border-color: var(--btn-primary-hover);
-          }
+          white-space: normal;
+          overflow-wrap: anywhere;
         }
       }
     }
@@ -140,59 +108,21 @@
 
   > .chatInfoBar {
     display: flex;
+    background: color-mix(in srgb, var(--cds-layer) 25%, transparent);
     align-items: center;
-    justify-content: space-between;
-    padding: 8px;
-    border: 1px solid var(--border-secondary);
+    padding: var(--space-02) var(--space-03);
     border-bottom: none;
     z-index: 1;
-    background: var(--input-info-bar);
-    margin: 0 8px;
-    padding-bottom: 10px;
-    height: 32px;
-    width: calc(100% - 16px);
-    border-radius: 6px 6px 0 0;
-    font-size: 14px;
+    width: 100%;
+    font-size: var(--type-body);
     top: 2px;
     position: relative;
-    color: var(--text-tertiary);
+    color: var(--cds-text-secondary);
     animation: slideAndFadeIn 0.2s ease-in-out forwards;
 
-    > .chatInfoBarIcon {
-      position: relative;
-
-      > .chatInfoBarIconTooltipContent {
-        display: none;
-        position: absolute;
-        bottom: 32px;
-        right: -4px;
-        width: max-content;
-        max-width: 240px;
-        background-color: var(--bg-input);
-        border: 1px solid var(--border-secondary);
-        border-radius: 4px;
-        padding: 16px 12px;
-        color: var(--text-primary);
-        gap: 4px;
-        flex-direction: column;
-        z-index: 9999;
-
-        &.show {
-          display: flex;
-        }
-      }
-
-      > .chatInfoBarIconTooltip {
-        opacity: 0.4;
-        height: 16px;
-        width: 16px;
-        cursor: pointer;
-        transition: opacity 0.2s ease-in-out;
-
-        &:hover {
-          opacity: 0.8;
-        }
-      }
+    > span {
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
   }
 
@@ -201,58 +131,35 @@
     align-items: center;
     flex-direction: column;
     justify-content: space-between;
-    padding: 8px;
-    width: calc(100% - 16px);
-    border: 1px solid var(--border-secondary);
+    padding: var(--space-02) var(--space-03) var(--space-03);
+    width: 100%;
     border-bottom: none;
-    background: var(--bg-tertiary);
-    gap: 4px;
+    gap: var(--space-02);
     opacity: 1;
     position: relative;
     min-height: min-content;
     margin-bottom: -6px;
-    border-radius: 6px 6px 0 0;
     z-index: 2;
 
     > .replyInputBoxHead {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: var(--space-02);
       width: 100%;
 
       > span {
-        color: rgba(255, 255, 255, 0.7);
-        font-size: 14px;
+        color: var(--cds-text-secondary);
+        font-size: var(--type-body);
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
         letter-spacing: 0.15px;
       }
 
-      > .replyInputCloseButton {
+      .replyInputCloseButton {
         -webkit-app-region: no-drag;
-        border: 1px solid var(--border-primary);
-        background-color: transparent;
-        cursor: pointer;
-        border-radius: 4px;
-        padding: 4px;
-        display: flex;
-        justify-content: center;
-        align-items: center;
-        transition:
-          background-color 0.2s ease-in-out,
-          border-color 0.2s ease-in-out;
-
-        &:hover {
-          background-color: #ffffff21;
-          border-color: var(--border-hover);
-
-          > img {
-            opacity: 1;
-          }
-        }
-
-        img {
-          opacity: 0.5;
-          transition: opacity 0.2s ease-in-out;
-        }
       }
     }
 
@@ -285,19 +192,15 @@
   position: relative;
 
   .chatInput {
-    border-bottom: 0;
-    border-radius: 6px 0 0 0;
-    border-right: none;
     display: inline-flex;
     max-height: 148px;
     overflow-y: auto;
     height: 100%;
     overflow-x: hidden;
     width: 100%;
-    color: #fff;
+    color: var(--cds-text-primary);
     caret-color: var(--input-caret);
-    outline: 0px solid transparent;
-    outline-offset: 0px;
+    outline: none;
 
     &::-webkit-scrollbar {
       width: 8px;
@@ -305,7 +208,7 @@
 
     &::-webkit-scrollbar-thumb {
       background: var(--scrollbar-primary);
-      border-radius: 2px;
+      border-radius: var(--radius-01);
       background-clip: content-box;
       min-width: 32px;
       min-height: 32px;
@@ -313,11 +216,15 @@
   }
 
   .chatInputPlaceholder {
-    color: var(--text-tertiary);
-    z-index: 99;
+    color: var(--cds-text-placeholder);
+    z-index: var(--z-02);
     position: absolute;
     top: 50%;
     transform: translate(0, -50%);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     pointer-events: none;
     user-select: none;
     padding: 0;
@@ -328,22 +235,45 @@
 .chatInputActions {
   display: flex;
   align-items: center;
-  padding: 0 12px;
-  min-width: 112px;
-  max-width: 112px;
+  gap: var(--space-01);
+  padding-inline: var(--space-03);
+  flex: none;
   justify-content: center;
-  border-left: 1px solid var(--border-primary);
 
-  &.replyThread {
-    border-left: none;
-    display: none;
+  > .chatModeIndicatorSlot {
+    flex: none;
+  }
+
+  // Informational only: small, muted and dimmed at rest; full strength on hover or keyboard focus.
+  .chatModeIndicatorSlot .chatModeIndicator {
+    opacity: 0.4;
+    transition: opacity 0.15s ease;
+
+    svg {
+      fill: var(--cds-icon-secondary);
+    }
+
+    &:hover,
+    &:focus-visible {
+      opacity: 1;
+
+      svg {
+        fill: var(--cds-icon-primary);
+      }
+    }
+  }
+
+  .chatModeIndicatorTooltip {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-02);
   }
 }
 
 .editor-paragraph {
-  padding-right: 16px;
+  padding-right: var(--space-03);
   width: 100%;
-  line-height: 32px;
+  overflow-wrap: anywhere;
 
   > * {
     display: inline;
@@ -351,7 +281,7 @@
   }
 
   *::selection {
-    background-color: rgba(255, 255, 255, 0.15);
+    background-color: color-mix(in srgb, var(--cds-text-primary) 15%, transparent);
   }
 }
 
@@ -366,61 +296,14 @@
 .chatEmoteBtns {
   display: flex;
   align-items: center;
-  background-color: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  gap: 0px;
-  height: 38px;
-  overflow: hidden;
-  border-radius: 4px;
-  transition: border-color 0.15s ease-in-out;
-
-  &.activeDialog {
-    border-color: rgba(255, 255, 255, 0.3);
-
-    > .emoteBtnSeparator {
-      background-color: rgba(255, 255, 255, 0.3);
-    }
-  }
-
-  > .emoteBtnSeparator {
-    height: 100%;
-    width: 1px;
-    background-color: rgba(255, 255, 255, 0.05);
-    transition: background-color 0.15s ease-in-out;
-  }
+  gap: var(--space-01);
 }
 
 .emoteBtn {
-  background: none;
-  border: none;
-  cursor: pointer;
-  align-items: center;
-  justify-content: center;
-  display: flex;
-  height: 100%;
-  width: 56px;
-  transition: background-color 0.2s ease;
-
-  &:hover {
-    background-color: rgba(255, 255, 255, 0.1);
-    img {
-      opacity: 1;
-    }
-  }
-
-  &.activeDialog {
-    background-color: rgba(255, 255, 255, 0.2);
-    img {
-      opacity: 1;
-    }
-  }
-
   img {
-    vertical-align: middle;
-    height: 24px;
+    display: block;
     width: 24px;
-    opacity: 0.5;
-    transition: opacity 0.2s ease;
+    height: 24px;
   }
 }
 
@@ -430,17 +313,18 @@
 .emoteDialog {
   flex-direction: column;
   position: absolute;
-  bottom: 80px;
+  // Anchored to the input's top edge so it stays attached whatever height the input has.
+  bottom: calc(100% + var(--space-02));
   right: 0;
-  border-radius: 8px;
-  padding: 4px;
+  padding: var(--space-02);
   width: 100%;
   max-width: 550px;
   height: 280px;
-  background-color: var(--emote-dialog-bg);
-  border: 1px solid var(--emote-dialog-border);
+  // One translucent layer like the pinned message; sections inside have no fill of their own.
+  background: color-mix(in srgb, var(--cds-layer) 55%, transparent);
+  backdrop-filter: blur(8px);
   box-shadow: var(--shadow-dialog);
-  z-index: 99;
+  z-index: var(--z-02);
   display: none;
   overflow: hidden;
 
@@ -453,11 +337,10 @@
 .dialogBody {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-02);
   overflow-y: auto;
-  border-radius: 6px;
   flex: 1;
-  padding-right: 4px;
+  padding-right: var(--space-02);
 }
 
 .dialogBodyEmpty {
@@ -467,8 +350,8 @@
   height: calc(100% - 24px);
   opacity: 0.5;
   > p {
-    font-size: 18px;
-    color: #fff;
+    font-size: var(--type-heading);
+    color: var(--cds-text-secondary);
   }
 }
 
@@ -486,7 +369,7 @@
 
 *::-webkit-scrollbar-thumb {
   background-color: var(--scrollbar-thumb);
-  border-radius: 2px;
+  border-radius: var(--radius-01);
   background-clip: content-box;
 }
 
@@ -494,12 +377,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px;
+  padding: var(--space-04);
 
   > .dialogHeadTitle {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-03);
     flex: 0 0 25%;
     justify-content: flex-start;
   }
@@ -507,46 +390,28 @@
   > .dialogHeadMenuItems {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--space-02);
     flex: 0 0 25%;
     justify-content: flex-end;
 
-    > .dialogHeadMenuItem {
-      height: 32px;
-      width: 32px;
-      border-radius: 4px;
-      background: transparent;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border: 1px solid #ffffff33;
-      cursor: pointer;
-      transition:
-        background-color 0.2s ease-in-out,
-        border-color 0.2s ease-in-out;
+    &.kickEmoteSections {
+      max-width: 45%;
+      flex: 0 1 auto;
+      justify-content: flex-start;
+      overflow-x: auto;
 
-      &:hover {
-        background-color: #ffffff21;
-        border-color: #ffffff37;
-      }
+      > .dialogHeadMenuItem {
+        display: grid;
+        place-items: center;
+        flex: 0 0 32px;
+        height: 32px;
 
-      &.active {
-        background-color: var(--btn-secondary-bg);
-        border-color: var(--btn-secondary-border);
+        &[aria-pressed="true"] {
+          background: var(--cds-layer-selected);
 
-        > img,
-        > svg {
-          opacity: 1;
-        }
-      }
-
-      > img,
-      > svg {
-        opacity: 0.5;
-        transition: opacity 0.2s ease-in-out;
-
-        &:hover {
-          opacity: 1;
+          &:hover {
+            background: var(--cds-layer-selected-hover);
+          }
         }
       }
     }
@@ -554,32 +419,12 @@
 
   > .dialogHeadSearch {
     flex: 1;
-    display: flex;
-    justify-content: center;
+    min-width: 0;
+    max-width: 240px;
+    margin-inline: var(--space-03);
 
-    input {
-      width: 90%;
-      max-width: 240px;
-      padding: 8px;
-      border-radius: 4px;
-      background-color: rgba(255, 255, 255, 0.0784313725);
-      border: 1px solid rgba(255, 255, 255, 0.1294117647);
-      color: #ffffff;
-      font-size: 14px;
-      font-weight: 500;
-      outline: none;
-      transition:
-        background-color 0.2s ease-in-out,
-        border-color 0.2s ease-in-out;
-
-      &:hover {
-        background-color: #ffffff21;
-        border-color: #ffffff37;
-      }
-
-      &::placeholder {
-        color: #ffffff91;
-      }
+    .cds--search {
+      min-width: 0;
     }
   }
 
@@ -595,17 +440,13 @@
 }
 
 .dialogBodySection {
-  background: var(--bg-tertiary);
-  border-radius: 8px;
-  padding: 12px;
+  padding: var(--space-04);
   min-height: calc(50% - 12px);
   overflow: hidden;
   transition: height 0.2s ease-in-out;
   &.opened {
-    background: var(--bg-tertiary);
     min-height: max-content;
 
-    .dialogRowHeadBtn > img,
     .dialogRowHeadBtn > svg {
       transform: rotate(180deg);
     }
@@ -615,15 +456,12 @@
     display: flex;
     flex-direction: row;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--space-03);
 
     > .emoteItem {
       height: 40px;
-      padding: 4px;
-      border-radius: 4px;
-      border: 1px solid var(--border-secondary);
-      background: none;
-      cursor: pointer;
+      padding: var(--space-02);
+      border: 1px solid var(--cds-border-subtle);
       aspect-ratio: 1 / 1;
       position: relative;
 
@@ -632,8 +470,8 @@
         cursor: not-allowed;
       }
 
-      img,
-      svg {
+      > img,
+      > svg {
         height: 32px;
         width: fit-content;
         vertical-align: middle;
@@ -652,36 +490,38 @@
   align-items: center;
   justify-content: center;
   background-color: var(--bg-overlay);
-  border-radius: 4px;
+}
 
-  > img {
-    top: 50%;
-    left: 50%;
-    transform: translate(0%, 0%);
-    width: 16px !important;
-    height: 16px !important;
-    opacity: 1;
+.kickEmoteSections .dialogHeadMenuItem,
+.dialogRowHeadBtn,
+.dialogBodySection .emoteItem {
+  border-radius: var(--radius-02);
+  color: var(--cds-icon-primary);
+  cursor: pointer;
+
+  &:where(:enabled):hover {
+    background: var(--cds-background-hover);
+  }
+
+  &:where(:enabled):active {
+    background: var(--cds-background-active);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--cds-focus);
+    outline-offset: -2px;
   }
 }
 
 .dialogRowHeadBtn {
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 0;
-  margin: 0;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
 
-  > img,
   > svg {
-    opacity: 0.5;
-    transition:
-      transform 0.2s ease-in-out,
-      opacity 0.2s ease-in-out;
-  }
-
-  &:hover > img,
-  &:hover > svg {
-    opacity: 1;
+    transition: transform 0.2s ease-in-out;
   }
 }
 
@@ -689,87 +529,28 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 8px;
+  padding-bottom: var(--space-03);
 
   > span {
-    font-size: 14px;
+    font-size: var(--type-body);
     font-weight: 400;
-    color: var(--text-tertiary);
+    color: var(--cds-text-secondary);
   }
 }
 
 /** [End of Emote Dialogs] **/
 
-/** [Emoji Dialog] **/
-// .emojiGrid {
-//   height: 100%;
-//   flex-wrap: wrap;
-//   gap: 4px;
-//   width: 100%;
-
-//   .emptyState {
-//     display: flex;
-//     align-items: center;
-//     justify-content: center;
-//     opacity: 0.5;
-
-//     span {
-//       font-size: 16px;
-//       color: #fff;
-//     }
-//   }
-// }
-
-// .emojiItem {
-//   height: 40px;
-//   width: 40px;
-//   flex: 0 0 40px;
-//   padding: 4px;
-//   border-radius: 4px;
-//   border: 1px solid #314d3c;
-//   background: none;
-//   cursor: pointer;
-//   display: flex;
-//   align-items: center;
-//   justify-content: center;
-//   transition: all 0.2s ease-in-out;
-
-//   &:hover {
-//     background-color: #1c3627;
-//     border-color: #53ff24;
-//     transform: scale(1.1);
-//   }
-
-//   .emoji {
-//     font-size: 24px !important;
-//     line-height: 1;
-//     user-select: none;
-//   }
-// }
-
-// .emoji-emote {
-//   display: inline-block;
-//   font-size: 1.2em;
-//   vertical-align: middle;
-//   line-height: 1;
-// }
-
-/** [End of Emoji Dialog] **/
-
 /** [Emote Suggestions] **/
 
 .inputSuggestionsWrapper {
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-primary);
-  border-radius: 6px;
   height: 180px;
   position: absolute;
   left: 0;
-  bottom: 72px;
-  z-index: 9999;
+  bottom: calc(100% + var(--space-03));
+  z-index: var(--z-05);
   width: 100%;
   max-width: 100%;
-  padding: 4px;
+  padding: var(--space-02);
   overflow-x: hidden;
   overflow-y: auto;
   display: none;
@@ -782,18 +563,15 @@
 .emoteTags {
   white-space: nowrap;
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: var(--space-02);
 }
 
 .inputSuggestions {
   display: flex;
   height: 100%;
-  gap: 4px;
+  gap: var(--space-02);
   flex-direction: column;
-
-  &.show {
-    display: block;
-  }
 }
 
 .inputSuggestion {
@@ -801,35 +579,29 @@
   align-items: center;
   background: transparent;
   border: 1px solid transparent;
-  gap: 8px;
+  gap: var(--space-02);
   cursor: pointer;
   width: 100%;
-  max-height: 56px;
-  padding: 8px;
-  border-radius: 4px;
+  flex: none;
+  padding: var(--space-02) var(--space-03);
   transition:
     background 0.15s ease-in-out,
-    border 0.15s ease-in-out;
+    border-color 0.15s ease-in-out;
 
-  &:hover,
-  &.selected {
-    background: var(--bg-secondary);
-    border: 1px solid var(--border-primary);
+  &:not(.emoteItemSubscriberOnly) {
+    &:hover {
+      background: var(--cds-layer-hover);
+    }
 
-    span {
-      color: var(--text-secondary);
+    &.selected {
+      background: var(--cds-layer-selected);
+      border-color: var(--cds-border-strong);
     }
   }
 
   &.emoteItemSubscriberOnly {
     opacity: 0.5;
     cursor: not-allowed;
-
-    &:hover,
-    &.selected {
-      background: transparent;
-      border: 1px solid transparent;
-    }
   }
 
   > .inputSuggestionImage {
@@ -849,32 +621,31 @@
   }
 
   > .inputSuggestionInfo {
+    flex-wrap: wrap;
+    gap: var(--space-02);
     display: flex;
     justify-content: space-between;
     flex: 1;
     min-width: 0;
     align-items: center;
     .emoteTags > span {
-      border: 1px solid var(--border-secondary);
-      padding: 4px 8px;
-      border-radius: 4px;
-      color: var(--text-tertiary);
+      border: 1px solid var(--cds-border-subtle);
+      padding: var(--space-01) var(--space-02);
+      color: var(--cds-text-secondary);
       font-weight: 700;
-      font-size: 12px;
+      font-size: var(--type-caption);
     }
   }
 
-  span {
-    font-size: 16px;
+  > .inputSuggestionInfo > span {
+    font-size: var(--type-body-lg);
     font-weight: 600;
-    flex: 1 1 100%;
-    color: var(--text-tertiary);
+    flex: 1 1 max-content;
+    min-width: 0;
+    color: var(--cds-text-primary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    transition: color 0.15s ease-in-out;
-    max-width: min-content;
-    padding-right: 12px;
   }
 }
 /** [End of Emote Suggestions] **/

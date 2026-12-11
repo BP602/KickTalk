@@ -2,23 +2,21 @@
   height: 100vh;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border-primary);
-  background: var(--bg-primary);
-  border-radius: 4px;
+  border: 1px solid var(--cds-border-subtle);
+  background: var(--cds-background);
   -webkit-app-region: drag;
 }
 
 .dialogHeader {
-  border-bottom: 1px solid var(--border-primary);
+  border-bottom: 1px solid var(--cds-border-subtle);
   align-items: center;
   display: flex;
   position: relative;
   -webkit-app-region: drag;
   flex-direction: column;
-  gap: 24px;
-  flex: 0 1 30%;
-  padding: 24px 0;
-  padding-bottom: 16px;
+  gap: var(--space-04);
+  flex: 0 0 auto;
+  padding: var(--space-04) 0;
 }
 
 .dialogLogs {
@@ -27,26 +25,8 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  background: var(--bg-dialog-secondary);
-  border-radius: 0 0 4px 4px;
+  background: var(--cds-layer);
   -webkit-app-region: no-drag;
-}
-
-.dialogLogsHead {
-  padding: 16px 12px;
-  font-weight: 600;
-  flex: 0 1 48px;
-  font-size: 12px;
-  display: flex;
-  align-items: center;
-  text-transform: uppercase;
-  border-bottom: 1px solid #2e3c32;
-
-  > p {
-    opacity: 1;
-    font-weight: 700;
-    color: #3d4d41;
-  }
 }
 
 .dialogOptions {
@@ -55,269 +35,103 @@
   right: 16px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-02);
   -webkit-app-region: no-drag;
-}
-
-.dialogOptionsButton {
-  background-color: transparent;
-  border: none;
-  cursor: pointer;
-  padding: 0;
-  border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  height: 24px;
-  width: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  -webkit-app-region: no-drag;
-  transition: background-color 0.2s ease-in-out;
-
-  &.pinned {
-    background-color: #17a645;
-
-    &:hover {
-      background-color: #17a645;
-    }
-
-    img,
-    svg {
-      opacity: 1;
-    }
-  }
-
-  &:hover {
-    background-color: rgba(255, 255, 255, 0.15);
-
-    img,
-    svg {
-      opacity: 1;
-    }
-  }
-
-  img,
-  svg {
-    opacity: 0.5;
-    transition: opacity 0.2s ease-in-out;
-  }
 }
 
 .dialogHeaderUser {
   flex: 1;
   display: flex;
-  gap: 16px;
+  gap: var(--space-04);
   width: 100%;
   align-items: center;
-  padding: 0 16px;
-
-  img {
-    width: inherit;
-    height: inherit;
-    object-fit: cover;
-    border-radius: 4px;
-    border: 1px solid #2e3c32;
-  }
+  padding-inline: var(--space-04) calc(16px + 2rem + var(--space-03));
 }
 
 .dialogHeaderOptions {
   width: 100%;
   display: flex;
   flex-direction: column;
-  padding: 0 16px;
-  gap: 12px;
+  padding-inline: var(--space-04);
+  gap: var(--space-03);
 
   .dialogHeaderOptionsTop {
     flex: 1;
     display: flex;
-    gap: 4px;
+    gap: var(--space-02);
+    -webkit-app-region: no-drag;
 
-    .dialogHeaderOptionsButton {
-      background-color: #ffffff12;
-      border: none;
-      padding: 12px;
-      color: rgba(255, 255, 255, 0.7);
-      border-radius: 4px;
-      -webkit-app-region: no-drag;
-      cursor: pointer;
+    > .cds--btn {
       flex: 1;
-      display: flex;
-      align-items: center;
-      font-size: 14px;
-      justify-content: space-between;
-      transition:
-        background-color 0.2s ease-in-out,
-        color 0.2s ease-in-out;
+    }
 
-      &:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
+    .cds--checkbox-wrapper.dialogHeaderOptionsCheckbox {
+      flex: 1;
+      align-self: center;
+      margin: 0;
+    }
 
-        .checkBox {
-          opacity: 0.5;
-          cursor: not-allowed;
-        }
-
-        &:hover {
-          background-color: #ffffff12;
-        }
-      }
-
-      &.muted {
-        .checkBox {
-          background-color: #17a645;
-          border-color: #23e661;
-          > img,
-          > svg {
-            opacity: 1;
-          }
-        }
-      }
-
-      .checkBox {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 20px;
-        height: 20px;
-        border-radius: 4px;
-        border: 1px solid #ffffff3b;
-        box-shadow: 0 2px 2px 0 #4a4a4a00;
-        cursor: pointer;
-        transition:
-          background-color 0.2s ease-in-out,
-          border-color 0.2s ease-in-out;
-
-        > img {
-          opacity: 0;
-          transition: opacity 0.2s ease-in-out;
-        }
-      }
-
-      &:hover:not(:disabled) {
-        background-color: #ffffff34;
-        color: #fff;
-
-        .checkBox {
-          border-color: #ffffff7e;
-        }
-
-        > img,
-        > svg {
-          opacity: 1;
-        }
-      }
-
-      > img,
-      > svg {
-        filter: invert(1);
-        opacity: 0.7;
-        transition: opacity 0.2s ease-in-out;
-      }
+    .dialogHeaderOptionsCheckbox > .cds--checkbox-label::before {
+      border-radius: var(--radius-01);
     }
   }
 
   .dialogHeaderModActions {
     display: flex;
-    gap: 4px;
+    align-items: center;
+    gap: var(--space-02);
     justify-content: space-between;
     -webkit-app-region: no-drag;
-    padding-top: 12px;
-    border-top: 1px solid #2e3c32;
+    padding-top: var(--space-03);
+    border-top: 1px solid var(--cds-border-subtle);
 
     .dialogHeaderModActionsTimeout {
       display: flex;
-      background: rgba(255, 255, 255, 0.1803921569);
-      border: 1px solid rgba(255, 255, 255, 0.1607843137);
-      border-radius: 3px;
-
-      button {
-        background-color: transparent;
-        color: rgba(255, 255, 255, 0.4);
-        border-right: 1px solid #2e3c32;
-        padding: 4px 12px;
-        cursor: pointer;
-        transition:
-          background-color 0.15s ease-in-out,
-          color 0.15s ease-in-out;
-
-        &:hover {
-          background-color: rgba(255, 255, 255, 0.1);
-          color: rgba(255, 255, 255, 0.9);
-        }
-
-        &:last-child {
-          border-right: none;
-        }
-      }
+      border: 1px solid var(--cds-border-subtle);
     }
 
-    .dialogHeaderModActionsBtn {
-      background-color: #ffffff1d;
-      border: none;
-      cursor: pointer;
-      padding: 0;
-      border-radius: 4px;
-      border: 1px solid #ffffff1d;
-      height: 32px;
-      width: 80px;
-      display: flex;
-      align-items: center;
+    .dialogHeaderModActionsTimeout > .cds--btn {
+      min-inline-size: 0;
+      padding-inline: var(--space-03);
       justify-content: center;
-      -webkit-app-region: no-drag;
-      transition: background-color 0.2s ease-in-out;
-
-      &:hover {
-        background-color: #ffffff33;
-
-        > img,
-        > svg {
-          opacity: 1;
-        }
-      }
-
-      > img,
-      > svg {
-        opacity: 0.7;
-        transition: opacity 0.2s ease-in-out;
-      }
     }
   }
 }
 
 .dialogHeaderUserInfo {
   display: flex;
-  gap: 8px;
+  min-width: 0;
+  gap: var(--space-02);
   flex-direction: column;
 
   .dialogHeaderUserInfoProfile {
     display: flex;
     align-items: center;
-    gap: 8px;
-    // flex-direction: column;
+    flex-wrap: wrap;
+    gap: var(--space-02) var(--space-03);
     > h1 {
-      font-size: 20px;
-      width: max-content;
+      font-size: var(--type-title);
+      overflow-wrap: anywhere;
       -webkit-app-region: no-drag;
     }
   }
 
   .dialogHeaderUserBadges {
     display: flex;
-    width: min-content;
+    flex-wrap: wrap;
+    max-width: 100%;
     align-items: center;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 6px;
-    gap: 10px;
+    border: 1px solid var(--cds-border-subtle);
+    gap: var(--space-03);
     min-height: 24px;
-    padding: 8px;
+    padding: var(--space-02) var(--space-03);
 
     .chatroomBadge {
       display: flex;
       border: none;
       align-items: center;
-      border-right: 1px solid rgba(255, 255, 255, 0.1);
-      padding-right: 8px;
+      border-right: 1px solid var(--cds-border-subtle);
+      padding-right: var(--space-03);
     }
 
     .chatroomBadge:last-child {
@@ -336,31 +150,39 @@
 
 .dialogHeaderUserDates {
   display: flex;
-  gap: 4px;
+  gap: var(--space-02);
   flex-direction: column;
 }
 
 .dialogHeaderDate {
   display: flex;
-  gap: 4px;
-  width: max-content;
+  flex-wrap: wrap;
+  gap: var(--space-01) var(--space-02);
   -webkit-app-region: no-drag;
 
   > span {
     font-weight: 600;
-    color: rgb(255 255 255 / 90%);
+    color: var(--cds-text-primary);
   }
 
   > p {
     font-weight: 600;
-    color: rgb(255 255 255 / 75%);
+    color: var(--cds-text-secondary);
   }
 }
 
 .dialogHeaderUserImage {
   height: 80px;
   width: 80px;
+  flex-shrink: 0;
   -webkit-app-region: no-drag;
+
+  img {
+    width: inherit;
+    height: inherit;
+    object-fit: cover;
+    border: 1px solid var(--cds-border-subtle);
+  }
 }
 
 .dialogLogsContent {
@@ -368,18 +190,18 @@
   overflow-x: hidden;
   flex: 1 1 100%;
   display: flex;
-  padding-top: 12px;
+  padding-top: var(--space-03);
   min-height: 0;
   flex-direction: column;
-  margin-right: 8px;
+  margin-right: var(--space-03);
 
   &::-webkit-scrollbar {
     width: 8px;
   }
 
   &::-webkit-scrollbar-thumb {
-    background-color: #b6d2c277;
-    border-radius: 2px;
+    background-color: var(--scrollbar-thumb);
+    border-radius: var(--radius-01);
     background-clip: content-box;
     min-width: 32px;
     min-height: 32px;

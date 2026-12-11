@@ -1,18 +1,18 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useCallback, useRef, useId } from "react";
+import { Button } from "@carbon/react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../Shared/Tooltip";
-import { Slider } from "../Shared/Slider";
+import CarbonSlider from "../Shared/CarbonSlider";
 import { GavelIcon, ClockUserIcon, UserPlusIcon } from "@phosphor-icons/react";
 import { convertSecondsToHumanReadable } from "../../utils/ChatUtils";
 import useClickOutside from "../../utils/useClickOutside";
 import clsx from "clsx";
 
 const ModActions = ({ chatroomName, message }) => {
-  if (!chatroomName) return null;
-
   const timeoutSliderRef = useRef(null);
 
   const [showTimeoutSlider, setShowTimeoutSlider] = useState(false);
   const [sliderValue, setSliderValue] = useState(20);
+  const sliderId = useId();
 
   const sliderToDuration = useCallback((value) => {
     const minDuration = 1; // 1 minute
@@ -59,6 +59,10 @@ const ModActions = ({ chatroomName, message }) => {
   // Close slider when clicking outside
   useClickOutside(timeoutSliderRef, () => setShowTimeoutSlider(false));
 
+  if (!chatroomName) return null;
+
+  const formatDuration = (value) => convertSecondsToHumanReadable(sliderToDuration(value) * 60);
+
   return (
     <>
       <TooltipProvider delayDuration={150} skipDelayDuration={0} disableHoverableContent>
@@ -104,26 +108,28 @@ const ModActions = ({ chatroomName, message }) => {
 
       {showTimeoutSlider && (
         <div className="timeoutSlider" ref={timeoutSliderRef}>
-          <div className="timeoutSliderContent">
-            <div className="timeoutSliderBody">
-              <div className="timeoutSliderDuration">
-                <span>{convertSecondsToHumanReadable(sliderToDuration(sliderValue) * 60)}</span>
-                <button
-                  className="timeoutSliderButton"
-                  onClick={() => handleTimeoutSlider(message?.sender?.username, sliderValue)}>
-                  Confirm
-                </button>
-              </div>
-              <Slider
-                value={[sliderValue]}
-                onValueChange={(value) => setSliderValue(value[0])}
-                min={0}
-                max={100}
-                step={1}
-                className="timeoutSliderInput"
-              />
-            </div>
+          <div className="timeoutSliderDuration">
+            <span>{formatDuration(sliderValue)}</span>
+            <Button
+              kind="secondary"
+              size="sm"
+              onClick={() => handleTimeoutSlider(message?.sender?.username, sliderValue)}>
+              Confirm
+            </Button>
           </div>
+          <CarbonSlider
+            id={`timeout-slider-${sliderId}`}
+            className="timeoutCarbonSlider timeoutSliderInput"
+            labelText="Timeout duration"
+            hideLabel
+            hideTextInput
+            formatLabel={formatDuration}
+            min={0}
+            max={100}
+            step={1}
+            value={sliderValue}
+            onChange={({ value }) => setSliderValue(value)}
+          />
         </div>
       )}
     </>

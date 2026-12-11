@@ -2,8 +2,7 @@
 
 import * as React from "react";
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
-// import { CheckIcon, ChevronRight, CircleIcon } from "lucide-react";
-import { CaretRightIcon, CircleIcon } from "@phosphor-icons/react";
+import { CaretRightIcon, CheckIcon, CircleIcon } from "@phosphor-icons/react";
 import "@assets/styles/components/ContextMenu.scss";
 
 const ContextMenu = ContextMenuPrimitive.Root;
@@ -45,8 +44,10 @@ ContextMenuItem.displayName = ContextMenuPrimitive.Item.displayName;
 
 const ContextMenuCheckboxItem = React.forwardRef(({ className, children, checked, ...props }, ref) => (
   <ContextMenuPrimitive.CheckboxItem ref={ref} className="contextMenuCheckboxItem" checked={checked} {...props}>
-    <span className="contextMenuItemIndicator">
-      <ContextMenuPrimitive.ItemIndicator>{/* <img src={CheckIcon} width={16} height={16} /> */}</ContextMenuPrimitive.ItemIndicator>
+    <span className="contextMenuItemIndicator" aria-hidden="true">
+      <ContextMenuPrimitive.ItemIndicator>
+        <CheckIcon weight="bold" size={16} />
+      </ContextMenuPrimitive.ItemIndicator>
     </span>
     {children}
   </ContextMenuPrimitive.CheckboxItem>
@@ -55,7 +56,7 @@ ContextMenuCheckboxItem.displayName = ContextMenuPrimitive.CheckboxItem.displayN
 
 const ContextMenuRadioItem = React.forwardRef(({ className, children, ...props }, ref) => (
   <ContextMenuPrimitive.RadioItem ref={ref} className="contextMenuRadioItem" {...props}>
-    <span className="contextMenuItemIndicator">
+    <span className="contextMenuItemIndicator" aria-hidden="true">
       <ContextMenuPrimitive.ItemIndicator>
         <CircleIcon weight="bold" size={16} />
       </ContextMenuPrimitive.ItemIndicator>

@@ -2,6 +2,19 @@ import darkProfilePic from "../../../../assets/app/darkProfilePic.jpg";
 import ftkProfilePic from "../../../../assets/app/ftk789ProfilePic.jpg";
 import XLogo from "../../../../assets/logos/XLogo.svg?asset";
 import kickLogoIcon from "../../../../assets/logos/kickLogoIcon.svg?asset";
+import { Button } from "@carbon/react";
+
+// Carbon passes the icon class and aria-hidden; the button's text names the link.
+const XLinkIcon = ({ className }) => <img src={XLogo} className={className} width={12} height={12} alt="" aria-hidden="true" />;
+const KickLinkIcon = ({ className }) => (
+  <img src={kickLogoIcon} className={className} width={12} height={12} alt="" aria-hidden="true" />
+);
+
+const SocialLink = ({ href, icon, children }) => (
+  <Button kind="secondary" size="sm" href={href} target="_blank" rel="noopener noreferrer" renderIcon={icon}>
+    {children}
+  </Button>
+);
 
 const AboutSection = ({ appInfo }) => {
   return (
@@ -33,14 +46,8 @@ const AboutSection = ({ appInfo }) => {
               </div>
 
               <div className="settingsContentAboutDevSocials">
-                <a href="https://x.com/drkerco" target="_blank" rel="noopener noreferrer">
-                  <span>Open Twitter</span>
-                  <img src={XLogo} width={12} height={12} alt="XIcon-Twitter Logo" />
-                </a>
-                <a href="https://kick.com/drkness-x" target="_blank" rel="noopener noreferrer">
-                  <span>Open Channel</span>
-                  <img src={kickLogoIcon} width={12} height={12} alt="Kick Logo" />
-                </a>
+                <SocialLink href="https://x.com/drkerco" icon={XLinkIcon}>Open Twitter</SocialLink>
+                <SocialLink href="https://kick.com/drkness-x" icon={KickLinkIcon}>Open Channel</SocialLink>
               </div>
             </div>
             <div className="settingsContentAboutDevSeparator" />
@@ -60,14 +67,8 @@ const AboutSection = ({ appInfo }) => {
               </div>
 
               <div className="settingsContentAboutDevSocials">
-                <a href="https://x.com/ftk789yt" target="_blank" rel="noopener noreferrer">
-                  <span>Open Twitter</span>
-                  <img src={XLogo} width={12} height={12} alt="XIcon-Twitter Logo" />
-                </a>
-                <a href="https://kick.com/ftk789" target="_blank" rel="noopener noreferrer">
-                  <span>Open Channel</span>
-                  <img src={kickLogoIcon} width={12} height={12} alt="Kick Logo" />
-                </a>
+                <SocialLink href="https://x.com/ftk789yt" icon={XLinkIcon}>Open Twitter</SocialLink>
+                <SocialLink href="https://kick.com/ftk789" icon={KickLinkIcon}>Open Channel</SocialLink>
               </div>
             </div>
           </div>

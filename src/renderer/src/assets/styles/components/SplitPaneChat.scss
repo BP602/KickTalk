@@ -3,37 +3,23 @@
   flex-direction: column;
   height: 100%;
   background: var(--bg-primary);
-  border-left: 1px solid var(--border-primary);
+  border-left: 1px solid var(--cds-border-subtle);
 }
 
 .splitPaneChatHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-primary);
-  min-height: 44px;
-  flex-shrink: 0;
-}
-
-.splitPaneChatTitleContainer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0; // Allow text truncation
-}
-
-.splitPaneChatProfileImage {
-  width: 20px;
-  height: 20px;
-  border-radius: 4px;
+  padding: var(--space-02) var(--space-03);
+  gap: var(--space-02);
+  background: var(--cds-layer);
+  border-bottom: 1px solid var(--cds-border-subtle);
+  min-height: calc(var(--space-07) + var(--space-03));
   flex-shrink: 0;
 }
 
 .splitPaneChatTitle {
-  font-size: 14px;
+  font-size: var(--type-body);
   font-weight: 600;
   color: var(--text-primary);
   white-space: nowrap;
@@ -42,44 +28,9 @@
   flex: 1;
 }
 
-.splitPaneLiveIndicator {
-  background: var(--color-live);
-  color: white;
-  font-size: 10px;
-  font-weight: 700;
-  padding: 2px 6px;
-  border-radius: 4px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  flex-shrink: 0;
-}
-
-.splitPaneChatClose {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: all 0.2s ease-in-out;
-  flex-shrink: 0;
-
-  &:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
-  &:active {
-    transform: scale(0.95);
-  }
-}
-
 .splitPaneChatContent {
   flex: 1;
+  min-height: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -92,27 +43,11 @@
   justify-content: center;
   height: 100%;
   color: var(--text-muted);
-  font-size: 14px;
+  font-size: var(--type-body);
   text-align: center;
-  padding: 20px;
+  padding: var(--space-04);
 
   p {
     margin: 0;
-  }
-}
-
-// Responsive adjustments for narrow panels
-@media (max-width: 400px) {
-  .splitPaneChatHeader {
-    padding: 6px 8px;
-  }
-
-  .splitPaneChatTitle {
-    font-size: 13px;
-  }
-
-  .splitPaneLiveIndicator {
-    font-size: 9px;
-    padding: 1px 4px;
   }
 }

@@ -1,13 +1,13 @@
+.contextMenuSubContent,
 .contextMenu {
-  z-index: 50;
+  z-index: var(--z-01);
   min-width: 8rem;
   overflow: hidden;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background-color: var(--bg-dialog-secondary);
-  padding: 4px;
-  color: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--cds-border-subtle);
+  background-color: var(--cds-layer);
+  padding-block: var(--space-02);
+  color: var(--cds-text-primary);
+  box-shadow: var(--shadow-elevated);
 
   &[data-state="open"] {
     animation: fadeIn 0.1s ease-in-out;
@@ -18,163 +18,85 @@
   }
 }
 
-.contextMenuItem {
+.contextMenuItem,
+.contextMenuCheckboxItem,
+.contextMenuRadioItem,
+.contextMenuSubTrigger {
   position: relative;
   display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 32px;
+  padding: var(--space-02) var(--space-04);
   cursor: default;
   user-select: none;
-  align-items: center;
-  border-radius: 4px;
-  padding: 6px 8px;
-  font-size: 14px;
+  font-size: var(--type-body);
+  color: var(--cds-text-primary);
   outline: none;
-  color: rgba(255, 255, 255, 0.7);
-  transition: all 0.2s ease;
+
+  &:not([data-disabled]):hover,
+  &[data-highlighted],
+  &[data-state="open"] {
+    background-color: var(--cds-layer-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--cds-focus);
+    outline-offset: -2px;
+  }
 
   &[data-disabled] {
     pointer-events: none;
-    opacity: 0.5;
-  }
-
-  &:focus,
-  &:hover {
-    background-color: rgba(255, 255, 255, 0.1);
-    color: white;
-  }
-
-  &[data-highlighted] {
-    background-color: rgba(255, 255, 255, 0.1);
-    color: white;
+    color: var(--cds-text-disabled);
   }
 }
 
-.contextMenuCheckboxItem {
-  position: relative;
-  display: flex;
-  cursor: default;
-  user-select: none;
-  align-items: center;
-  border-radius: 4px;
-  padding: 6px 8px 6px 32px;
-  font-size: 14px;
-  outline: none;
-  color: rgba(255, 255, 255, 0.7);
-
-  &[data-disabled] {
-    pointer-events: none;
-    opacity: 0.5;
-  }
-
-  &[data-highlighted] {
-    background-color: rgba(255, 255, 255, 0.1);
-    color: white;
-  }
-
-  .contextMenuItemIndicator {
-    position: absolute;
-    left: 8px;
-    width: 14px;
-    height: 14px;
-    color: var(--text-success);
-  }
-}
-
+.contextMenuCheckboxItem,
 .contextMenuRadioItem {
-  position: relative;
-  display: flex;
-  cursor: default;
-  user-select: none;
-  align-items: center;
-  border-radius: 4px;
-  padding: 6px 8px 6px 32px;
-  font-size: 14px;
-  outline: none;
-  color: rgba(255, 255, 255, 0.7);
-
-  &[data-disabled] {
-    pointer-events: none;
-    opacity: 0.5;
-  }
-
-  &[data-highlighted] {
-    background-color: rgba(255, 255, 255, 0.1);
-    color: white;
-  }
+  padding-inline-start: var(--space-07);
 
   .contextMenuItemIndicator {
     position: absolute;
-    left: 8px;
-    width: 14px;
-    height: 14px;
-    color: var(--text-success);
+    display: flex;
+    inset-inline-start: var(--space-03);
+    color: var(--cds-icon-primary);
+  }
+
+  &[data-disabled] .contextMenuItemIndicator {
+    color: var(--cds-icon-disabled);
   }
 }
 
 .contextMenuLabel {
-  padding: 6px 8px;
-  font-size: 14px;
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: var(--space-02) var(--space-04);
+  font-size: var(--type-body);
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--cds-text-secondary);
 }
 
 .contextMenuSeparator {
   height: 1px;
-  margin: 4px -4px;
-  background-color: rgba(255, 255, 255, 0.1);
+  margin-block: var(--space-02);
+  background-color: var(--cds-border-subtle);
 }
 
 .contextMenuShortcut {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--type-caption);
   letter-spacing: 0.05em;
-  color: rgba(255, 255, 255, 0.4);
+  color: var(--cds-text-secondary);
 }
 
 .contextMenuSubTrigger {
-  display: flex;
-  cursor: default;
-  user-select: none;
-  align-items: center;
-  justify-content: space-between;
-  border-radius: 4px;
-  padding: 6px 8px;
-  font-size: 14px;
-  outline: none;
-  color: rgba(255, 255, 255, 0.7);
-
-  &[data-state="open"] {
-    background-color: rgba(255, 255, 255, 0.1);
-    color: white;
-  }
-
-  &[data-highlighted] {
-    background-color: rgba(255, 255, 255, 0.1);
-    color: white;
-  }
+  gap: var(--space-03);
 
   .chevronRight {
-    margin-left: auto;
+    margin-inline-start: auto;
     width: 16px;
     height: 16px;
-  }
-}
-
-.contextMenuSubContent {
-  min-width: 8rem;
-  overflow: hidden;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background-color: var(--bg-dialog-secondary);
-  padding: 4px;
-  color: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-
-  &[data-state="open"] {
-    animation: fadeIn 0.1s ease-in-out;
-  }
-
-  &[data-state="closed"] {
-    animation: fadeOut 0.1s ease-in-out;
   }
 }
 

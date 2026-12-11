@@ -1,4 +1,5 @@
 import "./assets/styles/main.scss";
+import "./assets/styles/components/CarbonChat.scss";
 
 import React from "react";
 import ReactDOM from "react-dom/client";

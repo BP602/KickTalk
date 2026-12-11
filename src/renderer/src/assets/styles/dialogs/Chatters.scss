@@ -2,104 +2,51 @@
   display: flex;
   flex-direction: column;
   height: 100vh;
-  border-radius: 6px;
-  border: 1px solid var(--border-primary);
-  background-color: var(--bg-dialog-secondary);
+  border: 1px solid var(--cds-border-subtle);
+  background-color: var(--cds-layer);
 }
 
 .chattersHead {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 12px;
+  padding: var(--space-03);
+  gap: var(--space-03);
   min-height: 48px;
   -webkit-app-region: drag;
   user-select: none;
-  border-bottom: 1px solid #ffffff21;
+  border-bottom: 1px solid var(--cds-border-subtle);
 
   h2 {
-    font-size: 15px;
+    min-width: 0;
+    font-size: var(--type-body);
     font-weight: 500;
-    padding: 8px 0;
     flex-wrap: wrap;
-    color: rgba(255, 255, 255, 0.5019607843);
+    color: var(--cds-text-secondary);
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-02) var(--space-03);
+    overflow-wrap: anywhere;
     -webkit-app-region: drag;
 
     span {
-      background-color: #ffffff37;
-      color: #ffffff;
+      background-color: var(--cds-tag-background-gray);
+      color: var(--cds-tag-color-gray);
       font-weight: 700;
-      padding: 3px 6px;
-      border-radius: 4px;
+      padding: var(--space-01) var(--space-02);
     }
   }
 
   .chattersCloseBtn {
     -webkit-app-region: no-drag;
-    border: 1px solid #ffffff21;
-    background-color: transparent;
-    cursor: pointer;
-    border-radius: 4px;
-    padding: 4px;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    transition:
-      background-color 0.2s ease-in-out,
-      border-color 0.2s ease-in-out;
-
-    &:hover {
-      background-color: #ffffff21;
-      border-color: #ffffff37;
-
-      > img {
-        opacity: 1;
-      }
-    }
-
-    img {
-      opacity: 0.5;
-      transition: opacity 0.2s ease-in-out;
-    }
+    flex-shrink: 0;
   }
 }
 
 .chattersSearch {
-  padding: 12px 8px;
+  padding: var(--space-03);
   width: 100%;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1294117647);
-
-  input {
-    width: 100%;
-    padding: 8px;
-    border-radius: 4px;
-    background-color: #ffffff14;
-    border: 1px solid #ffffff21;
-    color: #ffffff;
-    font-size: 16px;
-    font-weight: 500;
-    outline: none;
-    transition:
-      background-color 0.2s ease-in-out,
-      border-color 0.2s ease-in-out;
-
-    &:hover {
-      background-color: #ffffff21;
-      border-color: #ffffff37;
-    }
-
-    &::placeholder {
-      color: #ffffff40;
-    }
-
-    &:focus {
-      background-color: #ffffff21;
-      border-color: #ffffff37;
-    }
-  }
+  border-bottom: 1px solid var(--cds-border-subtle);
 }
 
 .virtualChattersList {
@@ -111,7 +58,6 @@
 
   &::-webkit-scrollbar-thumb {
     background-color: var(--scrollbar-thumb);
-    border-radius: 2px;
     background-clip: content-box;
     min-width: 32px;
     min-height: 32px;
@@ -119,39 +65,25 @@
 }
 
 .chattersList {
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-  height: 100vh;
+  flex: 1;
+  min-height: 0;
 
   .chatterListItem {
-    padding: 0 8px;
+    padding-inline: var(--space-03);
     min-height: 40px;
     display: flex;
     width: 100%;
     align-items: center;
     justify-content: space-between;
-    gap: 4px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1294117647);
-    cursor: pointer;
-    background-color: transparent;
-    outline: none;
-    transition:
-      background-color 0.15s ease-in-out,
-      border-color 0.15s ease-in-out;
-
-    &:hover {
-      background-color: #ffffff12;
-    }
-
-    &:last-child {
-      border-bottom: none;
-    }
+    gap: var(--space-02);
+    font-size: var(--type-body);
+    font-weight: 600;
+    color: var(--cds-text-secondary);
 
     .chatterListItemUser {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: var(--space-02);
       flex: 1;
       min-width: 0;
 
@@ -169,50 +101,61 @@
     }
 
     .chatterListItemOpenBtn {
-      background-color: #ffffff12;
-      border-radius: 4px;
-      padding: 4px 8px;
-      font-size: 10px;
+      background-color: var(--cds-button-secondary);
+      padding: var(--space-02) var(--space-03);
+      font-size: var(--type-caption);
       font-weight: 700;
-      color: #ffffff78;
+      color: var(--cds-text-on-color);
     }
 
     .chatterListItemBadges {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: var(--space-02);
 
       img {
         width: 20px;
         height: 20px;
       }
     }
+  }
 
-    span {
-      font-size: 14px;
-      font-weight: 600;
-      color: #ffffff78;
+  button.chatterListItem {
+    cursor: pointer;
+    background-color: transparent;
+    transition: background-color 0.15s ease-in-out;
+
+    &:hover {
+      background-color: var(--cds-background-hover);
+    }
+
+    &:active {
+      background-color: var(--cds-background-active);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--cds-focus);
+      outline-offset: -2px;
     }
   }
 }
 
 .chattersListEmpty {
   display: flex;
-  flex-direction: column;
+  flex: 1;
   align-items: center;
   text-align: center;
-  height: 100vh;
   justify-content: center;
-  gap: 8px;
+  gap: var(--space-03);
 
   p {
-    font-size: 20px;
+    font-size: var(--type-title);
     font-weight: 500;
-    color: #ffffff80;
+    color: var(--cds-text-primary);
   }
 
   span {
-    font-size: 14px;
-    color: #ffffff40;
+    font-size: var(--type-body);
+    color: var(--cds-text-secondary);
   }
 }

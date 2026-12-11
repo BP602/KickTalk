@@ -1,3 +1,4 @@
+import { IconButton, Search as CarbonSearch } from "@carbon/react";
 import "../../assets/styles/components/Chat/Message.scss";
 import { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import { Virtuoso } from "react-virtuoso";
@@ -156,16 +157,27 @@ const Search = () => {
             </p>
           </h2>
         )}
-        <button className="searchDialogCloseBtn" onClick={() => window.app.searchDialog.close()}>
-          <XIcon weight="bold" size={18} aria-label="Close" />
-        </button>
+        <IconButton
+          kind="ghost"
+          size="sm"
+          label="Close"
+          align="bottom-end"
+          wrapperClasses="searchDialogCloseBtn"
+          onClick={() => window.app.searchDialog.close()}
+        >
+          <XIcon weight="bold" size={16} aria-hidden="true" />
+        </IconButton>
       </div>
 
       <div className="searchInput">
-        <input
-          type="text"
+        <CarbonSearch
+          id="history-search"
+          labelText="Search messages"
           placeholder="Search messages..."
+          size="md"
+          closeButtonLabelText="Clear search"
           onChange={(e) => setDebouncedValue(e.target.value.trim())}
+          onClear={() => setDebouncedValue("")}
           ref={inputRef}
         />
       </div>

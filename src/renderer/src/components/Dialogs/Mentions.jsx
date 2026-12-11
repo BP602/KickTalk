@@ -1,10 +1,10 @@
 import { useState, useMemo } from "react";
 import useChatStore from "../../providers/ChatProvider";
 import { useShallow } from "zustand/shallow";
-import { TrashIcon, CaretDownIcon, ArrowUpRightIcon, XIcon } from "@phosphor-icons/react";
+import { TrashIcon, ArrowUpRightIcon, XIcon } from "@phosphor-icons/react";
+import { Button, Dropdown, IconButton, Tag } from "@carbon/react";
 import "../../assets/styles/dialogs/mentions.scss";
 import clsx from "clsx";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../Shared/Dropdown";
 import { MessageParser } from "../../utils/MessageParser";
 import NOWWHAT from "../../assets/images/NOWWHAT.avif?asset";
 import dayjs from "dayjs";
@@ -71,6 +71,14 @@ const Mentions = ({ setActiveChatroom, chatroomId, showCloseButton = false, onCl
     return dayjs(timestamp).format("HH:mm A");
   };
 
+  const chatroomOptions = useMemo(
+    () => [
+      { value: "all", label: "All Chatrooms" },
+      ...chatrooms.map((chatroom) => ({ value: chatroom.id, label: chatroom.displayName || chatroom.username })),
+    ],
+    [chatrooms],
+  );
+  const selectedOption = chatroomOptions.find((option) => option.value === selectedChatroom) ?? chatroomOptions[0];
   return (
     <div className="mentionsDialog">
       <div className="mentionsHeader">
@@ -80,51 +88,41 @@ const Mentions = ({ setActiveChatroom, chatroomId, showCloseButton = false, onCl
 
         <div className="mentionsActions">
           {showCloseButton && (
-            <button
-              type="button"
+            <IconButton
+              kind="ghost"
+              size="sm"
+              label="Close split pane"
+              align="bottom-end"
               className="mentionsCloseBtn"
-              onClick={onClose}
-              aria-label="Close split pane">
-              <XIcon size={16} weight="bold" />
-            </button>
+              onClick={onClose}>
+              <XIcon size={16} weight="bold" aria-hidden="true" />
+            </IconButton>
           )}
 
           {filteredMentions.length > 0 && (
-            <button className="mentionsGlobalActionBtn" onClick={handleClearAll} title="Clear all mentions">
+            <Button kind="ghost" size="sm" className="mentionsGlobalActionBtn" onClick={handleClearAll} title="Clear all mentions">
               <span>Clear all</span>
-              <TrashIcon size={16} weight="fill" aria-label="Clear all" />
-            </button>
+              <TrashIcon className="cds--btn__icon" size={16} weight="fill" aria-label="Clear all" />
+            </Button>
           )}
         </div>
       </div>
 
       <div className="mentionsFilters">
         <div className="mentionsFilter">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button className="mentionsFilterBtn">
-                {selectedChatroom === "all"
-                  ? "All Chatrooms"
-                  : chatrooms.find((chatroom) => chatroom.id === selectedChatroom)?.displayName ||
-                    chatrooms.find((chatroom) => chatroom.id === selectedChatroom)?.username}
-
-                <CaretDownIcon size={16} weight="fill" aria-label="arrow down icon" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              <DropdownMenuItem className="mentionsFilterItem" onClick={() => setSelectedChatroom("all")}>
-                All Chatrooms
-              </DropdownMenuItem>
-              {chatrooms.map((chatroom) => (
-                <DropdownMenuItem
-                  className="mentionsFilterItem"
-                  key={chatroom.id}
-                  onClick={() => setSelectedChatroom(chatroom.id)}>
-                  {chatroom.displayName || chatroom.username}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <Dropdown
+            id="mentions-chatroom-filter"
+            className="mentionsCarbonFilter"
+            titleText="Chatroom"
+            label="Chatroom"
+            hideLabel
+            size="sm"
+            autoAlign
+            items={chatroomOptions}
+            itemToString={(item) => item?.label ?? ""}
+            selectedItem={selectedOption}
+            onChange={({ selectedItem }) => selectedItem && setSelectedChatroom(selectedItem.value)}
+          />
         </div>
       </div>
 
@@ -141,7 +139,9 @@ const Mentions = ({ setActiveChatroom, chatroomId, showCloseButton = false, onCl
                 <div key={mention.id} className={clsx("mentionItem", !mention.isRead && "unread")}>
                   <div className="mentionHeader">
                     <div className="mentionMeta">
-                      <span className={clsx("mentionType")}>{mention.type}</span>
+                      <Tag size="sm" type="gray" className="mentionType">
+                        {mention.type}
+                      </Tag>
                       <span className="mentionChatroom">
                         #{mention.chatroomInfo?.displayName || mention.chatroomInfo?.streamerUsername}
                       </span>
@@ -149,12 +149,15 @@ const Mentions = ({ setActiveChatroom, chatroomId, showCloseButton = false, onCl
                     </div>
 
                     <div className="mentionActions">
-                      <button
+                      <IconButton
+                        kind="secondary"
+                        size="sm"
+                        label="Go to channel"
+                        align="left"
                         className="mentionActionBtn"
-                        onClick={() => setActiveChatroom(mention.chatroomId)}
-                        title="Go to channel">
-                        <ArrowUpRightIcon size={14} weight="bold" aria-label="Go to channel" />
-                      </button>
+                        onClick={() => setActiveChatroom(mention.chatroomId)}>
+                        <ArrowUpRightIcon size={14} weight="bold" aria-hidden="true" />
+                      </IconButton>
                     </div>
                   </div>
 

@@ -5,7 +5,8 @@ test('launches the built app from out/ with the isolated display and renders the
   await expect(page.locator('.chatPageContainer')).toBeVisible();
   await expect(page.locator('.chatWrapper .chatNavigation')).toBeVisible();
   await expect(page.locator('.chatContent')).toBeVisible();
-  await expect(page.locator('.titleBarSignInBtn')).toHaveText('Sign In');
+  await expect(page.locator('.titleBarSignInBtn')).toHaveAccessibleName('Sign In');
+  await expect(page.locator('.titleBarSettingsBtn')).toHaveAccessibleName('Settings');
 
   const env = await electronApp.evaluate(() => ({ display: process.env.DISPLAY ?? null, wayland: process.env.WAYLAND_DISPLAY ?? null }));
   expect(env.display).toBeNull();

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Message from "../Messages/Message";
 import { createKickTalkBadgeMap, getKickTalkBadgesForUsername, userKickTalkBadges } from "@utils/kickTalkBadges";
+import { IconButton } from "@carbon/react";
 import { XIcon } from "@phosphor-icons/react";
 import { MessageParser } from "../../utils/MessageParser";
 import ChatInput from "../Chat/Input";
@@ -95,9 +96,16 @@ const ReplyThread = () => {
         <div className="replyThreadHead">
           <p>Reply Thread</p>
 
-          <button className="replyThreadCloseBtn" onClick={() => window.app.replyThreadDialog.close()}>
-            <XIcon size={16} weight="bold" aria-label="Close" />
-          </button>
+          <IconButton
+            kind="ghost"
+            size="sm"
+            label="Close"
+            align="bottom-end"
+            wrapperClasses="replyThreadCloseBtn"
+            onClick={() => window.app.replyThreadDialog.close()}
+          >
+            <XIcon size={16} weight="bold" aria-hidden="true" />
+          </IconButton>
         </div>
 
         <div className="replyThreadContent" ref={replyThreadRef}>

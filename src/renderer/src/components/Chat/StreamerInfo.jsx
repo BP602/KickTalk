@@ -1,12 +1,10 @@
 import { useState, useEffect, memo } from "react";
 import { useShallow } from "zustand/shallow";
-import clsx from "clsx";
+import { IconButton } from "@carbon/react";
 import useChatStore from "../../providers/ChatProvider";
 import { useAllStvEmotes } from "./hooks/useAllStvEmotes";
 import { PushPinIcon, UserIcon, Sword, XIcon } from "@phosphor-icons/react";
-// import PollIcon from "../../assets/icons/poll-fill.svg?asset";
 import Pin from "./Pin";
-// import Poll from "./Poll";
 import { convertDateToHumanReadable } from "../../utils/ChatUtils";
 import StreamerCardImage from "./StreamerCardImage";
 import {
@@ -20,7 +18,6 @@ import {
 const StreamerInfo = memo(
   ({ streamerData, isStreamerLive, chatroomId, userChatroomInfo, settings, updateSettings, handleSearch, showCloseButton, onClose }) => {
     const [showPinnedMessage, setShowPinnedMessage] = useState(true);
-    // const [showPollMessage, setShowPollMessage] = useState(false);
     const [showStreamerCard, setShowStreamerCard] = useState(false);
     const [streamlinkSettings, setStreamlinkSettings] = useState({ enabled: false, quality: "best" });
 
@@ -28,11 +25,6 @@ const StreamerInfo = memo(
     const refreshKickEmotes = useChatStore((state) => state.refreshKickEmotes);
 
     const pinDetails = useChatStore(useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)?.pinDetails));
-    // const predictions = useChatStore(useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)?.predictions));
-
-    // const pollDetails = useChatStore(useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)?.pollDetails));
-    // const handlePollDelete = useChatStore(useShallow((state) => state.handlePollDelete));
-    // const handlePollUpdate = useChatStore(useShallow((state) => state.handlePollUpdate));
 
     useEffect(() => {
       if (pinDetails) {
@@ -109,7 +101,6 @@ const StreamerInfo = memo(
           <div className="chatStreamerInfo">
             <div className="chatStreamerInfoContent">
               <span className="streamerName">{streamerData?.user?.username}</span>
-              {isStreamerLive && <span className="liveBadgeDot" />}
             </div>
 
             <div
@@ -145,41 +136,44 @@ const StreamerInfo = memo(
             </div>
             <div className="chatStreamerInfoActions">
               {canModerate && (
-                <button
-                  className={clsx("chatStreamerInfoModeratorBtn", {
-                    disabled: !settings?.moderation?.quickModTools,
-                  })}
+                <IconButton
+                  kind="ghost"
+                  size="sm"
+                  label="Moderator"
+                  align="bottom-end"
+                  className="chatStreamerInfoModeratorBtn"
+                  isSelected={Boolean(settings?.moderation?.quickModTools)}
                   onClick={handleToggleModMode}>
-                  <Sword size={20} aria-label="Moderator" />
-                </button>
+                  <Sword size={20} aria-hidden="true" />
+                </IconButton>
               )}
 
               <ChattersBtn chatroomId={chatroomId} streamerData={streamerData} />
 
               {pinDetails && (
-                <button
-                  className={clsx("pinnedMessageBtn", pinDetails && "show", showPinnedMessage && "open")}
+                <IconButton
+                  kind="ghost"
+                  size="sm"
+                  label="Pin Message"
+                  align="bottom-end"
+                  className="pinnedMessageBtn chatMinorIconBtn"
+                  aria-pressed={showPinnedMessage}
                   onClick={() => setShowPinnedMessage(!showPinnedMessage)}>
-                  <PushPinIcon size={20} aria-label="Pin Message" />
-                </button>
+                  <PushPinIcon weight={showPinnedMessage ? "fill" : "regular"} size={14} aria-hidden="true" />
+                </IconButton>
               )}
 
               {showCloseButton && (
-                <button
+                <IconButton
+                  kind="ghost"
+                  size="sm"
+                  label="Close split pane"
+                  align="bottom-end"
                   className="splitPaneCloseBtn"
-                  onClick={onClose}
-                  aria-label="Close split pane">
-                  <XIcon size={20} />
-                </button>
+                  onClick={onClose}>
+                  <XIcon size={20} aria-hidden="true" />
+                </IconButton>
               )}
-
-              {/* {showPollMessage && (
-                <button
-                  className={clsx("pollMessageBtn", showPollMessage && "open")}
-                  onClick={() => setShowPollMessage(!showPollMessage)}>
-                  <img src={PollIcon} width={24} height={24} alt="Active Poll" />
-                </button>
-              )} */}
             </div>
           </div>
         </ContextMenuTrigger>
@@ -244,19 +238,6 @@ const StreamerInfo = memo(
             userChatroomInfo={userChatroomInfo}
           />
         )}
-
-        {/* {pollDetails && (
-          <Poll
-            pollDetails={pollDetails}
-            chatroomId={chatroomId}
-            showPollMessage={showPollMessage}
-            setShowPollMessage={setShowPollMessage}
-            handlePollDelete={handlePollDelete}
-            handlePollUpdate={handlePollUpdate}
-            canModerate={canModerate}
-            chatroomName={streamerData?.user?.username}
-          />
-        )} */}
       </ContextMenu>
     );
   },
@@ -286,9 +267,9 @@ const ChattersBtn = memo(
     };
 
     return (
-      <button onClick={handleChattersBtn} className="chattersBtn">
-        <UserIcon size={20} aria-label="Chatters" />
-      </button>
+      <IconButton kind="ghost" size="sm" label="Chatters" align="bottom-end" onClick={handleChattersBtn} className="chattersBtn chatMinorIconBtn">
+        <UserIcon size={14} aria-hidden="true" />
+      </IconButton>
     );
   },
   (prevProps, nextProps) => {

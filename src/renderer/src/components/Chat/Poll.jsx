@@ -1,5 +1,6 @@
 import { clsx } from "clsx";
 import { memo, useEffect, useRef, useState } from "react";
+import { Button, IconButton } from "@carbon/react";
 import dayjs from "dayjs";
 import { CaretDownIcon, XIcon, TrashIcon, TrophyIcon } from "@phosphor-icons/react";
 import duration from "dayjs/plugin/duration";
@@ -173,21 +174,34 @@ const Poll = memo(
             <span>{pollDetails?.title}</span>
           </div>
           <div className="pollActions">
-            <button onClick={() => setIsPollExpanded(!isPollExpanded)}>
+            <IconButton
+              kind="secondary"
+              size="sm"
+              label="Expand Poll"
+              align="bottom-end"
+              autoAlign
+              aria-expanded={isPollExpanded}
+              onClick={() => setIsPollExpanded(!isPollExpanded)}>
               <CaretDownIcon
                 size={16}
                 weight="bold"
-                aria-label="Expand Poll"
+                aria-hidden="true"
                 style={{ transform: isPollExpanded ? "rotate(180deg)" : "none" }}
               />
-            </button>
-            <button onClick={() => setShowPollMessage(!showPollMessage)}>
-              <XIcon size={14} weight="bold" aria-label="Close Poll" />
-            </button>
+            </IconButton>
+            <IconButton
+              kind="secondary"
+              size="sm"
+              label="Close Poll"
+              align="bottom-end"
+              autoAlign
+              onClick={() => setShowPollMessage(!showPollMessage)}>
+              <XIcon size={14} weight="bold" aria-hidden="true" />
+            </IconButton>
             {canModerate && (
-              <button onClick={modDeletePoll}>
-                <TrashIcon size={14} weight="fill" aria-label="Delete Poll" />
-              </button>
+              <IconButton kind="danger--ghost" size="sm" label="Delete Poll" align="bottom-end" autoAlign onClick={modDeletePoll}>
+                <TrashIcon size={14} weight="fill" aria-hidden="true" />
+              </IconButton>
             )}
           </div>
         </div>
@@ -200,7 +214,6 @@ const Poll = memo(
             const hasVoted = pollDetails?.voted_option_id === option.id;
 
             // Option has Won
-            const isSelected = selectedOption === option.id;
             const isWinner = pollWinner === option.id && isPollEnded;
 
             return (
@@ -210,7 +223,7 @@ const Poll = memo(
                   if (pollWinner || hasVoted) return;
                   setSelectedOption(option.id);
                 }}
-                className={clsx("pollOption", isWinner && "pollOptionWon")}>
+                className={clsx("pollOption", hasVoted && "pollOptionVoted", isWinner && "pollOptionWon")}>
                 <div className="pollOptionLabel">
                   <div className="pollOptionLabelContent">
                     <p>{option.label}</p>
@@ -218,7 +231,7 @@ const Poll = memo(
                       {hasVoted && <span id="pollOptionVotedLabel">VOTED</span>}
                       {isWinner && (
                         <span id="pollOptionWonLabel">
-                          WON <TrophyIcon weight="fill" size={14} aria-label="TrophyIcon" />
+                          WON <TrophyIcon weight="fill" size={14} aria-hidden="true" />
                         </span>
                       )}
                     </div>
@@ -241,9 +254,9 @@ const Poll = memo(
         </div>
         <div className={"pollFooter"}>
           {!hasVoted && percentRemaining > 0 && (
-            <button className="pollVoteButton" onClick={() => handleVote(selectedOption)}>
+            <Button kind="primary" size="sm" className="pollVoteButton" onClick={() => handleVote(selectedOption)}>
               Submit
-            </button>
+            </Button>
           )}
 
           <div className="pollTimer">

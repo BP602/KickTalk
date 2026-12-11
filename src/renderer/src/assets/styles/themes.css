@@ -1,3 +1,36 @@
+:root {
+  /* Compact spacing follows Carbon's spacing-01 through spacing-07. */
+  --space-01: 2px;
+  --space-02: 4px;
+  --space-03: 8px;
+  --space-04: 12px;
+  --space-05: 16px;
+  --space-06: 24px;
+  --space-07: 32px;
+
+  /* Shared type sizes; Electron zoom scales the UI. */
+  --type-caption: 12px;
+  --type-label: 13px;
+  --type-body: 14px;
+  --type-body-lg: 16px;
+  --type-heading: 18px;
+  --type-title: 20px;
+  --type-display: 24px;
+
+  /* Carbon controls are square; every app surface follows them. Round status dots use 50% literals. */
+  --radius-01: 0;
+  --radius-02: 0;
+  --radius-03: 0;
+  --radius-04: 0;
+
+  /* App-level stacking layers, lowest to highest. Component-local 1-9 values stay literal. */
+  --z-01: 50;
+  --z-02: 99;
+  --z-03: 100;
+  --z-04: 999;
+  --z-05: 9999;
+}
+
 /* Default Green Theme */
 :root {
   --scrollbar-primary: #5e846c;
@@ -31,10 +64,6 @@
   --pin-poll-message-bg: linear-gradient(to bottom, #1d2621, rgba(31, 45, 37, 0.95));
   --pin-poll-message-border: 1px solid rgba(255, 255, 255, 0.1019607843);
   --pin-poll-text: #5f7b6b;
-
-  /* Emote Dialog */
-  --emote-dialog-bg: rgba(22, 34, 25, 0.95);
-  --emote-dialog-border: #314d3c;
 
   /* Chat */
   --bg-primary: linear-gradient(180deg, #020a05 0%, #05150c 100%);
@@ -93,9 +122,32 @@
   --slider-thumb-border: #ffffff12;
 
   --input-bg: #171d19;
-  --input-info-bar: #26372d;
   --input-focus: rgb(42, 51, 46);
   --input-caret: #597e6d;
+
+  /* Foreground overlay channels: white on dark themes; use as rgba(var(--overlay-rgb), alpha). */
+  --overlay-rgb: 255, 255, 255;
+
+  /* Formerly hard-coded green-palette colours. Default values are the original literals. */
+  --text-soft: #ccedda;
+  --accent-solid: #17a645;
+  --accent-solid-border: #23e661;
+  --input-focus-border: rgb(177, 195, 171);
+  --update-btn-text: #0c2508;
+  --poll-bg: linear-gradient(to bottom, #1d2621, #1f2d25);
+  --poll-shadow-color: #030a04;
+  --poll-border: #39463f;
+  --poll-border-hover: #8fa99a;
+  --poll-option-bg: #2e3933;
+  --poll-option-hover: #39453f;
+  --poll-option-btn-border: #516058;
+  --poll-option-btn-hover: #7d9186;
+  --poll-option-selected-bg: #61746a;
+  --poll-option-selected-border: #95b6a4;
+  --poll-option-label: #8ba496;
+  --poll-vote-bg: #d0f8d8;
+  --poll-vote-text: #18221a;
+  --poll-timer-fill: #b6e7cb;
 }
 
 /* Dark Theme */
@@ -131,10 +183,6 @@
   --pin-poll-message-bg: linear-gradient(to bottom, #363636, rgb(48 48 48 / 95%));
   --pin-poll-message-border: 1px solid rgba(255, 255, 255, 0.15);
   --pin-poll-text: #ffffff;
-
-  /* Emote Dialog */
-  --emote-dialog-bg: rgba(35, 35, 35, 0.95);
-  --emote-dialog-border: #474747;
 
   /* Chat */
   --bg-primary: linear-gradient(180deg, #141414 0%, #171717 100%);
@@ -193,9 +241,30 @@
   --slider-thumb-border: #ffffff24;
 
   --input-bg: #353535;
-  --input-info-bar: #262626;
   --input-focus: rgb(48, 48, 48);
   --input-caret: #c7c7c7;
+
+  --overlay-rgb: 255, 255, 255;
+
+  --text-soft: var(--text-secondary);
+  --accent-solid: var(--switch-checked);
+  --accent-solid-border: var(--text-accent);
+  --input-focus-border: var(--slider-thumb);
+  --update-btn-text: var(--btn-primary-text);
+  --poll-bg: var(--pin-poll-message-bg);
+  --poll-shadow-color: #000000;
+  --poll-border: var(--border-primary);
+  --poll-border-hover: var(--border-hover);
+  --poll-option-bg: var(--input-bg);
+  --poll-option-hover: color-mix(in srgb, var(--input-bg) 90%, #ffffff);
+  --poll-option-btn-border: var(--border-primary);
+  --poll-option-btn-hover: var(--border-hover);
+  --poll-option-selected-bg: color-mix(in srgb, var(--input-bg) 75%, #ffffff);
+  --poll-option-selected-border: var(--slider-thumb);
+  --poll-option-label: var(--text-tertiary);
+  --poll-vote-bg: var(--btn-primary-bg);
+  --poll-vote-text: var(--btn-primary-text);
+  --poll-timer-fill: var(--slider-thumb);
 }
 
 /* Dark Blue Theme */
@@ -233,10 +302,6 @@
   --pin-poll-message-bg: linear-gradient(to bottom, #2d3748, rgba(45, 55, 72, 0.95));
   --pin-poll-message-border: 1px solid rgba(255, 255, 255, 0.1);
   --pin-poll-text: #a0aec0;
-
-  /* Emote Dialog */
-  --emote-dialog-bg: rgba(26, 32, 44, 0.95);
-  --emote-dialog-border: #4a5568;
 
   /* Chat */
   --bg-primary: linear-gradient(180deg, #0d1421 0%, #1a202c 100%);
@@ -286,9 +351,30 @@
   --btn-secondary-border: #4a5568;
 
   --input-bg: #2d3748;
-  --input-info-bar: #252d3d;
   --input-focus: #374151;
   --input-caret: #7e96a7;
+
+  --overlay-rgb: 255, 255, 255;
+
+  --text-soft: var(--text-secondary);
+  --accent-solid: var(--switch-checked);
+  --accent-solid-border: var(--text-accent);
+  --input-focus-border: var(--slider-thumb);
+  --update-btn-text: var(--btn-primary-text);
+  --poll-bg: var(--pin-poll-message-bg);
+  --poll-shadow-color: #000000;
+  --poll-border: var(--border-primary);
+  --poll-border-hover: var(--border-hover);
+  --poll-option-bg: var(--input-bg);
+  --poll-option-hover: color-mix(in srgb, var(--input-bg) 90%, #ffffff);
+  --poll-option-btn-border: var(--border-primary);
+  --poll-option-btn-hover: var(--border-hover);
+  --poll-option-selected-bg: color-mix(in srgb, var(--input-bg) 75%, #ffffff);
+  --poll-option-selected-border: var(--slider-thumb);
+  --poll-option-label: var(--text-tertiary);
+  --poll-vote-bg: var(--btn-primary-bg);
+  --poll-vote-text: var(--btn-primary-text);
+  --poll-timer-fill: var(--slider-thumb);
 }
 
 /* Purple Theme */
@@ -326,10 +412,6 @@
   --pin-poll-message-bg: linear-gradient(to bottom, #2d1b69, rgba(45, 27, 105, 0.95));
   --pin-poll-message-border: 1px solid rgba(255, 255, 255, 0.15);
   --pin-poll-text: #a78bfa;
-
-  /* Emote Dialog */
-  --emote-dialog-bg: rgba(26, 9, 51, 0.95);
-  --emote-dialog-border: #553c9a;
 
   /* Chat */
   --bg-primary: linear-gradient(180deg, #0f051a 0%, #1a0933 100%);
@@ -374,14 +456,35 @@
 
   --btn-primary-bg: #8b5cf6;
   --btn-primary-text: #0f051a;
-  --btn-primary-hover: #7c3aed;
+  --btn-primary-hover: #a78bfa;
   --btn-secondary-bg: transparent;
   --btn-secondary-border: #553c9a;
 
   --input-bg: #2d1b69;
-  --input-info-bar: #22113d;
   --input-focus: #44337a;
   --input-caret: #9b8cbc;
+
+  --overlay-rgb: 255, 255, 255;
+
+  --text-soft: var(--text-secondary);
+  --accent-solid: var(--switch-checked);
+  --accent-solid-border: var(--text-accent);
+  --input-focus-border: var(--slider-thumb);
+  --update-btn-text: var(--btn-primary-text);
+  --poll-bg: var(--pin-poll-message-bg);
+  --poll-shadow-color: #000000;
+  --poll-border: var(--border-primary);
+  --poll-border-hover: var(--border-hover);
+  --poll-option-bg: var(--input-bg);
+  --poll-option-hover: color-mix(in srgb, var(--input-bg) 90%, #ffffff);
+  --poll-option-btn-border: var(--border-primary);
+  --poll-option-btn-hover: var(--border-hover);
+  --poll-option-selected-bg: color-mix(in srgb, var(--input-bg) 75%, #ffffff);
+  --poll-option-selected-border: var(--slider-thumb);
+  --poll-option-label: var(--text-tertiary);
+  --poll-vote-bg: var(--btn-primary-bg);
+  --poll-vote-text: var(--btn-primary-text);
+  --poll-timer-fill: var(--slider-thumb);
 }
 
 /* Dark Red Theme */
@@ -419,10 +522,6 @@
   --pin-poll-message-bg: linear-gradient(to bottom, #7f1d1d, rgba(127, 29, 29, 0.95));
   --pin-poll-message-border: 1px solid rgba(255, 255, 255, 0.15);
   --pin-poll-text: #fca5a5;
-
-  /* Emote Dialog */
-  --emote-dialog-bg: rgba(26, 5, 5, 0.95);
-  --emote-dialog-border: #7f1d1d;
 
   /* Chat */
   --bg-primary: linear-gradient(180deg, #0f0202 0%, #1a0505 100%);
@@ -466,15 +565,36 @@
   --message-bg-hover: rgba(255, 255, 255, 0.05);
 
   --btn-primary-bg: #dc2626;
-  --btn-primary-text: #0f0202;
+  --btn-primary-text: #ffffff;
   --btn-primary-hover: #b91c1c;
   --btn-secondary-bg: transparent;
   --btn-secondary-border: #7f1d1d;
 
   --input-bg: #481010;
-  --input-info-bar: #2e0a0a;
   --input-focus: #991b1b;
   --input-caret: #ba8d8d;
+
+  --overlay-rgb: 255, 255, 255;
+
+  --text-soft: var(--text-secondary);
+  --accent-solid: var(--switch-checked);
+  --accent-solid-border: var(--text-accent);
+  --input-focus-border: var(--slider-thumb);
+  --update-btn-text: var(--btn-primary-text);
+  --poll-bg: var(--pin-poll-message-bg);
+  --poll-shadow-color: #000000;
+  --poll-border: var(--border-primary);
+  --poll-border-hover: var(--border-hover);
+  --poll-option-bg: var(--input-bg);
+  --poll-option-hover: color-mix(in srgb, var(--input-bg) 90%, #ffffff);
+  --poll-option-btn-border: var(--border-primary);
+  --poll-option-btn-hover: var(--border-hover);
+  --poll-option-selected-bg: color-mix(in srgb, var(--input-bg) 75%, #ffffff);
+  --poll-option-selected-border: var(--slider-thumb);
+  --poll-option-label: var(--text-tertiary);
+  --poll-vote-bg: var(--btn-primary-bg);
+  --poll-vote-text: var(--btn-primary-text);
+  --poll-timer-fill: var(--slider-thumb);
 }
 
 /* Light Theme */
@@ -512,10 +632,6 @@
   --pin-poll-message-bg: linear-gradient(to bottom, #e8eaed, rgba(232, 234, 237, 0.95));
   --pin-poll-message-border: 1px solid rgba(0, 0, 0, 0.15);
   --pin-poll-text: #5f6368;
-
-  /* Emote Dialog */
-  --emote-dialog-bg: rgba(241, 243, 244, 0.95);
-  --emote-dialog-border: #9aa0a6;
 
   /* Chat */
   --bg-primary: linear-gradient(180deg, #e8eaed 0%, #f1f3f4 100%);
@@ -565,7 +681,29 @@
   --btn-secondary-border: #9aa0a6;
 
   --input-bg: #f1f3f4;
-  --input-info-bar: #e8eaed;
   --input-focus: #dadce0;
   --input-caret: #98aac1;
+
+  /* Not offered in Settings yet. Overlays flip to black for a light surface. */
+  --overlay-rgb: 0, 0, 0;
+
+  --text-soft: var(--text-secondary);
+  --accent-solid: var(--switch-checked);
+  --accent-solid-border: var(--text-accent);
+  --input-focus-border: var(--border-focus);
+  --update-btn-text: var(--btn-primary-text);
+  --poll-bg: var(--pin-poll-message-bg);
+  --poll-shadow-color: rgba(0, 0, 0, 0.15);
+  --poll-border: var(--border-primary);
+  --poll-border-hover: var(--border-hover);
+  --poll-option-bg: var(--input-bg);
+  --poll-option-hover: color-mix(in srgb, var(--input-bg) 92%, #000000);
+  --poll-option-btn-border: var(--border-primary);
+  --poll-option-btn-hover: var(--border-hover);
+  --poll-option-selected-bg: color-mix(in srgb, var(--input-bg) 85%, #000000);
+  --poll-option-selected-border: var(--border-hover);
+  --poll-option-label: var(--text-tertiary);
+  --poll-vote-bg: var(--btn-primary-bg);
+  --poll-vote-text: var(--btn-primary-text);
+  --poll-timer-fill: var(--slider-range);
 }

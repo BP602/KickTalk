@@ -1,9 +1,22 @@
 import { useState, useEffect } from "react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./Dropdown";
-import { CaretDownIcon, PlayIcon } from "@phosphor-icons/react";
+import { Dropdown, IconButton } from "@carbon/react";
+import { PlayIcon } from "@phosphor-icons/react";
+
+const optionToString = (item) => item?.name ?? "";
+
+const getSelectedName = (notifications) => {
+  if (notifications?.soundFileName) return notifications.soundFileName;
+  if (notifications?.soundFile) {
+    const filename = notifications.soundFile.split(/[/\\]/).pop();
+    return filename.split(".")[0].replace(/_/g, " ");
+  }
+  return "default";
+};
+
 const NotificationFilePicker = ({ getOptions, onChange, settingsData, disabled }) => {
   const [options, setOptions] = useState([]);
-  const [name, setName] = useState("default");
+  const name = getSelectedName(settingsData?.notifications);
+  const selectedItem = options.find((opt) => opt.name === name) ?? { name, value: settingsData?.notifications?.soundFile };
 
   useEffect(() => {
     const fetchOptions = async () => {
@@ -13,19 +26,7 @@ const NotificationFilePicker = ({ getOptions, onChange, settingsData, disabled }
     fetchOptions();
   }, [getOptions]);
 
-  useEffect(() => {
-    if (settingsData?.notifications?.soundFileName) {
-      setName(settingsData.notifications.soundFileName);
-    } else if (settingsData?.notifications?.soundFile) {
-      const filename = settingsData.notifications.soundFile.split(/[/\\]/).pop();
-      setName(filename.split(".")[0].replace(/_/g, " "));
-    } else {
-      setName("default");
-    }
-  });
-
   const handleChange = (opt) => {
-    setName(opt.name);
     onChange("notifications", {
       ...settingsData?.notifications,
       soundFile: opt.value,
@@ -33,17 +34,17 @@ const NotificationFilePicker = ({ getOptions, onChange, settingsData, disabled }
     });
   };
 
-  const handleOpenChange = async (isOpen) => {
-    if (isOpen) {
-      const newOptions = await getOptions();
-      setOptions(newOptions);
-    }
+  // Carbon's Dropdown has no open callback; focus always precedes opening (keyboard or pointer).
+  const refreshOptions = async () => {
+    setOptions(await getOptions());
   };
 
   return (
     <div className="notificationFilePickerContainer">
-      <button
-        className="testSoundButton"
+      <IconButton
+        kind="ghost"
+        size="sm"
+        label="Play sound"
         onClick={() => {
           window.app.notificationSounds
             .getSoundUrl(settingsData?.notifications?.soundFile)
@@ -58,23 +59,24 @@ const NotificationFilePicker = ({ getOptions, onChange, settingsData, disabled }
               console.error("Error loading sound file:", error);
             });
         }}>
-        <PlayIcon size={14} weight="fill" aria-label="PlayIcon" />
-      </button>
-      <DropdownMenu onOpenChange={handleOpenChange}>
-        <DropdownMenuTrigger disabled={disabled} asChild>
-          <button className="soundFileName">
-            {name} <CaretDownIcon size={14} weight="fill" aria-label="Caret Down" />
-          </button>
-        </DropdownMenuTrigger>
-
-        <DropdownMenuContent>
-          {options.map((opt) => (
-            <DropdownMenuItem key={opt.name} value={opt.value} onSelect={() => handleChange(opt)}>
-              {opt.name}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
+        <PlayIcon size={14} weight="fill" aria-hidden="true" />
+      </IconButton>
+      <div className="notificationFilePickerDropdown" onFocusCapture={refreshOptions}>
+        <Dropdown
+          id="settings-notification-sound-file"
+          titleText="Sound File"
+          label="Sound File"
+          className="settingsCarbonControl settingsCarbonDropdown"
+          size="sm"
+          hideLabel
+          autoAlign
+          disabled={disabled}
+          items={options}
+          itemToString={optionToString}
+          selectedItem={selectedItem}
+          onChange={({ selectedItem: opt }) => opt && handleChange(opt)}
+        />
+      </div>
     </div>
   );
 };

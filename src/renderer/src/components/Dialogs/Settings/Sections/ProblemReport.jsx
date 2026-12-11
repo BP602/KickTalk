@@ -1,18 +1,20 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Button, Dropdown, TextArea } from "@carbon/react";
 
 // Labels for the fixed categories main accepts (src/main/services/problemReport.cjs).
 const symptoms = [
-  ["chat_stopped", "Chat stopped updating"],
-  ["send_failed", "Messages fail to send"],
-  ["media_missing", "Images or emotes missing"],
-  ["freeze_crash", "Freeze or crash"],
-  ["other", "Something else"],
+  { value: "chat_stopped", label: "Chat stopped updating" },
+  { value: "send_failed", label: "Messages fail to send" },
+  { value: "media_missing", label: "Images or emotes missing" },
+  { value: "freeze_crash", label: "Freeze or crash" },
+  { value: "other", label: "Something else" },
 ];
+const symptomToString = (item) => item?.label ?? "";
 
 // Works with telemetry off: the report is a local copy. With telemetry on, main also exports
 // one report event so the session can be found from the report's trace ID.
 const ProblemReport = () => {
-  const [symptom, setSymptom] = useState(symptoms[0][0]);
+  const [symptom, setSymptom] = useState(symptoms[0]);
   const [report, setReport] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -37,7 +39,7 @@ const ProblemReport = () => {
     setBusy(true);
     setNotice("Creating report.");
     try {
-      const result = await window.telemetry.createProblemReport(symptom);
+      const result = await window.telemetry.createProblemReport(symptom.value);
       if (!mounted.current) return;
       const text = typeof result?.text === "string" ? result.text : "";
       try {
@@ -56,25 +58,49 @@ const ProblemReport = () => {
   };
 
   return (
-    <section className="telemetryHealth problemReport" aria-label="Report a problem">
-      <h5>Report a problem</h5>
-      <p>
-        Copies a report with this session&apos;s ID and the connection state right now. Paste it into your bug report.
-        It contains no account names, messages or channel names. With telemetry on, one report event is also sent so
-        the session can be found.
-      </p>
-      <label htmlFor="problem-report-symptom">What went wrong?</label>
-      <select id="problem-report-symptom" value={symptom} onChange={(event) => setSymptom(event.target.value)}>
-        {symptoms.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select>
-      <button type="button" onClick={createReport} disabled={busy} aria-busy={busy}>
-        {busy ? "Creating report…" : "Copy problem report"}
-      </button>
-      {report && <>
-        <label htmlFor="problem-report-text">Problem report</label>
-        <textarea id="problem-report-text" ref={reportInput} value={report} readOnly rows={10} spellCheck={false} />
-      </>}
-      <p role="status" aria-live="polite" aria-atomic="true">{notice}</p>
+    <section className="telemetryPanel problemReport" aria-label="Report a problem">
+      <div className="telemetryPanelHeader">
+        <h5>Report a problem</h5>
+        <p>
+          Copies a report with this session&apos;s ID and the connection state right now. Paste it into your bug report.
+          It contains no account names, messages or channel names. With telemetry on, one report event is also sent so
+          the session can be found.
+        </p>
+      </div>
+      <div className="telemetryPanelRow">
+        <span className="telemetryPanelLabel">What went wrong?</span>
+        <div className="telemetryPanelControls">
+          <Dropdown
+            id="problem-report-symptom"
+            titleText="What went wrong?"
+            label="What went wrong?"
+            className="settingsCarbonControl settingsCarbonDropdown problemReportSymptom"
+            size="sm"
+            hideLabel
+            autoAlign
+            items={symptoms}
+            itemToString={symptomToString}
+            selectedItem={symptom}
+            onChange={({ selectedItem }) => selectedItem && setSymptom(selectedItem)}
+          />
+          <Button kind="secondary" size="sm" onClick={createReport} disabled={busy} aria-busy={busy}>
+            {busy ? "Creating report…" : "Copy problem report"}
+          </Button>
+        </div>
+      </div>
+      {report && (
+        <TextArea
+          id="problem-report-text"
+          labelText="Problem report"
+          className="telemetryPanelField"
+          ref={reportInput}
+          value={report}
+          readOnly
+          rows={10}
+          spellCheck={false}
+        />
+      )}
+      <p className="telemetryPanelNotice" role="status" aria-live="polite" aria-atomic="true">{notice}</p>
     </section>
   );
 };

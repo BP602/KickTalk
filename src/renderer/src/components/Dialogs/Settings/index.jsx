@@ -2,8 +2,14 @@ import "../../../assets/styles/dialogs/Settings.scss";
 import { useEffect, useState } from "react";
 import { useSettings } from "../../../providers/SettingsProvider";
 
-import { TooltipProvider } from "../../Shared/Tooltip";
-import { GeneralSection, ChatroomSection, NotificationsSection, CosmeticsSection, ExternalPlayersSection } from "./Sections/General";
+import {
+  GeneralSection,
+  ChatroomSection,
+  NotificationsSection,
+  TelemetrySection,
+  CosmeticsSection,
+  ExternalPlayersSection,
+} from "./Sections/General";
 import { ChatEventsSection } from "./Sections/ChatEvents";
 import { LiveNotificationsSection } from "./Sections/LiveNotifications";
 import SettingsHeader from "./SettingsHeader";
@@ -59,43 +65,42 @@ const Settings = () => {
   };
 
   return (
-    <TooltipProvider>
-      <div className="settingsDialogWrapper">
-        <SettingsHeader onClose={() => window.app.settingsDialog.close()} appInfo={appInfo} />
+    <div className="settingsDialogWrapper">
+      <SettingsHeader onClose={() => window.app.settingsDialog.close()} appInfo={appInfo} />
 
-        <div className="settingsDialogContainer">
-          <SettingsMenu activeSection={activeSection} setActiveSection={setActiveSection} onLogout={handleLogout} />
+      <div className="settingsDialogContainer">
+        <SettingsMenu activeSection={activeSection} setActiveSection={setActiveSection} onLogout={handleLogout} />
 
-          <div className="settingsContent">
-            {activeSection === "info" && <AboutSection appInfo={appInfo} />}
-            {activeSection === "general" && (
-              <>
-                <GeneralSection settingsData={settingsData} onChange={changeSetting} />
-                <ChatroomSection settingsData={settingsData} onChange={changeSetting} />
-                <CosmeticsSection settingsData={settingsData} onChange={changeSetting} />
-                <NotificationsSection settingsData={settingsData} onChange={changeSetting} />
-                <LiveNotificationsSection settingsData={settingsData} rooms={rooms} />
-              </>
-            )}
-            {activeSection === "externalPlayers" && (
-              <>
-                <ExternalPlayersSection settingsData={settingsData} onChange={changeSetting} />
-              </>
-            )}
-            {activeSection === "chatEvents" && (
-              <>
-                <ChatEventsSection settingsData={settingsData} onChange={changeSetting} />
-              </>
-            )}
-            {activeSection === "moderation" && (
-              <>
-                <ModerationSection settingsData={settingsData} onChange={changeSetting} />
-              </>
-            )}
-          </div>
+        <div className="settingsContent">
+          {activeSection === "info" && <AboutSection appInfo={appInfo} />}
+          {activeSection === "general" && (
+            <>
+              <GeneralSection settingsData={settingsData} onChange={changeSetting} />
+              <ChatroomSection settingsData={settingsData} onChange={changeSetting} />
+              <CosmeticsSection settingsData={settingsData} onChange={changeSetting} />
+              <NotificationsSection settingsData={settingsData} onChange={changeSetting} />
+              <TelemetrySection settingsData={settingsData} onChange={changeSetting} />
+              <LiveNotificationsSection settingsData={settingsData} rooms={rooms} />
+            </>
+          )}
+          {activeSection === "externalPlayers" && (
+            <>
+              <ExternalPlayersSection settingsData={settingsData} onChange={changeSetting} />
+            </>
+          )}
+          {activeSection === "chatEvents" && (
+            <>
+              <ChatEventsSection settingsData={settingsData} onChange={changeSetting} />
+            </>
+          )}
+          {activeSection === "moderation" && (
+            <>
+              <ModerationSection settingsData={settingsData} onChange={changeSetting} />
+            </>
+          )}
         </div>
       </div>
-    </TooltipProvider>
+    </div>
   );
 };
 

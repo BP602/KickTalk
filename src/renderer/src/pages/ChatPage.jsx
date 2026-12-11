@@ -1,5 +1,5 @@
 import "@assets/styles/pages/ChatPage.scss";
-import { useState, useEffect, Fragment } from "react";
+import { useState, useEffect, useRef, Fragment } from "react";
 import { useSettings } from "../providers/SettingsProvider";
 import useChatStore, { MAX_SPLIT_PANE_COUNT } from "../providers/ChatProvider";
 import Chat from "../components/Chat";
@@ -9,6 +9,7 @@ import { findChatroomId } from "../utils/liveNotifications";
 import TitleBar from "../components/TitleBar";
 import Mentions from "../components/Dialogs/Mentions";
 import SplitPaneChat from "../components/SplitPaneChat";
+import AddChatroomDialog from "../components/AddChatroomDialog";
 import { PanelGroup, Panel, PanelResizeHandle } from "react-resizable-panels";
 
 // Telemetry helpers
@@ -50,6 +51,7 @@ const ChatPage = () => {
   const removeFromSplitPane = useChatStore((state) => state.removeFromSplitPane);
 
   const [activeChatroomId, setActiveChatroomId] = useState(null);
+  const [addChatroomOpen, setAddChatroomOpen] = useState(false);
   const kickUsername = localStorage.getItem("kickUsername");
   const kickId = localStorage.getItem("kickId");
   
@@ -120,6 +122,18 @@ const ChatPage = () => {
     }
   };
 
+  // The title-bar bell toggles the mentions view and returns to the room it was opened from.
+  const lastRoomRef = useRef(null);
+  const toggleMentions = () => {
+    if (activeChatroomId === "mentions") {
+      const back = lastRoomRef.current;
+      handleChatroomSwitch(useChatStore.getState().chatrooms.some((room) => room.id === back) ? back : null);
+      return;
+    }
+    lastRoomRef.current = activeChatroomId;
+    handleChatroomSwitch("mentions");
+  };
+
   useEffect(() => {
     setCurrentChatroom(activeChatroomId);
   }, [activeChatroomId, setCurrentChatroom]);
@@ -135,10 +149,15 @@ const ChatPage = () => {
 
   return (
     <div className="chatPageContainer">
-      <TitleBar />
+      <TitleBar
+        mentionsOpen={activeChatroomId === "mentions"}
+        onToggleMentions={toggleMentions}
+        onToggleAddChatroom={() => setAddChatroomOpen((open) => !open)}
+      />
       <div className="chatWrapper">
         <div className="chatNavigation">
-          <Navbar currentChatroomId={activeChatroomId} kickId={kickId} onSelectChatroom={handleChatroomSwitch} />
+          <Navbar currentChatroomId={activeChatroomId} onSelectChatroom={handleChatroomSwitch} />
+          <AddChatroomDialog open={addChatroomOpen} onOpenChange={setAddChatroomOpen} onChatroomAdded={handleChatroomSwitch} />
         </div>
 
         <div className="chatContent">
@@ -165,7 +184,7 @@ const ChatPage = () => {
               ) : (
                 <div className="chatroomsEmptyState">
                   <h1>No Chatrooms</h1>
-                  <p>Add a chatroom by using "CTRL"+"t" or clicking Add button</p>
+                  <p>Add a chatroom with "CTRL"+"t" or the + button in the title bar</p>
                 </div>
               )}
             </Panel>

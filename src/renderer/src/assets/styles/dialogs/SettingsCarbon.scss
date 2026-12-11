@@ -1,0 +1,128 @@
+@use "@carbon/react/scss/components/button";
+@use "@carbon/react/scss/components/toggle";
+@use "@carbon/react/scss/components/dropdown";
+@use "@carbon/react/scss/components/number-input";
+@use "@carbon/react/scss/components/slider";
+@use "@carbon/react/scss/components/tag";
+@use "@carbon/react/scss/components/text-area";
+@use "@carbon/react/scss/components/text-input";
+@use "@carbon/react/scss/components/tooltip";
+@use "@carbon/react/scss/components/toggletip";
+@use "../carbon/theme";
+
+@include theme.layout-support;
+
+// Keep Carbon controls on KickTalk's palette, including floating dropdown lists. Every Carbon
+// control in the Settings window inherits it from the dialog root.
+.settingsCarbonControl,
+.settingsDialogWrapper {
+  @include theme.palette;
+}
+
+.settingsCarbonToggle {
+  flex: none;
+
+  .cds--toggle__label {
+    display: flex;
+    align-items: center;
+    min-block-size: var(--space-06);
+    cursor: pointer;
+  }
+}
+
+// Info button beside a setting title; quiet until hovered, with the full control height as its target.
+.settingsInfoToggletip {
+  flex: none;
+  --cds-icon-secondary: var(--cds-text-helper);
+
+  .cds--toggletip-button {
+    justify-content: center;
+    min-inline-size: var(--space-06);
+    min-block-size: var(--space-06);
+
+    // Carbon rings the button on any focus; keep the ring for keyboard focus only.
+    &:focus:not(:focus-visible) {
+      outline: none;
+    }
+  }
+}
+
+.settingsCarbonDropdown {
+  inline-size: min(168px, 100%);
+  margin-inline-start: auto;
+
+  .cds--list-box__menu {
+    // Floating UI positions this fixed menu from the top; Carbon's upward inset would stretch it.
+    inset-block-end: auto;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+}
+
+// Wraps a Carbon TextInput or NumberInput at the end of a settings row.
+.settingsCarbonField {
+  flex: 0 1 200px;
+  min-inline-size: min(120px, 100%);
+  margin-inline-start: auto;
+
+  &.wide {
+    flex: 1 1 200px;
+    max-inline-size: 300px;
+  }
+
+  // Same width as .settingsCarbonDropdown so short controls share one right-hand column.
+  &.narrow {
+    flex: 0 1 168px;
+  }
+
+  // Carbon gives the number input a 150px minimum, which overflowed the field's right edge.
+  .cds--number input[type="number"] {
+    min-inline-size: 0;
+  }
+}
+
+// A Carbon field followed by its action buttons.
+.settingsCarbonFieldGroup {
+  display: flex;
+  flex: 1 1 300px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-02);
+  min-inline-size: 0;
+
+  > .settingsCarbonField {
+    margin-inline-start: 0;
+  }
+}
+
+.settingsCarbonSlider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-02, 8px);
+  flex: 1 0 min(40%, 350px);
+  min-inline-size: min(120px, 100%);
+  max-inline-size: 350px;
+
+  > .cds--form-item {
+    flex: 1;
+    min-inline-size: 0;
+  }
+
+  .cds--slider-container {
+    // Carbon's form item aligns children to the start, not stretch.
+    inline-size: 100%;
+    min-inline-size: 0;
+  }
+
+  .cds--slider {
+    @include theme.slider-track;
+  }
+}
+
+.settingsCarbonSliderValue {
+  flex: none;
+  min-inline-size: 3ch;
+  text-align: end;
+  font-size: var(--type-caption);
+  opacity: 0.7;
+}

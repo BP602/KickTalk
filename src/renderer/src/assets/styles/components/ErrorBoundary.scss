@@ -4,81 +4,50 @@
   left: 0;
   right: 0;
   bottom: 0;
-  background: var(--bg-dialog-primary);
+  background: var(--cds-background);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 20px;
-  z-index: 9999;
+  z-index: var(--z-05);
 }
 
 .errorBoundaryContent {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 4px;
-  padding: 24px;
+  background: var(--cds-layer);
+  border: 1px solid var(--cds-border-subtle);
+  border-radius: var(--radius-02);
+  padding: var(--space-06);
   max-width: 600px;
   width: 100%;
   text-align: center;
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.2);
 
   h1 {
-    color: #ffffff;
-    margin: 0 0 12px;
-    font-size: 24px;
+    color: var(--cds-text-primary);
+    margin: 0 0 var(--space-04);
+    font-size: var(--type-display);
   }
 
   p {
     color: var(--text-secondary);
-    margin: 0 0 24px;
-    font-size: 16px;
+    margin: 0 0 var(--space-06);
+    font-size: var(--type-body-lg);
   }
 }
 
 .errorBoundaryActions {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: var(--space-04);
   justify-content: center;
-  margin-bottom: 16px;
-}
-
-.errorButton {
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: #ccedda;
-  padding: 8px 16px;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 14px;
-  transition: all 0.2s ease;
-
-  &:hover {
-    background: rgba(255, 255, 255, 0.15);
-    border-color: rgba(255, 255, 255, 0.3);
-  }
-
-  &.primary {
-    background: var(--btn-primary-bg);
-    border-color: var(--btn-primary-bg);
-    color: white;
-
-    &:hover {
-      background: var(--btn-primary-hover);
-    }
-  }
-
-  &.success {
-    background: var(--btn-primary-bg);
-    border-color: var(--btn-primary-bg);
-    color: white;
-  }
+  margin-bottom: var(--space-05);
 }
 
 .errorDialog {
-  margin-top: 24px;
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 6px;
+  margin-top: var(--space-06);
+  background: var(--cds-background);
+  border: 1px solid var(--cds-border-subtle);
+  border-radius: var(--radius-03);
   overflow: hidden;
 }
 
@@ -86,39 +55,23 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 12px 16px;
-  background: rgba(255, 255, 255, 0.05);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  padding: var(--space-04) var(--space-05);
+  background: var(--cds-layer);
+  border-bottom: 1px solid var(--cds-border-subtle);
 
   h2 {
     margin: 0;
-    font-size: 16px;
+    font-size: var(--type-body-lg);
     color: var(--text-tertiary);
-  }
-
-  .closeButton {
-    background: none;
-    border: none;
-    color: var(--text-tertiary);
-    cursor: pointer;
-    padding: 4px;
-    font-size: 16px;
-    line-height: 1;
-    opacity: 0.7;
-    transition: opacity 0.2s ease;
-
-    &:hover {
-      opacity: 1;
-    }
   }
 }
 
 .errorDialogContent {
-  padding: 16px;
+  padding: var(--space-05);
   margin: 0;
   max-height: 400px;
   overflow-y: auto;
-  font-size: 13px;
+  font-size: var(--type-label);
   line-height: 1.5;
   color: var(--text-tertiary);
   text-align: left;
@@ -135,19 +88,19 @@
   }
 
   &::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: 4px;
+    background: var(--cds-border-subtle);
+    border-radius: var(--radius-02);
 
     &:hover {
-      background: rgba(255, 255, 255, 0.2);
+      background: var(--cds-border-strong);
     }
   }
 }
 
 .errorDialogFooter {
-  padding: 12px 16px;
+  padding: var(--space-04) var(--space-05);
   display: flex;
   justify-content: flex-end;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.05);
+  border-top: 1px solid var(--cds-border-subtle);
+  background: var(--cds-layer);
 }

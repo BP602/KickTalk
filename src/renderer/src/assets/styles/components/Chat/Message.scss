@@ -1,19 +1,8 @@
-:root {
-  --chat-message-font-size: 16px;
-}
-
 .chatMessageItem {
-  font-size: var(--chat-message-font-size);
-  padding: 4px 12px 4px 16px;
+  padding: var(--space-01) var(--space-03) var(--space-01) var(--space-04);
   overflow-wrap: anywhere;
-  border-radius: 4px;
   position: relative;
   background: var(--message-bg);
-  line-height: 1.5;
-  // box-sizing: border-box;
-  // transform: translateZ(0);
-  // backface-visibility: hidden;
-  // will-change: transform, opacity;
 
   &:hover {
     .chatMessageActions {
@@ -36,7 +25,6 @@
         bottom: 0;
         background-color: var(--message-bg-hover);
         pointer-events: none;
-        border-radius: inherit;
       }
     }
   }
@@ -85,8 +73,8 @@
   // Optimistic message states
   &.optimistic {
     // Use visual indicators instead of opacity to preserve readability
-    border-left: 3px solid rgba(255, 255, 255, 0.3);
-    background: rgba(255, 255, 255, 0.03) !important;
+    border-left: 3px solid color-mix(in srgb, var(--cds-text-primary) 30%, transparent);
+    background: color-mix(in srgb, var(--cds-text-primary) 3%, transparent) !important;
     
     // Add a subtle loading animation
     position: relative;
@@ -98,7 +86,7 @@
       top: 0;
       bottom: 0;
       width: 3px;
-      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.6), transparent);
+      background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--cds-text-primary) 60%, transparent), transparent);
       animation: optimisticPulse 2s ease-in-out infinite;
     }
   }
@@ -111,18 +99,18 @@
 
   &.failed {
     transition: background-color 0.2s ease;
-    border-left: 3px solid #ff4444;
-    background: rgba(255, 68, 68, 0.1) !important;
+    border-left: 3px solid var(--cds-support-error);
+    background: color-mix(in srgb, var(--cds-support-error) 10%, transparent) !important;
     
     // Add subtle red tint to text instead of aggressive filter
     .chatMessageContent,
     .chatMessageUsername,
     .chatMessageTimestamp {
-      color: #ff6b6b !important;
+      color: var(--cds-text-error) !important;
     }
 
     &:hover {
-      background: rgba(255, 68, 68, 0.15) !important;
+      background: color-mix(in srgb, var(--cds-support-error) 15%, transparent) !important;
     }
 
     // Show retry button in action area for failed messages
@@ -132,7 +120,7 @@
   }
 
   &.dialogChatMessageItem {
-    padding: 4px 16px;
+    padding: var(--space-02) var(--space-05);
   }
 }
 
@@ -146,36 +134,42 @@
   display: inline-flex;
   flex-direction: column;
   max-width: 100%;
-  line-height: 24px;
 
   > .chatMessageReplyText {
     display: inline-flex;
-    gap: 4px;
+    gap: var(--space-02);
     opacity: 0.35;
     max-height: 24px;
 
     > .chatMessageReplyTextSender {
-      flex: 1 0 auto;
+      flex: none;
+      min-width: 0;
       display: flex;
       flex-direction: row;
       align-items: center;
-      gap: 4px;
-      max-width: fit-content;
+      gap: var(--space-02);
+      max-width: 50%;
       font-weight: 600;
-      font-size: 14px;
 
       .chatMessageReplyTextSenderUsername {
         color: var(--text-primary);
         text-decoration: none;
-        font-size: 16px;
+        font-size: inherit;
+        line-height: inherit;
+        letter-spacing: inherit;
         background: none;
         border: none;
         font-weight: 700;
         cursor: pointer;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
     }
 
     > .chatMessageReplyTextContent {
+      min-width: 0;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -183,6 +177,7 @@
     }
 
     > .chatMessageReplySymbol {
+      flex: none;
       width: 28px;
       height: 24px;
       top: 2.5px;
@@ -201,30 +196,51 @@
   right: 8px;
   top: -12px;
   opacity: 0;
-  display: flex;
-  gap: 1px;
+
+  &:focus-within {
+    opacity: 1;
+  }
+}
+
+.quickModTools {
+  margin-right: var(--space-02);
+}
+
+.chatMessageActions,
+.quickModTools {
+  display: inline-flex;
+  border: 1px solid var(--cds-border-subtle);
+  background-color: var(--cds-layer);
 
   > button {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: none;
-    border: 1px solid var(--border-primary);
-    background-color: var(--bg-secondary);
+    padding: var(--space-02);
+    border: 0;
+    background: transparent;
+    color: var(--cds-icon-secondary);
     cursor: pointer;
-    border-radius: 3px;
-    padding: 4px;
     transition: background-color 0.2s ease;
 
-    > img,
-    > svg {
-      opacity: 0.5;
-      transition: opacity 0.2s ease;
+    + button {
+      border-inline-start: 1px solid var(--cds-border-subtle);
     }
 
     &:hover {
-      background-color: var(--bg-hover);
-      opacity: 1;
+      background-color: var(--cds-background-hover);
+      color: var(--cds-icon-primary);
+    }
+
+    &:active,
+    &.active {
+      background-color: var(--cds-background-active);
+      color: var(--cds-icon-primary);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--cds-focus);
+      outline-offset: -2px;
     }
   }
 }
@@ -233,8 +249,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
-  margin-top: 4px;
+  gap: var(--space-01) var(--space-03);
+  margin-top: var(--space-01);
   max-width: 100%;
   color: var(--text-primary);
   font-size: 0.875em;
@@ -254,18 +270,9 @@
     opacity: 1;
 
     > button {
-      gap: 4px;
-      color: var(--text-primary);
+      gap: var(--space-02);
       font: inherit;
-
-      &:focus-visible {
-        outline: 2px solid var(--text-accent);
-        outline-offset: 2px;
-      }
-
-      > svg {
-        opacity: 1;
-      }
+      color: var(--cds-text-primary);
     }
   }
 }
@@ -274,7 +281,6 @@
   display: inline;
   color: var(--message-primary);
   overflow-wrap: anywhere;
-  line-height: 1.5;
   vertical-align: middle;
   transition: opacity 0.2s ease;
   word-break: break-word;
@@ -285,8 +291,7 @@
 }
 
 .chatMessageTimestamp {
-  font-size: var(--chat-message-font-size);
-  margin-right: 6px;
+  margin-right: var(--space-02);
   opacity: 0.5;
   color: var(--text-primary);
 }
@@ -299,12 +304,13 @@
 
   > .chatMessageUsername {
     display: inline;
-    font-weight: 800;
+    font-weight: 700;
     cursor: pointer;
     background: none;
     border: none;
-    font-size: var(--chat-message-font-size);
-    cursor: pointer;
+    font-size: inherit;
+    line-height: inherit;
+    letter-spacing: inherit;
     vertical-align: middle;
 
     &.chatMessageUsernamePaint {
@@ -321,152 +327,56 @@
 
 /** [Mod Actions] **/
 
-.quickModTools {
-  display: inline-flex;
-  gap: 0;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 3px;
-  margin-right: 4px;
+.chatMessageUsername,
+.chatMessageReplyTextSenderUsername,
+.supportEventUsername,
+.modActionMessage > button {
+  &:focus-visible {
+    outline: 2px solid var(--cds-focus);
+  }
+}
 
-  .quickModToolsBtn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: none;
-    cursor: pointer;
-    background-color: transparent;
-    padding: 4px;
-    border-right: 1px solid rgba(255, 255, 255, 0.1);
-    transition: background-color 0.2s ease-in-out;
+.chatMessageUsername:not(.chatMessageUsernamePaint),
+.chatMessageReplyTextSenderUsername,
+.supportEventUsername,
+.modActionMessage > button {
+  &:hover {
+    background-color: var(--cds-background-hover);
+  }
 
-    &:last-child {
-      border-right: none;
-    }
-
-    &.active {
-      background-color: rgba(255, 255, 255, 0.07);
-
-      img {
-        opacity: 0.7;
-      }
-    }
-
-    img {
-      opacity: 0.2;
-      transition: opacity 0.2s ease-in-out;
-    }
-
-    &:hover {
-      background-color: rgba(255, 255, 255, 0.07);
-
-      img {
-        opacity: 0.7;
-      }
-    }
+  &:active {
+    background-color: var(--cds-background-active);
   }
 }
 
 .timeoutSlider {
   position: absolute;
-  background: var(--bg-tertiary);
-  backdrop-filter: blur(4px);
-  border: 1px solid var(--border-primary);
-  border-radius: 8px;
-  padding: 12px;
+  display: grid;
+  gap: var(--space-05);
+  background: var(--cds-layer);
+  border: 1px solid var(--cds-border-subtle);
+  padding: var(--space-04);
   min-width: 220px;
-  z-index: 100;
+  z-index: var(--z-03);
   box-shadow: var(--shadow-elevated);
   left: 8px;
 
   // Position above by default
   bottom: calc(100% + 8px);
 
-  // If there's not enough space above, position below
-  &.position-below {
-    bottom: auto;
-    top: calc(100% + 8px);
-  }
-
-  .timeoutSliderContent {
+  .timeoutSliderDuration {
     display: flex;
-    flex-direction: column;
     align-items: center;
-    justify-content: center;
-    width: 100%;
-    gap: 8px;
+    justify-content: space-between;
+    gap: var(--space-03);
+    color: var(--cds-text-primary);
 
-    .timeoutSliderBody {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      width: 100%;
-      gap: 16px;
-
-      .timeoutSliderDuration {
-        display: flex;
-        flex-direction: row;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-        width: 100%;
-        span {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          text-transform: capitalize;
-          text-align: center;
-          flex: 1 0 auto;
-          font-size: 16px;
-          color: var(--text-primary);
-          font-weight: 500;
-          padding: 4px 0;
-          height: 32px;
-          border-radius: 4px;
-        }
-      }
-
-      .timeoutSliderInput {
-        [role="slider"] {
-          transition: all 0.15s ease;
-          cursor: grab;
-
-          &:hover {
-            transform: scale(1.2);
-          }
-
-          &:active {
-            cursor: grabbing;
-            transform: scale(1.3);
-          }
-        }
-      }
-
-      .timeoutSliderButton {
-        width: 80px;
-        height: 32px;
-        background: var(--btn-primary-bg);
-        color: var(--btn-primary-text);
-        border: none;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        border-radius: 4px;
-        cursor: pointer;
-        font-size: 14px;
-        font-weight: 600;
-        transition: all 0.2s ease;
-
-        &:hover {
-          background: var(--btn-primary-hover);
-          transform: translateY(-1px);
-        }
-
-        &:active {
-          background: var(--btn-primary-hover);
-          transform: translateY(0);
-        }
-      }
+    > span {
+      flex: 1;
+      text-align: center;
+      text-transform: capitalize;
+      font-size: var(--type-body-lg);
+      font-weight: 500;
     }
   }
 }
@@ -479,16 +389,12 @@
 
   > .chatroomBadge {
     display: inline-block;
-    margin-right: 5px;
+    margin-right: var(--space-02);
 
     > .chatroomBadgeIcon {
-      width: calc(var(--chat-message-font-size) * (18 / 13));
-      height: calc(var(--chat-message-font-size) * (18 / 13));
+      width: 18px;
+      height: 18px;
       vertical-align: middle;
-
-      &[alt="d9"] {
-        border-radius: 4px;
-      }
     }
   }
 }
@@ -570,18 +476,15 @@
     border: none;
     font-weight: 700;
     cursor: pointer;
-    background-color: rgba(255, 255, 255, 0.07);
-    border-radius: 3px;
-    font-size: 14px;
-    padding: 2px 4px;
-    color: rgba(255, 255, 255, 0.3);
-    -webkit-background-clip: initial;
-    -webkit-text-fill-color: initial;
-    transition: all 0.2s ease-in-out;
+    background-color: transparent;
+    font-size: var(--type-body);
+    padding: var(--space-01) var(--space-02);
+    color: var(--cds-text-secondary);
+    -webkit-text-fill-color: currentColor;
+    transition: background-color 0.2s ease-in-out;
 
     &:hover {
-      background-color: rgba(255, 255, 255, 0.1);
-      color: rgba(255, 255, 255, 0.7);
+      color: var(--cds-text-primary);
     }
   }
 }
@@ -589,59 +492,29 @@
 /** [End of Mod Action Message] **/
 
 .supportEvent {
-  background: rgba(255, 255, 255, 0.05) !important;
+  background: var(--cds-layer) !important;
 }
 
 .supportEventMessage {
   display: inline-flex;
   align-items: center;
-  background: rgba(255, 255, 255, 0.05);
-  padding: 2px 8px;
-  border-radius: 4px;
-  gap: 6px;
+  padding: var(--space-01) var(--space-02);
+  gap: var(--space-02);
+  max-width: 100%;
 
   .supportEventIcon {
     flex-shrink: 0;
-    opacity: 0.8;
-    
-    &.subscriptionIcon {
-      filter: hue-rotate(240deg) saturate(1.2); // Purple tint
-    }
-    
-    &.donationIcon {
-      filter: hue-rotate(160deg) saturate(1.1); // Green tint  
-    }
-    
-    &.rewardIcon {
-      filter: hue-rotate(45deg) saturate(1.3); // Gold tint
-    }
-    
-    &.giftIcon {
-      filter: hue-rotate(15deg) saturate(1.1); // Warm gift box tint
-    }
-    
-    &.streamLiveIcon {
-      // No filter needed - using red background and record icon
-    }
-    
-    &.streamEndIcon {
-      // No filter needed - using gray background and eye-slash icon
-    }
   }
 
   .supportEventUsername {
     font-weight: 700;
-    color: #ffffff;
+    color: var(--cds-text-primary);
     background: none;
     border: none;
     padding: 0;
     font-size: inherit;
     font-family: inherit;
     cursor: pointer;
-    
-    &:hover {
-      text-decoration: underline;
-    }
   }
 
   .supportEventAction {
@@ -651,7 +524,7 @@
 
   .supportEventReward {
     font-weight: 600;
-    color: #75FD46;
+    color: var(--cds-text-primary);
   }
 
   .supportEventCost {
@@ -674,14 +547,14 @@
   .supportEventInput {
     font-style: italic;
     opacity: 0.8;
-    margin-left: 2px;
+    margin-left: var(--space-01);
   }
 
   .supportEventSystemMessage {
     font-weight: 400;
     opacity: 0.6;
     font-size: 0.9em;
-    margin-left: 4px;
+    margin-left: var(--space-02);
   }
 
   .supportEventContent {
@@ -696,17 +569,14 @@
 
 .tooltipItem {
   display: none;
-  border-radius: 8px;
   position: fixed;
-  background-color: var(--bg-overlay);
-  border: 1px solid var(--border-primary);
-  border-bottom-width: 2px;
-  margin-bottom: 0;
+  background-color: var(--cds-background-inverse, var(--tooltip-bg));
+  color: var(--cds-text-inverse, var(--tooltip-text));
   text-align: center;
   pointer-events: none;
   max-width: 250px;
-  gap: 16px;
-  z-index: 99;
+  gap: var(--space-05);
+  z-index: var(--z-02);
 }
 
 .showTooltip {
@@ -716,30 +586,28 @@
   padding: 0;
   min-width: 132px;
   min-height: min-content;
-  z-index: 999;
+  z-index: var(--z-04);
   max-width: 250px;
-  font-size: 18px;
+  font-size: var(--type-heading);
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: var(--space-05);
 
   &.linkTooltip {
     .linkTooltipInfoHeader {
       > h5 {
-        font-size: 14px;
-        color: rgba(255, 255, 255, 0.7);
+        font-size: var(--type-body);
+        opacity: 0.8;
       }
 
       > span {
-        font-size: 16px;
-        color: rgba(255, 255, 255, 1);
+        font-size: var(--type-body-lg);
       }
     }
 
     > img {
       width: 100%;
       height: 100%;
-      border-radius: 4px;
       object-fit: contain;
     }
   }
@@ -752,7 +620,7 @@
   }
 
   > span {
-    font-size: 18px;
+    font-size: var(--type-heading);
     display: block;
     width: 100%;
     text-align: center;
@@ -765,29 +633,25 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    font-size: 18px;
-    color: rgba(255, 255, 255, 0.7);
+    gap: var(--space-03);
+    font-size: var(--type-heading);
     .badgeTooltipPlatform {
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      background-color: rgba(255, 255, 255, 0.1);
-      margin-bottom: 4px;
+      background-color: color-mix(in srgb, currentColor 10%, transparent);
+      margin-bottom: var(--space-02);
       width: 100%;
-      padding: 2px 8px;
-      font-size: 14px;
+      padding: var(--space-01) var(--space-03);
+      font-size: var(--type-body);
       height: 20px;
-      border-radius: 4px;
-      color: rgba(255, 255, 255, 0.5);
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 4px;
+      gap: var(--space-02);
     }
   }
 
   .tooltipItemCreatedBy {
-    font-size: 14px;
-    color: rgba(255, 255, 255, 0.7);
+    font-size: var(--type-body);
+    opacity: 0.8;
 
     > span {
       font-weight: 800;
@@ -801,50 +665,26 @@
   flex-direction: column;
   padding: 0;
   min-width: 132px;
-  z-index: 999;
+  z-index: var(--z-04);
   max-width: 300px;
   min-height: 132px;
-  font-size: 18px;
+  font-size: var(--type-heading);
   align-items: center;
   justify-content: center;
   opacity: 1;
-  padding: 16px;
+  padding: var(--space-05);
 
   .emoteTooltipOverlaidWrapper {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    background: color-mix(in srgb, currentColor 10%, transparent);
     width: 100%;
-    border-radius: 4px;
-    margin-bottom: 12px;
+    margin-bottom: var(--space-04);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 8px 0;
-    gap: 8px;
-    font-size: 14px;
-    color: rgba(255, 255, 255, 0.7);
-  }
-
-  &.linkTooltip {
-    .linkTooltipInfoHeader {
-      > h5 {
-        font-size: 14px;
-        color: rgba(255, 255, 255, 0.7);
-      }
-
-      > span {
-        font-size: 16px;
-        color: rgba(255, 255, 255, 1);
-      }
-    }
-
-    > img {
-      width: 100%;
-      height: 100%;
-      border-radius: 4px;
-      object-fit: contain;
-    }
+    padding: var(--space-03) 0;
+    gap: var(--space-03);
+    font-size: var(--type-body);
   }
 
   > img {
@@ -855,41 +695,30 @@
   }
 
   > span {
-    font-size: 18px;
+    font-size: var(--type-heading);
     display: block;
     width: 100%;
     text-align: center;
     margin: 0;
     padding: 0;
   }
-
-  .tooltipItemCreatedBy {
-    font-size: 14px;
-    color: rgba(255, 255, 255, 0.7);
-
-    > span {
-      font-weight: 800;
-    }
-  }
 }
 
 .emoteTooltipInfo {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-02);
   width: 100%;
 
   > p {
     margin: 0;
     padding: 0;
-    font-size: 14px;
-    color: rgba(255, 255, 255, 0.7);
+    font-size: var(--type-body);
     > span {
       font-weight: 700;
       overflow-wrap: break-word;
       word-wrap: break-word;
       word-break: break-word;
-      color: rgba(255, 255, 255, 1);
     }
   }
 }
@@ -897,12 +726,11 @@
 .emoteTooltipInfoHeader {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-02);
 
   > span {
     font-weight: 700;
-    font-size: 16px;
-    color: rgba(255, 255, 255, 1);
+    font-size: var(--type-body-lg);
   }
 
   > p {
@@ -910,25 +738,21 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    font-size: 14px;
-    color: rgba(255, 255, 255, 0.7);
+    gap: var(--space-03);
+    font-size: var(--type-body);
   }
 
   .emoteTooltipPlatform {
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background-color: rgba(255, 255, 255, 0.05);
-    margin-bottom: 4px;
+    background-color: color-mix(in srgb, currentColor 10%, transparent);
+    margin-bottom: var(--space-02);
     width: 100%;
-    padding: 2px 8px;
+    padding: var(--space-01) var(--space-03);
     height: 24px;
-    border-radius: 4px;
-    color: rgba(255, 255, 255, 0.7);
     font-weight: 700;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: var(--space-02);
   }
 }
 
@@ -937,30 +761,29 @@
 .emoteSetUpdateMessage {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-02);
   padding: 0;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-left: 4px solid rgba(255, 255, 255, 0.1);
+  background: var(--cds-layer);
+  border: 1px solid var(--cds-border-subtle);
+  border-inline-start-width: 4px;
   max-width: 100%;
-  margin-bottom: 4px;
+  margin-bottom: var(--space-01);
   transition: all 0.15s ease;
 
   &:hover {
-    background: rgba(255, 255, 255, 0.05) !important;
+    background: var(--cds-layer-hover);
   }
 
   .emoteSetUpdateHeader {
     font-weight: 600;
-    color: #ffffff;
-    font-size: 14px;
+    color: var(--cds-text-primary);
+    font-size: var(--type-body);
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 6px;
-    padding: 8px 12px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    gap: var(--space-02);
+    padding: var(--space-02) var(--space-03);
+    border-bottom: 1px solid var(--cds-border-subtle);
 
     img {
       width: 24px;
@@ -971,30 +794,30 @@
     .emoteSetUpdateTags {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: var(--space-02);
+      flex-wrap: wrap;
     }
 
     .emoteSetUpdateLabel {
       display: flex;
       align-items: center;
-      gap: 4px;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(255, 255, 255, 0.05);
-      padding: 2px 8px;
-      font-size: 12px;
+      gap: var(--space-02);
+      background: var(--cds-tag-background-gray);
+      border: 1px solid var(--cds-tag-border-gray);
+      padding: var(--space-01) var(--space-02);
+      font-size: var(--type-caption);
       text-transform: uppercase;
-      border-radius: 4px;
 
       &.added {
-        background: #059005;
+        background: color-mix(in srgb, var(--cds-support-success) 22%, transparent);
       }
 
       &.removed {
-        background: #af1f06;
+        background: color-mix(in srgb, var(--cds-support-error) 22%, transparent);
       }
 
       &.updated {
-        background: #052a88;
+        background: var(--cds-layer-selected);
       }
     }
   }
@@ -1002,14 +825,14 @@
   .emoteSetUpdateDetails {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--space-02);
     justify-content: center;
-    padding: 0px 12px 8px 12px;
+    padding: 0 var(--space-03) var(--space-02);
   }
 
   .emoteSetUpdateItem {
     display: flex;
-    gap: 16px;
+    gap: var(--space-03);
     align-items: center;
 
     .emoteSetUpdateLabel {
@@ -1027,39 +850,40 @@
     .emoteSetUpdateEmoteInfo {
       display: flex;
       flex-direction: column;
-      color: rgba(255, 255, 255, 0.7);
-      width: 100%;
+      color: var(--cds-text-secondary);
+      min-width: 0;
 
       &.updated {
         flex-direction: row;
-        gap: 4px;
+        gap: var(--space-02);
+        flex-wrap: wrap;
 
         .emoteSetUpdateEmoteNameSeparator {
-          font-size: 16px;
+          font-size: var(--type-body-lg);
           font-weight: 700;
-          color: rgba(255, 255, 255, 0.7);
+          color: var(--cds-text-secondary);
         }
       }
 
       .emoteSetUpdateEmoteName {
         font-weight: 700;
-        font-size: 16px;
+        font-size: var(--type-body-lg);
         display: flex;
-        gap: 4px;
-        color: rgba(255, 255, 255, 1);
+        gap: var(--space-02);
+        flex-wrap: wrap;
+        color: var(--cds-text-primary);
 
         > span {
           font-weight: 400;
           opacity: 0.7;
-          background: rgba(255, 255, 255, 0.05);
-          padding: 2px 8px;
-          border-radius: 4px;
+          background: var(--cds-tag-background-gray);
+          padding: var(--space-01) var(--space-02);
         }
       }
 
       .emoteSetUpdateEmoteOwner {
-        font-size: 14px;
-        color: rgba(255, 255, 255, 0.7);
+        font-size: var(--type-body);
+        color: var(--cds-text-secondary);
       }
     }
 
@@ -1077,17 +901,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background-color: #2a2a2a;
-  border-radius: 4px;
-  color: #666;
+  background-color: var(--cds-layer);
+  color: var(--cds-text-secondary);
   font-size: 10px;
   font-family: monospace;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--cds-border-subtle);
 
   &.error {
-    background-color: rgba(255, 100, 100, 0.1);
-    border-color: rgba(255, 100, 100, 0.3);
-    color: rgba(255, 100, 100, 0.8);
+    border-color: var(--cds-support-error);
+    color: var(--cds-text-error);
   }
 }
 

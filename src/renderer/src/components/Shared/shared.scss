@@ -1,14 +1,12 @@
 /** [Tooltip] */
 .tooltipContent {
   overflow: hidden;
-  border-radius: 4px;
-  background-color: var(--tooltip-bg);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  padding: 8px;
-  font-size: 14px;
+  background-color: var(--cds-background-inverse, var(--tooltip-bg));
+  padding: var(--space-02) var(--space-03);
+  font-size: var(--type-body);
   font-weight: 600;
-  color: var(--text-primary);
-  z-index: 99;
+  color: var(--cds-text-inverse, var(--tooltip-text));
+  z-index: var(--z-02);
   pointer-events: none;
   animation:
     fadeIn 0.2s ease-out,
@@ -34,111 +32,6 @@
   }
 }
 
-/** [Slider] */
-.sliderRoot {
-  position: relative;
-  display: flex;
-  width: 100%;
-  touch-action: none;
-  user-select: none;
-  align-items: center;
-
-  .sliderTrack {
-    position: relative;
-    height: 8px;
-    width: 100%;
-    flex-grow: 1;
-    overflow: hidden;
-    border-radius: 9999px;
-    background-color: var(--slider-track);
-  }
-
-  .sliderRange {
-    position: absolute;
-    height: 100%;
-    background-color: var(--slider-range);
-  }
-
-  .sliderThumb {
-    display: block;
-    height: 16px;
-    width: 16px;
-    cursor: pointer;
-    border-radius: 9999px;
-    border: 1px solid var(--slider-thumb-border);
-    background-color: var(--slider-thumb);
-    transition:
-      background-color 0.2s,
-      border-color 0.2s,
-      outline 0.2s;
-
-    &:focus-visible {
-      outline: none;
-      box-shadow:
-        0 10px 15px -3px rgba(0, 0, 0, 0.1),
-        0 4px 6px -2px rgba(0, 0, 0, 0.05);
-    }
-
-    &:disabled {
-      pointer-events: none;
-      opacity: 0.5;
-    }
-  }
-}
-
-/** [Switch] */
-.switch {
-  display: inline-flex;
-  height: 24px;
-  width: 48px;
-  flex-shrink: 0;
-  cursor: pointer;
-  align-items: center;
-  border-radius: 9999px;
-  border: 2px solid transparent;
-  box-shadow:
-    0 1px 3px 0 rgba(0, 0, 0, 0.1),
-    0 1px 2px -1px rgba(0, 0, 0, 0.1);
-  transition:
-    background-color 0.2s ease-in-out,
-    border-color 0.2s ease-in-out;
-
-  &:disabled {
-    cursor: not-allowed;
-    opacity: 0.5;
-  }
-
-  &[data-state="checked"] {
-    background-color: var(--switch-checked);
-  }
-
-  &[data-state="unchecked"] {
-    background-color: var(--switch-unchecked);
-  }
-
-  .switchThumb {
-    display: block;
-    height: 18px;
-    width: 18px;
-    border-radius: 9999px;
-    box-shadow:
-      0 10px 15px -3px rgba(0, 0, 0, 0.1),
-      0 4px 6px -2px rgba(0, 0, 0, 0.05);
-    outline: none;
-    pointer-events: none;
-    transition:
-      transform 0.2s ease-in-out,
-      background-color 0.2s ease-in-out;
-
-    &[data-state="checked"] {
-      animation: switch-checked 0.2s linear forwards;
-    }
-
-    &[data-state="unchecked"] {
-      animation: switch-unchecked 0.2s linear forwards;
-    }
-  }
-}
 /** [Animations] */
 @keyframes fadeIn {
   from {
@@ -212,28 +105,6 @@
     transform: translateX(0.5rem);
   }
   to {
-    transform: translateX(0);
-  }
-}
-
-@keyframes switch-checked {
-  from {
-    background-color: #ffffff1b;
-    transform: translateX(0);
-  }
-  to {
-    background-color: #ffffff;
-    transform: translateX(26px);
-  }
-}
-
-@keyframes switch-unchecked {
-  from {
-    background-color: #ffffff;
-    transform: translateX(26px);
-  }
-  to {
-    background-color: #ffffff1b;
     transform: translateX(0);
   }
 }

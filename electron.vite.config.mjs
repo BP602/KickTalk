@@ -99,6 +99,12 @@ export default defineConfig({
         "@utils": resolve("utils"),
       },
     },
+    css: {
+      preprocessorOptions: {
+        // Carbon's SCSS triggers Sass mixed-decls deprecations we cannot fix; our own files still warn.
+        scss: { quietDeps: true },
+      },
+    },
     plugins: [react()],
   },
 });

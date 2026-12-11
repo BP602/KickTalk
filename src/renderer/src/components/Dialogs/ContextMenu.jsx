@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import "../../assets/styles/dialogs/UserDialog.scss";
+import { Button } from "@carbon/react";
 import { ArrowUpRightIcon } from "@phosphor-icons/react";
 
 const ContextMenu = (data) => {
@@ -26,10 +26,13 @@ const ContextMenu = (data) => {
 
       {dialogData?.type === "streamer" && (
         <div className="contextMenuWrapper">
-          <button className="contextMenuItem" onClick={() => window.app.utils.openExternal(dialogData?.data?.url)}>
-            <span>Open Stream in Browser</span>
-            <ArrowUpRightIcon weight="bold" size={16} />
-          </button>
+          <Button
+            kind="ghost"
+            size="sm"
+            renderIcon={ArrowUpRightIcon}
+            onClick={() => window.app.utils.openExternal(dialogData?.data?.url)}>
+            Open Stream in Browser
+          </Button>
         </div>
       )}
     </>
