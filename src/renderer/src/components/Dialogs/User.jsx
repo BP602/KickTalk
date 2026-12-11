@@ -7,6 +7,7 @@ import { PushPinIcon, ArrowUpRightIcon, CopyIcon, GavelIcon, UserPlusIcon } from
 import { KickBadges, KickTalkBadges, StvBadges } from "../Cosmetics/Badges";
 import { TooltipProvider } from "../Shared/Tooltip";
 import ImageWithFallback from "../Shared/ImageWithFallback";
+import { kickChannelSlug } from "../../utils/chatroomProfile";
 
 const kickTalkBadgeMap = createKickTalkBadgeMap(userKickTalkBadges);
 
@@ -250,10 +251,10 @@ const User = () => {
                 kind="secondary"
                 size="sm"
                 renderIcon={ArrowUpRightIcon}
+                disabled={!kickChannelSlug(dialogData?.sender)}
                 onClick={() => {
-                  // TODO: Fix different underscores effects
-                  const transformedUsername = dialogData?.sender?.username.toLowerCase();
-                  window.open(`https://kick.com/${transformedUsername}`, "_blank", "noopener,noreferrer");
+                  const slug = kickChannelSlug(dialogData?.sender);
+                  window.open(`https://kick.com/${encodeURIComponent(slug)}`, "_blank", "noopener,noreferrer");
                 }}>
                 Open Channel
               </Button>

@@ -7,3 +7,7 @@ export const withRefreshedProfilePic = (streamerData, channelInfo) => {
   }
   return { ...streamerData, user: { ...streamerData?.user, profile_pic: profilePic } };
 };
+
+// Kick channel URLs use the slug, not the display username. Usernames allow only letters, digits and `_`,
+// and the slug is the lowercase username with `_` replaced by `-` (`MF_G00N` -> `mf-g00n`).
+export const kickChannelSlug = (user) => user?.slug || user?.username?.toLowerCase().replaceAll("_", "-") || null;

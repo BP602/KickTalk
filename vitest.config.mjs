@@ -13,6 +13,7 @@ const jsdomTests = [
   'tests/streamerCardImage.test.jsx',
   'tests/tabAvatar.test.jsx',
   'tests/useAccessibleKickEmotes.test.jsx',
+  'tests/userDialogChannelLink.test.jsx',
 ];
 
 const exclude = [...configDefaults.exclude, '.worktrees/**', '.scratch/**'];
