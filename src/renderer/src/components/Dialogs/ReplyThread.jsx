@@ -112,7 +112,7 @@ const ReplyThread = () => {
           {originalMessage?.original_message?.id && (
             <div className="replyThreadOriginalMessage">
               <span>
-                <p>{originalMessage?.original_sender?.username}: </p>
+                <p>{originalMessage?.original_sender?.username} </p>
                 <MessageParser message={originalMessage?.original_message} type="minified" />
               </span>
             </div>

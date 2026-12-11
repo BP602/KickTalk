@@ -140,6 +140,8 @@
     gap: var(--space-02);
     opacity: 0.35;
     max-height: 24px;
+    // The reply preview is one clipped text line; it keeps the compact line height.
+    line-height: 20px;
 
     > .chatMessageReplyTextSender {
       flex: none;
@@ -281,7 +283,8 @@
   display: inline;
   color: var(--message-primary);
   overflow-wrap: anywhere;
-  vertical-align: middle;
+  // Baseline, not middle: a middle-aligned inline box sits off the strut and adds ~1.5px to every line.
+  vertical-align: baseline;
   transition: opacity 0.2s ease;
   word-break: break-word;
 
@@ -300,7 +303,10 @@
   display: inline-flex;
   word-break: break-all;
   flex-wrap: nowrap;
-  vertical-align: middle;
+  // Top of the line, one line tall: the username sits exactly like message text no matter which item
+  // (timestamp, mod tools, badges) comes first. Baseline alignment would take the mod tools' synthesized baseline.
+  vertical-align: top;
+  align-items: center;
 
   > .chatMessageUsername {
     display: inline;
@@ -405,6 +411,7 @@
 .kickEmote {
   width: inherit;
   height: inherit;
+  max-width: 124px;
 }
 
 .stvEmote {
@@ -413,47 +420,34 @@
   white-space: normal;
 }
 
+// Message emotes are exactly one chat line tall, so a row's height depends only on its line count.
+// The inline aspect-ratio derives the width from that height.
 .chatroomEmoteWrapper {
-  opacity: 1;
   position: relative;
-  width: 100%;
-  height: 100%;
   display: inline-grid;
-  grid-column: 1;
-  grid-row: 1;
-  vertical-align: middle;
-  // align-items: center;
-  // justify-content: center;
-  margin-left: 1px;
-  margin-right: 1px;
-  // overflow: clip;
+  block-size: var(--chat-emote-size);
+  vertical-align: top;
+  margin-inline: 1px;
 
-  // flex-direction: row;
-  // flex-shrink: 0;
-}
+  > .chatroomEmote {
+    display: grid;
+    grid-area: 1 / 1;
+    block-size: 100%;
+    inline-size: 100%;
 
-.kickEmote {
-  max-width: 124px;
-}
+    > .emote,
+    > .emote-placeholder {
+      grid-area: 1 / 1;
+      block-size: 100%;
+      inline-size: 100%;
+      max-inline-size: none;
+      margin: 0;
+      object-fit: contain;
+    }
 
-.chatroomEmote {
-  // top: 50%;
-  // left: 0;
-  // position: absolute;
-  display: inline-grid;
-  grid-column: 1;
-  grid-row: 1;
-
-  // width: inherit;
-  // display: flex;
-  // align-items: center;
-  // justify-content: center;
-  height: inherit;
-  // transform: translate(0, -50%) rotate(0) skewX(0) skewY(0) scaleX(1) scaleY(1);
-
-  &.zeroWidthEmote {
-    pointer-events: none;
-    width: 100%;
+    &.zeroWidthEmote {
+      pointer-events: none;
+    }
   }
 }
 

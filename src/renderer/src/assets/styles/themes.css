@@ -17,6 +17,10 @@
   --type-title: 20px;
   --type-display: 24px;
 
+  /* Chat message line; message emotes fill it, so rows with emotes match text rows. */
+  --chat-line-height: 28px;
+  --chat-emote-size: 28px;
+
   /* Carbon controls are square; every app surface follows them. Round status dots use 50% literals. */
   --radius-01: 0;
   --radius-02: 0;

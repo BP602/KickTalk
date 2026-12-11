@@ -135,7 +135,7 @@ const RegularMessage = memo(
         }}
         className={clsx("chatMessageUsername", userStyle?.paint && "chatMessageUsernamePaint")}
         style={usernameStyle}>
-        <span>{message.sender.username}:&nbsp;</span>
+        <span>{message.sender.username}</span>
       </button>
     );
 
@@ -166,7 +166,7 @@ const RegularMessage = memo(
           ) : (
             usernameButton
           )}
-        </div>
+        </div>{" "}
 
         <div className="chatMessageContent">{messageContent}</div>
 

@@ -35,7 +35,7 @@ const ReplyMessage = ({
           <button
             className="chatMessageReplyTextSenderUsername"
             onClick={(e) => handleOpenUserDialog(e, message?.metadata?.original_sender?.username.toLowerCase())}>
-            @{message?.metadata?.original_sender?.username}:
+            @{message?.metadata?.original_sender?.username}
           </button>
         </span>
         <span

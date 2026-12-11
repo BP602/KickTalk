@@ -147,7 +147,7 @@ describe('regular, reply and system lines', () => {
       chat('m3', 'alice', 'third', 1),
     ]);
 
-    expect(rowTexts(container)).toEqual(['alice: hello there', 'bob: second line', 'alice: third']);
+    expect(rowTexts(container)).toEqual(['alice hello there', 'bob second line', 'alice third']);
   });
 
   it('shows a reply with the quoted original sender and text above the reply body', () => {
@@ -155,9 +155,9 @@ describe('regular, reply and system lines', () => {
       reply('r1', 'viewer_c', 'agreed', 3, { senderId: 2, username: 'viewer_b', content: 'first take' }),
     ]);
 
-    expect(textOf(container.querySelector('.chatMessageReplyTextSenderUsername'))).toBe('@viewer_b:');
+    expect(textOf(container.querySelector('.chatMessageReplyTextSenderUsername'))).toBe('@viewer_b');
     expect(textOf(container.querySelector('.chatMessageReplyTextContent'))).toBe('first take');
-    expect(textOf(container.querySelector('.chatMessageUsername'))).toBe('viewer_c:');
+    expect(textOf(container.querySelector('.chatMessageUsername'))).toBe('viewer_c');
     expect(textOf(container.querySelector('.chatMessageContent'))).toBe('agreed');
   });
 
@@ -185,7 +185,7 @@ describe('regular, reply and system lines', () => {
       system('s1', 'Connected to Channel'),
     ]);
 
-    expect(rowTexts(container)).toEqual(['alice: visible', 'Connected to Channel']);
+    expect(rowTexts(container)).toEqual(['alice visible', 'Connected to Channel']);
   });
 
   it('keeps a deleted line in place with its text, and offers no reply action for it', () => {
@@ -195,7 +195,7 @@ describe('regular, reply and system lines', () => {
       chat('m3', 'viewer_c', 'after', 3),
     ]);
 
-    expect(rowTexts(container)).toEqual(['alice: gone soon', 'bob: still here', 'viewer_c: after']);
+    expect(rowTexts(container)).toEqual(['alice gone soon', 'bob still here', 'viewer_c after']);
     expect(getByLabelText('Reply to alice')).toBeTruthy();
     expect(queryByLabelText('Reply to bob')).toBeNull();
   });
@@ -340,7 +340,7 @@ describe('support event text', () => {
 
     expect(rowTexts(container)).toEqual([
       'Connected to Channel',
-      'alice: hi',
+      'alice hi',
       'viewer_e subscribed for 3 months!',
       'channel-three is now hosting for 30 viewers',
       'mod1 banned troll',
