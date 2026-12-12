@@ -29,10 +29,8 @@ const StreamerInfo = memo(
     const refreshKickEmotes = useChatStore((state) => state.refreshKickEmotes);
 
     const pinDetails = useChatStore(useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)?.pinDetails));
-    const viewers = useViewerCount(
-      isStreamerLive ? streamerData?.livestream?.id : null,
-      streamerData?.livestream?.viewer_count,
-    );
+    const livestreamId = isStreamerLive ? (streamerData?.livestream?.id ?? null) : null;
+    const viewers = useViewerCount(livestreamId, streamerData?.livestream?.viewer_count);
 
     useEffect(() => {
       if (pinDetails) {
@@ -156,7 +154,7 @@ const StreamerInfo = memo(
                 </IconButton>
               )}
 
-              <ChattersBtn chatroomId={chatroomId} streamerData={streamerData} viewers={viewers} />
+              <ChattersBtn chatroomId={chatroomId} streamerData={streamerData} livestreamId={livestreamId} viewers={viewers} />
 
               {pinDetails && (
                 <IconButton
@@ -253,7 +251,7 @@ const StreamerInfo = memo(
 
 // Opens the chatters dialog. While live it also shows the viewer count; the dialog explains that the two differ.
 const ChattersBtn = memo(
-  ({ chatroomId, streamerData, viewers }) => {
+  ({ chatroomId, streamerData, livestreamId, viewers }) => {
     const chatters = useChatStore(useShallow((state) => state.chatters[chatroomId] || []));
     const userChatroomInfo = useChatStore(
       useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)?.userChatroomInfo),
@@ -270,6 +268,8 @@ const ChattersBtn = memo(
         channel7TVEmotes: allStvEmotes,
         userChatroomInfo,
         chatroomId,
+        // The dialog keeps refreshing the count itself while it is open.
+        livestreamId,
         viewers,
       };
 
@@ -297,6 +297,7 @@ const ChattersBtn = memo(
     return (
       prevProps.chatroomId === nextProps.chatroomId &&
       prevProps.streamerData === nextProps.streamerData &&
+      prevProps.livestreamId === nextProps.livestreamId &&
       prevProps.viewers === nextProps.viewers
     );
   },
