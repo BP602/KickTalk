@@ -1,0 +1,34 @@
+import { expect, test, windowMatching } from './support/fixtures.mjs';
+
+// Kick channel URLs use the slug, which differs from a username containing `_` or capitals (`MF_G00N` -> `mf-g00n`).
+// shell.openExternal is replaced in main, so the link is recorded and never reaches a browser.
+test('Open Channel in the user dialog opens the sender channel slug', async ({ app }) => {
+  const { electronApp, page } = app;
+  await expect(page.locator('.chatPageContainer')).toBeVisible();
+  await electronApp.evaluate(({ shell }) => {
+    globalThis.__ktOpenedUrls = [];
+    shell.openExternal = async (url) => {
+      globalThis.__ktOpenedUrls.push(url);
+    };
+  });
+
+  const openDialog = (sender) => page.evaluate((user) => window.app.userDialog.open({
+    sender: user,
+    fetchedUser: { ...user },
+    chatroomId: 9001,
+    cords: [0, 300],
+  }), sender);
+  const openedUrls = () => electronApp.evaluate(() => globalThis.__ktOpenedUrls);
+
+  // Message senders carry Kick's slug; senders looked up only by name may not, so the slug is derived.
+  await openDialog({ id: 9201, username: 'sino_tf', slug: 'sino-tf' });
+  const dialog = await windowMatching(electronApp, 'user.html');
+  await expect(dialog.locator('.dialogHeader h1')).toHaveText('sino_tf');
+  await dialog.getByRole('button', { name: 'Open Channel' }).click();
+  await expect.poll(openedUrls).toEqual(['https://kick.com/sino-tf']);
+
+  await openDialog({ id: 9202, username: 'MF_G00N' });
+  await expect(dialog.locator('.dialogHeader h1')).toHaveText('MF_G00N');
+  await dialog.getByRole('button', { name: 'Open Channel' }).click();
+  await expect.poll(openedUrls).toEqual(['https://kick.com/sino-tf', 'https://kick.com/mf-g00n']);
+});
