@@ -840,15 +840,6 @@ export function registerMainIpcHandlers({
       chatroomReplyThreads.delete(oldestKey);
     }
 
-    // Update user dialog if the reply is from the user being viewed
-    if (userDialog && dialogInfo?.chatroomId === chatroomId && dialogInfo?.userId === message.sender.id) {
-      userDialog.webContents.send("chatLogs:updated", {
-        chatroomId,
-        userId: message.sender.id,
-        logs: replyThreadLogs,
-      });
-    }
-
     if (replyThreadDialog && replyThreadInfo?.originalMessageId === key) {
       replyThreadDialog.webContents.send("replyLogs:updated", {
         originalMessageId: key,

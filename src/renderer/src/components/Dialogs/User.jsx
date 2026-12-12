@@ -182,7 +182,8 @@ const User = () => {
       });
 
       const messages = await window.app.logs.get({ chatroomId: chatroomId, userId: sender.id });
-
+      // A newer open may have switched user while this read was in flight.
+      if (senderIdRef.current !== sender.id) return;
       setUserLogs(messages);
 
       // Fetch UserIcon Profile in Channel
