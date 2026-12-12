@@ -58,14 +58,23 @@ test('clip and image links show inline previews; other links and non-images show
       message(1, `clip https://kick.com/neutren/clips/${CLIP}`),
       message(2, 'pic https://kappalol.com/ySzXKx'),
       message(3, 'page https://kappalol.com/notAnImage'),
-      message(4, 'elsewhere https://example.com/cat.png'),
+      message(4, 'elsewhere https://www.example.com/cat.png'),
+      message(5, 'plain http://www.example.org/x'),
     ],
   });
 
   const body = page.locator('.chatBody');
   const row = (text) => body.locator('.chatMessageItem', { hasText: text });
 
-  const clip = row('clip https').locator('.linkPreviewClip');
+  // Link text drops "https://" and "www."; plain http:// stays visible. The href and tooltip keep the full address.
+  const link = (text) => row(text).locator('.chatMessageContent a');
+  await expect(link('clip ')).toHaveText(`kick.com/neutren/clips/${CLIP}`);
+  await expect(link('elsewhere ')).toHaveText('example.com/cat.png');
+  await expect(link('elsewhere ')).toHaveAttribute('href', 'https://www.example.com/cat.png');
+  await expect(link('elsewhere ')).toHaveAttribute('title', 'https://www.example.com/cat.png');
+  await expect(link('plain ')).toHaveText('http://example.org/x');
+
+  const clip = row('clip ').locator('.linkPreviewClip');
   await expect(clip).toHaveAttribute('href', `https://kick.com/neutren/clips/${CLIP}`);
   await expect(clip.locator('.linkPreviewTitle')).toHaveText('Crash');
   await expect(clip.locator('.linkPreviewDuration')).toHaveText('1:15');
@@ -73,17 +82,17 @@ test('clip and image links show inline previews; other links and non-images show
   await expect(clip.locator('.linkPreviewMeta').nth(1)).toHaveText('Clipped by d0LAAA');
   await expect.poll(() => clip.locator('img').evaluate((img) => img.complete && img.naturalWidth)).toBe(32);
 
-  const image = row('pic https').locator('.linkPreviewImage img');
+  const image = row('pic ').locator('.linkPreviewImage img');
   await expect.poll(() => image.evaluate((img) => img.complete && img.naturalWidth)).toBe(60);
   expect((await image.boundingBox()).height).toBe(120);
 
   // A page on an allowlisted host fails to load as an image and collapses; other hosts are never contacted.
   await expect.poll(() => electronApp.evaluate(() => globalThis.__previewRequests)).toContain('kappalol.com/notAnImage');
-  await expect(row('page https').locator('.linkPreviews')).toBeHidden();
-  await expect(row('page https').locator('.linkPreview')).toHaveCount(0);
-  await expect(row('elsewhere https').locator('.linkPreview')).toHaveCount(0);
+  await expect(row('page ').locator('.linkPreviews')).toBeHidden();
+  await expect(row('page ').locator('.linkPreview')).toHaveCount(0);
+  await expect(row('elsewhere ').locator('.linkPreview')).toHaveCount(0);
   const requested = await electronApp.evaluate(() => globalThis.__previewRequests);
-  expect(requested.filter((entry) => entry.startsWith('example.com'))).toEqual([]);
+  expect(requested.filter((entry) => entry.includes('example.'))).toEqual([]);
 
   if (process.env.KT_PREVIEW_SHOT) {
     // The startup splash stays over the window in this harness; it is hidden only for the picture.
