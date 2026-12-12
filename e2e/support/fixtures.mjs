@@ -1,10 +1,12 @@
-// Playwright fixture for the built Electron app. Every launch is isolated: the Gamescope-only display (DISPLAY dropped),
-// a fresh profile under .scratch/e2e, and the guards in e2e/support/electron-entry.cjs. Teardown signals only the
-// app's own process group and fails the test if any of it survives.
+// Playwright fixture for the built Electron app. Every launch is isolated: only the runner's Gamescope or Xvfb display
+// (inherited DISPLAY dropped; see e2e/support/display.mjs), a fresh profile under .scratch/e2e, and the guards in
+// e2e/support/electron-entry.cjs. Teardown signals only the app's own process group and fails the test if any of it
+// survives.
 import { _electron as electron, expect, test as base } from '@playwright/test';
 import { createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { REPO, assertIsolatedDisplay, terminateProcessGroup, waitFor } from '../../scripts/lib/isolated-gui-smoke.mjs';
+import { REPO, terminateProcessGroup, waitFor } from '../../scripts/lib/isolated-gui-smoke.mjs';
+import { isolatedDisplay } from './display.mjs';
 
 export { expect };
 
@@ -45,7 +47,7 @@ export const test = base.extend({
   // Playwright's fixture signature requires the destructuring slot even though this fixture has no dependencies.
   // eslint-disable-next-line no-empty-pattern
   app: async ({}, use, testInfo) => {
-    assertIsolatedDisplay();
+    const display = isolatedDisplay();
     const dir = path.join(REPO, '.scratch', 'e2e', testInfo.title.replace(/\W+/g, '-'));
     rmSync(dir, { recursive: true, force: true });
     const profile = path.join(dir, 'profile');
@@ -53,12 +55,13 @@ export const test = base.extend({
     writeFileSync(path.join(profile, 'config.json'), JSON.stringify(SEED_CONFIG));
     const env = {
       ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !DROPPED_ENV.test(key))),
+      ...display.appEnv,
       TMPDIR: dir,
       NODE_ENV: 'production',
     };
     const electronApp = await electron.launch({
       executablePath: ELECTRON,
-      args: [ENTRY, `--user-data-dir=${profile}`, '--ozone-platform=wayland'],
+      args: [ENTRY, `--user-data-dir=${profile}`, ...display.args],
       cwd: dir,
       env,
       timeout: 60000,
