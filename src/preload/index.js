@@ -40,7 +40,14 @@ import Store from "electron-store";
 
 // Never send error messages/stacks or transport payloads through this operational boundary.
 const runtimeErrorTypes = new Set(['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'URIError', 'EvalError', 'AggregateError']);
+// Main accepts runtime events only from the main window. Dialog windows (user.html, settings.html, ...) load this
+// preload too and validate the session on start, so they must not report: main rejects every event they send.
+const isMainDocument = () => {
+  const pathname = globalThis.location?.pathname || "";
+  return pathname === "/" || pathname.endsWith("index.html");
+};
 const reportRuntimeEvent = (event) => {
+  if (!isMainDocument()) return Promise.resolve(false);
   try {
     return ipcRenderer.invoke('telemetry:runtime-event', event).catch(() => false);
   } catch {
