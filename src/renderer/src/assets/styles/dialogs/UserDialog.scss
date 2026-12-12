@@ -1,199 +1,218 @@
-.dialogWrapper {
+.userDialog {
   height: 100vh;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--cds-border-subtle);
-  background: var(--cds-background);
-  -webkit-app-region: drag;
-}
-
-.dialogHeader {
-  border-bottom: 1px solid var(--cds-border-subtle);
-  align-items: center;
-  display: flex;
-  position: relative;
-  -webkit-app-region: drag;
-  flex-direction: column;
-  gap: var(--space-04);
-  flex: 0 0 auto;
-  padding: var(--space-04) 0;
-}
-
-.dialogLogs {
-  overflow: hidden;
-  min-height: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
   background: var(--cds-layer);
-  -webkit-app-region: no-drag;
 }
 
-.dialogOptions {
-  position: absolute;
-  top: 12px;
-  right: 16px;
+// Drag region: the window is frameless. Controls and the name opt out so they stay clickable and selectable.
+.userDialogHead {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-02);
-  -webkit-app-region: no-drag;
-}
-
-.dialogHeaderUser {
-  flex: 1;
-  display: flex;
-  gap: var(--space-04);
-  width: 100%;
   align-items: center;
-  padding-inline: var(--space-04) calc(16px + 2rem + var(--space-03));
+  gap: var(--space-04);
+  padding: var(--space-04);
+  border-bottom: 1px solid var(--cds-border-subtle);
+  -webkit-app-region: drag;
+  user-select: none;
 }
 
-.dialogHeaderOptions {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  padding-inline: var(--space-04);
-  gap: var(--space-03);
+.userDialogAvatar {
+  flex: none;
+  width: 64px;
+  height: 64px;
 
-  .dialogHeaderOptionsTop {
-    flex: 1;
-    display: flex;
-    gap: var(--space-02);
-    -webkit-app-region: no-drag;
-
-    > .cds--btn {
-      flex: 1;
-    }
-
-    .cds--checkbox-wrapper.dialogHeaderOptionsCheckbox {
-      flex: 1;
-      align-self: center;
-      margin: 0;
-    }
-
-    .dialogHeaderOptionsCheckbox > .cds--checkbox-label::before {
-      border-radius: var(--radius-01);
-    }
-  }
-
-  .dialogHeaderModActions {
-    display: flex;
-    align-items: center;
-    gap: var(--space-02);
-    justify-content: space-between;
-    -webkit-app-region: no-drag;
-    padding-top: var(--space-03);
-    border-top: 1px solid var(--cds-border-subtle);
-
-    .dialogHeaderModActionsTimeout {
-      display: flex;
-      border: 1px solid var(--cds-border-subtle);
-    }
-
-    .dialogHeaderModActionsTimeout > .cds--btn {
-      min-inline-size: 0;
-      padding-inline: var(--space-03);
-      justify-content: center;
-    }
-  }
-}
-
-.dialogHeaderUserInfo {
-  display: flex;
-  min-width: 0;
-  gap: var(--space-02);
-  flex-direction: column;
-
-  .dialogHeaderUserInfoProfile {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--space-02) var(--space-03);
-    > h1 {
-      font-size: var(--type-title);
-      overflow-wrap: anywhere;
-      -webkit-app-region: no-drag;
-    }
-  }
-
-  .dialogHeaderUserBadges {
-    display: flex;
-    flex-wrap: wrap;
-    max-width: 100%;
-    align-items: center;
-    border: 1px solid var(--cds-border-subtle);
-    gap: var(--space-03);
-    min-height: 24px;
-    padding: var(--space-02) var(--space-03);
-
-    .chatroomBadge {
-      display: flex;
-      border: none;
-      align-items: center;
-      border-right: 1px solid var(--cds-border-subtle);
-      padding-right: var(--space-03);
-    }
-
-    .chatroomBadge:last-child {
-      border-right: none;
-      padding-right: 0;
-    }
-
-    .chatroomBadge img {
-      width: 16px;
-      height: auto;
-      border: none;
-      border-radius: 0;
-    }
-  }
-}
-
-.dialogHeaderUserDates {
-  display: flex;
-  gap: var(--space-02);
-  flex-direction: column;
-}
-
-.dialogHeaderDate {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-01) var(--space-02);
-  -webkit-app-region: no-drag;
-
-  > span {
-    font-weight: 600;
-    color: var(--cds-text-primary);
-  }
-
-  > p {
-    font-weight: 600;
-    color: var(--cds-text-secondary);
-  }
-}
-
-.dialogHeaderUserImage {
-  height: 80px;
-  width: 80px;
-  flex-shrink: 0;
-  -webkit-app-region: no-drag;
-
-  img {
-    width: inherit;
-    height: inherit;
+  > img {
+    display: block;
+    width: 100%;
+    height: 100%;
     object-fit: cover;
     border: 1px solid var(--cds-border-subtle);
   }
 }
 
-.dialogLogsContent {
-  overflow-y: auto;
-  overflow-x: hidden;
-  flex: 1 1 100%;
+.userDialogAvatarInitial {
   display: flex;
-  padding-top: var(--space-03);
-  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  background: var(--cds-layer-hover);
+  border: 1px solid var(--cds-border-subtle);
+  color: var(--cds-text-secondary);
+  font-size: var(--type-display);
+  font-weight: 600;
+}
+
+.userDialogIdentity {
+  flex: 1;
+  min-width: 0;
+  display: flex;
   flex-direction: column;
-  margin-right: var(--space-03);
+  gap: var(--space-02);
+}
+
+.userDialogName {
+  font-size: var(--type-display);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--cds-text-primary);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-app-region: no-drag;
+  align-self: flex-start;
+}
+
+.userDialogNamePaint {
+  background-color: currentColor;
+  background-size: cover;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.userDialogBadges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-02);
+  -webkit-app-region: no-drag;
+  align-self: flex-start;
+
+  .chatroomBadge {
+    display: flex;
+  }
+
+  .chatroomBadgeIcon {
+    width: auto;
+    height: 20px;
+    max-width: 40px;
+    object-fit: contain;
+  }
+}
+
+.userDialogHeadActions {
+  flex: none;
+  align-self: flex-start;
+  display: flex;
+  gap: var(--space-01);
+  -webkit-app-region: no-drag;
+}
+
+.userDialogStats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-03);
+  padding: var(--space-03) var(--space-04);
+  border-bottom: 1px solid var(--cds-border-subtle);
+
+  dt {
+    min-height: 20px;
+    font-size: var(--type-label);
+    color: var(--cds-text-secondary);
+  }
+
+  dd {
+    font-size: var(--type-title);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--cds-text-primary);
+    overflow-wrap: anywhere;
+  }
+
+  .userDialogStatMuted {
+    font-weight: 400;
+    color: var(--cds-text-secondary);
+  }
+}
+
+.userDialogActions {
+  display: flex;
+  gap: var(--space-03);
+  padding: var(--space-03) var(--space-04);
+  border-bottom: 1px solid var(--cds-border-subtle);
+
+  > .cds--btn {
+    flex: 1;
+    max-inline-size: none;
+  }
+}
+
+.userDialogModeration {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-03);
+  padding: var(--space-03) var(--space-04);
+  border-bottom: 1px solid var(--cds-border-subtle);
+}
+
+.userDialogModerationLabel {
+  font-size: var(--type-label);
+  color: var(--cds-text-secondary);
+}
+
+.userDialogTimeouts {
+  display: flex;
+  border: 1px solid var(--cds-border-subtle);
+
+  > .cds--btn {
+    min-inline-size: 0;
+    padding-inline: var(--space-03);
+    justify-content: center;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.userDialogModerationBans {
+  display: flex;
+  gap: var(--space-02);
+  margin-inline-start: auto;
+}
+
+.userDialogMessages {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.userDialogMessagesHead {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-03);
+  min-height: 36px;
+  padding-inline: var(--space-04);
+  background-color: var(--cds-background);
+  border-bottom: 1px solid var(--cds-border-subtle);
+  font-size: var(--type-body);
+  font-weight: 600;
+  color: var(--cds-text-primary);
+}
+
+.userDialogMessagesCount {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--cds-text-secondary);
+}
+
+.userDialogMessagesList {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-block: var(--space-02);
+
+  .dialogChatMessageItem {
+    padding-inline: var(--space-04);
+  }
+
+  .chatMessageTimestamp {
+    font-variant-numeric: tabular-nums;
+  }
 
   &::-webkit-scrollbar {
     width: 8px;
@@ -206,4 +225,10 @@
     min-width: 32px;
     min-height: 32px;
   }
+}
+
+.userDialogMessagesEmpty {
+  padding: var(--space-04);
+  font-size: var(--type-body);
+  color: var(--cds-text-secondary);
 }

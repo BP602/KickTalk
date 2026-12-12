@@ -1,9 +1,17 @@
 import "../../assets/styles/dialogs/UserDialog.scss";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createKickTalkBadgeMap, getKickTalkBadgesForUsername, userKickTalkBadges } from "@utils/kickTalkBadges";
-import { Button, Checkbox, IconButton } from "@carbon/react";
+import { Button, IconButton } from "@carbon/react";
 import Message from "../Messages/Message";
-import { PushPinIcon, ArrowUpRightIcon, CopyIcon, GavelIcon, UserPlusIcon } from "@phosphor-icons/react";
+import {
+  PushPinIcon,
+  ArrowUpRightIcon,
+  CopyIcon,
+  GavelIcon,
+  UserPlusIcon,
+  SpeakerSlashIcon,
+  SpeakerHighIcon,
+} from "@phosphor-icons/react";
 import { KickBadges, KickTalkBadges, StvBadges } from "../Cosmetics/Badges";
 import { TooltipProvider } from "../Shared/Tooltip";
 import ImageWithFallback from "../Shared/ImageWithFallback";
@@ -20,9 +28,47 @@ const TIMEOUT_PRESETS = [
   { label: "1w", minutes: 10080 },
 ];
 
-// TODO: Add Kick Talk Badges to UserIcon Dialog
-// TODO: Add Paints to UserIcon Dialog
-// TODO: Add Slider/Custom Timeout to UserIcon Dialog
+const DEFAULT_PROFILE_PICTURE = "https://kick.com/img/default-profile-pictures/default2.jpeg";
+
+// "Following since" from Kick's profile; a blank placeholder until it has loaded.
+const followingStat = (profile) => {
+  if (!profile) return { value: "\u00a0" };
+  if (!profile.following_since) return { value: "Not following", muted: true };
+  const date = new Date(profile.following_since);
+  return {
+    value: date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }),
+    title: date.toLocaleDateString(undefined, { dateStyle: "full" }),
+  };
+};
+
+const subscribedStat = (profile) => {
+  if (!profile) return { value: "\u00a0" };
+  const months = Number(profile.subscribed_for) || 0;
+  if (months < 1) return { value: "Not subscribed", muted: true };
+  return { value: `${months} ${months === 1 ? "month" : "months"}` };
+};
+
+// Kick's default picture, then the user's initial if that cannot load either (offline, CDN blocked).
+const DefaultAvatar = ({ username }) => {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <span className="userDialogAvatarInitial" aria-hidden="true">
+        {username?.[0]?.toUpperCase() || "?"}
+      </span>
+    );
+  }
+  return <img src={DEFAULT_PROFILE_PICTURE} alt="" onError={() => setFailed(true)} />;
+};
+
+const Stat = ({ label, value, title, muted = false }) => (
+  <div className="userDialogStat">
+    <dt>{label}</dt>
+    <dd title={title} className={muted ? "userDialogStatMuted" : undefined}>
+      {value}
+    </dd>
+  </div>
+);
 
 const User = () => {
   const [dialogData, setDialogData] = useState(null);
@@ -35,6 +81,8 @@ const User = () => {
   const [isUserSilenced, setIsUserSilenced] = useState(false);
   const [settings, setSettings] = useState({});
   const dialogLogsRef = useRef(null);
+  // The user shown now, for log updates: reply-thread updates also carry the other people in the thread.
+  const senderIdRef = useRef(null);
 
   const kickUsername = localStorage.getItem("kickUsername");
 
@@ -59,6 +107,9 @@ const User = () => {
     fetchedUser = null,
   }) => {
     try {
+      senderIdRef.current = sender?.id;
+      setUserProfile(fetchedUser);
+      setUserLogs([]);
       const chatrooms = JSON.parse(localStorage.getItem("chatrooms")) || [];
       const currentChatroom = chatrooms.find((chatroom) => chatroom.id === chatroomId);
       const settings = await window.app.store.get();
@@ -110,7 +161,7 @@ const User = () => {
     setUserLogs((prevLogs) => {
       if (!data?.logs?.length) return prevLogs;
       const existingIds = new Set(prevLogs.map((msg) => msg.id));
-      const newLogs = data.logs.filter((msg) => !existingIds.has(msg.id));
+      const newLogs = data.logs.filter((msg) => msg?.sender?.id === senderIdRef.current && !existingIds.has(msg.id));
 
       if (!newLogs.length) return prevLogs;
       return [...prevLogs, ...newLogs];
@@ -172,135 +223,59 @@ const User = () => {
     await window.app.modActions.getTimeoutUser(dialogData?.chatroom?.username, dialogData?.sender?.username, duration);
   };
 
-  const userBadges = dialogData?.sender?.identity?.badges || [];
+  const sender = dialogData?.sender;
+  const userBadges = sender?.identity?.badges || [];
+  const stvBadge = dialogData?.userStyle?.badge;
+  const paint = dialogData?.userStyle?.paint;
+  const kickTalkBadges = getKickTalkBadgesForUsername(kickTalkBadgeMap, sender?.username);
+  const hasBadges = userBadges.length > 0 || Boolean(stvBadge) || Boolean(kickTalkBadges?.length);
+  const channelSlug = kickChannelSlug(sender);
+  const isSelf = kickUsername?.replaceAll("-", "_").toLowerCase() === sender?.username?.toLowerCase();
+  const following = followingStat(userProfile);
+  const subscribed = subscribedStat(userProfile);
 
   return (
     <TooltipProvider>
-      <div className="dialogWrapper">
-        <div className="dialogHeader">
-          <div className="dialogHeaderUser">
-            <div className="dialogHeaderUserImage">
-              <ImageWithFallback
-                src={userProfile?.profile_pic}
-                assetRole="user_profile"
-                chatroomId={dialogData?.chatroomId}
-                fallback={<img src="https://kick.com/img/default-profile-pictures/default2.jpeg" />}
-              />
-            </div>
-            <div className="dialogHeaderUserInfo">
-              <div className="dialogHeaderUserInfoProfile">
-                <h1>{dialogData?.sender?.username || "N/A"}</h1>
-                {(userBadges?.length > 0 || dialogData?.userStyle?.badge) && (
-                  <div className="dialogHeaderUserBadges">
-                    {dialogData?.userStyle?.badge && (
-                      <StvBadges badge={dialogData?.userStyle?.badge} className="dialogHeaderUserBadges" tooltip={false} />
-                    )}
-                    {userBadges?.length > 0 && (
-                      <KickBadges
-                        badges={userBadges}
-                        subscriberBadges={dialogData?.subscriberBadges}
-                        tooltip={false}
-                        className="dialogHeaderUserBadges"
-                      />
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div className="dialogHeaderUserDates">
-                <div className="dialogHeaderDate">
-                  <p>Following since:</p>
-                  <span>
-                    {userProfile?.following_since
-                      ? new Date(userProfile?.following_since).toLocaleDateString(undefined, {
-                          year: "numeric",
-                          month: "long",
-                          day: "numeric",
-                        })
-                      : "N/A"}
-                  </span>
-                </div>
-
-                <div className="dialogHeaderDate">
-                  <p>Subscribed for</p>
-                  <span>
-                    {userProfile?.subscribed_for > 1 || userProfile?.subscribed_for < 1
-                      ? `${userProfile?.subscribed_for} months`
-                      : `${userProfile?.subscribed_for} month`}
-                    .
-                  </span>
-                </div>
-              </div>
-            </div>
+      <div className="userDialog">
+        <header className="userDialogHead">
+          <div className="userDialogAvatar">
+            <ImageWithFallback
+              key={sender?.id}
+              src={userProfile?.profile_pic}
+              alt=""
+              assetRole="user_profile"
+              chatroomId={dialogData?.chatroomId}
+              fallback={<DefaultAvatar key={sender?.id} username={sender?.username} />}
+            />
           </div>
 
-          <div className="dialogHeaderOptions">
-            <div className="dialogHeaderOptionsTop">
-              <Checkbox
-                id="dialogMuteUser"
-                className="dialogHeaderOptionsCheckbox"
-                labelText={isUserSilenced ? "Unmute User" : "Mute User"}
-                checked={isUserSilenced}
-                disabled={
-                  kickUsername?.replaceAll("-", "_").toLowerCase() === dialogData?.sender?.username?.toLowerCase() ||
-                  !kickUsername
-                }
-                onChange={silenceUser}
-              />
-              <Button
-                kind="secondary"
-                size="sm"
-                renderIcon={ArrowUpRightIcon}
-                disabled={!kickChannelSlug(dialogData?.sender)}
-                onClick={() => {
-                  const slug = kickChannelSlug(dialogData?.sender);
-                  window.open(`https://kick.com/${encodeURIComponent(slug)}`, "_blank", "noopener,noreferrer");
-                }}>
-                Open Channel
-              </Button>
-            </div>
-
-            {canModerate && dialogData?.sender?.username !== dialogData?.chatroom?.username && (
-              <div className="dialogHeaderModActions">
-                <IconButton
-                  kind="ghost"
-                  size="sm"
-                  label="Unban User"
-                  aria-labelledby="dialogUnbanUserIcon"
-                  align="top-start"
-                  onClick={() => {
-                    window.app.modActions.getUnbanUser(dialogData?.chatroom?.username, dialogData?.sender?.username);
-                  }}>
-                  <UserPlusIcon id="dialogUnbanUserIcon" size={16} aria-label="Unban" />
-                </IconButton>
-                <div className="dialogHeaderModActionsTimeout">
-                  {TIMEOUT_PRESETS.map(({ label, minutes }) => (
-                    <Button key={label} kind="ghost" size="sm" onClick={() => handleTimeoutUser(minutes)}>
-                      {label}
-                    </Button>
-                  ))}
-                </div>
-                <IconButton
-                  kind="danger--ghost"
-                  size="sm"
-                  label="Ban User"
-                  aria-labelledby="dialogBanUserIcon"
-                  align="top-end"
-                  onClick={() => {
-                    window.app.modActions.getBanUser(dialogData?.chatroom?.username, dialogData?.sender?.username);
-                  }}>
-                  <GavelIcon id="dialogBanUserIcon" weight="fill" size={16} aria-label="Ban" />
-                </IconButton>
+          <div className="userDialogIdentity">
+            <h1 className="userDialogName">
+              {paint ? (
+                <span
+                  className="userDialogNamePaint"
+                  style={{ backgroundImage: paint.backgroundImage, filter: paint.shadows || undefined }}>
+                  {sender?.username}
+                </span>
+              ) : (
+                <span style={{ color: sender?.identity?.color || undefined }}>{sender?.username || "\u00a0"}</span>
+              )}
+            </h1>
+            {hasBadges && (
+              <div className="userDialogBadges">
+                {kickTalkBadges?.length > 0 && <KickTalkBadges badges={kickTalkBadges} tooltip={false} />}
+                {stvBadge && <StvBadges badge={stvBadge} tooltip={false} />}
+                <KickBadges badges={userBadges} subscriberBadges={dialogData?.subscriberBadges} tooltip={false} />
               </div>
             )}
           </div>
 
-          <div className="dialogOptions">
+          <div className="userDialogHeadActions">
             <IconButton
               kind="ghost"
               size="sm"
-              label="Pin"
-              align="left"
+              label={isDialogPinned ? "Unpin" : "Pin"}
+              align="bottom-end"
               isSelected={isDialogPinned}
               onClick={handlePinToggle}>
               <PushPinIcon weight="fill" size={16} aria-hidden="true" />
@@ -308,18 +283,78 @@ const User = () => {
             <IconButton
               kind="ghost"
               size="sm"
-              label="Copy"
-              align="left"
-              onClick={() => navigator.clipboard.writeText(dialogData?.sender?.username ?? "N/A")}>
+              label="Copy username"
+              align="bottom-end"
+              disabled={!sender?.username}
+              onClick={() => navigator.clipboard.writeText(sender.username)}>
               <CopyIcon weight="fill" size={16} aria-hidden="true" />
             </IconButton>
           </div>
+        </header>
+
+        <dl className="userDialogStats">
+          <Stat label="Following since" {...following} />
+          <Stat label="Subscribed" {...subscribed} />
+        </dl>
+
+        <div className="userDialogActions">
+          <Button
+            kind="secondary"
+            size="sm"
+            renderIcon={ArrowUpRightIcon}
+            disabled={!channelSlug}
+            onClick={() => window.open(`https://kick.com/${encodeURIComponent(channelSlug)}`, "_blank", "noopener,noreferrer")}>
+            Open channel
+          </Button>
+          <Button
+            kind="secondary"
+            size="sm"
+            renderIcon={isUserSilenced ? SpeakerHighIcon : SpeakerSlashIcon}
+            aria-pressed={isUserSilenced}
+            disabled={isSelf || !kickUsername}
+            onClick={silenceUser}>
+            {isUserSilenced ? "Unmute" : "Mute"}
+          </Button>
         </div>
 
-        <div className="dialogLogs">
-          <div className="dialogLogsContent" ref={dialogLogsRef}>
-            {userLogs?.map((message, i) => {
-              return (
+        {canModerate && sender?.username !== dialogData?.chatroom?.username && (
+          <div className="userDialogModeration" role="group" aria-label="Moderation">
+            <span className="userDialogModerationLabel" id="userDialogTimeoutLabel">
+              Timeout
+            </span>
+            <div className="userDialogTimeouts" role="group" aria-labelledby="userDialogTimeoutLabel">
+              {TIMEOUT_PRESETS.map(({ label, minutes }) => (
+                <Button key={label} kind="ghost" size="sm" onClick={() => handleTimeoutUser(minutes)}>
+                  {label}
+                </Button>
+              ))}
+            </div>
+            <div className="userDialogModerationBans">
+              <Button
+                kind="ghost"
+                size="sm"
+                renderIcon={UserPlusIcon}
+                onClick={() => window.app.modActions.getUnbanUser(dialogData?.chatroom?.username, sender?.username)}>
+                Unban
+              </Button>
+              <Button
+                kind="danger--ghost"
+                size="sm"
+                renderIcon={GavelIcon}
+                onClick={() => window.app.modActions.getBanUser(dialogData?.chatroom?.username, sender?.username)}>
+                Ban
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <section className="userDialogMessages" aria-labelledby="userDialogMessagesTitle">
+          <h2 className="userDialogMessagesHead" id="userDialogMessagesTitle">
+            Messages <span className="userDialogMessagesCount">{userLogs.length}</span>
+          </h2>
+          <div className="userDialogMessagesList" ref={dialogLogsRef}>
+            {userLogs.length ? (
+              userLogs.map((message, i) => (
                 <Message
                   key={`${message.id}-${i}`}
                   message={message}
@@ -330,13 +365,15 @@ const User = () => {
                   subscriberBadges={subscriberBadges}
                   allStvEmotes={sevenTVEmotes}
                   settings={settings}
-                  kickTalkBadges={getKickTalkBadgesForUsername(kickTalkBadgeMap, message?.sender?.username)}
+                  kickTalkBadges={kickTalkBadges}
                   type={"dialog"}
                 />
-              );
-            })}
+              ))
+            ) : (
+              <p className="userDialogMessagesEmpty">{sender ? `No messages from ${sender.username} seen yet.` : "\u00a0"}</p>
+            )}
           </div>
-        </div>
+        </section>
       </div>
     </TooltipProvider>
   );

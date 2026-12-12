@@ -104,12 +104,15 @@ const KickTalkBadge = memo(({ badge }) => {
 });
 
 const KickTalkBadges = memo(
-  ({ badges }) => {
-    return badges.map((badge) => <KickTalkBadge key={badge.type} badge={badge} />);
-  },
-  (prevProps, nextProps) => {
-    return prevProps.badges === nextProps.badges;
-  },
+  ({ badges, tooltip = true }) =>
+    badges.map((badge) =>
+      tooltip ? (
+        <KickTalkBadge key={badge.type} badge={badge} />
+      ) : (
+        <PlainBadge key={badge.type} src={`https://cdn.kicktalk.app/${badge.type}.webp`} title={badge.title} />
+      ),
+    ),
+  (prevProps, nextProps) => prevProps.badges === nextProps.badges && prevProps.tooltip === nextProps.tooltip,
 );
 
 const StvBadge = memo(({ badge }) => {

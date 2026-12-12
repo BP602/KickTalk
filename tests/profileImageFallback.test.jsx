@@ -96,11 +96,11 @@ it('falls back to the default profile picture in the user dialog when the profil
     });
   });
 
-  await waitFor(() => expect(document.querySelector(`.dialogHeaderUserImage img[src="${dead}"]`)).not.toBeNull());
+  await waitFor(() => expect(document.querySelector(`.userDialogAvatar img[src="${dead}"]`)).not.toBeNull());
   expect(reportAssetFailure).not.toHaveBeenCalled();
-  fireEvent.error(document.querySelector(`.dialogHeaderUserImage img[src="${dead}"]`));
+  fireEvent.error(document.querySelector(`.userDialogAvatar img[src="${dead}"]`));
 
-  const image = document.querySelector('.dialogHeaderUserImage img');
+  const image = document.querySelector('.userDialogAvatar img');
   expect(image.getAttribute('src')).toBe(defaultProfilePicture);
   fireEvent.error(image);
   expect(reportAssetFailure.mock.calls).toEqual([

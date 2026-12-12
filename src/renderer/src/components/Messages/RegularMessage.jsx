@@ -52,9 +52,14 @@ const RegularMessage = memo(
       [userChatroomInfo],
     );
 
+    // The user dialog lists one person's messages: each row shows when it was sent instead of repeating their name
+    // and badges, so it keeps a time even with chat timestamps off.
+    const isDialog = type === "dialog";
+    const timestampFormat = settings?.general?.timestampFormat;
+    const shownTimestampFormat = isDialog && (!timestampFormat || timestampFormat === "disabled") ? "h:mm a" : timestampFormat;
     const timestamp = useMemo(
-      () => getTimestampFormat(message?.created_at, settings?.general?.timestampFormat),
-      [message?.created_at, settings?.general?.timestampFormat],
+      () => getTimestampFormat(message?.created_at, shownTimestampFormat),
+      [message?.created_at, shownTimestampFormat],
     );
 
     const handleReply = useCallback(() => {
@@ -144,17 +149,23 @@ const RegularMessage = memo(
         deleted: message.deleted
       })}>
         <div className="chatMessageUser">
-          {settings?.general?.timestampFormat !== "disabled" && <span className="chatMessageTimestamp">{timestamp}</span>}
+          {shownTimestampFormat !== "disabled" && timestamp && (
+            <span className="chatMessageTimestamp" title={isDialog ? new Date(message.created_at).toLocaleString() : undefined}>
+              {timestamp}
+            </span>
+          )}
           {shouldShowModActions && <ModActions chatroomName={chatroomName} message={message} />}
 
-          <div className="chatMessageBadges">
-            {kickTalkBadges && <KickTalkBadges badges={kickTalkBadges} />}
-            {donatorBadges && <KickTalkBadges badges={donatorBadges} />}
-            {userStyle?.badge && <StvBadges badge={userStyle?.badge} />}
-            <KickBadges badges={message?.sender?.identity?.badges} subscriberBadges={subscriberBadges} />
-          </div>
+          {!isDialog && (
+            <div className="chatMessageBadges">
+              {kickTalkBadges && <KickTalkBadges badges={kickTalkBadges} />}
+              {donatorBadges && <KickTalkBadges badges={donatorBadges} />}
+              {userStyle?.badge && <StvBadges badge={userStyle?.badge} />}
+              <KickBadges badges={message?.sender?.identity?.badges} subscriberBadges={subscriberBadges} />
+            </div>
+          )}
 
-          {message?.created_at ? (
+          {isDialog ? null : message?.created_at ? (
             <TooltipProvider delayDuration={300} disableHoverableContent>
               <Tooltip>
                 <TooltipTrigger asChild>{usernameButton}</TooltipTrigger>
