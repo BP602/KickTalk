@@ -2,11 +2,14 @@ import { memo, useCallback, useState } from "react";
 import { kickBadgeMap } from "@utils/constants";
 import BadgeTooltip from "./BadgeTooltip";
 
+const kickBadgeInfo = (badge, subscriberBadges) =>
+  badge.type === "subscriber" ? kickBadgeMap[badge.type](badge, subscriberBadges) : kickBadgeMap[badge.type];
+
 const Badge = memo(({ badge, subscriberBadges }) => {
   const [showBadgeInfo, setShowBadgeInfo] = useState(false);
   const [mousePos, setMousePos] = useState({ x: null, y: null });
 
-  const badgeInfo = badge.type === "subscriber" ? kickBadgeMap[badge.type](badge, subscriberBadges) : kickBadgeMap[badge.type];
+  const badgeInfo = kickBadgeInfo(badge, subscriberBadges);
 
   if (!badgeInfo) return null;
 
@@ -41,10 +44,22 @@ const Badge = memo(({ badge, subscriberBadges }) => {
   );
 });
 
-const KickBadges = memo(({ badges, subscriberBadges = null }) => {
+// Without the hover card (`tooltip={false}`): the chatters and user dialogs do not load the chat message styles the
+// card needs, so they name the badge in a native tooltip instead.
+const PlainBadge = memo(({ src, title }) => (
+  <div className="chatroomBadge">
+    <img className="chatroomBadgeIcon" src={src} alt={title} title={title} />
+  </div>
+));
+
+const KickBadges = memo(({ badges, subscriberBadges = null, tooltip = true }) => {
   if (!badges?.length) return null;
 
-  return badges.map((badge) => <Badge key={badge.type} badge={badge} subscriberBadges={subscriberBadges} />);
+  return badges.map((badge) => {
+    if (tooltip) return <Badge key={badge.type} badge={badge} subscriberBadges={subscriberBadges} />;
+    const badgeInfo = kickBadgeInfo(badge, subscriberBadges);
+    return badgeInfo ? <PlainBadge key={badge.type} src={badgeInfo.src} title={badgeInfo.title} /> : null;
+  });
 });
 
 const KickTalkBadge = memo(({ badge }) => {
@@ -97,7 +112,7 @@ const KickTalkBadges = memo(
   },
 );
 
-const StvBadges = memo(({ badge }) => {
+const StvBadge = memo(({ badge }) => {
   const [showBadgeInfo, setShowBadgeInfo] = useState(false);
   const [mousePos, setMousePos] = useState({ x: null, y: null });
 
@@ -133,5 +148,9 @@ const StvBadges = memo(({ badge }) => {
     </div>
   );
 });
+
+const StvBadges = memo(({ badge, tooltip = true }) =>
+  tooltip ? <StvBadge badge={badge} /> : <PlainBadge src={badge.url} title={badge.title} />,
+);
 
 export { KickBadges, KickTalkBadges, StvBadges };

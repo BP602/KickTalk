@@ -104,6 +104,8 @@
         width: 20px;
         height: 20px;
         vertical-align: middle;
+        // A badge image that fails to load must not spill its alt text over the row.
+        overflow: hidden;
       }
 
       > span {
