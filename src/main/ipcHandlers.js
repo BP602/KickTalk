@@ -1299,13 +1299,17 @@ export function registerMainIpcHandlers({
       });
     });
 
-    userDialog.on("blur", () => {
-      if (userDialog && !userDialog.isAlwaysOnTop()) {
+    // Close when another KickTalk window takes focus, not on the dialog's own blur: pressing its drag region starts
+    // a compositor move grab that blurs the window (GNOME Wayland), which closed the dialog on every header click.
+    const closeOnOtherWindowFocus = (_event, focusedWindow) => {
+      if (userDialog && focusedWindow !== userDialog && !userDialog.isAlwaysOnTop()) {
         userDialog.close();
       }
-    });
+    };
+    app.on("browser-window-focus", closeOnOtherWindowFocus);
 
     userDialog.on("closed", () => {
+      app.removeListener("browser-window-focus", closeOnOtherWindowFocus);
       setAlwaysOnTop(mainWindow);
       dialogInfo = null;
       allWindows.delete(userDialog);
