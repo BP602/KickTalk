@@ -1257,8 +1257,8 @@ export function registerMainIpcHandlers({
     }
 
     userDialog = new BrowserWindow({
-      width: 600,
-      height: 600,
+      width: 400,
+      height: 560,
       x: newX,
       y: newY,
       show: false,

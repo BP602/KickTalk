@@ -149,11 +149,14 @@
   color: var(--cds-text-secondary);
 }
 
+// Two rows: the timeout presets fill the first beside their label, Unban and Ban split the second like the actions.
 .userDialogTimeouts {
+  flex: 1;
   display: flex;
   border: 1px solid var(--cds-border-subtle);
 
   > .cds--btn {
+    flex: 1;
     min-inline-size: 0;
     padding-inline: var(--space-03);
     justify-content: center;
@@ -162,9 +165,14 @@
 }
 
 .userDialogModerationBans {
+  flex-basis: 100%;
   display: flex;
-  gap: var(--space-02);
-  margin-inline-start: auto;
+  gap: var(--space-03);
+
+  > .cds--btn {
+    flex: 1;
+    max-inline-size: none;
+  }
 }
 
 .userDialogMessages {
