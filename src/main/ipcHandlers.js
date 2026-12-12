@@ -1757,7 +1757,7 @@ export function registerMainIpcHandlers({
   });
 
   // Chatters Dialog Handler
-  // The window that opened the chatters dialog streams that room's chatter list to it while it stays open, and is told
+  // The window that opened the chatters dialog streams that room's chatter and 7TV lists to it while it stays open, and is told
   // when the dialog closes or switches to another room so it can stop.
   const notifyChattersOpenerClosed = () => {
     if (chattersDialogOpener && !chattersDialogOpener.isDestroyed()) {
@@ -1767,10 +1767,11 @@ export function registerMainIpcHandlers({
     chattersDialogRoom = null;
   };
 
-  ipcMain.on("chattersDialog:chatters", (e, update) => {
+  ipcMain.on("chattersDialog:update", (e, update) => {
     if (!chattersDialog || e.sender !== chattersDialogOpener) return;
-    if (String(update?.chatroomId) !== chattersDialogRoom || !Array.isArray(update.chatters)) return;
-    chattersDialog.webContents.send("chattersDialog:chatters", update.chatters);
+    if (String(update?.chatroomId) !== chattersDialogRoom) return;
+    if (!Array.isArray(update.chatters) || !Array.isArray(update.stvUsers)) return;
+    chattersDialog.webContents.send("chattersDialog:update", { chatters: update.chatters, stvUsers: update.stvUsers });
   });
 
   ipcMain.handle("chattersDialog:open", (e, { data }) => {

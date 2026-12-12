@@ -424,19 +424,20 @@ if (process.contextIsolated) {
           ipcRenderer.on("chattersDialog:data", handler);
           return () => ipcRenderer.removeListener("chattersDialog:data", handler);
         },
-        // Opener: sends the room's current chatter list to the open dialog; main drops it for any other room.
-        updateChatters: (chatroomId, chatters) => ipcRenderer.send("chattersDialog:chatters", { chatroomId, chatters }),
+        // Opener: sends the room's current chatter and 7TV lists to the open dialog; main drops them for any other room.
+        update: (chatroomId, { chatters, stvUsers }) =>
+          ipcRenderer.send("chattersDialog:update", { chatroomId, chatters, stvUsers }),
         // Opener: called with the chatroom id the dialog stopped showing, when it closes or switches room or opener.
         onClosed: (callback) => {
           const handler = (_, chatroomId) => callback(chatroomId);
           ipcRenderer.on("chattersDialog:closed", handler);
           return () => ipcRenderer.removeListener("chattersDialog:closed", handler);
         },
-        // Dialog: receives the updated chatter list.
-        onChatters: (callback) => {
-          const handler = (_, chatters) => callback(chatters);
-          ipcRenderer.on("chattersDialog:chatters", handler);
-          return () => ipcRenderer.removeListener("chattersDialog:chatters", handler);
+        // Dialog: receives the updated { chatters, stvUsers } lists.
+        onUpdate: (callback) => {
+          const handler = (_, lists) => callback(lists);
+          ipcRenderer.on("chattersDialog:update", handler);
+          return () => ipcRenderer.removeListener("chattersDialog:update", handler);
         },
       },
 

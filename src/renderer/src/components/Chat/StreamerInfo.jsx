@@ -4,6 +4,7 @@ import { IconButton } from "@carbon/react";
 import useChatStore from "../../providers/ChatProvider";
 import { useAllStvEmotes } from "./hooks/useAllStvEmotes";
 import { useViewerCount } from "./hooks/useViewerCount";
+import { useStvChannelPresence } from "../../utils/stvChannelPresence";
 import { PushPinIcon, UserIcon, Sword, XIcon } from "@phosphor-icons/react";
 import Pin from "./Pin";
 import { convertDateToHumanReadable } from "../../utils/ChatUtils";
@@ -18,7 +19,7 @@ import {
 
 const compactCount = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 const viewersLabel = (viewers) => `${viewers.toLocaleString()} ${viewers === 1 ? "viewer" : "viewers"}`;
-// An open chatters dialog gets the growing chatter list at most this often.
+// An open chatters dialog gets the growing chatter and 7TV lists at most this often.
 const CHATTERS_SYNC_MS = 1_000;
 
 const StreamerInfo = memo(
@@ -260,6 +261,7 @@ const ChattersBtn = memo(
     );
 
     const allStvEmotes = useAllStvEmotes(chatroomId);
+    const stvUsers = useStvChannelPresence(streamerData?.user_id);
     // True from opening the dialog until main reports it closed or showing another room.
     const [syncing, setSyncing] = useState(false);
     const lastSync = useRef(0);
@@ -276,10 +278,10 @@ const ChattersBtn = memo(
       const wait = Math.max(0, lastSync.current + CHATTERS_SYNC_MS - Date.now());
       const timer = setTimeout(() => {
         lastSync.current = Date.now();
-        window.app.chattersDialog.updateChatters(chatroomId, chatters);
+        window.app.chattersDialog.update(chatroomId, { chatters, stvUsers });
       }, wait);
       return () => clearTimeout(timer);
-    }, [syncing, chatroomId, chatters]);
+    }, [syncing, chatroomId, chatters, stvUsers]);
 
     const handleChattersBtn = (e) => {
       e.preventDefault();
@@ -288,6 +290,7 @@ const ChattersBtn = memo(
 
       const chattersData = {
         chatters: chatters || [],
+        stvUsers,
         streamerData,
         channel7TVEmotes: allStvEmotes,
         userChatroomInfo,

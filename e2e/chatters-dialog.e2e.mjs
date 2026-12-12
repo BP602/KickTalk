@@ -29,11 +29,11 @@ const chatters = [
   { id: 12, username: 'plain_viewer', identity: { color: '#46a758', badges: [] } },
 ];
 
-// Replaces the 7TV EventAPI socket in the chatters window only: it greets, records the subscription and answers it
-// with a paint and a badge, then entitlements for one chatter and two people who never chatted (one of them twice, as
-// 7TV repeats presence). The chatter and QuietFan wear the paint; QuietFan also the badge.
+// Replaces the 7TV EventAPI socket opened from here on in the chat window, which collects 7TV presence: it greets,
+// records the subscription and answers it with a paint and a badge, then entitlements for one chatter and two people
+// who never chatted (one of them twice, for a paint and a badge). The chatter and QuietFan wear the paint; QuietFan
+// also the badge.
 function stubStvSocket() {
-  if (!location.pathname.endsWith('chatters.html')) return;
   const RealWebSocket = window.WebSocket;
   window.__stvSent = [];
   const cosmetic = (kind, data) => ({ op: 0, d: { type: 'cosmetic.create', body: { object: { kind, data } } } });
@@ -86,20 +86,21 @@ function stubStvSocket() {
 // tests/stvChannelPresence.test.jsx; this checks the dialog puts them together in the real window.
 test('the chatters dialog shows watching, chatted and 7TV counts with collapsible lists', async ({ app }) => {
   const { electronApp, page } = app;
-  await electronApp.context().addInitScript(stubStvSocket);
   await expect(page.locator('.chatPageContainer')).toBeVisible();
+  await page.evaluate(stubStvSocket);
   await exposeChatStore(page, path.join(REPO, 'out'));
   await page.evaluate(({ next, list }) => {
     window.__fixtureStore.setState({ chatrooms: [next], messages: { [next.id]: [] }, chatters: { [next.id]: list } });
     return true;
   }, { next: room, list: chatters });
 
-  await page.locator('.chatStreamerInfoActions .chattersBtn').click();
-  const dialog = await windowMatching(electronApp, 'chatters.html');
-
-  await expect.poll(() => dialog.evaluate(() => window.__stvSent)).toEqual([
+  // The chat window subscribes as soon as it has the channel, before any dialog opens.
+  await expect.poll(() => page.evaluate(() => window.__stvSent)).toEqual([
     { op: 35, d: { type: 'entitlement.*', condition: { platform: 'KICK', ctx: 'channel', id: String(CHANNEL_USER_ID) } } },
   ]);
+
+  await page.locator('.chatStreamerInfoActions .chattersBtn').click();
+  const dialog = await windowMatching(electronApp, 'chatters.html');
 
   // Kick refuses the refresh in the harness, so Watching keeps the count the dialog was opened with.
   const stats = dialog.locator('.chattersStats');
@@ -170,4 +171,16 @@ test('the chatters dialog shows watching, chatted and 7TV counts with collapsibl
   await expect(stats.locator('dd').nth(1)).toHaveText('3');
   await chattedToggle.click();
   await expect(chattedRows).toHaveText([/mod_person/, /plain_viewer/, /new_chatter/]);
+
+  // Closing and reopening keeps everyone 7TV reported, without subscribing again.
+  await dialog.evaluate(() => {
+    void window.app.chattersDialog.close();
+  });
+  await expect.poll(() => electronApp.windows().some((w) => w.url().includes('chatters.html'))).toBe(false);
+  await page.locator('.chatStreamerInfoActions .chattersBtn').click();
+  const reopened = await windowMatching(electronApp, 'chatters.html');
+  await expect(reopened.locator('.chattersStats dd').nth(2)).toHaveText('3');
+  await reopened.locator('.chattersSectionToggle', { hasText: 'Watching with 7TV' }).click();
+  await expect(reopened.locator('#chatters-watching .chatterListItem')).toHaveText([/QuietFan/, /another_lurker/]);
+  expect(await page.evaluate(() => window.__stvSent.length)).toBe(1);
 });
