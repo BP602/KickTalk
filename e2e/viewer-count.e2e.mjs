@@ -29,7 +29,7 @@ const room = ({ live = true, viewerCount = 50608 } = {}) => ({
 // The refresh itself (response handling, hidden counts, failures, visibility) is covered by tests/viewerCount.test.jsx
 // and tests/livestreamViewers.test.js. Here the harness cancels every request to Kick, so the spec checks the app asks
 // current-viewers for the livestream, keeps the channel-info count when that fails, and where the count sits.
-test('the live viewer count sits beside the chatters icon and asks Kick for the livestream’s count', async ({ app }) => {
+test('the chatters button shows the live viewer count and asks Kick for the livestream’s count', async ({ app }) => {
   const { electronApp, page } = app;
   // The entry's guard cancels the request; recording the cancellation does not replace the guard.
   await electronApp.evaluate(({ session }) => {
@@ -51,22 +51,23 @@ test('the live viewer count sits beside the chatters icon and asks Kick for the 
 
   await setRoom();
   await expect.poll(requestedIds).toEqual([[String(LIVESTREAM_ID)]]);
-  const count = page.locator('.chatStreamerInfoActions .chatViewerCount');
-  await expect(count).toHaveText('50.6K50,608 viewers');
-  await expect(count).toHaveAttribute('title', '50,608 viewers');
+  const count = page.locator('.chatStreamerInfoActions .chattersBtn .chattersBtnCount');
+  await expect(count).toHaveText('50.6K');
+  await expect(page.getByRole('button', { name: 'Chatters (50,608 viewers)' })).toBeVisible();
 
-  // Directly left of the chatters icon, vertically centred with it, and clear of the title even at the minimum width.
+  // Inside the button, left of the icon and centred with it; the button stays clear of the title at the minimum width.
   const layout = () => page.evaluate(() => {
-    const box = selector => document.querySelector(selector).getBoundingClientRect();
-    const countBox = box('.chatStreamerInfoActions .chatViewerCount');
-    const chatters = box('.chatStreamerInfoActions .chattersBtn');
-    const title = box('.chatStreamerLiveStatus');
+    const box = element => element.getBoundingClientRect();
+    const button = document.querySelector('.chatStreamerInfoActions .chattersBtn');
+    const countBox = box(button.querySelector('.chattersBtnCount'));
+    const icon = box(button.querySelector('svg'));
+    const title = box(document.querySelector('.chatStreamerLiveStatus'));
+    const buttonBox = box(button);
     return {
-      gap: chatters.left - countBox.right,
-      centreOffset: Math.abs((countBox.top + countBox.bottom) / 2 - (chatters.top + chatters.bottom) / 2),
-      overlapsTitle: countBox.left < title.right - 0.5,
-      // Carbon wraps the icon button in its tooltip container.
-      nextSibling: Boolean(document.querySelector('.chatStreamerInfoActions .chatViewerCount').nextElementSibling?.querySelector('.chattersBtn')),
+      gap: icon.left - countBox.right,
+      centreOffset: Math.abs((countBox.top + countBox.bottom) / 2 - (icon.top + icon.bottom) / 2),
+      inside: countBox.left >= buttonBox.left && icon.right <= buttonBox.right,
+      overlapsTitle: buttonBox.left < title.right - 0.5,
     };
   });
   for (const width of [480, 335]) {
@@ -75,10 +76,10 @@ test('the live viewer count sits beside the chatters icon and asks Kick for the 
       win.setSize(w, win.getSize()[1]);
     }, width);
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeLessThanOrEqual(width);
-    const { gap, centreOffset, overlapsTitle, nextSibling } = await layout();
-    expect(nextSibling).toBe(true);
-    expect(gap).toBeGreaterThanOrEqual(0);
-    expect(gap).toBeLessThanOrEqual(2);
+    const { gap, centreOffset, inside, overlapsTitle } = await layout();
+    expect(inside).toBe(true);
+    expect(gap).toBeGreaterThanOrEqual(2);
+    expect(gap).toBeLessThanOrEqual(8);
     expect(centreOffset).toBeLessThanOrEqual(2);
     expect(overlapsTitle).toBe(false);
   }
@@ -87,9 +88,10 @@ test('the live viewer count sits beside the chatters icon and asks Kick for the 
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect.poll(async () => (await requestedIds()).length).toBe(2);
 
-  // Offline: no count, and becoming visible asks for nothing.
+  // Offline: the plain icon button, and becoming visible asks for nothing.
   await setRoom({ live: false });
   await expect(count).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Chatters', exact: true })).toBeVisible();
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await page.waitForTimeout(1000);
   expect(await requestedIds()).toHaveLength(2);

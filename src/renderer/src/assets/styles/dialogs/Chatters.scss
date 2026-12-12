@@ -43,6 +43,19 @@
   }
 }
 
+.chattersNote {
+  padding: var(--space-02) var(--space-03);
+  font-size: var(--type-label);
+  color: var(--cds-text-secondary);
+  border-bottom: 1px solid var(--cds-border-subtle);
+
+  strong {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--cds-text-primary);
+  }
+}
+
 .chattersSearch {
   padding: var(--space-03);
   width: 100%;
@@ -142,7 +155,9 @@
 
 .chattersListEmpty {
   display: flex;
+  flex-direction: column;
   flex: 1;
+  padding-inline: var(--space-05);
   align-items: center;
   text-align: center;
   justify-content: center;

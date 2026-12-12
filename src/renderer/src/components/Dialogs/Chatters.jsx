@@ -5,6 +5,8 @@ import { XIcon } from "@phosphor-icons/react";
 import { useDebounceValue } from "../../utils/hooks";
 import { KickBadges } from "../Cosmetics/Badges";
 
+const viewersFormat = new Intl.NumberFormat();
+
 const Chatters = () => {
   const [chattersData, setChattersData] = useState(null);
   const [debouncedValue, setDebouncedValue] = useDebounceValue("", 200);
@@ -109,6 +111,16 @@ const Chatters = () => {
         </IconButton>
       </div>
 
+      {/* Kick shares how many people watch, not who they are; the list can only hold people seen chatting. */}
+      <p className="chattersNote">
+        {Number.isSafeInteger(chattersData?.viewers) && (
+          <>
+            <strong>{viewersFormat.format(chattersData.viewers)}</strong> watching.{" "}
+          </>
+        )}
+        Only people who chat show up here; Kick doesn&apos;t say who is watching.
+      </p>
+
       <div className="chattersSearch">
         <Search
           id="chatters-search"
@@ -138,8 +150,8 @@ const Chatters = () => {
         </div>
       ) : (
         <div className="chattersListEmpty">
-          <p>No chatters tracked yet</p>
-          <span>As users type their username will appear here.</span>
+          <p>Nobody has chatted yet</p>
+          <span>People appear here once they send a message.</span>
         </div>
       )}
     </div>

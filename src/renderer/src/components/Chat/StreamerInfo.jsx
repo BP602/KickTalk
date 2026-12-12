@@ -156,14 +156,7 @@ const StreamerInfo = memo(
                 </IconButton>
               )}
 
-              {viewers !== null && (
-                <span className="chatViewerCount" title={viewersLabel(viewers)}>
-                  <span aria-hidden="true">{compactCount.format(viewers)}</span>
-                  <span className="cds--visually-hidden">{viewersLabel(viewers)}</span>
-                </span>
-              )}
-
-              <ChattersBtn chatroomId={chatroomId} streamerData={streamerData} />
+              <ChattersBtn chatroomId={chatroomId} streamerData={streamerData} viewers={viewers} />
 
               {pinDetails && (
                 <IconButton
@@ -258,8 +251,9 @@ const StreamerInfo = memo(
   },
 );
 
+// Opens the chatters dialog. While live it also shows the viewer count; the dialog explains that the two differ.
 const ChattersBtn = memo(
-  ({ chatroomId, streamerData }) => {
+  ({ chatroomId, streamerData, viewers }) => {
     const chatters = useChatStore(useShallow((state) => state.chatters[chatroomId] || []));
     const userChatroomInfo = useChatStore(
       useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)?.userChatroomInfo),
@@ -276,13 +270,25 @@ const ChattersBtn = memo(
         channel7TVEmotes: allStvEmotes,
         userChatroomInfo,
         chatroomId,
+        viewers,
       };
 
       window.app.chattersDialog.open(chattersData);
     };
 
     return (
-      <IconButton kind="ghost" size="sm" label="Chatters" align="bottom-end" onClick={handleChattersBtn} className="chattersBtn chatMinorIconBtn">
+      <IconButton
+        kind="ghost"
+        size="sm"
+        label={viewers === null ? "Chatters" : `Chatters (${viewersLabel(viewers)})`}
+        align="bottom-end"
+        onClick={handleChattersBtn}
+        className={viewers === null ? "chattersBtn chatMinorIconBtn" : "chattersBtn chattersBtnWithCount chatMinorIconBtn"}>
+        {viewers !== null && (
+          <span className="chattersBtnCount" aria-hidden="true">
+            {compactCount.format(viewers)}
+          </span>
+        )}
         <UserIcon size={14} aria-hidden="true" />
       </IconButton>
     );
@@ -291,8 +297,7 @@ const ChattersBtn = memo(
     return (
       prevProps.chatroomId === nextProps.chatroomId &&
       prevProps.streamerData === nextProps.streamerData &&
-      prevProps.isStreamerLive === nextProps.isStreamerLive &&
-      prevProps.userChatroomInfo === nextProps.userChatroomInfo
+      prevProps.viewers === nextProps.viewers
     );
   },
 );
