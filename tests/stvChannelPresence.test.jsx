@@ -166,6 +166,25 @@ describe('useStvChannelPresence', () => {
     expect(FakeSocket.all).toHaveLength(2);
   });
 
+  it('calls onSubscribed with the channel once 7TV confirms the subscription, again after a reconnect', () => {
+    const onSubscribed = vi.fn();
+    renderHook(() => useStvChannelPresence('9', onSubscribed));
+    latest().receive(hello);
+    expect(onSubscribed).not.toHaveBeenCalled();
+
+    const ack = { op: 5, d: { command: 'SUBSCRIBE', data: { id: 1, type: 'entitlement.*' } } };
+    latest().receive(ack);
+    expect(onSubscribed).toHaveBeenCalledWith('9');
+
+    latest().drop();
+    act(() => vi.advanceTimersByTime(5000));
+    latest().receive(hello);
+    latest().receive({ op: 5, d: { command: 'UNSUBSCRIBE' } });
+    expect(onSubscribed).toHaveBeenCalledTimes(1);
+    latest().receive(ack);
+    expect(onSubscribed).toHaveBeenCalledTimes(2);
+  });
+
   it('opens nothing without a channel', () => {
     const { result } = renderHook(() => useStvChannelPresence(undefined));
     expect(FakeSocket.all).toHaveLength(0);

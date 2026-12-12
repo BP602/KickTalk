@@ -35,7 +35,8 @@ const cosmeticDefinition = (body) => {
 // the first minute or so. Users without 7TV badges, paints or personal emotes never appear. Dispatches name no channel,
 // so this opens its own connection subscribed to the one channel instead of sharing the chat window's. The same
 // subscription sends each paint and badge definition before the first entitlement that uses it.
-export function useStvChannelPresence(kickChannelUserId) {
+// `onSubscribed(channel)` runs each time 7TV confirms the subscription, so a presence sent from it is seen by this list.
+export function useStvChannelPresence(kickChannelUserId, onSubscribed) {
   const channel = kickChannelUserId ? String(kickChannelUserId) : null;
   const [seen, setSeen] = useState(() => emptySeen(null));
 
@@ -58,6 +59,10 @@ export function useStvChannelPresence(kickChannelUserId) {
         if (message.op === 1) {
           const condition = { platform: "KICK", ctx: "channel", id: channel };
           socket.send(JSON.stringify({ op: 35, d: { type: "entitlement.*", condition } }));
+          return;
+        }
+        if (message.op === 5 && message.d?.command === "SUBSCRIBE") {
+          onSubscribed?.(channel);
           return;
         }
         if (message.op !== 0) return;
@@ -97,7 +102,7 @@ export function useStvChannelPresence(kickChannelUserId) {
       socket.onclose = null;
       socket.close();
     };
-  }, [channel]);
+  }, [channel, onSubscribed]);
 
   return useMemo(() => {
     if (seen.channel !== channel) return [];

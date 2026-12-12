@@ -6,6 +6,7 @@ import { useDebounceValue } from "../../utils/hooks";
 import { KickBadges, StvBadges } from "../Cosmetics/Badges";
 import { useViewerCount } from "../Chat/hooks/useViewerCount";
 import { useStvChannelPresence } from "./useStvChannelPresence";
+import { sendUserPresence } from "@utils/services/seventv/stvAPI";
 import { chatterSections } from "./chatterSections";
 
 const compactCount = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
@@ -94,6 +95,14 @@ const List = ({ id, items, itemKey, empty, renderItem }) => (
   </div>
 );
 
+// The chat window reports the signed-in user's 7TV presence only once a minute, so the 7TV list would not show them
+// until then. Reporting it once the list is subscribed puts them in it straight away, as 7TV shows them to everyone.
+const announceSelf = (kickChannelUserId) => {
+  const stvId = localStorage.getItem("stvId");
+  const auth = window.app.auth.getToken();
+  if (stvId && auth?.token && auth?.session) sendUserPresence(stvId, kickChannelUserId);
+};
+
 const Chatters = () => {
   const [chattersData, setChattersData] = useState(null);
   const [query, setQuery] = useDebounceValue("", 200);
@@ -113,7 +122,7 @@ const Chatters = () => {
   const livestreamId = chattersData?.streamerData?.livestream?.id ?? null;
   const viewers = useViewerCount(livestreamId, chattersData?.viewers);
   const watching = watchingStat(chattersData, livestreamId, viewers);
-  const stvUsers = useStvChannelPresence(chattersData?.streamerData?.user_id);
+  const stvUsers = useStvChannelPresence(chattersData?.streamerData?.user_id, announceSelf);
   const sections = useMemo(
     () => chatterSections(chattersData?.chatters ?? [], stvUsers, query),
     [chattersData?.chatters, stvUsers, query],
