@@ -99,6 +99,8 @@ export function registerMainIpcHandlers({
   let userDialog = null;
   let authDialog = null;
   let chattersDialog = null;
+  let chattersDialogOpener = null;
+  let chattersDialogRoom = null;
   let settingsDialog = null;
   let searchDialog = null;
   let replyThreadDialog = null;
@@ -1755,7 +1757,28 @@ export function registerMainIpcHandlers({
   });
 
   // Chatters Dialog Handler
+  // The window that opened the chatters dialog streams that room's chatter list to it while it stays open, and is told
+  // when the dialog closes or switches to another room so it can stop.
+  const notifyChattersOpenerClosed = () => {
+    if (chattersDialogOpener && !chattersDialogOpener.isDestroyed()) {
+      chattersDialogOpener.send("chattersDialog:closed", chattersDialogRoom);
+    }
+    chattersDialogOpener = null;
+    chattersDialogRoom = null;
+  };
+
+  ipcMain.on("chattersDialog:chatters", (e, update) => {
+    if (!chattersDialog || e.sender !== chattersDialogOpener) return;
+    if (String(update?.chatroomId) !== chattersDialogRoom || !Array.isArray(update.chatters)) return;
+    chattersDialog.webContents.send("chattersDialog:chatters", update.chatters);
+  });
+
   ipcMain.handle("chattersDialog:open", (e, { data }) => {
+    if (data) {
+      if (chattersDialogOpener !== e.sender || chattersDialogRoom !== String(data.chatroomId)) notifyChattersOpenerClosed();
+      chattersDialogOpener = e.sender;
+      chattersDialogRoom = String(data.chatroomId);
+    }
     if (chattersDialog) {
       chattersDialog.focus();
       if (data) {
@@ -1812,6 +1835,7 @@ export function registerMainIpcHandlers({
     chattersDialog.on("closed", () => {
       allWindows.delete(chattersDialog);
       chattersDialog = null;
+      notifyChattersOpenerClosed();
       metrics.decrementOpenWindows();
     });
   });

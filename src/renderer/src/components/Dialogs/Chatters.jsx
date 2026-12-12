@@ -101,7 +101,13 @@ const Chatters = () => {
 
   useEffect(() => {
     const chattersDataCleanup = window.app.chattersDialog.onData(setChattersData);
-    return () => chattersDataCleanup();
+    const chattersCleanup = window.app.chattersDialog.onChatters((chatters) =>
+      setChattersData((prev) => (prev ? { ...prev, chatters } : prev)),
+    );
+    return () => {
+      chattersDataCleanup();
+      chattersCleanup();
+    };
   }, []);
 
   const livestreamId = chattersData?.streamerData?.livestream?.id ?? null;

@@ -158,4 +158,16 @@ test('the chatters dialog shows watching, chatted and 7TV counts with collapsibl
   await page.locator('.chatStreamerInfoActions .chattersBtn').click();
   await expect(stats.locator('dd').first()).toHaveText('Offline');
   await expect(stats.locator('dd').first()).toHaveAttribute('title', 'The channel is not live');
+
+  // People who chat while the dialog is open are added without reopening it.
+  await page.evaluate(() => {
+    const state = window.__fixtureStore.getState();
+    const [current] = state.chatrooms;
+    const next = { id: 13, username: 'new_chatter', identity: { color: '#2f81f7', badges: [] } };
+    window.__fixtureStore.setState({ chatters: { [current.id]: [...state.chatters[current.id], next] } });
+    return true;
+  });
+  await expect(stats.locator('dd').nth(1)).toHaveText('3');
+  await chattedToggle.click();
+  await expect(chattedRows).toHaveText([/mod_person/, /plain_viewer/, /new_chatter/]);
 });

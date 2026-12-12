@@ -1,4 +1,4 @@
-import { useState, useEffect, memo } from "react";
+import { useState, useEffect, useRef, memo } from "react";
 import { useShallow } from "zustand/shallow";
 import { IconButton } from "@carbon/react";
 import useChatStore from "../../providers/ChatProvider";
@@ -18,6 +18,8 @@ import {
 
 const compactCount = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 const viewersLabel = (viewers) => `${viewers.toLocaleString()} ${viewers === 1 ? "viewer" : "viewers"}`;
+// An open chatters dialog gets the growing chatter list at most this often.
+const CHATTERS_SYNC_MS = 1_000;
 
 const StreamerInfo = memo(
   ({ streamerData, isStreamerLive, chatroomId, userChatroomInfo, settings, updateSettings, handleSearch, showCloseButton, onClose }) => {
@@ -258,9 +260,31 @@ const ChattersBtn = memo(
     );
 
     const allStvEmotes = useAllStvEmotes(chatroomId);
+    // True from opening the dialog until main reports it closed or showing another room.
+    const [syncing, setSyncing] = useState(false);
+    const lastSync = useRef(0);
+
+    useEffect(() => {
+      if (!syncing) return undefined;
+      return window.app.chattersDialog.onClosed((closedRoom) => {
+        if (String(closedRoom) === String(chatroomId)) setSyncing(false);
+      });
+    }, [syncing, chatroomId]);
+
+    useEffect(() => {
+      if (!syncing) return undefined;
+      const wait = Math.max(0, lastSync.current + CHATTERS_SYNC_MS - Date.now());
+      const timer = setTimeout(() => {
+        lastSync.current = Date.now();
+        window.app.chattersDialog.updateChatters(chatroomId, chatters);
+      }, wait);
+      return () => clearTimeout(timer);
+    }, [syncing, chatroomId, chatters]);
 
     const handleChattersBtn = (e) => {
       e.preventDefault();
+      lastSync.current = Date.now();
+      setSyncing(true);
 
       const chattersData = {
         chatters: chatters || [],
