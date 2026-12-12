@@ -14,7 +14,7 @@ import {
   getInitialChatroomMessages,
   getInitialPollInfo,
   getSubmitPollVote,
-  getChatroomViewers,
+  getLivestreamViewers,
 
   // Mod Actions
   getBanUser,
@@ -40,7 +40,14 @@ import Store from "electron-store";
 
 // Never send error messages/stacks or transport payloads through this operational boundary.
 const runtimeErrorTypes = new Set(['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'URIError', 'EvalError', 'AggregateError']);
+// Main accepts runtime events only from the main window. Dialog windows (user.html, settings.html, ...) load this
+// preload too and validate the session on start, so they must not report: main rejects every event they send.
+const isMainDocument = () => {
+  const pathname = globalThis.location?.pathname || "";
+  return pathname === "/" || pathname.endsWith("index.html");
+};
 const reportRuntimeEvent = (event) => {
+  if (!isMainDocument()) return Promise.resolve(false);
   try {
     return ipcRenderer.invoke('telemetry:runtime-event', event).catch(() => false);
   } catch {
@@ -424,6 +431,21 @@ if (process.contextIsolated) {
           ipcRenderer.on("chattersDialog:data", handler);
           return () => ipcRenderer.removeListener("chattersDialog:data", handler);
         },
+        // Opener: sends the room's current chatter and 7TV lists to the open dialog; main drops them for any other room.
+        update: (chatroomId, { chatters, stvUsers }) =>
+          ipcRenderer.send("chattersDialog:update", { chatroomId, chatters, stvUsers }),
+        // Opener: called with the chatroom id the dialog stopped showing, when it closes or switches room or opener.
+        onClosed: (callback) => {
+          const handler = (_, chatroomId) => callback(chatroomId);
+          ipcRenderer.on("chattersDialog:closed", handler);
+          return () => ipcRenderer.removeListener("chattersDialog:closed", handler);
+        },
+        // Dialog: receives the updated { chatters, stvUsers } lists.
+        onUpdate: (callback) => {
+          const handler = (_, lists) => callback(lists);
+          ipcRenderer.on("chattersDialog:update", handler);
+          return () => ipcRenderer.removeListener("chattersDialog:update", handler);
+        },
       },
 
       settingsDialog: {
@@ -606,7 +628,8 @@ if (process.contextIsolated) {
         getUnpinMessage: (chatroomName) => withAuth((token, session) => getUnpinMessage(chatroomName, token, session)),
         getSubmitPollVote: (channelName, optionId) =>
           withAuth((token, session) => getSubmitPollVote(channelName, optionId, token, session)),
-        getChatroomViewers: (chatroomId) => getChatroomViewers(chatroomId),
+        // Resolves to { viewers, showViewCount } or null; rejects on a non-integer id or a failed request.
+        getLivestreamViewers: (livestreamId) => getLivestreamViewers(livestreamId),
       },
 
       // kickChannelActions: {
@@ -622,6 +645,13 @@ if (process.contextIsolated) {
       // 7TV API
       stv: {
         getChannelEmotes,
+        // The non-empty 7TV personal emote sets of a Kick user; empty when they have none or 7TV is unreachable.
+        getUserPersonalEmoteSets: async (kickUserId) => {
+          const id = Number(kickUserId);
+          if (!Number.isSafeInteger(id) || id <= 0) return [];
+          const profile = await getUserStvProfile(id);
+          return profile?.emoteSets?.filter((set) => set.type === "personal" && set.emotes?.length) || [];
+        },
       },
 
       // Utility functions

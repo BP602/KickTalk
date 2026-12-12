@@ -23,12 +23,29 @@ test('Open Channel in the user dialog opens the sender channel slug', async ({ a
   // Message senders carry Kick's slug; senders looked up only by name may not, so the slug is derived.
   await openDialog({ id: 9201, username: 'sino_tf', slug: 'sino-tf' });
   const dialog = await windowMatching(electronApp, 'user.html');
-  await expect(dialog.locator('.dialogHeader h1')).toHaveText('sino_tf');
+  await expect(dialog.locator('.userDialogName')).toHaveText('sino_tf');
   await dialog.getByRole('button', { name: 'Open Channel' }).click();
   await expect.poll(openedUrls).toEqual(['https://kick.com/sino-tf']);
 
   await openDialog({ id: 9202, username: 'MF_G00N' });
-  await expect(dialog.locator('.dialogHeader h1')).toHaveText('MF_G00N');
+  await expect(dialog.locator('.userDialogName')).toHaveText('MF_G00N');
+  // No follow date, no months and no logged messages read as plain states, not "N/A" or "0 months".
+  await expect(dialog.locator('.userDialogStats')).toContainText('Not following');
+  await expect(dialog.locator('.userDialogStats')).toContainText('Not subscribed');
+  await expect(dialog.locator('.userDialogMessagesEmpty')).toHaveText('No messages from MF_G00N seen yet.');
   await dialog.getByRole('button', { name: 'Open Channel' }).click();
   await expect.poll(openedUrls).toEqual(['https://kick.com/sino-tf', 'https://kick.com/mf-g00n']);
+
+  // The dialog no longer closes on its own blur, so the close button and Escape must close it.
+  const dialogOpen = () => electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
+    .some((win) => win.webContents.getURL().endsWith('user.html')));
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect.poll(dialogOpen).toBe(false);
+
+  await openDialog({ id: 9203, username: 'escape_fan' });
+  const reopened = await windowMatching(electronApp, 'user.html');
+  await expect(reopened.locator('.userDialogName')).toHaveText('escape_fan');
+  // keydown alone: the window closes before a keyup could be delivered.
+  await reopened.keyboard.down('Escape');
+  await expect.poll(dialogOpen).toBe(false);
 });

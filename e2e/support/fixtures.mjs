@@ -58,6 +58,11 @@ export const test = base.extend({
       ...display.appEnv,
       TMPDIR: dir,
       NODE_ENV: 'production',
+      // Node-context HTTP (axios in main and preload) bypasses Chromium's request filter; this closed-port proxy
+      // keeps it off the network, as --proxy-server does for Chromium in electron-entry.cjs.
+      HTTP_PROXY: 'http://127.0.0.1:9',
+      HTTPS_PROXY: 'http://127.0.0.1:9',
+      NO_PROXY: '127.0.0.1,localhost,::1',
     };
     const electronApp = await electron.launch({
       executablePath: ELECTRON,

@@ -10,10 +10,12 @@ const jsdomTests = [
   'tests/profileImageFallback.test.jsx',
   'tests/messagesHandler.test.jsx',
   'tests/replyComposers.test.jsx',
+  'tests/stvChannelPresence.test.jsx',
   'tests/streamerCardImage.test.jsx',
   'tests/tabAvatar.test.jsx',
   'tests/useAccessibleKickEmotes.test.jsx',
   'tests/userDialogChannelLink.test.jsx',
+  'tests/viewerCount.test.jsx',
 ];
 
 const exclude = [...configDefaults.exclude, '.worktrees/**', '.scratch/**'];

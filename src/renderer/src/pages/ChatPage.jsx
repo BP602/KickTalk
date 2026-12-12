@@ -1,5 +1,6 @@
 import "@assets/styles/pages/ChatPage.scss";
 import { useState, useEffect, useRef, Fragment } from "react";
+import { useShallow } from "zustand/shallow";
 import { useSettings } from "../providers/SettingsProvider";
 import useChatStore, { MAX_SPLIT_PANE_COUNT } from "../providers/ChatProvider";
 import Chat from "../components/Chat";
@@ -11,6 +12,7 @@ import Mentions from "../components/Dialogs/Mentions";
 import SplitPaneChat from "../components/SplitPaneChat";
 import AddChatroomDialog from "../components/AddChatroomDialog";
 import { PanelGroup, Panel, PanelResizeHandle } from "react-resizable-panels";
+import { useStvPresenceTracking } from "../utils/stvChannelPresence";
 
 // Telemetry helpers
 const getRendererTracer = () =>
@@ -49,6 +51,11 @@ const ChatPage = () => {
   const setCurrentChatroom = useChatStore((state) => state.setCurrentChatroom);
   const splitPaneChatroomsRaw = useChatStore((state) => state.splitPaneChatrooms);
   const removeFromSplitPane = useChatStore((state) => state.removeFromSplitPane);
+  // Collect who 7TV reports in every open channel from the start, for the chatters dialog.
+  const stvChannelIds = useChatStore(
+    useShallow((state) => state.chatrooms.map((room) => room.streamerData?.user_id).filter(Boolean)),
+  );
+  useStvPresenceTracking(stvChannelIds);
 
   const [activeChatroomId, setActiveChatroomId] = useState(null);
   const [addChatroomOpen, setAddChatroomOpen] = useState(false);

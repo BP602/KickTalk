@@ -47,7 +47,7 @@ vi.mock('../utils/services/kick/kickAPI', () => ({
   getInitialChatroomMessages: vi.fn(),
   getInitialPollInfo: vi.fn(),
   getSubmitPollVote: vi.fn(),
-  getChatroomViewers: vi.fn(),
+  getLivestreamViewers: vi.fn(),
   getBanUser: vi.fn(),
   getUnbanUser: vi.fn(),
   getTimeoutUser: vi.fn(),
@@ -82,9 +82,10 @@ function seedLocalStorage() {
   return data;
 }
 
-async function loadPreload() {
+async function loadPreload(pathname = '/index.html') {
   vi.resetModules();
   hoisted.exposed = {};
+  vi.stubGlobal('location', { pathname });
   process.contextIsolated = true;
   await import('../src/preload/index.js');
   await vi.waitFor(() => expect(hoisted.exposed.app?.auth).toBeDefined());
@@ -144,6 +145,19 @@ describe('signed-out preload session validation', () => {
     const events = hoisted.invoke.mock.calls.filter(([channel]) => channel === 'telemetry:runtime-event').map(([, payload]) => payload);
     expect(events).toContainEqual({ kind: 'auth', outcome, failureType, ...(status === undefined ? {} : { status }) });
     expect(JSON.stringify(events)).not.toMatch(/secret-token|fixture-token|fixture-session/);
+    expect(hoisted.exposed.preload.isReady()).toBe(true);
+  });
+
+  it('sends no runtime events from dialog windows, which main rejects', async () => {
+    seedLocalStorage();
+    hoisted.authData.set('SESSION_TOKEN', 'fixture-token');
+    hoisted.authData.set('KICK_SESSION', 'fixture-session');
+    hoisted.getSelfInfo.mockRejectedValueOnce({ response: { status: 401 } });
+    await loadPreload('/user.html');
+    hoisted.exposed.preload.onReady(() => { throw new TypeError('dialog-error'); });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(hoisted.invoke.mock.calls.filter(([channel]) => channel === 'telemetry:runtime-event')).toEqual([]);
     expect(hoisted.exposed.preload.isReady()).toBe(true);
   });
 

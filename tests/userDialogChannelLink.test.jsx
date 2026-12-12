@@ -17,7 +17,7 @@ afterEach(() => {
 it.each([
   ['uses the slug from the payload', { id: 7, username: 'sino_tf', slug: 'sino-tf' }, 'https://kick.com/sino-tf'],
   ['derives the slug when the payload has none', { id: 8, username: 'MF_G00N' }, 'https://kick.com/mf-g00n'],
-])('Open Channel %s', async (_, sender, url) => {
+])('Open channel %s', async (_, sender, url) => {
   let deliverDialogData;
   window.app = {
     store: { get: async () => ({}) },
@@ -37,7 +37,7 @@ it.each([
   await act(async () => {
     await deliverDialogData({ sender, fetchedUser: { ...sender }, chatroomId: 1, subscriberBadges: [] });
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Open Channel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open channel' }));
 
   expect(open.mock.calls).toEqual([[url, '_blank', 'noopener,noreferrer']]);
 });

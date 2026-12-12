@@ -1,8 +1,10 @@
-import { useState, useEffect, memo } from "react";
+import { useState, useEffect, useRef, memo } from "react";
 import { useShallow } from "zustand/shallow";
 import { IconButton } from "@carbon/react";
 import useChatStore from "../../providers/ChatProvider";
 import { useAllStvEmotes } from "./hooks/useAllStvEmotes";
+import { useViewerCount } from "./hooks/useViewerCount";
+import { useStvChannelPresence } from "../../utils/stvChannelPresence";
 import { PushPinIcon, UserIcon, Sword, XIcon } from "@phosphor-icons/react";
 import Pin from "./Pin";
 import { convertDateToHumanReadable } from "../../utils/ChatUtils";
@@ -16,6 +18,11 @@ import {
   ContextMenuTrigger,
 } from "../Shared/ContextMenu";
 
+const compactCount = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+const viewersLabel = (viewers) => `${viewers.toLocaleString()} ${viewers === 1 ? "viewer" : "viewers"}`;
+// An open chatters dialog gets the growing chatter and 7TV lists at most this often.
+const CHATTERS_SYNC_MS = 1_000;
+
 const StreamerInfo = memo(
   ({ streamerData, isStreamerLive, chatroomId, userChatroomInfo, settings, updateSettings, handleSearch, showCloseButton, onClose }) => {
     const [showPinnedMessage, setShowPinnedMessage] = useState(true);
@@ -26,6 +33,8 @@ const StreamerInfo = memo(
     const refreshKickEmotes = useChatStore((state) => state.refreshKickEmotes);
 
     const pinDetails = useChatStore(useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)?.pinDetails));
+    const livestreamId = isStreamerLive ? (streamerData?.livestream?.id ?? null) : null;
+    const viewers = useViewerCount(livestreamId, streamerData?.livestream?.viewer_count);
 
     useEffect(() => {
       if (pinDetails) {
@@ -127,8 +136,8 @@ const StreamerInfo = memo(
                     <div className="chatStreamerCardBody">
                       <span className="chatStreamerCardTitle">{streamerData?.livestream?.session_title}</span>
                       <p>
-                        Live for {convertDateToHumanReadable(streamerData?.livestream?.created_at)} with{" "}
-                        {streamerData?.livestream?.viewer_count?.toLocaleString() || 0} viewers
+                        Live for {convertDateToHumanReadable(streamerData?.livestream?.created_at)}
+                        {viewers !== null && ` with ${viewersLabel(viewers)}`}
                       </p>
                     </div>
                   </div>
@@ -149,7 +158,7 @@ const StreamerInfo = memo(
                 </IconButton>
               )}
 
-              <ChattersBtn chatroomId={chatroomId} streamerData={streamerData} />
+              <ChattersBtn chatroomId={chatroomId} streamerData={streamerData} viewers={viewers} />
 
               {pinDetails && (
                 <IconButton
@@ -244,31 +253,69 @@ const StreamerInfo = memo(
   },
 );
 
+// Opens the chatters dialog. While live it also shows the viewer count; the dialog explains that the two differ.
 const ChattersBtn = memo(
-  ({ chatroomId, streamerData }) => {
+  ({ chatroomId, streamerData, viewers }) => {
     const chatters = useChatStore(useShallow((state) => state.chatters[chatroomId] || []));
     const userChatroomInfo = useChatStore(
       useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)?.userChatroomInfo),
     );
 
     const allStvEmotes = useAllStvEmotes(chatroomId);
+    const stvUsers = useStvChannelPresence(streamerData?.user_id);
+    // True from opening the dialog until main reports it closed or showing another room.
+    const [syncing, setSyncing] = useState(false);
+    const lastSync = useRef(0);
+
+    useEffect(() => {
+      if (!syncing) return undefined;
+      return window.app.chattersDialog.onClosed((closedRoom) => {
+        if (String(closedRoom) === String(chatroomId)) setSyncing(false);
+      });
+    }, [syncing, chatroomId]);
+
+    useEffect(() => {
+      if (!syncing) return undefined;
+      const wait = Math.max(0, lastSync.current + CHATTERS_SYNC_MS - Date.now());
+      const timer = setTimeout(() => {
+        lastSync.current = Date.now();
+        window.app.chattersDialog.update(chatroomId, { chatters, stvUsers });
+      }, wait);
+      return () => clearTimeout(timer);
+    }, [syncing, chatroomId, chatters, stvUsers]);
 
     const handleChattersBtn = (e) => {
       e.preventDefault();
+      lastSync.current = Date.now();
+      setSyncing(true);
 
       const chattersData = {
         chatters: chatters || [],
+        stvUsers,
         streamerData,
         channel7TVEmotes: allStvEmotes,
         userChatroomInfo,
         chatroomId,
+        // The dialog keeps refreshing the count itself while it is open, for streamerData.livestream.
+        viewers,
       };
 
       window.app.chattersDialog.open(chattersData);
     };
 
     return (
-      <IconButton kind="ghost" size="sm" label="Chatters" align="bottom-end" onClick={handleChattersBtn} className="chattersBtn chatMinorIconBtn">
+      <IconButton
+        kind="ghost"
+        size="sm"
+        label={viewers === null ? "Chatters" : `Chatters (${viewersLabel(viewers)})`}
+        align="bottom-end"
+        onClick={handleChattersBtn}
+        className={viewers === null ? "chattersBtn chatMinorIconBtn" : "chattersBtn chattersBtnWithCount chatMinorIconBtn"}>
+        {viewers !== null && (
+          <span className="chattersBtnCount" aria-hidden="true">
+            {compactCount.format(viewers)}
+          </span>
+        )}
         <UserIcon size={14} aria-hidden="true" />
       </IconButton>
     );
@@ -277,8 +324,7 @@ const ChattersBtn = memo(
     return (
       prevProps.chatroomId === nextProps.chatroomId &&
       prevProps.streamerData === nextProps.streamerData &&
-      prevProps.isStreamerLive === nextProps.isStreamerLive &&
-      prevProps.userChatroomInfo === nextProps.userChatroomInfo
+      prevProps.viewers === nextProps.viewers
     );
   },
 );

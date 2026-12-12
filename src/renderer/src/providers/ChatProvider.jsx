@@ -120,6 +120,13 @@ if (typeof window !== 'undefined') window.__KT_CHAT_PIPELINE__ = Object.freeze({
 // Keep watchdog bookkeeping out of queued messages that are also passed to the store and logs.
 let untrackedBatchMessages;
 
+// Every message goes to its sender's log, which the user dialog shows; replies also go to their thread's log.
+const logChatMessage = (chatroomId, message) => {
+  const entry = { chatroomId, userId: message.sender.id, message };
+  if (message?.type === "reply") window.app.replyLogs.add(entry);
+  window.app.logs.add(entry);
+};
+
 const applyRealtimeMessage = (get, chatroomId, message, pending = true) => {
   const { addMessage, messages } = get();
   addMessage(chatroomId, message);
@@ -1258,20 +1265,7 @@ const useChatStore = create((set, get) => ({
           timestamp: new Date().toISOString(),
         };
         applyRealtimeMessage(get, chatroomId, messageWithTimestamp, trackPending);
-
-        if (parsedEvent?.type === "reply") {
-          window.app.replyLogs.add({
-            chatroomId: chatroomId,
-            userId: parsedEvent.sender.id,
-            message: messageWithTimestamp,
-          });
-        } else {
-          window.app.logs.add({
-            chatroomId: chatroomId,
-            userId: parsedEvent.sender.id,
-            message: messageWithTimestamp,
-          });
-        }
+        logChatMessage(chatroomId, messageWithTimestamp);
       } else {
         // Use batching system (existing logic)
         if (!window.__chatMessageBatch) {
@@ -1295,20 +1289,7 @@ const useChatStore = create((set, get) => ({
             if (batch && batch.length > 0) {
               batch.forEach((msg) => {
                 applyRealtimeMessage(get, chatroomId, msg, !untrackedBatchMessages?.has(msg));
-
-                if (msg?.type === "reply") {
-                  window.app.replyLogs.add({
-                    chatroomId: chatroomId,
-                    userId: msg.sender.id,
-                    message: msg,
-                  });
-                } else {
-                  window.app.logs.add({
-                    chatroomId: chatroomId,
-                    userId: msg.sender.id,
-                    message: msg,
-                  });
-                }
+                logChatMessage(chatroomId, msg);
               });
               window.__chatMessageBatch[chatroomId].queue = [];
             }

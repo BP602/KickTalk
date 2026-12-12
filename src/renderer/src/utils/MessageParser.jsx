@@ -1,6 +1,7 @@
 import React from "react";
 import { kickEmoteRegex, urlRegex, mentionRegex } from "@utils/constants";
 import Emote from "../components/Cosmetics/Emote";
+import useCosmeticsStore from "../providers/CosmeticsProvider";
 import { parse } from "tldts";
 
 // Telemetry helpers
@@ -58,6 +59,20 @@ const chatroomEmoteCache = new Map();
 const MAX_EMOTE_CACHE_SIZE = 300;
 const MAX_EMOTES_PER_ROOM = 50;
 const WHITESPACE_REGEX = /(\s+)/;
+
+// Parsed content depends on the 7TV emote sets, so each list gets its own cache key. Lists keep their identity until
+// their content changes (useAllStvEmotes compares deeply), so an emote update or a late-loading set re-parses.
+const emoteListKeys = new WeakMap();
+let nextEmoteListKey = 1;
+const emoteListKey = (list) => {
+  if (!list) return 0;
+  let key = emoteListKeys.get(list);
+  if (!key) {
+    key = nextEmoteListKey++;
+    emoteListKeys.set(list, key);
+  }
+  return key;
+};
 
 const clearEmoteCache = () => {
   if (chatroomEmoteCache.size > MAX_EMOTE_CACHE_SIZE) {
@@ -192,6 +207,7 @@ const rules = [
                 subscriberBadges,
                 chatroomId,
                 userChatroomInfo,
+                userStyle: useCosmeticsStore.getState().getUserStyle(user.data.username),
                 cords: [0, 300],
               });
             }}
@@ -495,7 +511,7 @@ export const MessageParser = ({
   const startTime = performance.now();
   
   try {
-    const cacheKey = `${message?.id}-${message?.content}-${sevenTVSettings?.emotes}-${type}`;
+    const cacheKey = `${message?.id}-${message?.content}-${sevenTVSettings?.emotes}-${type}-${emoteListKey(sevenTVEmotes)}`;
 
     if (messageContentCache.has(cacheKey)) {
       // No span for cache hits (reduce trace noise)

@@ -219,7 +219,10 @@
 
   .chatStreamerInfoActions {
     flex: 0 1 25%;
+    // Never narrower than its controls, so the chatters button's viewer count cannot spill over the title.
+    min-width: max-content;
     display: flex;
+    align-items: center;
     justify-content: end;
   }
 
@@ -254,6 +257,28 @@
     svg {
       fill: var(--cds-icon-primary);
     }
+  }
+}
+
+// While live the chatters button also shows the viewer count, left of the icon. The icon keeps the inset it has in the
+// square button, so it does not move when the count appears.
+.chatStreamerInfoActions .chattersBtnWithCount.cds--btn--icon-only {
+  inline-size: auto;
+  min-inline-size: 2rem;
+  padding-inline: var(--space-02) calc((2rem - 14px) / 2);
+  gap: var(--space-02);
+
+  .chattersBtnCount {
+    font-size: var(--type-label);
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    white-space: nowrap;
+    color: var(--cds-text-secondary);
+  }
+
+  &:hover .chattersBtnCount,
+  &:focus-visible .chattersBtnCount {
+    color: var(--cds-text-primary);
   }
 }
 

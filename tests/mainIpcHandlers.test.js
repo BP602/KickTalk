@@ -32,6 +32,7 @@ class FakeEmitter {
   on(name, fn) { this.listeners.set(name, [...(this.listeners.get(name) || []), fn]); return this; }
   once(name, fn) { return this.on(name, fn); }
   emit(name, ...args) { (this.listeners.get(name) || []).forEach((fn) => fn(...args)); }
+  removeListener(name, fn) { this.listeners.set(name, (this.listeners.get(name) || []).filter((f) => f !== fn)); return this; }
 }
 
 class FakeWebContents extends FakeEmitter {
@@ -166,15 +167,15 @@ const createHarness = (options = {}) => {
   const performanceSampler = { sync: vi.fn(), stop: vi.fn() };
   const setAutoUpdateEnabled = vi.fn();
 
+  const app = Object.assign(new FakeEmitter(), {
+    isPackaged: false,
+    getVersion: () => '0.0.0-test',
+    quit: vi.fn(),
+    setAppUserModelId: vi.fn(),
+    getAppMetrics: () => [],
+  });
   const api = registerMainIpcHandlers({
-    app: {
-      isPackaged: false,
-      getVersion: () => '0.0.0-test',
-      quit: vi.fn(),
-      setAppUserModelId: vi.fn(),
-      getAppMetrics: () => [],
-      on: vi.fn(),
-    },
+    app,
     BrowserWindow: FakeBrowserWindow,
     Menu: { buildFromTemplate: vi.fn(() => ({})) },
     Notification: FakeNotification,
@@ -209,7 +210,7 @@ const createHarness = (options = {}) => {
   });
 
   return {
-    api, ipcHandlers, ipcListeners, instances, notifications, telemetry, store, authStore,
+    api, app, ipcHandlers, ipcListeners, instances, notifications, telemetry, store, authStore,
     dialog, shell, session, kickRealtime, metrics, setAutoUpdateEnabled,
     invoke: (channel, ...args) => ipcHandlers.get(channel)({}, ...args),
     invokeFrom: (channel, event, ...args) => ipcHandlers.get(channel)(event, ...args),
@@ -872,6 +873,45 @@ describe('main IPC handlers', () => {
       const spans = diagnosticExporter.getFinishedSpans();
       expect(spans.map((span) => span.attributes['asset.role'])).toEqual(['user_profile', 'emote_channel_icon']);
       for (const span of spans) expect(span.attributes).not.toHaveProperty('chatroom.id');
+    });
+  });
+
+  describe('user dialog', () => {
+    it('stays open on its own blur and closes when another window takes focus unless pinned', async () => {
+      const h = createHarness();
+      h.api.createWindow();
+      h.invoke('userDialog:open', { data: { chatroomId: 42, sender: { id: 7 }, cords: [0, 0] } });
+      const [main, user] = h.instances;
+
+      user.emit('blur');
+      h.app.emit('browser-window-focus', {}, user);
+      expect(user.close).not.toHaveBeenCalled();
+
+      await h.invoke('userDialog:pin', true);
+      h.app.emit('browser-window-focus', {}, main);
+      expect(user.close).not.toHaveBeenCalled();
+
+      await h.invoke('userDialog:pin', false);
+      h.app.emit('browser-window-focus', {}, main);
+      expect(user.close).toHaveBeenCalledTimes(1);
+
+      user.emit('closed');
+      h.app.emit('browser-window-focus', {}, main);
+      expect(h.app.listeners.get('browser-window-focus')).toEqual([]);
+    });
+
+    it('closes from the dialog renderer even when pinned, and ignores other senders', async () => {
+      const h = createHarness();
+      h.api.createWindow();
+      h.invoke('userDialog:open', { data: { chatroomId: 42, sender: { id: 7 }, cords: [0, 0] } });
+      const [main, user] = h.instances;
+      await h.invoke('userDialog:pin', true);
+      const close = h.ipcListeners.get('userDialog:close');
+
+      close({ sender: main.webContents });
+      expect(user.close).not.toHaveBeenCalled();
+      close({ sender: user.webContents });
+      expect(user.close).toHaveBeenCalledTimes(1);
     });
   });
 

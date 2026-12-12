@@ -42,7 +42,7 @@ const argbToRgba = (color) => {
   return `rgba(${red}, ${green}, ${blue}, ${alphaString || "0"})`;
 };
 
-const buildBadgeFromData = (data = {}) => {
+export const buildBadgeFromData = (data = {}) => {
   const badgeId = normalizeCosmeticId(data.id, data.ref_id);
   if (!badgeId) return null;
 
@@ -60,7 +60,7 @@ const buildBadgeFromData = (data = {}) => {
   };
 };
 
-const buildPaintFromData = (data = {}) => {
+export const buildPaintFromData = (data = {}) => {
   const paintId = normalizeCosmeticId(data.id, data.ref_id);
   if (!paintId) return null;
 

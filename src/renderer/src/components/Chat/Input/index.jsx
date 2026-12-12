@@ -29,6 +29,7 @@ import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { $rootTextContent } from "@lexical/text";
 import useChatStore from "../../../providers/ChatProvider";
+import useCosmeticsStore from "../../../providers/CosmeticsProvider";
 
 import EmoteDialogs from "./EmoteDialogs";
 import { useShallow } from "zustand/react/shallow";
@@ -1394,6 +1395,7 @@ const ChatInput = memo(
               sevenTVEmotes: allStvEmotes,
               subscriberBadges: chatroom?.streamerData?.subscriber_badges,
               userChatroomInfo: chatroom?.userChatroomInfo,
+              userStyle: useCosmeticsStore.getState().getUserStyle(user.data.username),
               cords: [0, 300],
             });
 

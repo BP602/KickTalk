@@ -909,24 +909,17 @@ const getUnsilenceUser = (user_id, sessionCookie, kickSession) => {
   });
 };
 
-const getChatroomViewers = async (chatroomId) => {
-  try {
-    const response = await axios.get(`${APIUrl}/current-viewers`, {
-      params: {
-        "ids[]": chatroomId,
-      },
-      referrer: "https://kick.com/",
-      referrerPolicy: "strict-origin-when-cross-origin",
-      method: "GET",
-      mode: "cors",
-      credentials: "include",
-    });
-
-    return response.data;
-  } catch (error) {
-    console.error(`[KickAPI]: Failed to get current viewers for chatroom ${chatroomId}:`, error);
-    throw error;
+// Kick's public viewer count for one livestream, keyed by the livestream id (a chatroom id matches nothing). The
+// endpoint answers `[{ livestream_id, viewers, show_view_count }]`. Resolves to null when Kick does not report that
+// livestream, e.g. once it has ended.
+const getLivestreamViewers = async (livestreamId) => {
+  if (!Number.isSafeInteger(livestreamId) || livestreamId <= 0) {
+    throw new TypeError("livestreamId must be a positive integer");
   }
+  const { data } = await axios.get(`${APIUrl}/current-viewers`, { params: { "ids[]": livestreamId } });
+  const entry = Array.isArray(data) ? data.find((item) => item?.livestream_id === livestreamId) : undefined;
+  if (!Number.isSafeInteger(entry?.viewers) || entry.viewers < 0) return null;
+  return { viewers: entry.viewers, showViewCount: entry.show_view_count !== false };
 };
 
 export {
@@ -957,7 +950,7 @@ export {
   getUnpinMessage,
   getInitialPollInfo,
   getSubmitPollVote,
-  getChatroomViewers,
+  getLivestreamViewers,
 
   // Channel Commands
   getUpdateTitle,

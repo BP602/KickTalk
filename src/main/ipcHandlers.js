@@ -99,6 +99,8 @@ export function registerMainIpcHandlers({
   let userDialog = null;
   let authDialog = null;
   let chattersDialog = null;
+  let chattersDialogOpener = null;
+  let chattersDialogRoom = null;
   let settingsDialog = null;
   let searchDialog = null;
   let replyThreadDialog = null;
@@ -838,15 +840,6 @@ export function registerMainIpcHandlers({
       chatroomReplyThreads.delete(oldestKey);
     }
 
-    // Update user dialog if the reply is from the user being viewed
-    if (userDialog && dialogInfo?.chatroomId === chatroomId && dialogInfo?.userId === message.sender.id) {
-      userDialog.webContents.send("chatLogs:updated", {
-        chatroomId,
-        userId: message.sender.id,
-        logs: replyThreadLogs,
-      });
-    }
-
     if (replyThreadDialog && replyThreadInfo?.originalMessageId === key) {
       replyThreadDialog.webContents.send("replyLogs:updated", {
         originalMessageId: key,
@@ -1255,8 +1248,8 @@ export function registerMainIpcHandlers({
     }
 
     userDialog = new BrowserWindow({
-      width: 600,
-      height: 600,
+      width: 400,
+      height: 560,
       x: newX,
       y: newY,
       show: false,
@@ -1297,19 +1290,28 @@ export function registerMainIpcHandlers({
       });
     });
 
-    userDialog.on("blur", () => {
-      if (userDialog && !userDialog.isAlwaysOnTop()) {
+    // Close when another KickTalk window takes focus, not on the dialog's own blur: pressing its drag region starts
+    // a compositor move grab that blurs the window (GNOME Wayland), which closed the dialog on every header click.
+    const closeOnOtherWindowFocus = (_event, focusedWindow) => {
+      if (userDialog && focusedWindow !== userDialog && !userDialog.isAlwaysOnTop()) {
         userDialog.close();
       }
-    });
+    };
+    app.on("browser-window-focus", closeOnOtherWindowFocus);
 
     userDialog.on("closed", () => {
+      app.removeListener("browser-window-focus", closeOnOtherWindowFocus);
       setAlwaysOnTop(mainWindow);
       dialogInfo = null;
       allWindows.delete(userDialog);
       userDialog = null;
       metrics.decrementOpenWindows();
     });
+  });
+
+  // Only the dialog's own renderer may close it (close button, Escape).
+  ipcMain.on("userDialog:close", (e) => {
+    if (userDialog && e.sender === userDialog.webContents) userDialog.close();
   });
 
   ipcMain.handle("userDialog:pin", async (e, forcePinState) => {
@@ -1755,7 +1757,29 @@ export function registerMainIpcHandlers({
   });
 
   // Chatters Dialog Handler
+  // The window that opened the chatters dialog streams that room's chatter and 7TV lists to it while it stays open, and is told
+  // when the dialog closes or switches to another room so it can stop.
+  const notifyChattersOpenerClosed = () => {
+    if (chattersDialogOpener && !chattersDialogOpener.isDestroyed()) {
+      chattersDialogOpener.send("chattersDialog:closed", chattersDialogRoom);
+    }
+    chattersDialogOpener = null;
+    chattersDialogRoom = null;
+  };
+
+  ipcMain.on("chattersDialog:update", (e, update) => {
+    if (!chattersDialog || e.sender !== chattersDialogOpener) return;
+    if (String(update?.chatroomId) !== chattersDialogRoom) return;
+    if (!Array.isArray(update.chatters) || !Array.isArray(update.stvUsers)) return;
+    chattersDialog.webContents.send("chattersDialog:update", { chatters: update.chatters, stvUsers: update.stvUsers });
+  });
+
   ipcMain.handle("chattersDialog:open", (e, { data }) => {
+    if (data) {
+      if (chattersDialogOpener !== e.sender || chattersDialogRoom !== String(data.chatroomId)) notifyChattersOpenerClosed();
+      chattersDialogOpener = e.sender;
+      chattersDialogRoom = String(data.chatroomId);
+    }
     if (chattersDialog) {
       chattersDialog.focus();
       if (data) {
@@ -1812,6 +1836,7 @@ export function registerMainIpcHandlers({
     chattersDialog.on("closed", () => {
       allWindows.delete(chattersDialog);
       chattersDialog = null;
+      notifyChattersOpenerClosed();
       metrics.decrementOpenWindows();
     });
   });
