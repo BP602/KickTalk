@@ -6,7 +6,7 @@
   background: var(--cds-layer);
 }
 
-// Drag region: the window is frameless. Controls and the name opt out so they stay clickable and selectable.
+// Drag region: the window is frameless, so the whole header moves it except the pin and copy buttons.
 .userDialogHead {
   display: flex;
   align-items: center;
@@ -58,8 +58,6 @@
   line-height: 1.25;
   color: var(--cds-text-primary);
   overflow-wrap: anywhere;
-  user-select: text;
-  -webkit-app-region: no-drag;
   align-self: flex-start;
 }
 
@@ -76,7 +74,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-02);
-  -webkit-app-region: no-drag;
   align-self: flex-start;
 
   .chatroomBadge {
