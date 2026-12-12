@@ -115,7 +115,7 @@ test('the chatters dialog shows watching, chatted and 7TV counts with collapsibl
   const chattedRows = dialog.locator('#chatters-chatted .chatterListItem');
   const watchingRows = dialog.locator('#chatters-watching .chatterListItem');
 
-  // Chatted starts open; the chatter 7TV also saw is listed once, with the 7TV mark.
+  // Chatted starts open; the chatter 7TV also saw carries the 7TV mark.
   await expect(chattedToggle).toHaveAttribute('aria-expanded', 'true');
   await expect(chattedRows).toHaveText([/mod_person\s*7TV/, /plain_viewer/]);
   await expect(chattedRows.nth(1).locator('.chatterListItemStv')).toHaveCount(0);
@@ -125,28 +125,29 @@ test('the chatters dialog shows watching, chatted and 7TV counts with collapsibl
   await expect(chattedRows.nth(1).locator('.chatterListItemPaint')).toHaveCount(0);
   await expect(chattedRows.nth(1).locator('.chatterListItemUser > span')).toHaveCSS('color', 'rgb(70, 167, 88)');
 
-  // 7TV starts collapsed and lists only the people who did not chat.
+  // 7TV starts collapsed and lists everyone the On 7TV stat counts, the chatter included.
   await expect(watchingToggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(watchingToggle).toContainText('2');
+  await expect(watchingToggle).toContainText('3');
   await expect(watchingRows).toHaveCount(0);
   await watchingToggle.click();
   await expect(watchingToggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(watchingRows).toHaveText([/QuietFan/, /another_lurker/]);
+  await expect(watchingRows).toHaveText([/mod_person/, /QuietFan/, /another_lurker/]);
   await expect(watchingRows.nth(0).locator('.chatterListItemPaint')).toHaveCSS('background-image', gradient);
-  await expect(watchingRows.nth(0).locator('img[alt="7TV Subscriber"]')).toBeVisible();
-  await expect(watchingRows.nth(1).locator('.chatterListItemPaint, img')).toHaveCount(0);
+  await expect(watchingRows.nth(1).locator('.chatterListItemPaint')).toHaveCSS('background-image', gradient);
+  await expect(watchingRows.nth(1).locator('img[alt="7TV Subscriber"]')).toBeVisible();
+  await expect(watchingRows.nth(2).locator('.chatterListItemPaint, img')).toHaveCount(0);
 
   // One search filters both lists.
   await dialog.locator('#chatters-search').fill('quiet');
   await expect(chattedToggle).toContainText('0 of 2');
   await expect(dialog.locator('#chatters-chatted')).toHaveText('No matches');
   await expect(watchingRows).toHaveText([/QuietFan/]);
-  await expect(watchingToggle).toContainText('1 of 2');
+  await expect(watchingToggle).toContainText('1 of 3');
 
   await dialog.locator('#chatters-search').fill('');
   await chattedToggle.click();
   await expect(chattedRows).toHaveCount(0);
-  await expect(watchingRows).toHaveCount(2);
+  await expect(watchingRows).toHaveCount(3);
 
   // Offline, Watching says so instead of showing a number.
   await page.evaluate(() => {
@@ -181,6 +182,6 @@ test('the chatters dialog shows watching, chatted and 7TV counts with collapsibl
   const reopened = await windowMatching(electronApp, 'chatters.html');
   await expect(reopened.locator('.chattersStats dd').nth(2)).toHaveText('3');
   await reopened.locator('.chattersSectionToggle', { hasText: 'Watching with 7TV' }).click();
-  await expect(reopened.locator('#chatters-watching .chatterListItem')).toHaveText([/QuietFan/, /another_lurker/]);
+  await expect(reopened.locator('#chatters-watching .chatterListItem')).toHaveText([/mod_person/, /QuietFan/, /another_lurker/]);
   expect(await page.evaluate(() => window.__stvSent.length)).toBe(1);
 });

@@ -257,7 +257,7 @@ const Chatters = () => {
           info={
             <Info label="About 7TV viewers">
               People 7TV reports in this channel since KickTalk opened it. 7TV only reports users with a badge, paint or
-              personal emotes, you included. Anyone who also chatted is listed under Chatted with a 7TV mark.
+              personal emotes, you included. Anyone who also chatted is in both lists, with a 7TV mark under Chatted.
             </Info>
           }>
           <List
