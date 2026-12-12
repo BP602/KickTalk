@@ -899,6 +899,20 @@ describe('main IPC handlers', () => {
       h.app.emit('browser-window-focus', {}, main);
       expect(h.app.listeners.get('browser-window-focus')).toEqual([]);
     });
+
+    it('closes from the dialog renderer even when pinned, and ignores other senders', async () => {
+      const h = createHarness();
+      h.api.createWindow();
+      h.invoke('userDialog:open', { data: { chatroomId: 42, sender: { id: 7 }, cords: [0, 0] } });
+      const [main, user] = h.instances;
+      await h.invoke('userDialog:pin', true);
+      const close = h.ipcListeners.get('userDialog:close');
+
+      close({ sender: main.webContents });
+      expect(user.close).not.toHaveBeenCalled();
+      close({ sender: user.webContents });
+      expect(user.close).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('notification sounds', () => {

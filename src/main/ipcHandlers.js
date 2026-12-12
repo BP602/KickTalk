@@ -1318,6 +1318,11 @@ export function registerMainIpcHandlers({
     });
   });
 
+  // Only the dialog's own renderer may close it (close button, Escape).
+  ipcMain.on("userDialog:close", (e) => {
+    if (userDialog && e.sender === userDialog.webContents) userDialog.close();
+  });
+
   ipcMain.handle("userDialog:pin", async (e, forcePinState) => {
     if (userDialog) {
       const newPinState = forcePinState !== undefined ? forcePinState : !userDialog.isAlwaysOnTop();

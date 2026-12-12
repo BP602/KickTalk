@@ -11,6 +11,7 @@ import {
   UserPlusIcon,
   SpeakerSlashIcon,
   SpeakerHighIcon,
+  XIcon,
 } from "@phosphor-icons/react";
 import { KickBadges, KickTalkBadges, StvBadges } from "../Cosmetics/Badges";
 import { TooltipProvider } from "../Shared/Tooltip";
@@ -179,6 +180,14 @@ const User = () => {
   }, []);
 
   useEffect(() => {
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape" && !event.defaultPrevented) window.app.userDialog.close();
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, []);
+
+  useEffect(() => {
     if (dialogLogsRef.current) {
       dialogLogsRef.current.scrollTop = dialogLogsRef.current.scrollHeight;
     }
@@ -288,6 +297,14 @@ const User = () => {
               disabled={!sender?.username}
               onClick={() => navigator.clipboard.writeText(sender.username)}>
               <CopyIcon weight="fill" size={16} aria-hidden="true" />
+            </IconButton>
+            <IconButton
+              kind="ghost"
+              size="sm"
+              label="Close"
+              align="bottom-end"
+              onClick={() => window.app.userDialog.close()}>
+              <XIcon weight="bold" size={16} aria-hidden="true" />
             </IconButton>
           </div>
         </header>

@@ -35,4 +35,17 @@ test('Open Channel in the user dialog opens the sender channel slug', async ({ a
   await expect(dialog.locator('.userDialogMessagesEmpty')).toHaveText('No messages from MF_G00N seen yet.');
   await dialog.getByRole('button', { name: 'Open Channel' }).click();
   await expect.poll(openedUrls).toEqual(['https://kick.com/sino-tf', 'https://kick.com/mf-g00n']);
+
+  // The dialog no longer closes on its own blur, so the close button and Escape must close it.
+  const dialogOpen = () => electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
+    .some((win) => win.webContents.getURL().endsWith('user.html')));
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect.poll(dialogOpen).toBe(false);
+
+  await openDialog({ id: 9203, username: 'escape_fan' });
+  const reopened = await windowMatching(electronApp, 'user.html');
+  await expect(reopened.locator('.userDialogName')).toHaveText('escape_fan');
+  // keydown alone: the window closes before a keyup could be delivered.
+  await reopened.keyboard.down('Escape');
+  await expect.poll(dialogOpen).toBe(false);
 });
