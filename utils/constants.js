@@ -1,5 +1,7 @@
 // export const urlRegex = /(https:\/\/[www.]?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b[-a-zA-Z0-9()@:%_+.~#?&/=]*)/gi;
 export const urlRegex = /(https?:\/\/[^\s]+)/g;
+// Kick clip ids are "clip_" plus a 26-character ULID.
+export const kickClipIdPattern = /^clip_[0-9A-Z]{26}$/;
 export const kickEmoteRegex = /\[emote:(?<id>\d+)[:]?(?<name>[a-zA-Z0-9-_!]*)[:]?\]/g;
 export const kickEmoteInputRegex = /(?:^|\s)(:(?<emoteCase1>\w{3,}):)|(?:^|\s)(?<emoteCase2>\w{2,})\b/g;
 export const mentionRegex = /(?:^|[^A-Za-z0-9_-])(@(?<username>[A-Za-z0-9_-]{3,}))(?:[,.])?(?![A-Za-z0-9_-])/g;

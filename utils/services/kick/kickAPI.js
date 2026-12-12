@@ -1,4 +1,5 @@
 import axios from "axios";
+import { kickClipIdPattern } from "../../constants";
 const APIUrl = "https://kick.com";
 const KickTalkAPIUrl = "https://api.kicktalk.app";
 const rateLimitMap = new Map();
@@ -408,30 +409,31 @@ const getDeleteMessage = async (chatroomId, messageId, sessionCookie, kickSessio
 
 /** [END MOD ACTIONS] */
 
-const getLinkThumbnail = async (url) => {
-  const response = await axios.get(url, {
-    referrer: `${url}`,
-    referrerPolicy: "strict-origin-when-cross-origin",
-    method: "GET",
-    mode: "cors",
-    credentials: "include",
-  });
-
-  if (response.status !== 200) {
-    return null;
+// The preview fields of a public Kick clip. Resolves to null when Kick has no such clip or it has no https thumbnail.
+const getClipInfo = async (clipId) => {
+  if (typeof clipId !== "string" || !kickClipIdPattern.test(clipId)) {
+    throw new TypeError("clipId must be a Kick clip id");
   }
-
-  const ogUrlMatch = response.data.match(/<meta\s+property=["']og:image["']\s+content=["']([^"']+)["']\s*\/?>/i)?.[1];
-  const descriptionMatch = response.data.match(/<meta name="description" content="(.*?)"\/>/)?.[1];
-
-  if (ogUrlMatch?.includes("kick.com") && descriptionMatch) {
-    return {
-      clipThumbnailUrl: ogUrlMatch,
-      clipTitle: descriptionMatch,
-    };
+  let clip;
+  try {
+    const { data } = await axios.get(`${APIUrl}/api/v2/clips/${clipId}`);
+    clip = data?.clip;
+  } catch (error) {
+    if (error.response?.status === 404) return null;
+    throw error;
   }
-
-  return null;
+  if (typeof clip?.thumbnail_url !== "string" || !clip.thumbnail_url.startsWith("https://")) return null;
+  const views = clip.views ?? clip.view_count;
+  return {
+    id: clipId,
+    title: typeof clip.title === "string" ? clip.title : "",
+    thumbnailUrl: clip.thumbnail_url,
+    duration: Number.isFinite(clip.duration) && clip.duration > 0 ? clip.duration : null,
+    views: Number.isSafeInteger(views) && views >= 0 ? views : null,
+    channel: clip.channel?.username || null,
+    creator: clip.creator?.username || null,
+    category: clip.category?.name || null,
+  };
 };
 
 const getChannelInfo = async (channelName) => {
@@ -927,7 +929,7 @@ export {
   getKickTalkBadges,
   getKickTalkDonators,
   getUserKickId,
-  getLinkThumbnail,
+  getClipInfo,
   getKickEmotes,
 
   // Chatroom Actions

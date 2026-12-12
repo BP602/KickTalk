@@ -14,7 +14,7 @@ vi.mock('../utils/services/kick/kickAPI', () => ({
   sendMessageToChannel: vi.fn(), sendReplyToChannel: vi.fn(), getChannelInfo: vi.fn(),
   getChannelChatroomInfo: vi.fn(), getKickEmotes: vi.fn(), getSelfInfo: vi.fn(async () => ({ data: { id: 123 } })),
   getUserChatroomInfo: vi.fn(), getSelfChatroomInfo: fixtures.selfChatroomInfo, getSilencedUsers: vi.fn(async () => ({ status: 200, data: [] })),
-  getLinkThumbnail: vi.fn(), getInitialChatroomMessages: fixtures.messages, getInitialPollInfo: fixtures.pollInfo,
+  getClipInfo: vi.fn(), getInitialChatroomMessages: fixtures.messages, getInitialPollInfo: fixtures.pollInfo,
   getSubmitPollVote: vi.fn(), getLivestreamViewers: vi.fn(), getBanUser: vi.fn(),
   getUnbanUser: vi.fn(), getTimeoutUser: vi.fn(), getDeleteMessage: vi.fn(),
   getSilenceUser: vi.fn(), getUnsilenceUser: vi.fn(), getPinMessage: vi.fn(),
