@@ -3,6 +3,7 @@ import { useShallow } from "zustand/shallow";
 import { IconButton } from "@carbon/react";
 import useChatStore from "../../providers/ChatProvider";
 import { useAllStvEmotes } from "./hooks/useAllStvEmotes";
+import { useViewerCount } from "./hooks/useViewerCount";
 import { PushPinIcon, UserIcon, Sword, XIcon } from "@phosphor-icons/react";
 import Pin from "./Pin";
 import { convertDateToHumanReadable } from "../../utils/ChatUtils";
@@ -15,6 +16,9 @@ import {
   ContextMenuTrigger,
 } from "../Shared/ContextMenu";
 
+const compactCount = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+const viewersLabel = (viewers) => `${viewers.toLocaleString()} ${viewers === 1 ? "viewer" : "viewers"}`;
+
 const StreamerInfo = memo(
   ({ streamerData, isStreamerLive, chatroomId, userChatroomInfo, settings, updateSettings, handleSearch, showCloseButton, onClose }) => {
     const [showPinnedMessage, setShowPinnedMessage] = useState(true);
@@ -25,6 +29,10 @@ const StreamerInfo = memo(
     const refreshKickEmotes = useChatStore((state) => state.refreshKickEmotes);
 
     const pinDetails = useChatStore(useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)?.pinDetails));
+    const viewers = useViewerCount(
+      isStreamerLive ? streamerData?.livestream?.id : null,
+      streamerData?.livestream?.viewer_count,
+    );
 
     useEffect(() => {
       if (pinDetails) {
@@ -126,8 +134,8 @@ const StreamerInfo = memo(
                     <div className="chatStreamerCardBody">
                       <span className="chatStreamerCardTitle">{streamerData?.livestream?.session_title}</span>
                       <p>
-                        Live for {convertDateToHumanReadable(streamerData?.livestream?.created_at)} with{" "}
-                        {streamerData?.livestream?.viewer_count?.toLocaleString() || 0} viewers
+                        Live for {convertDateToHumanReadable(streamerData?.livestream?.created_at)}
+                        {viewers !== null && ` with ${viewersLabel(viewers)}`}
                       </p>
                     </div>
                   </div>
@@ -146,6 +154,13 @@ const StreamerInfo = memo(
                   onClick={handleToggleModMode}>
                   <Sword size={20} aria-hidden="true" />
                 </IconButton>
+              )}
+
+              {viewers !== null && (
+                <span className="chatViewerCount" title={viewersLabel(viewers)}>
+                  <span aria-hidden="true">{compactCount.format(viewers)}</span>
+                  <span className="cds--visually-hidden">{viewersLabel(viewers)}</span>
+                </span>
               )}
 
               <ChattersBtn chatroomId={chatroomId} streamerData={streamerData} />

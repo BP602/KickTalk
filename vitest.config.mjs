@@ -14,6 +14,7 @@ const jsdomTests = [
   'tests/tabAvatar.test.jsx',
   'tests/useAccessibleKickEmotes.test.jsx',
   'tests/userDialogChannelLink.test.jsx',
+  'tests/viewerCount.test.jsx',
 ];
 
 const exclude = [...configDefaults.exclude, '.worktrees/**', '.scratch/**'];

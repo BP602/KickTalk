@@ -14,7 +14,7 @@ import {
   getInitialChatroomMessages,
   getInitialPollInfo,
   getSubmitPollVote,
-  getChatroomViewers,
+  getLivestreamViewers,
 
   // Mod Actions
   getBanUser,
@@ -606,7 +606,8 @@ if (process.contextIsolated) {
         getUnpinMessage: (chatroomName) => withAuth((token, session) => getUnpinMessage(chatroomName, token, session)),
         getSubmitPollVote: (channelName, optionId) =>
           withAuth((token, session) => getSubmitPollVote(channelName, optionId, token, session)),
-        getChatroomViewers: (chatroomId) => getChatroomViewers(chatroomId),
+        // Resolves to { viewers, showViewCount } or null; rejects on a non-integer id or a failed request.
+        getLivestreamViewers: (livestreamId) => getLivestreamViewers(livestreamId),
       },
 
       // kickChannelActions: {
