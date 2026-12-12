@@ -122,6 +122,35 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+
+      // Wider than its slot: StreamTitle.jsx glides the text between its ends. Both slot edges fade out; the text is
+      // padded by the fade width, so at either rest position its first or last character sits clear of the fade.
+      &.chatStreamerLiveStatusTitleScrolling {
+        --stream-title-fade: 24px;
+        text-overflow: clip;
+        mask-image: linear-gradient(
+          to right,
+          transparent,
+          #000 var(--stream-title-fade),
+          #000 calc(100% - var(--stream-title-fade)),
+          transparent
+        );
+
+        > .chatStreamerLiveStatusTitleText {
+          display: inline-block;
+          padding-inline: var(--stream-title-fade);
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          text-overflow: ellipsis;
+          mask-image: none;
+
+          > .chatStreamerLiveStatusTitleText {
+            display: inline;
+            padding-inline: 0;
+          }
+        }
+      }
     }
   }
 

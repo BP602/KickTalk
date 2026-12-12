@@ -9,6 +9,7 @@ import { PushPinIcon, UserIcon, Sword, XIcon } from "@phosphor-icons/react";
 import Pin from "./Pin";
 import { convertDateToHumanReadable } from "../../utils/ChatUtils";
 import StreamerCardImage from "./StreamerCardImage";
+import StreamTitle from "./StreamTitle";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -121,7 +122,7 @@ const StreamerInfo = memo(
                   window.open(`https://kick.com/${streamerData?.slug}`, "_blank");
                 }
               }}>
-              {isStreamerLive && <span className="chatStreamerLiveStatusTitle">{streamerData?.livestream?.session_title}</span>}
+              {isStreamerLive && <StreamTitle title={streamerData?.livestream?.session_title} />}
 
               {showStreamerCard && isStreamerLive && (
                 <div className="chatStreamerCard">
