@@ -30,23 +30,31 @@ const chatters = [
 ];
 
 // Replaces the 7TV EventAPI socket in the chatters window only: it greets, records the subscription and answers it
-// with entitlements for one chatter and two people who never chatted (one of them twice, as 7TV repeats presence).
+// with a paint and a badge, then entitlements for one chatter and two people who never chatted (one of them twice, as
+// 7TV repeats presence). The chatter and QuietFan wear the paint; QuietFan also the badge.
 function stubStvSocket() {
   if (!location.pathname.endsWith('chatters.html')) return;
   const RealWebSocket = window.WebSocket;
   window.__stvSent = [];
-  const kickUser = (id, username, displayName = username) => ({
+  const cosmetic = (kind, data) => ({ op: 0, d: { type: 'cosmetic.create', body: { object: { kind, data } } } });
+  const paint = cosmetic('PAINT', {
+    id: 'paint-1', function: 'LINEAR_GRADIENT', angle: 90, stops: [{ at: 0, color: -16776961 }, { at: 1, color: 16711935 }],
+  });
+  const badgeSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><rect width="2" height="2" fill="#29d8f6"/></svg>';
+  const badge = cosmetic('BADGE', { id: 'badge-1', tooltip: '7TV Subscriber', url: `data:image/svg+xml,${encodeURIComponent(badgeSvg)}` });
+  const kickUser = (id, username, displayName = username, style = {}) => ({
     op: 0,
     d: {
       type: 'entitlement.create',
       body: {
         object: {
           kind: 'BADGE',
-          user: { id: `stv-${id}`, connections: [{ platform: 'KICK', id: String(id), username, display_name: displayName }] },
+          user: { id: `stv-${id}`, style, connections: [{ platform: 'KICK', id: String(id), username, display_name: displayName }] },
         },
       },
     },
   });
+  const quietFan = kickUser(31, 'quiet_fan', 'QuietFan', { paint_id: 'paint-1', badge_id: 'badge-1' });
   window.WebSocket = class extends EventTarget {
     constructor(url) {
       if (!String(url).startsWith('wss://events.7tv.io/')) return new RealWebSocket(url);
@@ -60,9 +68,11 @@ function stubStvSocket() {
     send(data) {
       window.__stvSent.push(JSON.parse(data));
       for (const message of [
-        kickUser(11, 'mod_person'),
-        kickUser(31, 'quiet_fan', 'QuietFan'),
-        kickUser(31, 'quiet_fan', 'QuietFan'),
+        paint,
+        badge,
+        kickUser(11, 'mod_person', 'mod_person', { paint_id: 'paint-1' }),
+        quietFan,
+        quietFan,
         kickUser(32, 'another_lurker'),
       ]) {
         setTimeout(() => this.emit(message), 0);
@@ -108,6 +118,11 @@ test('the chatters dialog shows watching, chatted and 7TV counts with collapsibl
   await expect(chattedToggle).toHaveAttribute('aria-expanded', 'true');
   await expect(chattedRows).toHaveText([/mod_person\s*7TV/, /plain_viewer/]);
   await expect(chattedRows.nth(1).locator('.chatterListItemStv')).toHaveCount(0);
+  // The chatter's 7TV paint replaces their Kick colour; a chatter without one keeps it.
+  const gradient = 'linear-gradient(90deg, rgb(255, 0, 0) 0%, rgb(0, 255, 0) 100%)';
+  await expect(chattedRows.nth(0).locator('.chatterListItemPaint')).toHaveCSS('background-image', gradient);
+  await expect(chattedRows.nth(1).locator('.chatterListItemPaint')).toHaveCount(0);
+  await expect(chattedRows.nth(1).locator('.chatterListItemUser > span')).toHaveCSS('color', 'rgb(70, 167, 88)');
 
   // 7TV starts collapsed and lists only the people who did not chat.
   await expect(watchingToggle).toHaveAttribute('aria-expanded', 'false');
@@ -116,6 +131,9 @@ test('the chatters dialog shows watching, chatted and 7TV counts with collapsibl
   await watchingToggle.click();
   await expect(watchingToggle).toHaveAttribute('aria-expanded', 'true');
   await expect(watchingRows).toHaveText([/QuietFan/, /another_lurker/]);
+  await expect(watchingRows.nth(0).locator('.chatterListItemPaint')).toHaveCSS('background-image', gradient);
+  await expect(watchingRows.nth(0).locator('img[alt="7TV Subscriber"]')).toBeVisible();
+  await expect(watchingRows.nth(1).locator('.chatterListItemPaint, img')).toHaveCount(0);
 
   // One search filters both lists.
   await dialog.locator('#chatters-search').fill('quiet');

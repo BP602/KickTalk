@@ -27,7 +27,7 @@ class FakeSocket {
 
 const latest = () => FakeSocket.all.at(-1);
 const hello = { op: 1, d: { heartbeat_interval: 45000, session_id: 's', subscription_limit: 500 } };
-const entitlement = (kick, { type = 'entitlement.create', kind = 'BADGE', stvId = `stv-${kick?.id}` } = {}) => ({
+const entitlement = (kick, { type = 'entitlement.create', kind = 'BADGE', stvId = `stv-${kick?.id}`, style = {} } = {}) => ({
   op: 0,
   d: {
     type,
@@ -39,6 +39,7 @@ const entitlement = (kick, { type = 'entitlement.create', kind = 'BADGE', stvId 
         user: {
           id: stvId,
           username: kick?.username ?? 'someone',
+          style,
           connections: kick ? [{ platform: 'TWITCH', id: '1', username: 'twitch_name' }, { platform: 'KICK', ...kick }] : [],
         },
       },
@@ -74,8 +75,49 @@ describe('useStvChannelPresence', () => {
     latest().receive(entitlement({ id: 11, username: 'lurker_one', display_name: 'Lurker_One' }, { kind: 'PAINT' }));
     latest().receive(entitlement({ id: 12, username: 'lurker_two' }));
     expect(result.current).toEqual([
-      { kickId: '11', username: 'lurker_one', displayName: 'Lurker_One' },
-      { kickId: '12', username: 'lurker_two', displayName: 'lurker_two' },
+      { kickId: '11', username: 'lurker_one', displayName: 'Lurker_One', paint: null, badge: null },
+      { kickId: '12', username: 'lurker_two', displayName: 'lurker_two', paint: null, badge: null },
+    ]);
+  });
+
+  it('gives each user the paint and badge they selected, from the definitions sent on the same subscription', () => {
+    const { result } = renderHook(() => useStvChannelPresence('9'));
+    latest().receive(hello);
+    const cosmetic = (kind, data) => ({ op: 0, d: { type: 'cosmetic.create', body: { object: { kind, data } } } });
+    latest().receive(cosmetic('PAINT', {
+      id: 'paint-1', name: 'Sunset', function: 'LINEAR_GRADIENT', angle: 90, repeat: false,
+      stops: [{ at: 0, color: -16776961 }, { at: 1, color: 16711935 }],
+      shadows: [{ x_offset: 0, y_offset: 0, radius: 2, color: 255 }],
+    }));
+    latest().receive(cosmetic('BADGE', {
+      id: 'badge-1', tooltip: '7TV Subscriber', host: { url: '//cdn.7tv.app/badge/badge-1', files: [{ name: '1x.webp' }, { name: '3x.webp' }] },
+    }));
+    const style = { paint_id: 'paint-1', badge_id: 'badge-1' };
+    latest().receive(entitlement({ id: 11, username: 'painted' }, { kind: 'PAINT', style }));
+    // A selected paint whose definition has not arrived yet draws nothing.
+    latest().receive(entitlement({ id: 12, username: 'early' }, { kind: 'PAINT', style: { paint_id: 'paint-2' } }));
+
+    expect(result.current).toEqual([
+      {
+        kickId: '11', username: 'painted', displayName: 'painted',
+        paint: expect.objectContaining({
+          id: 'paint-1',
+          backgroundImage: 'linear-gradient(90deg, rgba(255, 0, 0, 1) 0%, rgba(0, 255, 0, 1) 100%)',
+          shadows: 'drop-shadow(rgba(0, 0, 0) 0px 0px 2px)',
+        }),
+        badge: { id: 'badge-1', title: '7TV Subscriber', url: 'https://cdn.7tv.app/badge/badge-1/3x.webp' },
+      },
+      { kickId: '12', username: 'early', displayName: 'early', paint: null, badge: null },
+    ]);
+
+    latest().receive(cosmetic('PAINT', { id: 'paint-2', color: -1 }));
+    expect(result.current[1].paint).toEqual(expect.objectContaining({ id: 'paint-2' }));
+
+    // Switching paint on 7TV shows up on their next presence.
+    latest().receive(entitlement({ id: 11, username: 'painted' }, { kind: 'PAINT', style: { paint_id: 'paint-2' } }));
+    expect(result.current.map((user) => [user.username, user.paint?.id ?? null, user.badge?.id ?? null])).toEqual([
+      ['painted', 'paint-2', null],
+      ['early', 'paint-2', null],
     ]);
   });
 

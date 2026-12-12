@@ -3,7 +3,7 @@ import { Virtuoso } from "react-virtuoso";
 import { IconButton, Search, Toggletip, ToggletipButton, ToggletipContent } from "@carbon/react";
 import { CaretRightIcon, InfoIcon, XIcon } from "@phosphor-icons/react";
 import { useDebounceValue } from "../../utils/hooks";
-import { KickBadges } from "../Cosmetics/Badges";
+import { KickBadges, StvBadges } from "../Cosmetics/Badges";
 import { useViewerCount } from "../Chat/hooks/useViewerCount";
 import { useStvChannelPresence } from "./useStvChannelPresence";
 import { chatterSections } from "./chatterSections";
@@ -20,6 +20,16 @@ const watchingStat = (data, livestreamId, viewers) => {
   if (!livestreamId) return { value: "Offline", title: "The channel is not live" };
   return { value: "Hidden", title: "The streamer hides the viewer count" };
 };
+
+// A username in its 7TV paint when it has one, as chat draws it, else in its Kick colour.
+const UserName = ({ name, paint, color }) =>
+  paint ? (
+    <span className="chatterListItemPaint" style={{ backgroundImage: paint.backgroundImage, filter: paint.shadows || undefined }}>
+      {name}
+    </span>
+  ) : (
+    <span style={{ color }}>{name}</span>
+  );
 
 // A list squeezed by a longer one still shows this many rows, or a fifth of the window if that is less.
 const MIN_ROWS = 3;
@@ -127,21 +137,22 @@ const Chatters = () => {
     [chattersData],
   );
 
-  const renderChatter = ({ chatter, onStv }) => (
+  const renderChatter = ({ chatter, stv }) => (
     <button onClick={() => handleOpenUserDialog(chatter.username)} className="chatterListItem">
       <div className="chatterListItemUser">
-        {chatter?.identity?.badges?.length ? (
+        {stv?.badge || chatter?.identity?.badges?.length ? (
           <div className="chatterListItemBadges">
+            {stv?.badge && <StvBadges badge={stv.badge} tooltip={false} />}
             <KickBadges
-              badges={chatter.identity.badges}
+              badges={chatter?.identity?.badges}
               subscriberBadges={chattersData?.streamerData?.subscriber_badges}
               tooltip={false}
             />
           </div>
         ) : null}
-        <span style={{ color: chatter?.identity?.color }}>{chatter.username}</span>
+        <UserName name={chatter.username} paint={stv?.paint} color={chatter?.identity?.color} />
       </div>
-      {onStv && (
+      {stv && (
         <span className="chatterListItemStv" title="Also watching with 7TV">
           7TV
         </span>
@@ -153,7 +164,12 @@ const Chatters = () => {
   const renderStvUser = (user) => (
     <button onClick={() => handleOpenUserDialog(user.username)} className="chatterListItem">
       <div className="chatterListItemUser">
-        <span>{user.displayName}</span>
+        {user.badge && (
+          <div className="chatterListItemBadges">
+            <StvBadges badge={user.badge} tooltip={false} />
+          </div>
+        )}
+        <UserName name={user.displayName} paint={user.paint} />
       </div>
       <span className="chatterListItemOpenBtn">OPEN</span>
     </button>

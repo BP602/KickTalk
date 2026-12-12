@@ -12,11 +12,11 @@ const stvUsers = [
 ];
 
 describe('chatterSections', () => {
-  it('lists a 7TV user who chatted only under chatted, marked as on 7TV', () => {
+  it('lists a 7TV user who chatted only under chatted, with their 7TV entry', () => {
     const sections = chatterSections(chatters, stvUsers);
     expect(sections.chatted).toEqual([
-      { chatter: chatters[0], onStv: true },
-      { chatter: chatters[1], onStv: false },
+      { chatter: chatters[0], stv: stvUsers[0] },
+      { chatter: chatters[1], stv: null },
     ]);
     expect(sections.watching.map(user => user.kickId)).toEqual(['31', '32']);
     expect(sections.chattedTotal).toBe(2);

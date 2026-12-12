@@ -230,6 +230,15 @@
         text-overflow: ellipsis;
         white-space: nowrap;
       }
+
+      // A 7TV paint fills the name's letters, as `.chatMessageUsernamePaint` does in chat.
+      .chatterListItemPaint {
+        background-color: currentColor;
+        background-size: cover;
+        background-clip: text;
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
     }
 
     .chatterListItemOpenBtn {
