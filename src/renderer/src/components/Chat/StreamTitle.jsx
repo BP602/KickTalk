@@ -12,8 +12,8 @@ const MIN_GLIDE_MS = 2000;
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 
 // The live stream title in the chat header. A title that fits stays static. A wider one rests at its start, glides to
-// its end, rests, and glides back; the slot fades the edges where text is hidden (ChatPage.scss). With reduced
-// motion it stays static behind an ellipsis.
+// its end, rests, and glides back; hovering the header cuts the rest at the start short. The slot fades the edges
+// where text is hidden (ChatPage.scss). With reduced motion it stays static behind an ellipsis.
 const StreamTitle = ({ title }) => {
   const slotRef = useRef(null);
   const textRef = useRef(null);
@@ -66,10 +66,22 @@ const StreamTitle = ({ title }) => {
         { duration, iterations: Infinity },
       );
     };
+    // Hovering the header ends a rest at the start, so the next glide begins at once; a glide or the rest at the end
+    // carries on, and the cycle resumes normally afterwards.
+    const skipRestAtStart = () => {
+      if (!animation) return;
+      const { duration } = animation.effect.getComputedTiming();
+      const restEnd = animation.effect.getKeyframes()[1].offset * duration;
+      const intoCycle = animation.currentTime % duration;
+      if (intoCycle < restEnd) animation.currentTime += restEnd - intoCycle;
+    };
+    const header = slotRef.current.closest(".chatStreamerInfo");
     start();
     reducedMotion.addEventListener("change", start);
+    header?.addEventListener("mouseenter", skipRestAtStart);
     return () => {
       reducedMotion.removeEventListener("change", start);
+      header?.removeEventListener("mouseenter", skipRestAtStart);
       animation?.cancel();
     };
   }, [scrolling, overflow]);

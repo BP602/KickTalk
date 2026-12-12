@@ -62,6 +62,19 @@ test('a stream title too long for the header scrolls to its end and back; one th
   await expect(slot).toHaveClass(/chatStreamerLiveStatusTitleScrolling/);
   expect(await slot.evaluate(el => getComputedStyle(el).maskImage)).toContain('linear-gradient');
 
+  // A fresh title is resting at its start; hovering the header skips straight to the glide.
+  const restPhase = () => slot.locator('.chatStreamerLiveStatusTitleText').evaluate(el => {
+    const [animation] = el.getAnimations();
+    const { duration } = animation.effect.getComputedTiming();
+    return { intoCycle: (animation.currentTime % duration) / duration, restEnd: animation.effect.getKeyframes()[1].offset };
+  });
+  const before = await restPhase();
+  expect(before.intoCycle).toBeLessThan(before.restEnd);
+  await page.hover('.chatStreamerInfo .streamerName');
+  const hovered = await restPhase();
+  expect(hovered.intoCycle).toBeGreaterThanOrEqual(hovered.restEnd);
+  await page.mouse.move(5, 500);
+
   // Mostly still: it rests at its start for most of the cycle. At that rest the first character sits just clear of
   // the left fade while the rest runs out under the right one; at the end rest the last character sits just clear of
   // the right fade.
