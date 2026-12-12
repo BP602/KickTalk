@@ -128,4 +128,16 @@ test('the chatters dialog shows watching, chatted and 7TV counts with collapsibl
   await chattedToggle.click();
   await expect(chattedRows).toHaveCount(0);
   await expect(watchingRows).toHaveCount(2);
+
+  // Offline, Watching says so instead of showing a number.
+  await page.evaluate(() => {
+    const [current] = window.__fixtureStore.getState().chatrooms;
+    window.__fixtureStore.setState({
+      chatrooms: [{ ...current, isStreamerLive: false, streamerData: { ...current.streamerData, livestream: null } }],
+    });
+    return true;
+  });
+  await page.locator('.chatStreamerInfoActions .chattersBtn').click();
+  await expect(stats.locator('dd').first()).toHaveText('Offline');
+  await expect(stats.locator('dd').first()).toHaveAttribute('title', 'The channel is not live');
 });

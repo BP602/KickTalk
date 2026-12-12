@@ -12,6 +12,15 @@ const compactCount = new Intl.NumberFormat(undefined, { notation: "compact", max
 const exactCount = new Intl.NumberFormat();
 // Matches `.chatterListItem` in Chatters.scss.
 const ROW_HEIGHT = 40;
+// The Watching figure, or why there is none: the opener sends a livestream id only while the channel is live, and Kick
+// can hide the count of a live stream.
+const watchingStat = (data, viewers) => {
+  if (!data) return { value: "\u00a0", title: undefined };
+  if (viewers !== null) return { value: compactCount.format(viewers), title: `${exactCount.format(viewers)} watching` };
+  if (!data.livestreamId) return { value: "Offline", title: "The channel is not live" };
+  return { value: "Hidden", title: "The streamer hides the viewer count" };
+};
+
 // A list squeezed by a longer one still shows this many rows, or a fifth of the window if that is less.
 const MIN_ROWS = 3;
 
@@ -86,6 +95,7 @@ const Chatters = () => {
   }, []);
 
   const viewers = useViewerCount(chattersData?.livestreamId ?? null, chattersData?.viewers);
+  const watching = watchingStat(chattersData, viewers);
   const stvUsers = useStvChannelPresence(chattersData?.streamerData?.user_id);
   const sections = useMemo(
     () => chatterSections(chattersData?.chatters ?? [], stvUsers, query),
@@ -170,11 +180,7 @@ const Chatters = () => {
       </div>
 
       <dl className="chattersStats">
-        <Stat
-          label="Watching"
-          value={viewers === null ? "–" : compactCount.format(viewers)}
-          title={viewers === null ? "Not shown: offline, or hidden by the streamer" : `${exactCount.format(viewers)} watching`}
-        />
+        <Stat label="Watching" value={watching.value} title={watching.title} />
         <Stat
           label="Chatted"
           value={exactCount.format(sections.chattedTotal)}
