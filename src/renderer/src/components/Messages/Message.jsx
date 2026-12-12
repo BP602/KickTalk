@@ -89,6 +89,7 @@ const MessageComponent = ({
           subscriberBadges,
           sevenTVEmotes: allStvEmotes,
           cords: [e.clientX, e.clientY],
+          userStyle: getUserStyle?.(user.data.username),
           username,
         });
       } else {
@@ -104,7 +105,7 @@ const MessageComponent = ({
         });
       }
     },
-    [allStvEmotes, chatroomId, chatroomName, message?.sender, subscriberBadges, userChatroomInfo, userStyle, username],
+    [allStvEmotes, chatroomId, chatroomName, getUserStyle, message?.sender, subscriberBadges, userChatroomInfo, userStyle, username],
   );
 
   const rgbaObjectToString = (rgba) => {

@@ -1,6 +1,7 @@
 import React from "react";
 import { kickEmoteRegex, urlRegex, mentionRegex } from "@utils/constants";
 import Emote from "../components/Cosmetics/Emote";
+import useCosmeticsStore from "../providers/CosmeticsProvider";
 import { parse } from "tldts";
 
 // Telemetry helpers
@@ -192,6 +193,7 @@ const rules = [
                 subscriberBadges,
                 chatroomId,
                 userChatroomInfo,
+                userStyle: useCosmeticsStore.getState().getUserStyle(user.data.username),
                 cords: [0, 300],
               });
             }}
