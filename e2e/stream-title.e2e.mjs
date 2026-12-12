@@ -25,18 +25,28 @@ const liveRoom = title => ({
   order: 1,
 });
 
-// Seeks the paused scroll animation to a point in its first pass and returns how far the text's edges sit from the
-// slot's edges (positive left = text starts inside the slot; positive right = text ends inside the slot).
-const edgesAt = (page, progress) => page.evaluate(share => {
+// Pauses the title animation at its rest at the start or at the end and returns how far the glyphs sit from the slot's
+// edges (positive = inside the slot), the width of the slot's edge fade, and the share of the cycle spent resting at
+// the start.
+const restAt = (page, which) => page.evaluate(rest => {
   const slot = document.querySelector('.chatStreamerLiveStatusTitle');
   const text = slot.querySelector('.chatStreamerLiveStatusTitleText');
   const [animation] = text.getAnimations();
+  const offsets = animation.effect.getKeyframes().map(frame => frame.offset);
+  const share = rest === 'start' ? offsets[1] / 2 : (offsets[2] + offsets[3]) / 2;
   animation.pause();
   animation.currentTime = animation.effect.getComputedTiming().duration * share;
+  const range = document.createRange();
+  range.selectNodeContents(text);
+  const glyphs = range.getBoundingClientRect();
   const outer = slot.getBoundingClientRect();
-  const inner = text.getBoundingClientRect();
-  return { left: Math.round(inner.left - outer.left), right: Math.round(outer.right - inner.right) };
-}, progress);
+  return {
+    left: Math.round(glyphs.left - outer.left),
+    right: Math.round(outer.right - glyphs.right),
+    fade: parseFloat(getComputedStyle(slot).getPropertyValue('--stream-title-fade')),
+    startRestShare: offsets[1],
+  };
+}, which);
 
 test('a stream title too long for the header scrolls to its end and back; one that fits stays static', async ({ app }) => {
   const { electronApp, page } = app;
@@ -50,13 +60,19 @@ test('a stream title too long for the header scrolls to its end and back; one th
   await setTitle(LONG_TITLE);
   const slot = page.locator('.chatStreamerInfo .chatStreamerLiveStatusTitle');
   await expect(slot).toHaveClass(/chatStreamerLiveStatusTitleScrolling/);
-  const animationName = await slot.locator('.chatStreamerLiveStatusTitleText').evaluate(el => el.getAnimations().map(a => a.animationName));
-  expect(animationName).toEqual(['streamTitleScroll']);
+  expect(await slot.evaluate(el => getComputedStyle(el).maskImage)).toContain('linear-gradient');
 
-  // Starts at the first character, and the end of a pass shows the last one: both edges line up with the slot.
-  expect(await edgesAt(page, 0)).toMatchObject({ left: 0 });
-  const end = await edgesAt(page, 0.9);
-  expect(Math.abs(end.right)).toBeLessThanOrEqual(1);
+  // Mostly still: it rests at its start for most of the cycle. At that rest the first character sits just clear of
+  // the left fade while the rest runs out under the right one; at the end rest the last character sits just clear of
+  // the right fade.
+  const start = await restAt(page, 'start');
+  expect(start.fade).toBeGreaterThan(0);
+  expect(start.startRestShare).toBeGreaterThan(0.5);
+  expect(Math.abs(start.left - start.fade)).toBeLessThanOrEqual(1);
+  expect(start.right).toBeLessThan(0);
+  const end = await restAt(page, 'end');
+  expect(Math.abs(end.right - end.fade)).toBeLessThanOrEqual(1);
+  expect(end.left).toBeLessThan(0);
 
   // A title that fits a wide window stays static; narrowing the window to its minimum width then starts the scroll
   // without a title change.
@@ -80,5 +96,6 @@ test('a stream title too long for the header scrolls to its end and back; one th
   expect(await slot.evaluate(el => ({
     animations: el.querySelector('.chatStreamerLiveStatusTitleText').getAnimations().length,
     textOverflow: getComputedStyle(el).textOverflow,
-  }))).toEqual({ animations: 0, textOverflow: 'ellipsis' });
+    maskImage: getComputedStyle(el).maskImage,
+  }))).toEqual({ animations: 0, textOverflow: 'ellipsis', maskImage: 'none' });
 });

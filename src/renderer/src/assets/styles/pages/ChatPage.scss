@@ -123,21 +123,31 @@
       overflow: hidden;
       text-overflow: ellipsis;
 
-      // Wider than its slot: scroll to the end and back, pausing at each end. StreamTitle.jsx sets the variables.
+      // Wider than its slot: StreamTitle.jsx glides the text between its ends. Both slot edges fade out; the text is
+      // padded by the fade width, so at either rest position its first or last character sits clear of the fade.
       &.chatStreamerLiveStatusTitleScrolling {
+        --stream-title-fade: 24px;
         text-overflow: clip;
+        mask-image: linear-gradient(
+          to right,
+          transparent,
+          #000 var(--stream-title-fade),
+          #000 calc(100% - var(--stream-title-fade)),
+          transparent
+        );
 
         > .chatStreamerLiveStatusTitleText {
           display: inline-block;
-          animation: streamTitleScroll var(--stream-title-duration) ease-in-out infinite alternate;
+          padding-inline: var(--stream-title-fade);
         }
 
         @media (prefers-reduced-motion: reduce) {
           text-overflow: ellipsis;
+          mask-image: none;
 
           > .chatStreamerLiveStatusTitleText {
             display: inline;
-            animation: none;
+            padding-inline: 0;
           }
         }
       }
@@ -223,19 +233,6 @@
   &:hover .streamerName,
   &:hover .chatStreamerLiveStatusTitle {
     opacity: 1;
-  }
-}
-
-// 15% of each pass at either end is a pause; with `alternate` the title rests at both ends between passes.
-@keyframes streamTitleScroll {
-  0%,
-  15% {
-    transform: translateX(0);
-  }
-
-  85%,
-  100% {
-    transform: translateX(calc(-1 * var(--stream-title-overflow)));
   }
 }
 
