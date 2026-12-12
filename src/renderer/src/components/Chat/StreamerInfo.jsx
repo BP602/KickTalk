@@ -154,7 +154,7 @@ const StreamerInfo = memo(
                 </IconButton>
               )}
 
-              <ChattersBtn chatroomId={chatroomId} streamerData={streamerData} livestreamId={livestreamId} viewers={viewers} />
+              <ChattersBtn chatroomId={chatroomId} streamerData={streamerData} viewers={viewers} />
 
               {pinDetails && (
                 <IconButton
@@ -251,7 +251,7 @@ const StreamerInfo = memo(
 
 // Opens the chatters dialog. While live it also shows the viewer count; the dialog explains that the two differ.
 const ChattersBtn = memo(
-  ({ chatroomId, streamerData, livestreamId, viewers }) => {
+  ({ chatroomId, streamerData, viewers }) => {
     const chatters = useChatStore(useShallow((state) => state.chatters[chatroomId] || []));
     const userChatroomInfo = useChatStore(
       useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)?.userChatroomInfo),
@@ -268,8 +268,7 @@ const ChattersBtn = memo(
         channel7TVEmotes: allStvEmotes,
         userChatroomInfo,
         chatroomId,
-        // The dialog keeps refreshing the count itself while it is open.
-        livestreamId,
+        // The dialog keeps refreshing the count itself while it is open, for streamerData.livestream.
         viewers,
       };
 
@@ -297,7 +296,6 @@ const ChattersBtn = memo(
     return (
       prevProps.chatroomId === nextProps.chatroomId &&
       prevProps.streamerData === nextProps.streamerData &&
-      prevProps.livestreamId === nextProps.livestreamId &&
       prevProps.viewers === nextProps.viewers
     );
   },

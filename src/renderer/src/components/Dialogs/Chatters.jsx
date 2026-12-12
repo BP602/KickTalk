@@ -12,12 +12,12 @@ const compactCount = new Intl.NumberFormat(undefined, { notation: "compact", max
 const exactCount = new Intl.NumberFormat();
 // Matches `.chatterListItem` in Chatters.scss.
 const ROW_HEIGHT = 40;
-// The Watching figure, or why there is none: the opener sends a livestream id only while the channel is live, and Kick
-// can hide the count of a live stream.
-const watchingStat = (data, viewers) => {
+// The Watching figure, or why there is none. The store keeps `streamerData.livestream` only while the channel is live,
+// and Kick can hide the count of a live stream.
+const watchingStat = (data, livestreamId, viewers) => {
   if (!data) return { value: "\u00a0", title: undefined };
   if (viewers !== null) return { value: compactCount.format(viewers), title: `${exactCount.format(viewers)} watching` };
-  if (!data.livestreamId) return { value: "Offline", title: "The channel is not live" };
+  if (!livestreamId) return { value: "Offline", title: "The channel is not live" };
   return { value: "Hidden", title: "The streamer hides the viewer count" };
 };
 
@@ -94,8 +94,9 @@ const Chatters = () => {
     return () => chattersDataCleanup();
   }, []);
 
-  const viewers = useViewerCount(chattersData?.livestreamId ?? null, chattersData?.viewers);
-  const watching = watchingStat(chattersData, viewers);
+  const livestreamId = chattersData?.streamerData?.livestream?.id ?? null;
+  const viewers = useViewerCount(livestreamId, chattersData?.viewers);
+  const watching = watchingStat(chattersData, livestreamId, viewers);
   const stvUsers = useStvChannelPresence(chattersData?.streamerData?.user_id);
   const sections = useMemo(
     () => chatterSections(chattersData?.chatters ?? [], stvUsers, query),
