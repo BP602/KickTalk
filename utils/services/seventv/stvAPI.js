@@ -141,9 +141,9 @@ const sendUserPresence = async (stvId, userId) => {
 const getUserStvProfile = async (platformId) => {
   try {
     const getUserByConnectionQuery = `
-    query GetUserProfile {
+    query GetUserProfile($platformId: String!) {
       users {
-        userByConnection(platform: KICK, platformId: "${platformId}") {
+        userByConnection(platform: KICK, platformId: $platformId) {
           id
           emoteSets {
             id
@@ -159,6 +159,9 @@ const getUserStvProfile = async (platformId) => {
                 addedAt
                 addedById
                 originSetId
+                flags {
+                  zeroWidth
+                }
                 emote {
                   id
                   ownerId
@@ -231,7 +234,8 @@ const getUserStvProfile = async (platformId) => {
           return {
             id: emote.id,
             actor_id: emote.addedById,
-            flags: emote.emote.flags,
+            // v3 numeric flags, which the message parser reads: 1 is zero-width.
+            flags: emote.flags?.zeroWidth ? 1 : 0,
             name: emote.alias,
             alias: emote.emote.defaultName !== emote.alias ? emote.emote.defaultName : null,
             owner: emote.emote.owner,

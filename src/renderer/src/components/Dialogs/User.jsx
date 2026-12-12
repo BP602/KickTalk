@@ -1,8 +1,10 @@
 import "../../assets/styles/dialogs/UserDialog.scss";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createKickTalkBadgeMap, getKickTalkBadgesForUsername, userKickTalkBadges } from "@utils/kickTalkBadges";
 import { Button, IconButton } from "@carbon/react";
 import Message from "../Messages/Message";
+import Emote from "../Cosmetics/Emote";
+import { clearChatroomEmoteCache } from "../../utils/MessageParser";
 import {
   PushPinIcon,
   ArrowUpRightIcon,
@@ -30,6 +32,46 @@ const TIMEOUT_PRESETS = [
 ];
 
 const DEFAULT_PROFILE_PICTURE = "https://kick.com/img/default-profile-pictures/default2.jpeg";
+
+// 7TV personal emote sets per Kick user id, fetched once per dialog window.
+const personalEmoteRequests = new Map();
+const fetchPersonalEmoteSets = (kickUserId) => {
+  const getSets = window.app.stv?.getUserPersonalEmoteSets;
+  if (!kickUserId || !getSets) return Promise.resolve([]);
+  if (!personalEmoteRequests.has(kickUserId)) {
+    personalEmoteRequests.set(
+      kickUserId,
+      getSets(kickUserId).catch(() => {
+        personalEmoteRequests.delete(kickUserId);
+        return [];
+      }),
+    );
+  }
+  return personalEmoteRequests.get(kickUserId);
+};
+
+// The emote shape the message parser and <Emote> render, one entry per emote id.
+const flattenEmoteSets = (sets) => {
+  const emotes = new Map();
+  for (const emote of sets.flatMap((set) => set.emotes || [])) {
+    if (!emote?.id || emotes.has(emote.id)) continue;
+    emotes.set(emote.id, {
+      id: emote.id,
+      name: emote.name,
+      alias: emote.alias,
+      owner: emote.owner,
+      file: emote.file,
+      width: emote.file?.width || 28,
+      height: emote.file?.height || 28,
+      added_timestamp: emote.added_timestamp,
+      platform: "7tv",
+    });
+  }
+  return [...emotes.values()];
+};
+
+// Openers that look a user up by name pass no chat identity; Kick's channel profile lists the same badges.
+const profileBadges = (profile) => profile?.badges?.filter((badge) => badge?.type && badge.active !== false) || [];
 
 // "Following since" from Kick's profile; a blank placeholder until it has loaded.
 const followingStat = (profile) => {
@@ -77,6 +119,7 @@ const User = () => {
   const [userLogs, setUserLogs] = useState([]);
   const [subscriberBadges, setSubscriberBadges] = useState([]);
   const [sevenTVEmotes, setSevenTVEmotes] = useState([]);
+  const [personalEmoteSets, setPersonalEmoteSets] = useState([]);
   const [isDialogPinned, setIsDialogPinned] = useState(false);
   const [dialogUserStyle, setDialogUserStyle] = useState(null);
   const [isUserSilenced, setIsUserSilenced] = useState(false);
@@ -129,7 +172,14 @@ const User = () => {
       });
       setDialogUserStyle(userStyle);
       setSevenTVEmotes(sevenTVEmotes || currentChatroom?.channel7TVEmotes || []);
+      setPersonalEmoteSets([]);
+      // The parser caches emote lookups per room; the previous user's personal emotes must not match this user's words.
+      clearChatroomEmoteCache(chatroomId);
       setSubscriberBadges(currentChatroom?.streamerData?.subscriber_badges || []);
+
+      fetchPersonalEmoteSets(sender?.id).then((sets) => {
+        if (senderIdRef.current === sender?.id && sets.length) setPersonalEmoteSets(sets);
+      });
 
       const messages = await window.app.logs.get({ chatroomId: chatroomId, userId: sender.id });
 
@@ -232,8 +282,15 @@ const User = () => {
     await window.app.modActions.getTimeoutUser(dialogData?.chatroom?.username, dialogData?.sender?.username, duration);
   };
 
+  // Channel emotes win name conflicts, as in chat; the user's personal emotes fill in the rest.
+  const messageStvEmotes = useMemo(
+    () => (personalEmoteSets.length ? [...sevenTVEmotes, ...personalEmoteSets] : sevenTVEmotes),
+    [sevenTVEmotes, personalEmoteSets],
+  );
+  const personalEmotes = useMemo(() => flattenEmoteSets(personalEmoteSets), [personalEmoteSets]);
+
   const sender = dialogData?.sender;
-  const userBadges = sender?.identity?.badges || [];
+  const userBadges = sender?.identity?.badges ?? profileBadges(userProfile);
   const stvBadge = dialogData?.userStyle?.badge;
   const paint = dialogData?.userStyle?.paint;
   const kickTalkBadges = getKickTalkBadgesForUsername(kickTalkBadgeMap, sender?.username);
@@ -365,6 +422,19 @@ const User = () => {
           </div>
         )}
 
+        {personalEmotes.length > 0 && (
+          <section className="userDialogEmotes" aria-labelledby="userDialogEmotesTitle">
+            <h2 className="userDialogEmotesLabel" id="userDialogEmotesTitle">
+              7TV emotes <span className="userDialogMessagesCount">{personalEmotes.length}</span>
+            </h2>
+            <div className="userDialogEmotesList">
+              {personalEmotes.map((emote) => (
+                <Emote key={emote.id} emote={emote} type="stv" />
+              ))}
+            </div>
+          </section>
+        )}
+
         <section className="userDialogMessages" aria-labelledby="userDialogMessagesTitle">
           <h2 className="userDialogMessagesHead" id="userDialogMessagesTitle">
             Messages <span className="userDialogMessagesCount">{userLogs.length}</span>
@@ -380,7 +450,7 @@ const User = () => {
                   userChatroomInfo={dialogData?.userChatroomInfo}
                   dialogUserStyle={dialogUserStyle}
                   subscriberBadges={subscriberBadges}
-                  allStvEmotes={sevenTVEmotes}
+                  allStvEmotes={messageStvEmotes}
                   settings={settings}
                   kickTalkBadges={kickTalkBadges}
                   type={"dialog"}

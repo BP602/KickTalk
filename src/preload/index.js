@@ -645,6 +645,13 @@ if (process.contextIsolated) {
       // 7TV API
       stv: {
         getChannelEmotes,
+        // The non-empty 7TV personal emote sets of a Kick user; empty when they have none or 7TV is unreachable.
+        getUserPersonalEmoteSets: async (kickUserId) => {
+          const id = Number(kickUserId);
+          if (!Number.isSafeInteger(id) || id <= 0) return [];
+          const profile = await getUserStvProfile(id);
+          return profile?.emoteSets?.filter((set) => set.type === "personal" && set.emotes?.length) || [];
+        },
       },
 
       // Utility functions
