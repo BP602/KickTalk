@@ -1,12 +1,14 @@
-import { useState, useEffect, useRef, memo } from "react";
+import { useState, useEffect, useRef, useCallback, memo } from "react";
 import { useShallow } from "zustand/shallow";
 import { IconButton } from "@carbon/react";
 import useChatStore from "../../providers/ChatProvider";
 import { useAllStvEmotes } from "./hooks/useAllStvEmotes";
 import { useViewerCount } from "./hooks/useViewerCount";
 import { useStvChannelPresence } from "../../utils/stvChannelPresence";
-import { PushPinIcon, UserIcon, Sword, XIcon } from "@phosphor-icons/react";
+import { ChartBarHorizontalIcon, CoinsIcon, PushPinIcon, UserIcon, Sword, XIcon } from "@phosphor-icons/react";
 import Pin from "./Pin";
+import Poll from "./Poll";
+import Predictions from "./Predictions";
 import { convertDateToHumanReadable } from "../../utils/ChatUtils";
 import StreamerCardImage from "./StreamerCardImage";
 import StreamTitle from "./StreamTitle";
@@ -26,6 +28,10 @@ const CHATTERS_SYNC_MS = 1_000;
 const StreamerInfo = memo(
   ({ streamerData, isStreamerLive, chatroomId, userChatroomInfo, settings, updateSettings, handleSearch, showCloseButton, onClose }) => {
     const [showPinnedMessage, setShowPinnedMessage] = useState(true);
+    const [showPoll, setShowPoll] = useState(true);
+    const hidePoll = useCallback(() => setShowPoll(false), []);
+    const [showPrediction, setShowPrediction] = useState(true);
+    const hidePrediction = useCallback(() => setShowPrediction(false), []);
     const [showStreamerCard, setShowStreamerCard] = useState(false);
     const [streamlinkSettings, setStreamlinkSettings] = useState({ enabled: false, quality: "best" });
 
@@ -33,6 +39,11 @@ const StreamerInfo = memo(
     const refreshKickEmotes = useChatStore((state) => state.refreshKickEmotes);
 
     const pinDetails = useChatStore(useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)?.pinDetails));
+    const pollDetails = useChatStore((state) => state.chatrooms.find((room) => room.id === chatroomId)?.pollDetails);
+    const signedIn = useChatStore((state) => Boolean(state.currentUser));
+    const predictionDetails = useChatStore((state) => state.chatrooms.find((room) => room.id === chatroomId)?.predictionDetails);
+    const refreshPrediction = useChatStore((state) => state.refreshPrediction);
+    const slug = streamerData?.slug;
     const livestreamId = isStreamerLive ? (streamerData?.livestream?.id ?? null) : null;
     const viewers = useViewerCount(livestreamId, streamerData?.livestream?.viewer_count);
 
@@ -40,11 +51,25 @@ const StreamerInfo = memo(
       if (pinDetails) {
         setShowPinnedMessage(true);
       }
-
-      // if (pollDetails) {
-      //   setShowPollMessage(true);
-      // }
     }, [pinDetails]);
+
+    const showsPoll = settings?.chatrooms?.eventVisibility?.polls !== false && Boolean(pollDetails);
+    // A new poll shows even if the previous one was hidden.
+    const pollShownAt = pollDetails?.shownAt;
+    useEffect(() => {
+      if (pollShownAt) setShowPoll(true);
+    }, [pollShownAt]);
+
+    // Predictions need an account: Kick broadcasts them only to signed-in viewers, and the endpoint has the own bet.
+    const predictionsEnabled = settings?.chatrooms?.eventVisibility?.predictions !== false;
+    const showsPrediction = predictionsEnabled && signedIn && Boolean(predictionDetails);
+    const predictionShownAt = predictionDetails?.shownAt;
+    useEffect(() => {
+      if (predictionShownAt) setShowPrediction(true);
+    }, [predictionShownAt]);
+    useEffect(() => {
+      if (predictionsEnabled && signedIn && slug) refreshPrediction(chatroomId, slug);
+    }, [predictionsEnabled, signedIn, slug, chatroomId, refreshPrediction]);
 
     // Get Streamlink settings and subscribe to changes
     useEffect(() => {
@@ -160,6 +185,32 @@ const StreamerInfo = memo(
 
               <ChattersBtn chatroomId={chatroomId} streamerData={streamerData} viewers={viewers} />
 
+              {showsPrediction && (
+                <IconButton
+                  kind="ghost"
+                  size="sm"
+                  label="Prediction"
+                  align="bottom-end"
+                  className="predictionBtn chatMinorIconBtn"
+                  aria-pressed={showPrediction}
+                  onClick={() => setShowPrediction(!showPrediction)}>
+                  <CoinsIcon weight={showPrediction ? "fill" : "regular"} size={14} aria-hidden="true" />
+                </IconButton>
+              )}
+
+              {showsPoll && (
+                <IconButton
+                  kind="ghost"
+                  size="sm"
+                  label="Poll"
+                  align="bottom-end"
+                  className="pollBtn chatMinorIconBtn"
+                  aria-pressed={showPoll}
+                  onClick={() => setShowPoll(!showPoll)}>
+                  <ChartBarHorizontalIcon weight={showPoll ? "fill" : "regular"} size={14} aria-hidden="true" />
+                </IconButton>
+              )}
+
               {pinDetails && (
                 <IconButton
                   kind="ghost"
@@ -236,19 +287,43 @@ const StreamerInfo = memo(
           )}
         </ContextMenuContent>
 
-        {pinDetails && (
-          <Pin
-            pinDetails={pinDetails}
-            subscriberBadges={streamerData?.subscriber_badges}
-            chatroomName={streamerData?.user?.username}
-            showPinnedMessage={showPinnedMessage}
-            setShowPinnedMessage={setShowPinnedMessage}
-            chatroomId={chatroomId}
-            canModerate={canModerate}
-            userChatroomInfo={userChatroomInfo}
-            linkPreviewMode={settings?.chatrooms?.linkPreviews}
-          />
-        )}
+        <div className="chatOverlays">
+          {showsPrediction && (
+            <Predictions
+              key={predictionDetails.shownAt}
+              predictionDetails={predictionDetails}
+              chatroomId={chatroomId}
+              slug={slug}
+              open={showPrediction}
+              onHide={hidePrediction}
+            />
+          )}
+          {showsPoll && (
+            <Poll
+              key={pollDetails.shownAt}
+              pollDetails={pollDetails}
+              chatroomId={chatroomId}
+              slug={streamerData?.slug}
+              canVote={signedIn && Boolean(streamerData?.slug)}
+              canModerate={Boolean(canModerate)}
+              open={showPoll}
+              onHide={hidePoll}
+            />
+          )}
+          {pinDetails && (
+            <Pin
+              pinDetails={pinDetails}
+              subscriberBadges={streamerData?.subscriber_badges}
+              chatroomName={streamerData?.user?.username}
+              showPinnedMessage={showPinnedMessage}
+              setShowPinnedMessage={setShowPinnedMessage}
+              chatroomId={chatroomId}
+              canModerate={canModerate}
+              userChatroomInfo={userChatroomInfo}
+              linkPreviewMode={settings?.chatrooms?.linkPreviews}
+            />
+          )}
+        </div>
       </ContextMenu>
     );
   },

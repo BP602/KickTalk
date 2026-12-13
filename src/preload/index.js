@@ -14,6 +14,10 @@ import {
   getInitialChatroomMessages,
   getInitialPollInfo,
   getSubmitPollVote,
+  getDeletePoll,
+  getLatestPrediction,
+  getChannelPoints,
+  getSubmitPredictionVote,
   getLivestreamViewers,
 
   // Mod Actions
@@ -592,14 +596,13 @@ if (process.contextIsolated) {
           selfChatroomInfo: (slug) => initialLoadResult(async () =>
             sanitizeAxiosResponse(await withAuth((token, session) => getSelfChatroomInfo(slug, token, session)))),
           pollInfo: (slug) => initialLoadResult(async () =>
-            sanitizeAxiosResponse(await withAuth((token, session) => getInitialPollInfo(slug, token, session)))),
+            sanitizeAxiosResponse(await getInitialPollInfo(slug, authSession.token, authSession.session))),
         },
         getChannelInfo,
         getChannelChatroomInfo,
-        getInitialPollInfo: async (channelName) => {
-          const response = await withAuth((token, session) => getInitialPollInfo(channelName, token, session));
-          return sanitizeAxiosResponse(response);
-        },
+        // Works signed out; signed in, the poll also carries the account's own vote.
+        getInitialPollInfo: async (channelName) =>
+          sanitizeAxiosResponse(await getInitialPollInfo(channelName, authSession.token, authSession.session)),
         sendMessage: (channelId, message) =>
           sendChatWithAuth((token, session) => sendMessageToChannel(channelId, message, token, session)),
         sendReply: (channelId, message, metadata = {}) =>
@@ -634,8 +637,21 @@ if (process.contextIsolated) {
           sanitizeAxiosResponse(await withAuth((token, session) => getUnsilenceUser(userId, token, session))),
         getPinMessage: (data) => withAuth((token, session) => getPinMessage(data, token, session)),
         getUnpinMessage: (chatroomName) => withAuth((token, session) => getUnpinMessage(chatroomName, token, session)),
-        getSubmitPollVote: (channelName, optionId) =>
-          withAuth((token, session) => getSubmitPollVote(channelName, optionId, token, session)),
+        // Resolves to Kick's response body, or null when signed out; rejects when Kick refuses the vote.
+        getSubmitPollVote: (channelName, optionId) => {
+          if (!Number.isInteger(optionId)) return Promise.reject(new TypeError("Invalid poll option"));
+          return withAuth((token, session) => getSubmitPollVote(channelName, optionId, token, session));
+        },
+        // Resolves to the HTTP status, or null when signed out; rejects when Kick refuses the deletion.
+        getDeletePoll: (channelName) => withAuth((token, session) => getDeletePoll(channelName, token, session)),
+        // Each resolves to Kick's response body, or null when signed out; rejects when Kick refuses the request.
+        getLatestPrediction: (channelName) => withAuth((token, session) => getLatestPrediction(channelName, token, session)),
+        getChannelPoints: (channelName) => withAuth((token, session) => getChannelPoints(channelName, token, session)),
+        getSubmitPredictionVote: (channelName, outcomeId, amount) => {
+          if (typeof outcomeId !== "string" || !outcomeId) return Promise.reject(new TypeError("Invalid prediction outcome"));
+          if (!Number.isInteger(amount) || amount < 10 || amount > 250_000) return Promise.reject(new RangeError("Invalid prediction amount"));
+          return withAuth((token, session) => getSubmitPredictionVote(channelName, outcomeId, amount, token, session));
+        },
         // Resolves to { viewers, showViewCount } or null; rejects on a non-integer id or a failed request.
         getLivestreamViewers: (livestreamId) => getLivestreamViewers(livestreamId),
         // Preview fields of a public Kick clip, or null when it does not exist; the id is validated in getClipInfo.

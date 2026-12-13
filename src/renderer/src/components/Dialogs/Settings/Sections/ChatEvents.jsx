@@ -27,6 +27,13 @@ const CHAT_EVENTS = [
   },
   { key: "timeouts", id: "timeouts", label: "Timeouts", info: "Temporary user timeouts and mutes" },
   { key: "bans", id: "bans", label: "Bans", info: "Permanent user bans and unbans" },
+  { key: "polls", id: "polls", label: "Polls", info: "Channel polls above the chat, with voting" },
+  {
+    key: "predictions",
+    id: "predictions",
+    label: "Predictions",
+    info: "Channel points predictions above the chat, with betting. Shown only when signed in",
+  },
 ];
 
 export const ChatEventsSection = ({ settingsData, onChange }) => {

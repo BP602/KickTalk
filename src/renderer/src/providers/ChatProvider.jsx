@@ -37,6 +37,24 @@ const safeChatroomIdMatch = (roomId, chatroomId, context = 'unknown') => {
   return match;
 };
 
+// A Kick poll has no id: its title, duration and option labels identify it across updates.
+const pollKey = (poll) => JSON.stringify([poll.title, poll.duration, poll.options.map((option) => option.label)]);
+// Kick's web chat keeps a resolved prediction's result up for 30 seconds.
+const PREDICTION_RESULT_MS = 30_000;
+const predictionPool = (prediction) => prediction.outcomes.reduce((sum, outcome) => sum + (Number(outcome.total_vote_amount) || 0), 0);
+const predictionExpiryTimers = new Map();
+const clearPredictionExpiry = (chatroomId) => {
+  clearTimeout(predictionExpiryTimers.get(String(chatroomId)));
+  predictionExpiryTimers.delete(String(chatroomId));
+};
+
+// Per room, the timer that removes a poll once its results have been shown.
+const pollExpiryTimers = new Map();
+const clearPollExpiry = (chatroomId) => {
+  clearTimeout(pollExpiryTimers.get(String(chatroomId)));
+  pollExpiryTimers.delete(String(chatroomId));
+};
+
 // Simple deterministic hash function for creating dedupe keys from payloads
 const hashCode = (str) => {
   let hash = 0;
@@ -660,7 +678,7 @@ const getInitialState = () => {
   const savedPersonalEmoteSets = JSON.parse(localStorage.getItem("stvPersonalEmoteSets")) || [];
 
   const chatrooms = savedChatrooms.map((room) => {
-    const { pinDetails = null, pollDetails = null, chatters = [], ...rest } = room;
+    const { pinDetails = null, pollDetails = null, predictionDetails = null, chatters = [], ...rest } = room;
     return rest;
   });
 
@@ -1404,6 +1422,12 @@ const useChatStore = create((set, get) => ({
         break;
       case "PollDeleteEvent":
         get().handlePollDelete(chatroomId);
+        break;
+      case "PredictionCreated":
+        get().handlePredictionUpdate(chatroomId, parsedEvent?.prediction, null);
+        break;
+      case "PredictionUpdated":
+        get().handlePredictionUpdate(chatroomId, parsedEvent?.prediction);
         break;
     }
   },
@@ -2273,21 +2297,67 @@ const useChatStore = create((set, get) => ({
     }));
   },
 
+  // `poll` is a Kick poll from the realtime broadcast or the poll endpoint. `remaining` is a snapshot in seconds, so the
+  // store keeps an absolute `endsAt`. Results stay up for `result_display_duration` seconds after the end; once the poll
+  // has ended, Kick reports that field as the seconds of results left. The broadcast always says `has_voted: false`;
+  // the vote recorded for the same poll is kept. `shownAt` changes only when a different poll starts.
   handlePollUpdate: (chatroomId, poll) => {
-    if (!poll?.title) return null;
+    if (!poll?.title || !Array.isArray(poll.options)) return;
+    const room = get().chatrooms.find((r) => String(r.id) === String(chatroomId));
+    if (!room) return;
 
-    set((state) => {
-      const currentPoll = state.chatrooms.find((room) => room.id === chatroomId)?.pollDetails;
+    const now = Date.now();
+    const remaining = Math.max(0, Number(poll.remaining) || 0);
+    const current = room.pollDetails;
+    // The same question asked again after the last one ended is a new poll.
+    const samePoll = Boolean(current) && pollKey(current) === pollKey(poll) && !(remaining > 0 && now >= current.endsAt);
+    const keepVote = samePoll && current.has_voted && !poll.has_voted;
+    const endsAt = samePoll && remaining === 0 ? Math.min(current.endsAt, now) : now + remaining * 1000;
+    const pollDetails = {
+      ...poll,
+      endsAt,
+      shownAt: samePoll ? current.shownAt : now,
+      has_voted: keepVote || Boolean(poll.has_voted),
+      voted_option_id: keepVote ? current.voted_option_id : (poll.voted_option_id ?? null),
+    };
 
-      return {
-        chatrooms: state.chatrooms.map((room) => {
-          if (room.id === chatroomId) {
-            return { ...room, pollDetails: currentPoll ? { ...currentPoll, ...poll } : poll };
-          }
-          return room;
-        }),
-      };
-    });
+    set((state) => ({
+      chatrooms: state.chatrooms.map((r) => (r === room ? { ...r, pollDetails } : r)),
+    }));
+
+    clearPollExpiry(chatroomId);
+    const hideAt = (remaining > 0 ? endsAt : now) + Math.max(0, Number(poll.result_display_duration) || 0) * 1000;
+    pollExpiryTimers.set(
+      String(chatroomId),
+      setTimeout(() => get().handlePollDelete(chatroomId), Math.max(0, hideAt - now)),
+    );
+  },
+
+  // Re-reads the room's poll so the counts and the account's own vote stay current. Only updates the poll already
+  // shown: a response that arrives after the poll was deleted does not bring it back.
+  refreshPoll: async (chatroomId, slug) => {
+    let response;
+    try {
+      response = await window.app.kick.getInitialPollInfo(slug);
+    } catch {
+      return;
+    }
+    const poll = response?.data?.status?.code === 200 ? response.data.data?.poll : null;
+    const current = get().chatrooms.find((room) => String(room.id) === String(chatroomId))?.pollDetails;
+    if (!poll?.title || !Array.isArray(poll.options) || !current || pollKey(current) !== pollKey(poll)) return;
+    get().handlePollUpdate(chatroomId, poll);
+  },
+
+  // Records the account's accepted vote until Kick's own counts arrive.
+  markPollVoted: (chatroomId, optionId) => {
+    set((state) => ({
+      chatrooms: state.chatrooms.map((room) => {
+        const poll = room.pollDetails;
+        if (String(room.id) !== String(chatroomId) || !poll || poll.has_voted) return room;
+        const options = poll.options.map((option) => (option.id === optionId ? { ...option, votes: option.votes + 1 } : option));
+        return { ...room, pollDetails: { ...poll, options, has_voted: true, voted_option_id: optionId } };
+      }),
+    }));
   },
 
   handlePinnedMessageDeleted: (chatroomId) => {
@@ -2307,13 +2377,82 @@ const useChatStore = create((set, get) => ({
   },
 
   handlePollDelete: (chatroomId) => {
+    clearPollExpiry(chatroomId);
     set((state) => ({
-      chatrooms: state.chatrooms.map((room) => {
-        if (room.id === chatroomId) {
-          return { ...room, pollDetails: null };
-        }
-        return room;
-      }),
+      chatrooms: state.chatrooms.map((room) =>
+        String(room.id) === String(chatroomId) && room.pollDetails ? { ...room, pollDetails: null } : room,
+      ),
+    }));
+  },
+
+  // `prediction` is a Kick channel-points prediction (state ACTIVE, LOCKED, RESOLVED or CANCELLED) from the realtime
+  // broadcast, the latest-prediction endpoint or a bet response. `userVote` is the account's bet
+  // (`{ outcome_id, total_vote_amount }`), null for none, or undefined to keep the bet recorded for the same prediction.
+  // A cancelled prediction disappears; a resolved one stays up for PREDICTION_RESULT_MS after it was resolved.
+  handlePredictionUpdate: (chatroomId, prediction, userVote) => {
+    if (!prediction?.id || !Array.isArray(prediction.outcomes) || prediction.outcomes.length < 2) return;
+    const room = get().chatrooms.find((r) => String(r.id) === String(chatroomId));
+    if (!room) return;
+    const current = room.predictionDetails;
+    const same = current?.prediction.id === prediction.id;
+
+    const now = Date.now();
+    const resolvedAt = Date.parse(prediction.updated_at);
+    const hideAt = prediction.state === "RESOLVED" ? (Number.isNaN(resolvedAt) ? now : resolvedAt) + PREDICTION_RESULT_MS : null;
+    if (prediction.state === "CANCELLED" || (hideAt !== null && now >= hideAt)) {
+      if (same) get().handlePredictionDelete(chatroomId);
+      return;
+    }
+
+    const predictionDetails = {
+      prediction,
+      userVote: userVote === undefined ? (same ? current.userVote : null) : userVote,
+      shownAt: same ? current.shownAt : now,
+      receivedAt: now,
+    };
+    set((state) => ({
+      chatrooms: state.chatrooms.map((r) => (r === room ? { ...r, predictionDetails } : r)),
+    }));
+
+    clearPredictionExpiry(chatroomId);
+    if (hideAt !== null) {
+      predictionExpiryTimers.set(String(chatroomId), setTimeout(() => get().handlePredictionDelete(chatroomId), hideAt - now));
+    }
+  },
+
+  // Loads the room's latest prediction with the account's bet. A realtime update that arrived while the request was
+  // in flight is newer, so the response is then dropped. Resolves without change when signed out.
+  refreshPrediction: async (chatroomId, slug) => {
+    const startedAt = Date.now();
+    let body;
+    try {
+      body = await window.app.kick.getLatestPrediction(slug);
+    } catch {
+      return;
+    }
+    if (body === null) return;
+    const current = get().chatrooms.find((room) => String(room.id) === String(chatroomId))?.predictionDetails;
+    if (current && current.receivedAt >= startedAt) return;
+    const latest = body?.data;
+    if (latest?.prediction) get().handlePredictionUpdate(chatroomId, latest.prediction, latest.user_vote ?? null);
+    else if (current) get().handlePredictionDelete(chatroomId);
+  },
+
+  // Applies Kick's answer to an accepted bet. Its prediction snapshot may be older than a broadcast already shown;
+  // the larger pool of an open prediction is the newer one.
+  recordPredictionVote: (chatroomId, data) => {
+    const current = get().chatrooms.find((room) => String(room.id) === String(chatroomId))?.predictionDetails;
+    if (!data?.prediction || current?.prediction.id !== data.prediction.id) return;
+    const keepShown = current.prediction.state !== "ACTIVE" || predictionPool(current.prediction) > predictionPool(data.prediction);
+    get().handlePredictionUpdate(chatroomId, keepShown ? current.prediction : data.prediction, data.user_vote ?? current.userVote);
+  },
+
+  handlePredictionDelete: (chatroomId) => {
+    clearPredictionExpiry(chatroomId);
+    set((state) => ({
+      chatrooms: state.chatrooms.map((room) =>
+        String(room.id) === String(chatroomId) && room.predictionDetails ? { ...room, predictionDetails: null } : room,
+      ),
     }));
   },
 

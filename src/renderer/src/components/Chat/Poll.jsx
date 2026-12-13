@@ -1,278 +1,185 @@
+import { memo, useEffect, useState } from "react";
 import { clsx } from "clsx";
-import { memo, useEffect, useRef, useState } from "react";
 import { Button, IconButton } from "@carbon/react";
-import dayjs from "dayjs";
-import { CaretDownIcon, XIcon, TrashIcon, TrophyIcon } from "@phosphor-icons/react";
-import duration from "dayjs/plugin/duration";
+import { CaretDownIcon, TrashIcon, TrophyIcon, XIcon } from "@phosphor-icons/react";
+import useChatStore from "../../providers/ChatProvider";
 
-dayjs.extend(duration);
+// Kick broadcasts a poll when it starts; the counts are re-read from the poll endpoint while it runs.
+const REFRESH_MS = 5_000;
 
-const Poll = memo(
-  ({ pollDetails, showChatters, showPollMessage, setShowPollMessage, canModerate, chatroomId }) => {
-    // const [pollDetails, setPollDetails] = useState({
-    //   title: "test",
-    //   duration: 300,
-    //   result_display_duration: 300,
-    //   created_at: "2025-05-21T11:05:26.303172Z",
-    //   options: [
-    //     {
-    //       id: 0,
-    //       label: "13",
-    //       votes: 3,
-    //     },
-    //     {
-    //       id: 1,
-    //       label: "14",
-    //       votes: 2,
-    //     },
-    //   ],
-    //   remaining: 68,
-    //   has_voted: false,
-    //   voted_option_id: null,
-    // });
+const formatRemaining = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+const votesLabel = (votes) => `${votes.toLocaleString()} ${votes === 1 ? "vote" : "votes"}`;
 
-    if (!pollDetails?.title) return null;
+// The room's current Kick poll. `pollDetails` comes from the store's handlePollUpdate, which adds `endsAt`.
+const Poll = memo(({ pollDetails, chatroomId, slug, canVote, canModerate, open, onHide }) => {
+  const refreshPoll = useChatStore((state) => state.refreshPoll);
+  const markPollVoted = useChatStore((state) => state.markPollVoted);
+  const handlePollDelete = useChatStore((state) => state.handlePollDelete);
 
-    const [poll, setPoll] = useState(pollDetails);
-    const [percentRemaining, setPercentRemaining] = useState(0);
+  const [now, setNow] = useState(Date.now);
+  const [expanded, setExpanded] = useState(true);
+  const [selected, setSelected] = useState(null);
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState(null);
 
-    const [selectedOption, setSelectedOption] = useState(pollDetails?.voted_option_id || null);
-    const [hasVoted, setHasVoted] = useState(pollDetails?.has_voted || false);
-    const [pollWinner, setPollWinner] = useState(null);
-    const [isPollExpanded, setIsPollExpanded] = useState(false);
+  const { title, options, duration, endsAt, has_voted: hasVoted, voted_option_id: votedOptionId } = pollDetails;
+  const secondsLeft = Math.max(0, Math.ceil((endsAt - now) / 1000));
+  const ended = secondsLeft === 0;
+  const votable = canVote && !hasVoted && !ended && !pending;
 
-    const isPollEnded = pollDetails?.remaining <= 0;
+  useEffect(() => {
+    if (ended) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [ended]);
 
-    const currentTime = Date.now();
-    let startTime = pollDetails?.start_time || currentTime;
-    let endTime = null;
+  // Running: refresh the counts periodically. Ended: fetch the final counts once.
+  useEffect(() => {
+    if (!slug) return undefined;
+    if (ended) {
+      refreshPoll(chatroomId, slug);
+      return undefined;
+    }
+    const timer = setInterval(() => refreshPoll(chatroomId, slug), REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [chatroomId, slug, ended, refreshPoll]);
 
-    const intervalTimerRef = useRef(null);
+  const submitVote = async () => {
+    if (!votable || selected === null) return;
+    setPending(true);
+    setNotice(null);
+    try {
+      const response = await window.app.kick.getSubmitPollVote(slug, selected);
+      if (response === null) setNotice("Sign in to vote.");
+      else markPollVoted(chatroomId, selected);
+    } catch {
+      setNotice("Kick did not accept the vote.");
+      // Picks up a vote Kick already has for this account.
+      refreshPoll(chatroomId, slug);
+    } finally {
+      setPending(false);
+    }
+  };
 
-    const totalVotes = pollDetails?.options.reduce((sum, option) => sum + option.votes, 0);
-    const calculatePercentage = (votes) => (totalVotes === 0 ? 0 : (votes / totalVotes) * 100);
+  const deletePoll = async () => {
+    setPending(true);
+    setNotice(null);
+    try {
+      const status = await window.app.kick.getDeletePoll(slug);
+      if (status === null) setNotice("Sign in to delete the poll.");
+      else handlePollDelete(chatroomId);
+    } catch {
+      setNotice("Kick did not delete the poll.");
+    } finally {
+      setPending(false);
+    }
+  };
 
-    // Temporary no-op handlers to prevent reference errors until actions are wired up
-    const handleVote = () => {};
-    const modDeletePoll = () => {};
+  const totalVotes = options.reduce((sum, option) => sum + option.votes, 0);
+  const maxVotes = Math.max(0, ...options.map((option) => option.votes));
+  const status = ended
+    ? `Poll ended · ${votesLabel(totalVotes)}`
+    : `Poll · ${formatRemaining(secondsLeft)} left · ${votesLabel(totalVotes)}`;
 
-    // const handleVote = async (optionId) => {
-    //   if (hasVoted || pollWinner) return;
-
-    //   const response = await window.app.kick.getSubmitPollVote(chatroomName, optionId);
-
-    //   if (response?.status?.code === 200) {
-    //     const updatedOptions = pollDetails?.options.map((option) =>
-    //       option.id === optionId ? { ...option, votes: option.votes + 1 } : option,
-    //     );
-
-    //     const updatedPoll = {
-    //       ...pollDetails,
-    //       options: updatedOptions,
-    //       has_voted: true,
-    //       voted_option_id: optionId,
-    //     };
-
-    //     await handlePollUpdate(chatroomId, updatedPoll);
-    //     setPoll(updatedPoll);
-    //     setSelectedOption(optionId);
-    //     setHasVoted(true);
-
-    //     return true;
-    //   }
-
-    //   return false;
-    // };
-
-    // const modDeletePoll = () => {
-    //   if (!canModerate) return;
-    //   handlePollDelete(chatroomId);
-    //   setShowPollMessage(false);
-    // };
-
-    // const deletePoll = () => {
-    //   handlePollDelete(chatroomId);
-    //   setShowPollMessage(false);
-    // };
-
-    useEffect(() => {
-      if (intervalTimerRef.current) clearInterval(intervalTimerRef.current);
-      if (!pollDetails?.duration) return;
-
-      // if (pollDetails.remaining === 0) {
-      //   setPercentRemaining(0);
-      //   setTimeout(deletePoll, pollDetails?.result_display_duration * 1000 || 15000);
-      //   return;
-      // }
-
-      if (pollDetails.remaining > 0) {
-        endTime = currentTime + pollDetails.remaining * 1000;
-        console.log(`[Poll Event - ${chatroomId}]: Poll will end at ${new Date(endTime).toLocaleTimeString()}`);
-      } else {
-        endTime = dayjs(pollDetails?.end_time || null);
-        console.log(`[Poll Event - ${chatroomId}]: Poll has already ended.`);
-      }
-
-      if (isPollEnded) {
-        setPercentRemaining(0);
-        console.log(
-          `[Poll Event - ${chatroomId}]: Poll has ended. Displaying results for ${pollDetails?.result_display_duration} seconds.`,
-        );
-
-        try {
-          // Log Votes for Each Option
-          pollDetails.options.forEach((option) => {
-            console.log(`[Poll Event - ${chatroomId}]: Option ${option.id}-${option.label} has ${option.votes} votes.`);
-          });
-
-          // Find Max Number of Possible Votes
-          const maxVotes = Math.max(...pollDetails.options.map((opt) => opt.votes));
-          console.log(`[Poll Event - ${chatroomId}]: Max Number of Votes: ${maxVotes}`);
-
-          if (maxVotes > 0) {
-            const optionsWithMaxVotes = pollDetails.options.filter((opt) => opt.votes === maxVotes);
-
-            if (optionsWithMaxVotes.length > 0) {
-              setPollWinner(optionsWithMaxVotes[0].id);
-              console.log(
-                `[Poll Event - ${chatroomId}]: Winner Option: ${optionsWithMaxVotes[0].id}-${optionsWithMaxVotes[0].label}`,
-              );
-            }
-          }
-        } catch (error) {}
-
-        return;
-      }
-
-      // const startTime = dayjs(pollDetails?.created_at);
-      // const endTime = dayjs(startTime).add(pollDetails.duration, "seconds");
-
-      // intervalTimerRef.current = setInterval(() => {
-      //   const now = dayjs();
-      //   const secondsRemaining = endTime.diff(now, "seconds");
-
-      //   if (secondsRemaining <= 0) {
-      //     clearInterval(intervalTimerRef.current);
-      //     setPercentRemaining(0);
-      //     setTimeout(deletePoll, pollDetails?.result_display_duration * 1000 || 15000);
-      //     return;
-      //   }
-
-      //   setPercentRemaining((secondsRemaining / pollDetails.duration) * 100);
-      // }, 1000);
-
-      // return () => {
-      //   if (intervalTimerRef.current) clearInterval(intervalTimerRef.current);
-      // };
-    }, [pollDetails]);
-
-    return (
-      <div className={clsx("poll", showPollMessage && !showChatters && "open", isPollExpanded && "expanded")}>
-        <div className="pollHeader">
-          <div className="pollHeaderInfo">
-            <h4>Current Poll:</h4>
-            <span>{pollDetails?.title}</span>
-          </div>
-          <div className="pollActions">
-            <IconButton
-              kind="secondary"
-              size="sm"
-              label="Expand Poll"
-              align="bottom-end"
-              autoAlign
-              aria-expanded={isPollExpanded}
-              onClick={() => setIsPollExpanded(!isPollExpanded)}>
-              <CaretDownIcon
-                size={16}
-                weight="bold"
-                aria-hidden="true"
-                style={{ transform: isPollExpanded ? "rotate(180deg)" : "none" }}
-              />
-            </IconButton>
-            <IconButton
-              kind="secondary"
-              size="sm"
-              label="Close Poll"
-              align="bottom-end"
-              autoAlign
-              onClick={() => setShowPollMessage(!showPollMessage)}>
-              <XIcon size={14} weight="bold" aria-hidden="true" />
-            </IconButton>
-            {canModerate && (
-              <IconButton kind="danger--ghost" size="sm" label="Delete Poll" align="bottom-end" autoAlign onClick={modDeletePoll}>
-                <TrashIcon size={14} weight="fill" aria-hidden="true" />
-              </IconButton>
-            )}
-          </div>
+  return (
+    <div className={clsx("poll", open && "open", expanded && "expanded")}>
+      <div className="pollHeader">
+        <div className="pollHeaderInfo">
+          <h4>{status}</h4>
+          <span>{title}</span>
         </div>
-        <div className={clsx("pollOptions", hasVoted && "pollOptionsVoted", pollWinner && "pollOptionsWinner")}>
-          {pollDetails?.options?.map((option) => {
-            // Percentage of Votes for this Option
-            const percentage = calculatePercentage(option.votes);
+        <div className="pollActions">
+          <IconButton
+            kind="ghost"
+            className="chatMinorIconBtn"
+            size="sm"
+            label={expanded ? "Collapse Poll" : "Expand Poll"}
+            align="bottom-end"
+            autoAlign
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}>
+            <CaretDownIcon size={14} weight="bold" aria-hidden="true" style={{ transform: expanded ? "rotate(180deg)" : "none" }} />
+          </IconButton>
+          {canModerate && !ended && (
+            <IconButton
+              kind="ghost"
+              className="chatMinorIconBtn"
+              size="sm"
+              label="Delete Poll"
+              align="bottom-end"
+              autoAlign
+              disabled={pending}
+              onClick={deletePoll}>
+              <TrashIcon size={14} weight="fill" aria-hidden="true" />
+            </IconButton>
+          )}
+          <IconButton kind="ghost" className="chatMinorIconBtn" size="sm" label="Hide Poll" align="bottom-end" autoAlign onClick={onHide}>
+            <XIcon size={14} weight="bold" aria-hidden="true" />
+          </IconButton>
+        </div>
+      </div>
 
-            // Has Voted For this Option
-            const hasVoted = pollDetails?.voted_option_id === option.id;
+      {!ended && (
+        <div className="pollTimer" aria-hidden="true">
+          <span style={{ width: `${duration > 0 ? Math.min(100, (secondsLeft / duration) * 100) : 0}%` }} />
+        </div>
+      )}
 
-            // Option has Won
-            const isWinner = pollWinner === option.id && isPollEnded;
-
-            return (
-              <button
-                key={option.id}
-                onClick={() => {
-                  if (pollWinner || hasVoted) return;
-                  setSelectedOption(option.id);
-                }}
-                className={clsx("pollOption", hasVoted && "pollOptionVoted", isWinner && "pollOptionWon")}>
-                <div className="pollOptionLabel">
-                  <div className="pollOptionLabelContent">
-                    <p>{option.label}</p>
-                    <div className="pollOptionLabelStatus">
-                      {hasVoted && <span id="pollOptionVotedLabel">VOTED</span>}
+      {expanded && (
+        <>
+          <div className="pollOptions">
+            {options.map((option) => {
+              const percentage = totalVotes === 0 ? 0 : (option.votes / totalVotes) * 100;
+              const isVoted = hasVoted && votedOptionId === option.id;
+              const isWinner = ended && maxVotes > 0 && option.votes === maxVotes;
+              return (
+                <button
+                  type="button"
+                  key={option.id}
+                  disabled={!votable}
+                  aria-pressed={votable ? selected === option.id : undefined}
+                  className={clsx(
+                    "pollOption",
+                    votable && selected === option.id && "pollOptionSelected",
+                    isVoted && "pollOptionVoted",
+                    isWinner && "pollOptionWon",
+                  )}
+                  onClick={() => setSelected(option.id)}>
+                  <div className="pollOptionBar">
+                    <div className="pollOptionBarFill" style={{ width: `${percentage}%` }} />
+                  </div>
+                  <div className="pollOptionLabel">
+                    <div className="pollOptionLabelContent">
+                      <p>{option.label}</p>
+                      {isVoted && <span className="pollOptionTag">Voted</span>}
                       {isWinner && (
-                        <span id="pollOptionWonLabel">
-                          WON <TrophyIcon weight="fill" size={14} aria-hidden="true" />
+                        <span className="pollOptionTag pollOptionTagWon">
+                          Won <TrophyIcon weight="fill" size={12} aria-hidden="true" />
                         </span>
                       )}
                     </div>
+                    <span>{`${votesLabel(option.votes)} · ${Math.round(percentage)}%`}</span>
                   </div>
-
-                  <span>{`${option.votes > 0 ? `${option.votes === 1 ? `${option.votes} Vote` : `${option.votes} Votes`}` : "No Votes"} [${percentage.toFixed(1)}%]`}</span>
-                </div>
-                <div className="pollOptionBar">
-                  <div
-                    className="pollOptionBarFill"
-                    style={{
-                      width: `${percentage}%`,
-                      transition: "width 0.2s ease-out",
-                    }}
-                  />
-                </div>
-              </button>
-            );
-          })}
-        </div>
-        <div className={"pollFooter"}>
-          {!hasVoted && percentRemaining > 0 && (
-            <Button kind="primary" size="sm" className="pollVoteButton" onClick={() => handleVote(selectedOption)}>
-              Submit
-            </Button>
-          )}
-
-          <div className="pollTimer">
-            <span style={{ width: `${percentRemaining}%` }} />
+                </button>
+              );
+            })}
           </div>
 
-          {/* <div className="pollMessageFooterContent">
-            <span>Poll ends {pollDetails?.remaining && `${dayjs().add(pollDetails?.remaining, "second").fromNow()}`}</span>
-          </div> */}
-        </div>
-      </div>
-    );
-  },
-  (prevProps, nextProps) => {
-    return prevProps.pollDetails === nextProps.pollDetails && prevProps.showPollMessage === nextProps.showPollMessage;
-  },
-);
+          {(notice || (!ended && !hasVoted)) && (
+            <div className="pollFooter">
+              {!ended && !hasVoted && canVote && (
+                <Button kind="primary" size="sm" disabled={!votable || selected === null} onClick={submitVote}>
+                  Vote
+                </Button>
+              )}
+              {!ended && !hasVoted && !canVote && <span>Sign in to vote.</span>}
+              {notice && <span className="pollNotice">{notice}</span>}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+});
 
 export default Poll;

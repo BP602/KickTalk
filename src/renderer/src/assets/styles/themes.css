@@ -139,7 +139,6 @@
   --input-focus-border: rgb(177, 195, 171);
   --update-btn-text: #0c2508;
   --poll-bg: linear-gradient(to bottom, #1d2621, #1f2d25);
-  --poll-shadow-color: #030a04;
   --poll-border: #39463f;
   --poll-border-hover: #8fa99a;
   --poll-option-bg: #2e3933;
@@ -256,7 +255,6 @@
   --input-focus-border: var(--slider-thumb);
   --update-btn-text: var(--btn-primary-text);
   --poll-bg: var(--pin-poll-message-bg);
-  --poll-shadow-color: #000000;
   --poll-border: var(--border-primary);
   --poll-border-hover: var(--border-hover);
   --poll-option-bg: var(--input-bg);
@@ -366,7 +364,6 @@
   --input-focus-border: var(--slider-thumb);
   --update-btn-text: var(--btn-primary-text);
   --poll-bg: var(--pin-poll-message-bg);
-  --poll-shadow-color: #000000;
   --poll-border: var(--border-primary);
   --poll-border-hover: var(--border-hover);
   --poll-option-bg: var(--input-bg);
@@ -476,7 +473,6 @@
   --input-focus-border: var(--slider-thumb);
   --update-btn-text: var(--btn-primary-text);
   --poll-bg: var(--pin-poll-message-bg);
-  --poll-shadow-color: #000000;
   --poll-border: var(--border-primary);
   --poll-border-hover: var(--border-hover);
   --poll-option-bg: var(--input-bg);
@@ -586,7 +582,6 @@
   --input-focus-border: var(--slider-thumb);
   --update-btn-text: var(--btn-primary-text);
   --poll-bg: var(--pin-poll-message-bg);
-  --poll-shadow-color: #000000;
   --poll-border: var(--border-primary);
   --poll-border-hover: var(--border-hover);
   --poll-option-bg: var(--input-bg);
@@ -697,7 +692,6 @@
   --input-focus-border: var(--border-focus);
   --update-btn-text: var(--btn-primary-text);
   --poll-bg: var(--pin-poll-message-bg);
-  --poll-shadow-color: rgba(0, 0, 0, 0.15);
   --poll-border: var(--border-primary);
   --poll-border-hover: var(--border-hover);
   --poll-option-bg: var(--input-bg);
