@@ -86,6 +86,11 @@
     // The thumb is also a Carbon tooltip, whose container otherwise becomes relative.
     position: absolute;
   }
+
+  // Carbon ticks the track's midpoint, which reads as a default value; no slider here has a meaningful midpoint.
+  .cds--slider__track::before {
+    content: none;
+  }
 }
 
 // Selective component imports need Carbon's size tokens and `cds--layout--size-*` classes, or `size="sm"` has no effect.
