@@ -504,13 +504,13 @@ const getChannelChatroomInfo = async (channelName) => {
   }
 };
 
+// Signed out, the poll is still readable; signed in, it also reports the account's own vote.
 const getInitialPollInfo = async (channelName, sessionCookie, kickSession) => {
   try {
     const response = await axios.get(`${APIUrl}/api/v2/channels/${channelName}/polls`, {
       headers: {
         Accept: "*/*",
-        Authorization: `Bearer ${sessionCookie}`,
-        "X-XSRF-TOKEN": kickSession,
+        ...(sessionCookie && kickSession ? { Authorization: `Bearer ${sessionCookie}`, "X-XSRF-TOKEN": kickSession } : {}),
       },
     });
 
@@ -551,6 +551,18 @@ const getSubmitPollVote = async (channelName, optionId, sessionCookie, kickSessi
   } catch (error) {
     throw error;
   }
+};
+
+// Ends the channel's current poll for everyone; moderators only.
+const getDeletePoll = async (channelName, sessionCookie, kickSession) => {
+  const response = await axios.delete(`${APIUrl}/api/v2/channels/${channelName}/polls`, {
+    headers: {
+      Accept: "*/*",
+      Authorization: `Bearer ${sessionCookie}`,
+      "X-XSRF-TOKEN": kickSession,
+    },
+  });
+  return response.status;
 };
 
 const getUserKickId = async (sessionCookie, kickSession) => {
@@ -952,6 +964,7 @@ export {
   getUnpinMessage,
   getInitialPollInfo,
   getSubmitPollVote,
+  getDeletePoll,
   getLivestreamViewers,
 
   // Channel Commands

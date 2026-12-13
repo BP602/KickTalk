@@ -47,6 +47,7 @@ vi.mock('../utils/services/kick/kickAPI', () => ({
   getInitialChatroomMessages: vi.fn(),
   getInitialPollInfo: vi.fn(),
   getSubmitPollVote: vi.fn(),
+  getDeletePoll: vi.fn(),
   getLivestreamViewers: vi.fn(),
   getBanUser: vi.fn(),
   getUnbanUser: vi.fn(),

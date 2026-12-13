@@ -37,6 +37,15 @@ const safeChatroomIdMatch = (roomId, chatroomId, context = 'unknown') => {
   return match;
 };
 
+// A Kick poll has no id: its title, duration and option labels identify it across updates.
+const pollKey = (poll) => JSON.stringify([poll.title, poll.duration, poll.options.map((option) => option.label)]);
+// Per room, the timer that removes a poll once its results have been shown.
+const pollExpiryTimers = new Map();
+const clearPollExpiry = (chatroomId) => {
+  clearTimeout(pollExpiryTimers.get(String(chatroomId)));
+  pollExpiryTimers.delete(String(chatroomId));
+};
+
 // Simple deterministic hash function for creating dedupe keys from payloads
 const hashCode = (str) => {
   let hash = 0;
@@ -2273,21 +2282,67 @@ const useChatStore = create((set, get) => ({
     }));
   },
 
+  // `poll` is a Kick poll from the realtime broadcast or the poll endpoint. `remaining` is a snapshot in seconds, so the
+  // store keeps an absolute `endsAt`. Results stay up for `result_display_duration` seconds after the end; once the poll
+  // has ended, Kick reports that field as the seconds of results left. The broadcast always says `has_voted: false`;
+  // the vote recorded for the same poll is kept. `shownAt` changes only when a different poll starts.
   handlePollUpdate: (chatroomId, poll) => {
-    if (!poll?.title) return null;
+    if (!poll?.title || !Array.isArray(poll.options)) return;
+    const room = get().chatrooms.find((r) => String(r.id) === String(chatroomId));
+    if (!room) return;
 
-    set((state) => {
-      const currentPoll = state.chatrooms.find((room) => room.id === chatroomId)?.pollDetails;
+    const now = Date.now();
+    const remaining = Math.max(0, Number(poll.remaining) || 0);
+    const current = room.pollDetails;
+    // The same question asked again after the last one ended is a new poll.
+    const samePoll = Boolean(current) && pollKey(current) === pollKey(poll) && !(remaining > 0 && now >= current.endsAt);
+    const keepVote = samePoll && current.has_voted && !poll.has_voted;
+    const endsAt = samePoll && remaining === 0 ? Math.min(current.endsAt, now) : now + remaining * 1000;
+    const pollDetails = {
+      ...poll,
+      endsAt,
+      shownAt: samePoll ? current.shownAt : now,
+      has_voted: keepVote || Boolean(poll.has_voted),
+      voted_option_id: keepVote ? current.voted_option_id : (poll.voted_option_id ?? null),
+    };
 
-      return {
-        chatrooms: state.chatrooms.map((room) => {
-          if (room.id === chatroomId) {
-            return { ...room, pollDetails: currentPoll ? { ...currentPoll, ...poll } : poll };
-          }
-          return room;
-        }),
-      };
-    });
+    set((state) => ({
+      chatrooms: state.chatrooms.map((r) => (r === room ? { ...r, pollDetails } : r)),
+    }));
+
+    clearPollExpiry(chatroomId);
+    const hideAt = (remaining > 0 ? endsAt : now) + Math.max(0, Number(poll.result_display_duration) || 0) * 1000;
+    pollExpiryTimers.set(
+      String(chatroomId),
+      setTimeout(() => get().handlePollDelete(chatroomId), Math.max(0, hideAt - now)),
+    );
+  },
+
+  // Re-reads the room's poll so the counts and the account's own vote stay current. Only updates the poll already
+  // shown: a response that arrives after the poll was deleted does not bring it back.
+  refreshPoll: async (chatroomId, slug) => {
+    let response;
+    try {
+      response = await window.app.kick.getInitialPollInfo(slug);
+    } catch {
+      return;
+    }
+    const poll = response?.data?.status?.code === 200 ? response.data.data?.poll : null;
+    const current = get().chatrooms.find((room) => String(room.id) === String(chatroomId))?.pollDetails;
+    if (!poll?.title || !Array.isArray(poll.options) || !current || pollKey(current) !== pollKey(poll)) return;
+    get().handlePollUpdate(chatroomId, poll);
+  },
+
+  // Records the account's accepted vote until Kick's own counts arrive.
+  markPollVoted: (chatroomId, optionId) => {
+    set((state) => ({
+      chatrooms: state.chatrooms.map((room) => {
+        const poll = room.pollDetails;
+        if (String(room.id) !== String(chatroomId) || !poll || poll.has_voted) return room;
+        const options = poll.options.map((option) => (option.id === optionId ? { ...option, votes: option.votes + 1 } : option));
+        return { ...room, pollDetails: { ...poll, options, has_voted: true, voted_option_id: optionId } };
+      }),
+    }));
   },
 
   handlePinnedMessageDeleted: (chatroomId) => {
@@ -2307,13 +2362,11 @@ const useChatStore = create((set, get) => ({
   },
 
   handlePollDelete: (chatroomId) => {
+    clearPollExpiry(chatroomId);
     set((state) => ({
-      chatrooms: state.chatrooms.map((room) => {
-        if (room.id === chatroomId) {
-          return { ...room, pollDetails: null };
-        }
-        return room;
-      }),
+      chatrooms: state.chatrooms.map((room) =>
+        String(room.id) === String(chatroomId) && room.pollDetails ? { ...room, pollDetails: null } : room,
+      ),
     }));
   },
 

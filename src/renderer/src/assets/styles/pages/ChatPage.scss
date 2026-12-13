@@ -242,7 +242,8 @@
 // Chatters, pin and the pinned-message controls are minor actions: small, muted and dimmed at rest like the
 // chat-mode icon. The two-class prefix outranks Carbon's `.cds--btn--ghost:not([disabled]) svg`, which loads later.
 .chatStreamerInfoActions .chatMinorIconBtn.cds--btn--ghost,
-.pinnedMessageActions .chatMinorIconBtn.cds--btn--ghost {
+.pinnedMessageActions .chatMinorIconBtn.cds--btn--ghost,
+.pollActions .chatMinorIconBtn.cds--btn--ghost {
   opacity: 0.4;
   transition: opacity 0.15s ease;
 
@@ -282,291 +283,264 @@
   }
 }
 
+/** [Chat overlays] **/
+
+// The poll and the pinned message float under the header, stacked so neither covers the other.
+.chatOverlays {
+  position: absolute;
+  top: calc(var(--chat-header-height) + var(--space-03));
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: calc(100% - 2 * var(--space-03));
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-02);
+  // Only the cards take clicks; the gap between them lets the chat underneath scroll.
+  pointer-events: none;
+
+  > * {
+    pointer-events: auto;
+  }
+}
+
 /** [Poll] **/
 
+// Same surface as the pinned message: chat shows through until it is hovered or expanded.
 .poll {
   background: color-mix(in srgb, var(--cds-layer) 55%, transparent);
   backdrop-filter: blur(8px);
+  transition: background-color 0.15s ease;
   border: 1px solid var(--cds-border-subtle);
-  position: absolute;
-  margin: 0 auto;
-  left: 0;
-  right: 0;
-  width: calc(100% - 2 * var(--space-03));
-  box-shadow: 0px 4px 12px var(--poll-shadow-color);
-  top: calc(var(--chat-header-height) + var(--space-03));
+  box-shadow: var(--shadow-secondary);
   border-radius: var(--radius-03);
   display: none;
-  gap: var(--space-03);
   flex-direction: column;
+  gap: var(--space-03);
   overflow: hidden;
   padding: var(--space-04);
-  z-index: 9;
-  max-height: 80px;
-  transition:
-    max-height 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-    background-color 0.15s ease;
 
-  // Chat shows through while collapsed; reading or voting makes it solid.
   &:hover,
   &.expanded {
     background: var(--cds-layer);
   }
 
-  &.expanded {
-    max-height: 100%;
-    transition: max-height 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-
-    .pollOptions,
-    .pollFooter {
-      opacity: 1;
-    }
-
-    .pollHeader > .pollHeaderInfo > span {
-      white-space: wrap;
-    }
-  }
-
   &.open {
     display: flex;
-    flex-direction: column;
-    animation: fadeIn 0.15s ease-in-out;
-    animation-fill-mode: forwards;
   }
 
-  .pollHeader {
-    display: flex;
-    justify-content: space-between;
-    gap: var(--space-02);
+  &.expanded .pollHeaderInfo > span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 
-    > .pollHeaderInfo {
-      display: flex;
-      gap: var(--space-03);
-      flex-direction: column;
-      flex-grow: 0;
-      flex-basis: auto;
-      min-width: 0;
+.pollHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-02);
+}
 
-      h4 {
-        color: var(--text-secondary);
-      }
+.pollHeaderInfo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-01);
+  min-width: 0;
 
-      span {
-        color: var(--text-soft);
-        font-size: var(--type-title);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        transition: max-width 0.15s ease-in-out;
-      }
-    }
-
-    > .pollActions {
-      display: flex;
-      gap: var(--space-02);
-      flex: none;
-    }
+  > h4 {
+    font-size: var(--type-caption);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--cds-text-secondary);
   }
 
-  .pollOptions {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-02);
-    opacity: 0;
-    transition: opacity 0.15s ease-in-out;
+  > span {
+    font-size: var(--chat-message-font-size);
+    font-weight: 600;
+    color: var(--cds-text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
 
-    &.pollOptionsVoted {
-      button {
-        cursor: default;
-      }
-    }
+.pollActions {
+  display: flex;
+  gap: var(--space-02);
+  flex: none;
+}
+
+.pollTimer {
+  height: 4px;
+  border-radius: var(--radius-02);
+  background-color: var(--cds-field);
+  overflow: hidden;
+
+  > span {
+    display: block;
+    height: 100%;
+    background-color: var(--poll-timer-fill);
+    transition: width 1s linear;
+  }
+}
+
+.pollOptions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-02);
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.pollOption {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: var(--space-03);
+  border: 1px solid var(--cds-border-subtle);
+  border-radius: var(--radius-03);
+  background-color: var(--cds-button-secondary);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+
+  &:not(:disabled):hover {
+    background-color: var(--cds-button-secondary-hover);
   }
 
-  .pollOption {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    background-color: var(--cds-button-secondary);
-    border-radius: var(--radius-03);
-    border: 1px solid var(--cds-border-subtle);
-    padding: var(--space-03);
-    position: relative;
-    gap: var(--space-03);
-    cursor: pointer;
-    transition:
-      background-color 0.2s ease,
-      border-color 0.2s ease;
+  &:not(:disabled):active {
+    background-color: var(--cds-button-secondary-active);
+  }
 
-    &:hover {
-      background-color: var(--cds-button-secondary-hover);
-    }
+  &:focus-visible {
+    outline: 2px solid var(--cds-focus);
+    outline-offset: -2px;
+  }
 
-    &:active {
-      background-color: var(--cds-button-secondary-active);
-    }
+  &:disabled {
+    cursor: default;
+  }
 
-    &:focus-visible {
-      outline: 2px solid var(--cds-focus);
-      outline-offset: -2px;
-    }
+  &.pollOptionSelected {
+    border-color: var(--cds-focus);
+    box-shadow: inset 0 0 0 1px var(--cds-focus);
+  }
 
-    &.pollOptionVoted {
-      background-color: var(--cds-layer-selected);
-      border-color: var(--cds-border-strong);
-      cursor: default;
+  &.pollOptionVoted {
+    border-color: var(--cds-border-strong);
+    background-color: var(--cds-layer-selected);
 
-      .pollOptionBar > .pollOptionBarFill {
-        background-color: color-mix(in srgb, var(--cds-text-primary) 12%, transparent);
-      }
-    }
-
-    &.pollOptionWon {
-      background-color: color-mix(in srgb, var(--cds-support-success) 10%, transparent);
-      border-color: color-mix(in srgb, var(--cds-support-success) 50%, transparent);
-      overflow: hidden;
-
-      &:hover {
-        background-color: color-mix(in srgb, var(--cds-support-success) 10%, transparent);
-      }
-
-      .pollOptionBar > .pollOptionBarFill {
-        background-color: color-mix(in srgb, var(--cds-support-success) 22%, transparent);
-      }
-
-      .pollOptionLabel span {
-        color: var(--cds-text-primary);
-      }
-    }
-
-    .pollOptionLabel {
-      .pollOptionLabelContent {
-        display: flex;
-        align-items: center;
-        gap: var(--space-02);
-        flex-wrap: wrap;
-
-        > p {
-          color: var(--cds-text-primary);
-        }
-
-        .pollOptionLabelStatus {
-          display: flex;
-          align-items: center;
-          gap: var(--space-01);
-          border-radius: var(--radius-02);
-          font-size: 11px;
-          font-weight: 700;
-          color: var(--cds-text-primary);
-
-          #pollOptionWonLabel,
-          #pollOptionVotedLabel {
-            background-color: var(--cds-tag-background-gray);
-            border: 1px solid var(--cds-tag-border-gray);
-            font-weight: 800;
-            display: flex;
-            align-items: center;
-            width: fit-content;
-            gap: var(--space-03);
-            color: var(--cds-tag-color-gray);
-            padding: var(--space-01) var(--space-02);
-            font-size: var(--type-caption);
-            border-radius: var(--radius-02);
-          }
-
-          #pollOptionWonLabel {
-            background-color: color-mix(in srgb, var(--cds-support-success) 18%, transparent);
-            border-color: color-mix(in srgb, var(--cds-support-success) 18%, transparent);
-          }
-        }
-      }
-    }
-
-    .pollOptionBar {
-      position: absolute;
-      height: 100%;
-      left: 0;
-      right: 0;
-      z-index: 1;
-      overflow: hidden;
-
-      .pollOptionBarFill {
-        background-color: color-mix(in srgb, var(--cds-text-primary) 6%, transparent);
-        border-radius: var(--radius-03);
-        height: 100%;
-        width: 0;
-        left: 0;
-        right: 0;
-        transition: background-color 0.2s ease-in-out;
-      }
-    }
-
-    .pollOptionLabel {
-      z-index: 2;
-      display: flex;
-      justify-content: space-between;
-      flex: 1;
-      min-width: 0;
-      overflow-wrap: anywhere;
-      align-items: center;
-      font-weight: 500;
-      color: var(--cds-text-secondary);
-      transition: color 0.2s ease;
-
-      > p {
-        font-weight: 600;
-      }
+    .pollOptionBarFill {
+      background-color: color-mix(in srgb, var(--cds-text-primary) 12%, transparent);
     }
   }
 
-  .pollFooter {
-    display: flex;
-    flex-direction: column;
-    opacity: 0;
-    gap: var(--space-03);
-    transition: opacity 0.15s ease-in-out;
+  &.pollOptionWon {
+    border-color: color-mix(in srgb, var(--cds-support-success) 50%, transparent);
+    background-color: color-mix(in srgb, var(--cds-support-success) 10%, transparent);
 
-    .pollVoteButton {
-      align-self: flex-start;
+    .pollOptionBarFill {
+      background-color: color-mix(in srgb, var(--cds-support-success) 22%, transparent);
     }
+  }
+}
 
-    .pollTimer {
-      background-color: var(--cds-field);
-      border-radius: var(--radius-02);
-      width: 100%;
-      position: relative;
-      height: 12px;
+.pollOptionBar {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
 
-      span {
-        background-color: var(--poll-timer-fill);
-        height: 100%;
-        width: 40px;
-        border-radius: var(--radius-02);
-      }
-    }
+.pollOptionBarFill {
+  height: 100%;
+  background-color: color-mix(in srgb, var(--cds-text-primary) 6%, transparent);
+  transition: width 0.3s ease-out;
+}
+
+.pollOptionLabel {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-03);
+  min-width: 0;
+  font-size: var(--type-label);
+  color: var(--cds-text-secondary);
+
+  > span {
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.pollOptionLabelContent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-02);
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  > p {
+    font-size: var(--chat-message-font-size);
+    font-weight: 600;
+    color: var(--cds-text-primary);
+  }
+}
+
+.pollOptionTag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-01);
+  padding: 0 var(--space-02);
+  border-radius: var(--radius-02);
+  font-size: var(--type-caption);
+  font-weight: 600;
+  line-height: 1.5;
+  background-color: var(--cds-tag-background-gray);
+  color: var(--cds-tag-color-gray);
+
+  &.pollOptionTagWon {
+    background-color: color-mix(in srgb, var(--cds-support-success) 18%, transparent);
+    color: var(--cds-text-primary);
+  }
+}
+
+.pollFooter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-03);
+  font-size: var(--type-label);
+  color: var(--cds-text-secondary);
+
+  > .pollNotice {
+    color: var(--cds-text-error);
   }
 }
 
 /** [Pinned Message] **/
 
 .pinnedMessage {
-  position: absolute;
-  margin: 0 auto;
-  left: 0;
-  right: 0;
   background: color-mix(in srgb, var(--cds-layer) 55%, transparent);
   backdrop-filter: blur(8px);
   transition: background-color 0.15s ease;
   border: 1px solid var(--cds-border-subtle);
   box-shadow: var(--shadow-secondary);
-  width: calc(100% - 2 * var(--space-03));
-  top: calc(var(--chat-header-height) + var(--space-03));
   border-radius: var(--radius-03);
   display: none;
   gap: var(--space-02);
   flex-direction: column;
   overflow: hidden;
   padding: var(--space-04);
-  z-index: 9;
 
   &:hover,
   &.expanded {
