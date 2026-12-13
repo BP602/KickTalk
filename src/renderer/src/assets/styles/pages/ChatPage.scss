@@ -65,6 +65,11 @@
   height: var(--chat-header-height);
 }
 
+// Keeps the newest message clear of the overlaid composer when scrolled to the bottom; Chat sets the height.
+.chatComposerSpacer {
+  height: var(--chat-composer-height, 0px);
+}
+
 // Overlays the top of the message list so chat scrolls underneath the translucent header.
 .chatStreamerInfo {
   display: flex;
@@ -691,7 +696,7 @@
 /** [Scroll to Bottom Component] **/
 .chatContainer > .scrollToBottomBtn {
   position: absolute;
-  bottom: 24px;
+  bottom: calc(var(--chat-composer-height, 0px) + 24px);
   left: 0;
   right: 0;
   inline-size: max-content;

@@ -1,8 +1,11 @@
 /** [Chat Input] **/
 
+// Overlays the bottom of the message list but stops at its scrollbar, so the scrollbar runs to the pane's bottom
+// edge beside the composer. The solid background hides messages scrolled behind it.
 .chatBoxContainer {
-  position: relative;
-  flex: none;
+  position: absolute;
+  inset: auto var(--scrollbar-width) 0 0;
+  background-color: var(--bg-primary);
 }
 
 .chatTelemetryPrompt,
@@ -19,9 +22,8 @@
   flex-direction: column;
   align-items: center;
   position: relative;
-  // No top inset, and a right inset matching the message list's scrollbar: whatever sits on top (the box, or the
-  // prompt or bars above it) has its top-right corner on the scrollbar's bottom-left corner.
-  padding: 0 var(--scrollbar-width) var(--space-02) var(--space-03);
+  // No right inset: .chatBoxContainer already ends at the scrollbar's left edge.
+  padding: 0 0 var(--space-02) var(--space-03);
 
   > .chatInputContainer {
     width: 100%;
@@ -40,7 +42,7 @@
     }
   }
 
-  // The -1px margin tucks the box under a bar above it; with nothing above, it would overlap the message list.
+  // The -1px margin tucks the box under a bar above it; with nothing above, it would poke out of the composer.
   > .chatInputInfoBar:empty + .chatInputContainer {
     margin-top: 0;
   }

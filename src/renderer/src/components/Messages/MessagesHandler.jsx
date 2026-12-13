@@ -22,6 +22,9 @@ const ScrollToBottomIcon = (props) => <ArrowDownIcon size={16} weight="bold" {..
 // The streamer header overlays the list; this keeps the first message reachable below it.
 const ChatHeaderSpacer = () => <div className="chatHeaderSpacer" aria-hidden="true" />;
 
+// The composer overlays the bottom of the list; this keeps the newest message reachable above it.
+const ChatComposerSpacer = () => <div className="chatComposerSpacer" aria-hidden="true" />;
+
 const ScrollSeekPlaceholder = ({ height = 48 }) => (
   <div
     className="chatMessagePlaceholder"
@@ -187,7 +190,10 @@ const MessagesHandler = memo(
     }, [resolvedScrollSeekVelocity]);
 
     const virtuosoComponents = useMemo(
-      () => (scrollSeekConfiguration ? { Header: ChatHeaderSpacer, ScrollSeekPlaceholder } : { Header: ChatHeaderSpacer }),
+      () =>
+        scrollSeekConfiguration
+          ? { Header: ChatHeaderSpacer, Footer: ChatComposerSpacer, ScrollSeekPlaceholder }
+          : { Header: ChatHeaderSpacer, Footer: ChatComposerSpacer },
       [scrollSeekConfiguration],
     );
 
