@@ -99,4 +99,20 @@ test('clip and image links show inline previews; other links and non-images show
     await page.addStyleTag({ content: '.loaderContainer { display: none !important; }' });
     await page.screenshot({ path: process.env.KT_PREVIEW_SHOT });
   }
+
+  // A pinned message shows its previews once expanded; the collapsed pin stays one line.
+  await page.evaluate(({ roomId, clipId }) => window.__fixtureStore.getState().handlePinnedMessageCreated(roomId, {
+    message: {
+      id: 'synthetic-pin', content: `pinned https://kick.com/neutren/clips/${clipId} https://kappalol.com/ySzXKx`,
+      created_at: new Date(0).toISOString(), sender: { id: 9101, username: 'viewer-a', identity: { color: '#4a8', badges: [] } },
+    },
+    pinned_by: { id: 9001, username: 'channel-one', identity: { badges: [] } },
+  }), { roomId: ROOM.id, clipId: CLIP });
+  const pin = page.locator('.pinnedMessage');
+  await expect(pin.locator('.pinnedMessageContent a').first()).toHaveText(`kick.com/neutren/clips/${CLIP}`);
+  await expect(pin.locator('.linkPreview')).toHaveCount(0);
+  await pin.getByRole('button', { name: 'Expand Pinned Message' }).click();
+  await expect(pin.locator('.linkPreviewClip .linkPreviewTitle')).toHaveText('Crash');
+  await expect.poll(() => pin.locator('.linkPreviewImage img').evaluate((img) => img.complete && img.naturalWidth)).toBe(60);
+  if (process.env.KT_PREVIEW_SHOT) await page.screenshot({ path: process.env.KT_PREVIEW_SHOT.replace(/\.png$/, '-pin.png') });
 });

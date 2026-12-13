@@ -5,6 +5,7 @@ import { MessageParser } from "../../utils/MessageParser";
 import { CaretDownIcon, PushPinSlashIcon } from "@phosphor-icons/react";
 import dayjs from "dayjs";
 import { KickBadges } from "../Cosmetics/Badges";
+import LinkPreviews from "../Messages/LinkPreviews";
 
 const Pin = memo(
   ({ showChatters, subscriberBadges, showPinnedMessage, setShowPinnedMessage, pinDetails, chatroomName, canModerate }) => {
@@ -60,6 +61,8 @@ const Pin = memo(
             )}
           </div>
         </div>
+        {/* The collapsed pin is one line over the chat; previews appear with the rest of the details when expanded. */}
+        {isPinnedMessageOpen && <LinkPreviews content={pinDetails?.message?.content} />}
         <div className={clsx("pinnedMessageFooter", isPinnedMessageOpen && "open")}>
           <div className="pinnedMessageFooterContent">
             <span>Sent by</span>
