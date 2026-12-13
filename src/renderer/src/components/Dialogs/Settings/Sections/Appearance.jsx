@@ -259,6 +259,7 @@ const AppearanceSection = ({ settingsData, onChange }) => {
                   min={0}
                   max={100}
                   step={10}
+                  defaultValue={fallback}
                   onCommit={(value) => onChange("chatrooms", { ...settingsData?.chatrooms, [key]: value })}
                 />
               </div>

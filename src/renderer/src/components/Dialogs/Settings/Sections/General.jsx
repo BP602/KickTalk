@@ -129,6 +129,7 @@ const GeneralSection = ({ settingsData, onChange }) => {
               min={80}
               max={150}
               step={10}
+              defaultValue={100}
               onCommit={(percent) => onChange("zoomFactor", percent / 100)}
             />
           </div>

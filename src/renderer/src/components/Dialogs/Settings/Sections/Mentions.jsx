@@ -129,10 +129,11 @@ const MentionsSection = ({ settingsData, onChange }) => {
             <SettingsSlider
               id="settings-notifications-volume"
               label="Volume"
-              value={settingsData?.notifications?.volume ?? 0.1}
+              value={settingsData?.notifications?.volume ?? 0.2}
               min={0}
               max={1}
               step={0.1}
+              defaultValue={0.2}
               disabled={!settingsData?.notifications?.sound}
               onCommit={(value) => onChange("notifications", { ...settingsData?.notifications, volume: value })}
             />

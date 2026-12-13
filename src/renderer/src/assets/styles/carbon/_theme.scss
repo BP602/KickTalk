@@ -87,7 +87,7 @@
     position: absolute;
   }
 
-  // Carbon ticks the track's midpoint, which reads as a default value; no slider here has a meaningful midpoint.
+  // Carbon ticks the track's midpoint, which reads as a default value. Settings sliders move it to their real default.
   .cds--slider__track::before {
     content: none;
   }

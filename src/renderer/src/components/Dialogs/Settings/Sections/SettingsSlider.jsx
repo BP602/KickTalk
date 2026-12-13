@@ -3,7 +3,8 @@ import CarbonSlider from "../../../Shared/CarbonSlider";
 import { useDebounceCallback } from "../../../../utils/hooks";
 
 // Keep dragging responsive without writing every intermediate value to disk.
-const SettingsSlider = ({ id, label, value, min, max, step, disabled = false, showValue = true, onCommit }) => {
+// `defaultValue` places the track tick at the setting's default; without it no tick is drawn.
+const SettingsSlider = ({ id, label, value, min, max, step, defaultValue, disabled = false, showValue = true, onCommit }) => {
   const [current, setCurrent] = useState(value);
   const latest = useRef(value);
   const commitRef = useRef(onCommit);
@@ -13,6 +14,8 @@ const SettingsSlider = ({ id, label, value, min, max, step, disabled = false, sh
     300,
   );
   const decimals = (String(step).split(".")[1] || "").length;
+  const hasDefault = Number.isFinite(defaultValue) && max > min;
+  const defaultOffset = hasDefault ? `${(Math.min(max, Math.max(min, defaultValue)) - min) / (max - min) * 100}%` : undefined;
 
   useEffect(() => {
     latest.current = value;
@@ -20,7 +23,9 @@ const SettingsSlider = ({ id, label, value, min, max, step, disabled = false, sh
   }, [value]);
 
   return (
-    <div className="settingsCarbonSlider">
+    <div
+      className={hasDefault ? "settingsCarbonSlider hasDefault" : "settingsCarbonSlider"}
+      style={hasDefault ? { "--slider-default": defaultOffset } : undefined}>
       <CarbonSlider
         id={id}
         labelText={label}

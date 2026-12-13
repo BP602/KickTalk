@@ -99,6 +99,7 @@ const PerformanceSection = ({ settingsData, onChange }) => {
               min={0}
               max={1000}
               step={100}
+              defaultValue={0}
               disabled={!settingsData?.chatrooms?.batching}
               onCommit={(value) => onChange("chatrooms", { ...settingsData?.chatrooms, batchingInterval: value })}
             />
@@ -136,6 +137,7 @@ const PerformanceSection = ({ settingsData, onChange }) => {
               min={0}
               max={2000}
               step={50}
+              defaultValue={DEFAULT_SCROLL_SEEK_VELOCITY}
               showValue={false}
               onCommit={(value) => {
                 const nextValue = Number(value);
