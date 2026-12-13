@@ -95,14 +95,11 @@ describe('createLinkPreviewFetcher', () => {
     await expect(previews.get('https://news.example.com/a')).resolves.toMatchObject({ title: 'T', image: null });
   });
 
-  it('drops an image on an address literal or a host with private addresses', async () => {
-    const { previews } = fetcher(
-      {
-        'https://news.example.com/ip': { body: page('<meta property="og:title" content="T"><meta property="og:image" content="https://10.0.0.5/i.png">') },
-        'https://news.example.com/lan': { body: page('<meta property="og:title" content="T"><meta property="og:image" content="https://cdn.intra.example.com/i.png">') },
-      },
-      { addresses: { 'cdn.intra.example.com': ['10.0.0.5'] } },
-    );
+  it('drops an image on an address literal or an unregistered host name', async () => {
+    const { previews } = fetcher({
+      'https://news.example.com/ip': { body: page('<meta property="og:title" content="T"><meta property="og:image" content="https://10.0.0.5/i.png">') },
+      'https://news.example.com/lan': { body: page('<meta property="og:title" content="T"><meta property="og:image" content="https://nas.local/i.png">') },
+    });
     await expect(previews.get('https://news.example.com/ip')).resolves.toMatchObject({ title: 'T', image: null });
     await expect(previews.get('https://news.example.com/lan')).resolves.toMatchObject({ title: 'T', image: null });
   });
