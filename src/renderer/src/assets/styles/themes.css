@@ -21,6 +21,9 @@
   --chat-line-height: 28px;
   --chat-emote-size: 28px;
 
+  /* Native scrollbar width; the chat composer's right inset matches it so the box ends where the scrollbar starts. */
+  --scrollbar-width: 10px;
+
   /* Carbon controls are square; every app surface follows them. Round status dots use 50% literals. */
   --radius-01: 0;
   --radius-02: 0;

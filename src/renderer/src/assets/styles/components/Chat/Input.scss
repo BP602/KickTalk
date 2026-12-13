@@ -19,7 +19,8 @@
   flex-direction: column;
   align-items: center;
   position: relative;
-  padding: var(--space-02) var(--space-03);
+  // The right inset matches the message list's scrollbar, so the box ends where the scrollbar starts.
+  padding: var(--space-02) var(--scrollbar-width) var(--space-02) var(--space-03);
 
   > .chatInputContainer {
     width: 100%;
@@ -364,7 +365,7 @@
 }
 
 *::-webkit-scrollbar {
-  width: 10px;
+  width: var(--scrollbar-width);
 }
 
 *::-webkit-scrollbar-thumb {
