@@ -231,8 +231,8 @@ const ChatPage = () => {
     }
   };
 
-  // A split pane's title menu puts another room in that pane. The main room, or a room in another split,
-  // trades places with the pane's room; each pane keeps its size.
+  // Puts another room in a split pane. The main room, or a room in another split, trades places with
+  // the pane's room; each pane keeps its size.
   const handleChangeSplitRoom = (chatroomId, newChatroomId) => {
     if (newChatroomId === chatroomId) return;
     if (newChatroomId === activeChatroomId) {
@@ -242,6 +242,25 @@ const ChatPage = () => {
     layoutRef.current = swapPaneKeys(layoutRef.current, paneKey(chatroomId), paneKey(newChatroomId));
     replaceInSplitPane(chatroomId, newChatroomId);
   };
+
+  // Tab clicks change the pane whose composer was last focused: main, or the split's room. The target
+  // follows its pane, so it falls back to main once that split closes. Only the target's composer focuses
+  // itself on mount, so a swap that remounts two panes keeps the target.
+  const [focusedSplitId, setFocusedSplitId] = useState(null);
+  const targetSplitId = splitPaneChatrooms.includes(focusedSplitId) ? focusedSplitId : null;
+  const handlePaneFocus = (splitChatroomId) => (event) => {
+    if (event.target.closest(".chatBoxContainer")) setFocusedSplitId(splitChatroomId);
+  };
+  const handleTabSelect = (newChatroomId) => {
+    if (targetSplitId == null) {
+      handleChatroomSwitch(newChatroomId);
+      return;
+    }
+    handleChangeSplitRoom(targetSplitId, newChatroomId);
+    setFocusedSplitId(newChatroomId);
+  };
+  const paneTargetClass = (splitChatroomId) =>
+    splitPaneChatrooms.length > 0 && splitChatroomId === targetSplitId ? "chatPaneTarget" : undefined;
 
   // Double-clicking a divider evens out the two panes beside it. The library's hit area is wider than the
   // handle, so the click can land on a pane; the handle under the pointer is the one not "inactive".
@@ -288,7 +307,12 @@ const ChatPage = () => {
       />
       <div className="chatWrapper">
         <div className="chatNavigation">
-          <Navbar currentChatroomId={activeChatroomId} onSelectChatroom={handleChatroomSwitch} />
+          <Navbar
+            currentChatroomId={activeChatroomId}
+            onSelectChatroom={handleChatroomSwitch}
+            selectedChatroomId={targetSplitId ?? activeChatroomId}
+            onTabSelect={handleTabSelect}
+          />
           <AddChatroomDialog open={addChatroomOpen} onOpenChange={setAddChatroomOpen} onChatroomAdded={handleChatroomSwitch} />
         </div>
 
@@ -300,7 +324,13 @@ const ChatPage = () => {
             style={{ minWidth: groupMinWidth }}
             onLayout={(sizes) => handleLayout(paneKeys, sizes)}>
             {/* The library uses a panel id as the element's DOM id; "main" would match the app root's #main styles. */}
-            <Panel id="chatPane-main" order={0} defaultSize={paneSizes[0]} minSize={minPaneSize}>
+            <Panel
+              id="chatPane-main"
+              order={0}
+              defaultSize={paneSizes[0]}
+              minSize={minPaneSize}
+              className={paneTargetClass(null)}
+              onFocus={handlePaneFocus(null)}>
               {activeChatroomId && activeChatroomId !== "mentions" ? (
                 <Chat
                   chatroomId={activeChatroomId}
@@ -312,6 +342,7 @@ const ChatPage = () => {
                   showCloseButton={splitPaneChatrooms.length > 0}
                   closeLabel="Close main pane"
                   onClose={handleCloseMainPanel}
+                  autoFocus={targetSplitId == null}
                 />
               ) : activeChatroomId === "mentions" ? (
                 <Mentions
@@ -337,7 +368,9 @@ const ChatPage = () => {
                   id={`chatPane-slot-${index + 1}`}
                   order={index + 1}
                   defaultSize={paneSizes[index + 1]}
-                  minSize={minPaneSize}>
+                  minSize={minPaneSize}
+                  className={paneTargetClass(chatroomId)}
+                  onFocus={handlePaneFocus(chatroomId)}>
                   <SplitPaneChat
                     key={chatroomId}
                     chatroomId={chatroomId}
@@ -346,7 +379,7 @@ const ChatPage = () => {
                     settings={settings}
                     updateSettings={updateSettings}
                     onClose={() => removeFromSplitPane(chatroomId)}
-                    onChangeRoom={(newChatroomId) => handleChangeSplitRoom(chatroomId, newChatroomId)}
+                    autoFocus={chatroomId === targetSplitId}
                   />
                 </Panel>
               </Fragment>

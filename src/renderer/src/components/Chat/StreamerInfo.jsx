@@ -12,7 +12,6 @@ import Predictions from "./Predictions";
 import { convertDateToHumanReadable } from "../../utils/ChatUtils";
 import StreamerCardImage from "./StreamerCardImage";
 import StreamTitle from "./StreamTitle";
-import RoomSwitcher from "./RoomSwitcher";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -38,7 +37,6 @@ const StreamerInfo = memo(
     showCloseButton,
     closeLabel = "Close split pane",
     onClose,
-    onChangeRoom,
   }) => {
     const [showPinnedMessage, setShowPinnedMessage] = useState(true);
     const [showPoll, setShowPoll] = useState(true);
@@ -148,11 +146,7 @@ const StreamerInfo = memo(
         <ContextMenuTrigger>
           <div className="chatStreamerInfo">
             <div className="chatStreamerInfoContent">
-              {onChangeRoom ? (
-                <RoomSwitcher chatroomId={chatroomId} name={streamerData?.user?.username} onChangeRoom={onChangeRoom} />
-              ) : (
-                <span className="streamerName">{streamerData?.user?.username}</span>
-              )}
+              <span className="streamerName">{streamerData?.user?.username}</span>
             </div>
 
             <div

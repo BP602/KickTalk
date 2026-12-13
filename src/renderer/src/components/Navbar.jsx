@@ -7,7 +7,14 @@ import { monitorForElements } from "@atlaskit/pragmatic-drag-and-drop/element/ad
 import { autoScrollForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element";
 import ChatroomTab from "./Navbar/ChatroomTab";
 
-const Navbar = ({ currentChatroomId, onSelectChatroom }) => {
+// `currentChatroomId` is the main pane's room. With split panes, the highlighted tab and tab clicks
+// belong to the pane whose composer was last focused: `selectedChatroomId` and `onTabSelect`.
+const Navbar = ({
+  currentChatroomId,
+  onSelectChatroom,
+  selectedChatroomId = currentChatroomId,
+  onTabSelect = onSelectChatroom,
+}) => {
   const { settings } = useSettings();
   const removeChatroom = useChatStore((state) => state.removeChatroom);
   const renameChatroom = useChatStore((state) => state.renameChatroom);
@@ -193,8 +200,8 @@ const Navbar = ({ currentChatroomId, onSelectChatroom }) => {
               key={chatroom.id}
               chatroom={chatroom}
               index={index}
-              currentChatroomId={currentChatroomId}
-              onSelectChatroom={onSelectChatroom}
+              currentChatroomId={selectedChatroomId}
+              onSelectChatroom={onTabSelect}
               onRemoveChatroom={handleRemoveChatroom}
               onRename={handleRename}
               editingChatroomId={editingChatroomId}

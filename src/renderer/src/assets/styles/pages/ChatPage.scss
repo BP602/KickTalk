@@ -60,6 +60,16 @@
   );
 }
 
+// With split panes, the pane that tab clicks change gets the active tab's underline under its header.
+.chatPaneTarget .chatStreamerInfo::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--cds-border-interactive);
+  pointer-events: none;
+}
+
 // Keeps the oldest loaded message clear of the overlaid header when scrolled to the top.
 .chatHeaderSpacer {
   height: var(--chat-header-height);
@@ -108,38 +118,6 @@
       text-overflow: ellipsis;
       font-weight: 600;
       color: var(--cds-text-secondary);
-    }
-
-    // A split pane's title opens the menu that puts another room in the pane.
-    .streamerNameButton {
-      display: inline-flex;
-      align-items: center;
-      gap: var(--space-02);
-      min-width: 0;
-      padding: 0;
-      border: 0;
-      background: none;
-      font: inherit;
-      color: var(--cds-text-secondary);
-      cursor: pointer;
-
-      > svg {
-        flex: none;
-      }
-
-      &:hover,
-      &[aria-expanded="true"] {
-        color: var(--cds-text-primary);
-
-        .streamerName {
-          color: var(--cds-text-primary);
-        }
-      }
-
-      &:focus-visible {
-        outline: 2px solid var(--cds-focus);
-        outline-offset: 2px;
-      }
     }
   }
 

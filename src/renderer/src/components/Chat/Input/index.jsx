@@ -1237,7 +1237,7 @@ const ReplyHandler = ({ chatroomId, getReplyData, clearReplyData, allStvEmotes, 
 };
 
 const ChatInput = memo(
-  ({ chatroomId, composerId, isReplyThread = false, replyMessage = {}, settings }) => {
+  ({ chatroomId, composerId, isReplyThread = false, replyMessage = {}, settings, autoFocus = true }) => {
     const { updateSettings: updateAppSettings } = useSettings();
     const sendMessage = useChatStore((state) => state.sendMessage);
     const sendReply = useChatStore((state) => state.sendReply);
@@ -1573,7 +1573,7 @@ const ChatInput = memo(
               chatInputRef={chatInputRef}
             />
             <HistoryPlugin />
-            <AutoFocusPlugin />
+            {autoFocus && <AutoFocusPlugin />}
           </LexicalComposer>
         </div>
       </div>

@@ -22,7 +22,7 @@ const Chat = ({
   showCloseButton,
   closeLabel,
   onClose,
-  onChangeRoom,
+  autoFocus,
 }) => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
@@ -88,7 +88,6 @@ const Chat = ({
         showCloseButton={showCloseButton}
         closeLabel={closeLabel}
         onClose={onClose}
-        onChangeRoom={onChangeRoom}
       />
 
       <div className="chatBody">
@@ -109,7 +108,7 @@ const Chat = ({
         </ComposerIdentityContext.Provider>
       </div>
       <div className="chatBoxContainer">
-        <ChatInput chatroomId={chatroomId} composerId={composerId} settings={settings} />
+        <ChatInput chatroomId={chatroomId} composerId={composerId} settings={settings} autoFocus={autoFocus} />
       </div>
     </div>
   );
