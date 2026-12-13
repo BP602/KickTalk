@@ -35,14 +35,17 @@ for (const [name, fn] of Object.entries(overrides)) {
 
 app.commandLine.appendSwitch('proxy-server', 'http://127.0.0.1:9');
 
-app.whenReady().then(() => {
-  session.defaultSession.webRequest.onBeforeRequest(
-    { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
-    (details, callback) => callback({ cancel: !LOOPBACK_HOSTS.has(new URL(details.url).hostname) }),
-  );
-});
+const isolate = () => session.defaultSession.webRequest.onBeforeRequest(
+  { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
+  (details, callback) => callback({ cancel: !LOOPBACK_HOSTS.has(new URL(details.url).hostname) }),
+);
+app.whenReady().then(isolate);
 
 require(path.join(__dirname, '..', '..', 'out', 'main', 'index.js'));
+
+// The app installs its own listener (the image request guard) when ready, and a session keeps only one, so isolation
+// goes back on after it, before the event loop can deliver any request.
+app.whenReady().then(isolate);
 
 ipcMain.removeHandler('kick:realtime:set-rooms');
 ipcMain.handle('kick:realtime:set-rooms', () => []);
