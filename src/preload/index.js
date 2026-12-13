@@ -554,6 +554,11 @@ if (process.contextIsolated) {
         },
       },
 
+      // Open Graph previews for chat links ("All links" previews), fetched in main
+      linkPreview: {
+        get: (url) => ipcRenderer.invoke("linkPreview:get", url),
+      },
+
       // Kick API
       kick: {
         realtime: {

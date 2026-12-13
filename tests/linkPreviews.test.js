@@ -28,6 +28,23 @@ describe('linkPreviewsFor', () => {
     const content = `(https://kappalol.com/a), https://kappalol.com/a. https://kick.com/x/clips/${CLIP}! https://i.imgur.com/b.png`;
     expect(linkPreviewsFor(content).map((preview) => preview.key)).toEqual(['https://kappalol.com/a', CLIP]);
   });
+
+  it('follows the Link Previews setting', () => {
+    const content = `https://kappalol.com/a https://kick.com/x/clips/${CLIP} https://www.youtube.com/watch?v=abc`;
+    expect(linkPreviewsFor(content, 'off')).toEqual([]);
+    expect(linkPreviewsFor(content, 'clips').map(({ kind }) => kind)).toEqual(['clip']);
+    expect(linkPreviewsFor(content, 'images').map(({ kind }) => kind)).toEqual(['image', 'clip']);
+    expect(linkPreviewsFor(`https://www.youtube.com/watch?v=abc ${content}`, 'full')).toEqual([
+      { kind: 'page', key: 'https://www.youtube.com/watch?v=abc', url: 'https://www.youtube.com/watch?v=abc' },
+      { kind: 'image', key: 'https://kappalol.com/a', url: 'https://kappalol.com/a' },
+    ]);
+  });
+
+  it('previews pages only for https links to domain names', () => {
+    const links = 'http://news.example.com/a https://192.168.1.1/ https://[::1]/ https://router/ https://example.com:8443/ https://u:p@example.com/';
+    expect(linkPreviewsFor(links, 'full')).toEqual([]);
+    expect(linkPreviewsFor('https://kick.com/neutren', 'full')).toMatchObject([{ kind: 'page' }]);
+  });
 });
 
 describe('getClipInfo', () => {

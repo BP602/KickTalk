@@ -22,9 +22,22 @@ const clipIdOf = (url) => {
   return clipId && kickClipIdPattern.test(clipId) ? clipId : null;
 };
 
-// The previews for a message: Kick clips and allowlisted https images, in message order, once each, at most two.
-export const linkPreviewsFor = (content) => {
-  if (typeof content !== "string" || !content.includes("http")) return [];
+// Main checks the full rules (registered domain, public addresses); this skips links it would refuse anyway.
+const isPageCandidate = (url) =>
+  !url.port && !url.username && url.hostname.includes(".") && !/^[\d.]+$/.test(url.hostname) && !url.hostname.startsWith("[");
+
+const previewFor = (url, href, mode) => {
+  const clipId = clipIdOf(url);
+  if (clipId) return { kind: "clip", key: clipId, url: href, clipId };
+  if (mode === "clips") return null;
+  if (imagePreviewHosts.has(url.hostname) && url.pathname.length > 1) return { kind: "image", key: url.href, url: url.href };
+  return mode === "full" && isPageCandidate(url) ? { kind: "page", key: url.href, url: url.href } : null;
+};
+
+// The previews for a message, in message order, once each, at most two. The mode is the Link Previews setting:
+// "off", "clips" (Kick clips), "images" (clips and allowlisted https images) or "full" (also any other https page).
+export const linkPreviewsFor = (content, mode = "images") => {
+  if (mode === "off" || typeof content !== "string" || !content.includes("http")) return [];
   const previews = [];
   const seen = new Set();
   for (const match of content.matchAll(urlRegex)) {
@@ -37,12 +50,7 @@ export const linkPreviewsFor = (content) => {
       continue;
     }
     if (url.protocol !== "https:") continue;
-    const clipId = clipIdOf(url);
-    const preview = clipId
-      ? { kind: "clip", key: clipId, url: href, clipId }
-      : imagePreviewHosts.has(url.hostname) && url.pathname.length > 1
-        ? { kind: "image", key: url.href, url: url.href }
-        : null;
+    const preview = previewFor(url, href, mode);
     if (!preview || seen.has(preview.key)) continue;
     seen.add(preview.key);
     previews.push(preview);

@@ -1,29 +1,53 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { linkPreviewsFor } from "../../utils/linkPreviews";
 
-// Clip lookups per clip id, kept for the window's life so remounted rows (the chat list is virtualized) neither
-// refetch nor flash a placeholder. A failed lookup is kept as null: that clip shows no preview.
-const clipResults = new Map();
-const clipRequests = new Map();
-const MAX_CACHED_CLIPS = 200;
+// Clip and page lookups, kept for the window's life so remounted rows (the chat list is virtualized) neither refetch
+// nor flash a placeholder. A failed lookup is kept as null: that link shows no preview.
+const loaders = {
+  clip: (clipId) => window.app.kick.getClipInfo(clipId),
+  page: (url) => window.app.linkPreview.get(url),
+};
+const lookupResults = new Map();
+const lookupRequests = new Map();
+const MAX_CACHED_LOOKUPS = 200;
 
-const fetchClip = (clipId) => {
-  if (!clipRequests.has(clipId)) {
+const lookup = (key, load) => {
+  if (!lookupRequests.has(key)) {
     const request = Promise.resolve()
-      .then(() => window.app.kick.getClipInfo(clipId))
+      .then(load)
       .catch(() => null)
-      .then((clip) => {
-        clipResults.set(clipId, clip);
-        if (clipResults.size > MAX_CACHED_CLIPS) {
-          const oldest = clipResults.keys().next().value;
-          clipResults.delete(oldest);
-          clipRequests.delete(oldest);
+      .then((result) => {
+        lookupResults.set(key, result);
+        if (lookupResults.size > MAX_CACHED_LOOKUPS) {
+          const oldest = lookupResults.keys().next().value;
+          lookupResults.delete(oldest);
+          lookupRequests.delete(oldest);
         }
-        return clip;
+        return result;
       });
-    clipRequests.set(clipId, request);
+    lookupRequests.set(key, request);
   }
-  return clipRequests.get(clipId);
+  return lookupRequests.get(key);
+};
+
+// undefined while loading, then the result or null.
+const useLookup = (kind, arg) => {
+  const key = `${kind}:${arg}`;
+  const [result, setResult] = useState(() => lookupResults.get(key));
+
+  useEffect(() => {
+    if (lookupResults.has(key)) {
+      setResult(lookupResults.get(key));
+      return;
+    }
+    let current = true;
+    lookup(key, () => loaders[kind](arg)).then((value) => current && setResult(value));
+    return () => {
+      current = false;
+    };
+  }, [key, kind, arg]);
+
+  return result;
 };
 
 const failedImages = new Set();
@@ -35,20 +59,7 @@ const formatDuration = (seconds) => {
 };
 
 const ClipPreview = ({ url, clipId }) => {
-  const [clip, setClip] = useState(() => clipResults.get(clipId));
-
-  useEffect(() => {
-    if (clipResults.has(clipId)) {
-      setClip(clipResults.get(clipId));
-      return;
-    }
-    let current = true;
-    fetchClip(clipId).then((result) => current && setClip(result));
-    return () => {
-      current = false;
-    };
-  }, [clipId]);
-
+  const clip = useLookup("clip", clipId);
   if (clip === null) return null;
 
   const meta = clip && [clip.channel, clip.views !== null && `${compactNumber.format(clip.views)} views`].filter(Boolean);
@@ -92,21 +103,51 @@ const ImagePreview = ({ url }) => {
   );
 };
 
+// Any other https link ("All links"): the page's Open Graph title and picture, fetched by main. A link that turns out
+// to be an image shows as one.
+const PagePreview = ({ url }) => {
+  const page = useLookup("page", url);
+  const [imageFailed, setImageFailed] = useState(false);
+  if (page === null) return null;
+  if (page?.kind === "image") return <ImagePreview url={page.url} />;
+
+  const host = new URL(url).hostname.replace(/^www\./, "");
+  const showThumb = !page || (page.image && !imageFailed);
+
+  return (
+    <a
+      className={page ? "linkPreview linkPreviewPage" : "linkPreview linkPreviewPage loading"}
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      title={page?.title || url}>
+      {showThumb && (
+        <span className="linkPreviewThumb">
+          {page && <img src={page.image} alt="" referrerPolicy="no-referrer" onError={() => setImageFailed(true)} />}
+        </span>
+      )}
+      <span className="linkPreviewInfo">
+        <span className="linkPreviewTitle">{page ? page.title || host : "Loading preview…"}</span>
+        <span className="linkPreviewMeta">{page?.siteName || host}</span>
+      </span>
+    </a>
+  );
+};
+
+const previewComponents = { clip: ClipPreview, image: ImagePreview, page: PagePreview };
+
 // Inline previews under a chat message. Each preview has a fixed height from its first render, so the chat
-// list does not move when the image or the clip details arrive.
-const LinkPreviews = memo(({ content }) => {
-  const previews = useMemo(() => linkPreviewsFor(content), [content]);
+// list does not move when the image or the details arrive. mode is the Link Previews setting.
+const LinkPreviews = memo(({ content, mode = "images" }) => {
+  const previews = useMemo(() => linkPreviewsFor(content, mode), [content, mode]);
   if (!previews.length) return null;
 
   return (
     <div className="linkPreviews">
-      {previews.map((preview) =>
-        preview.kind === "clip" ? (
-          <ClipPreview key={preview.key} url={preview.url} clipId={preview.clipId} />
-        ) : (
-          <ImagePreview key={preview.key} url={preview.url} />
-        ),
-      )}
+      {previews.map(({ kind, key, url, clipId }) => {
+        const Preview = previewComponents[kind];
+        return <Preview key={key} url={url} clipId={clipId} />;
+      })}
     </div>
   );
 });

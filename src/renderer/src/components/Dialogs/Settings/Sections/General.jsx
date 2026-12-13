@@ -36,6 +36,13 @@ const QUALITY_OPTIONS = ["best", "1080p60", "1080p", "720p60", "720p", "480p", "
   (value) => ({ value, label: value }),
 );
 
+const LINK_PREVIEW_OPTIONS = [
+  { value: "off", label: "Off" },
+  { value: "clips", label: "Kick clips" },
+  { value: "images", label: "Clips and images" },
+  { value: "full", label: "All links" },
+];
+
 const optionToString = (item) => item?.label ?? "";
 
 // Keep dragging responsive without writing every intermediate value to disk.
@@ -527,6 +534,40 @@ const ChatroomSection = ({ settingsData, onChange }) => {
                   ...settingsData?.chatrooms,
                   showInfoBar: checked,
                 })
+              }
+            />
+          </div>
+        </div>
+        <div className="settingsItem">
+          <div
+            className={clsx("settingSwitchItem", {
+              active: (settingsData?.chatrooms?.linkPreviews ?? "images") !== "off",
+            })}>
+            <div className="settingsItemTitleWithInfo">
+              <span className="settingsItemTitle">Link Previews</span>
+              <SettingsInfo label="Link Previews">
+                <p>
+                  Show previews under chat links. <b>Kick clips</b>: clip cards. <b>Clips and images</b>: also images from
+                  known image hosts (kappalol, imgur, Discord). <b>All links</b>: also a title and picture for any other
+                  https link.
+                </p>
+                <p>Previews load from your computer, so linked sites see your IP address. With All links that is every site linked in chat.</p>
+              </SettingsInfo>
+            </div>
+
+            <Dropdown
+              id="settings-link-previews"
+              titleText="Link Previews"
+              label="Link Previews"
+              className="settingsCarbonControl settingsCarbonDropdown"
+              size="sm"
+              hideLabel
+              autoAlign
+              items={LINK_PREVIEW_OPTIONS}
+              itemToString={optionToString}
+              selectedItem={LINK_PREVIEW_OPTIONS.find(({ value }) => value === (settingsData?.chatrooms?.linkPreviews ?? "images"))}
+              onChange={({ selectedItem }) =>
+                selectedItem && onChange("chatrooms", { ...settingsData?.chatrooms, linkPreviews: selectedItem.value })
               }
             />
           </div>

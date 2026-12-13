@@ -182,7 +182,7 @@ const RegularMessage = memo(
 
         <div className="chatMessageContent">{messageContent}</div>
 
-        {!message.deleted && <LinkPreviews content={message.content} />}
+        {!message.deleted && <LinkPreviews content={message.content} mode={settings?.chatrooms?.linkPreviews} />}
 
         {message.isOptimistic && message.state === "failed" ? (
           <div className="chatMessageFailure">

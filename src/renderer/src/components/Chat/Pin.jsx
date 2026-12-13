@@ -8,7 +8,7 @@ import { KickBadges } from "../Cosmetics/Badges";
 import LinkPreviews from "../Messages/LinkPreviews";
 
 const Pin = memo(
-  ({ showChatters, subscriberBadges, showPinnedMessage, setShowPinnedMessage, pinDetails, chatroomName, canModerate }) => {
+  ({ showChatters, subscriberBadges, showPinnedMessage, setShowPinnedMessage, pinDetails, chatroomName, canModerate, linkPreviewMode }) => {
     if (!pinDetails) return null;
     const [isPinnedMessageOpen, setIsPinnedMessageOpen] = useState(false);
 
@@ -62,7 +62,7 @@ const Pin = memo(
           </div>
         </div>
         {/* The collapsed pin is one line over the chat; previews appear with the rest of the details when expanded. */}
-        {isPinnedMessageOpen && <LinkPreviews content={pinDetails?.message?.content} />}
+        {isPinnedMessageOpen && <LinkPreviews content={pinDetails?.message?.content} mode={linkPreviewMode} />}
         <div className={clsx("pinnedMessageFooter", isPinnedMessageOpen && "open")}>
           <div className="pinnedMessageFooterContent">
             <span>Sent by</span>
@@ -89,7 +89,8 @@ const Pin = memo(
       prevProps.pinDetails === nextProps.pinDetails &&
       prevProps.showPinnedMessage === nextProps.showPinnedMessage &&
       prevProps.chatroomName === nextProps.chatroomName &&
-      prevProps.canModerate === nextProps.canModerate
+      prevProps.canModerate === nextProps.canModerate &&
+      prevProps.linkPreviewMode === nextProps.linkPreviewMode
     );
   },
 );
