@@ -60,16 +60,6 @@
   );
 }
 
-// With split panes, the pane that tab clicks change gets the active tab's underline under its header.
-.chatPaneTarget .chatStreamerInfo::after {
-  content: "";
-  position: absolute;
-  inset: auto 0 0;
-  height: 2px;
-  background: var(--cds-border-interactive);
-  pointer-events: none;
-}
-
 // Keeps the oldest loaded message clear of the overlaid header when scrolled to the top.
 .chatHeaderSpacer {
   height: var(--chat-header-height);

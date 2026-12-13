@@ -259,8 +259,6 @@ const ChatPage = () => {
     handleChangeSplitRoom(targetSplitId, newChatroomId);
     setFocusedSplitId(newChatroomId);
   };
-  const paneTargetClass = (splitChatroomId) =>
-    splitPaneChatrooms.length > 0 && splitChatroomId === targetSplitId ? "chatPaneTarget" : undefined;
 
   // Double-clicking a divider evens out the two panes beside it. The library's hit area is wider than the
   // handle, so the click can land on a pane; the handle under the pointer is the one not "inactive".
@@ -329,7 +327,6 @@ const ChatPage = () => {
               order={0}
               defaultSize={paneSizes[0]}
               minSize={minPaneSize}
-              className={paneTargetClass(null)}
               onFocus={handlePaneFocus(null)}>
               {activeChatroomId && activeChatroomId !== "mentions" ? (
                 <Chat
@@ -369,7 +366,6 @@ const ChatPage = () => {
                   order={index + 1}
                   defaultSize={paneSizes[index + 1]}
                   minSize={minPaneSize}
-                  className={paneTargetClass(chatroomId)}
                   onFocus={handlePaneFocus(chatroomId)}>
                   <SplitPaneChat
                     key={chatroomId}
