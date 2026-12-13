@@ -45,7 +45,7 @@ import { isModeEnabled, chatModeMatches } from "../../../utils/ChatUtils";
 import { recordChatModeFeatureUsage } from "../../../telemetry/chatModeTelemetry";
 import { useAccessibleKickEmotes } from "./useAccessibleKickEmotes";
 import { useSettings } from "../../../providers/SettingsProvider";
-import { isReplyForComposer } from "../composerIdentity";
+import { isReplyForComposer, MAIN_COMPOSER_ID } from "../composerIdentity";
 import { getChatSendFailure } from "../../../utils/chatErrors";
 
 const onError = (error) => {
@@ -1488,7 +1488,8 @@ const ChatInput = memo(
     return (
       <div className="chatInputWrapper">
         <div className="chatInputInfoBar">
-          {showTelemetryPrompt && (
+          {/* One analytics prompt per window: only the main panel's composer shows it. */}
+          {showTelemetryPrompt && composerId === MAIN_COMPOSER_ID && (
             <div className="chatTelemetryPrompt" role="alert">
               <IconButton
                 kind="ghost"

@@ -22,6 +22,9 @@
   flex-direction: column;
   min-height: 0;
   display: flex;
+  // Panes keep a minimum width; a window too narrow for all of them scrolls the pane area sideways.
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .chatContainer {
@@ -92,7 +95,7 @@
   }
 
   .chatStreamerInfoContent {
-    flex: 0 1 25%;
+    flex: 0 1 auto;
     min-width: 0;
     display: flex;
     align-items: center;

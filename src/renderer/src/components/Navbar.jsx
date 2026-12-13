@@ -32,6 +32,9 @@ const Navbar = ({ currentChatroomId, onSelectChatroom }) => {
     const currentIndex = orderedChatrooms.findIndex((chatroom) => chatroom.id === chatroomId);
     await removeChatroom(chatroomId);
 
+    // Removing a background tab keeps the room in the main panel.
+    if (chatroomId !== currentChatroomId) return;
+
     // Get the remaining chatrooms after removal
     const remainingChatrooms = orderedChatrooms.filter((chatroom) => chatroom.id !== chatroomId);
 
@@ -75,12 +78,13 @@ const Navbar = ({ currentChatroomId, onSelectChatroom }) => {
     });
   }, [orderedChatrooms, reorderChatrooms]);
 
-  // Select first chatroom on mount if no chatroom is currently selected
+  // Select a chatroom when none is selected, preferring one that is not already in a split pane
   useEffect(() => {
     if (orderedChatrooms.length > 0 && !currentChatroomId) {
-      onSelectChatroom(orderedChatrooms[0].id);
+      const room = orderedChatrooms.find((chatroom) => !splitPaneChatrooms.includes(chatroom.id)) ?? orderedChatrooms[0];
+      onSelectChatroom(room.id);
     }
-  }, [orderedChatrooms, currentChatroomId, onSelectChatroom]);
+  }, [orderedChatrooms, currentChatroomId, onSelectChatroom, splitPaneChatrooms]);
 
   // Setup horizontal mouse wheel scrolling
   useEffect(() => {
@@ -201,7 +205,11 @@ const Navbar = ({ currentChatroomId, onSelectChatroom }) => {
               renameInputRef={renameInputRef}
               settings={settings}
               onOpenInSplitPane={handleOpenInSplitPane}
-              canOpenInSplitPane={canAcceptMoreSplitPanes}
+              canOpenInSplitPane={
+                canAcceptMoreSplitPanes &&
+                chatroom.id !== currentChatroomId &&
+                !splitPaneChatrooms.includes(chatroom.id)
+              }
             />
           ))}
         </div>

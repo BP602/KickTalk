@@ -1,8 +1,8 @@
 import "@assets/styles/pages/ChatPage.scss";
-import { useState, useEffect, useRef, Fragment } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, Fragment } from "react";
 import { useShallow } from "zustand/shallow";
 import { useSettings } from "../providers/SettingsProvider";
-import useChatStore, { MAX_SPLIT_PANE_COUNT } from "../providers/ChatProvider";
+import useChatStore from "../providers/ChatProvider";
 import Chat from "../components/Chat";
 import { MAIN_COMPOSER_ID } from "../components/Chat/composerIdentity";
 import Navbar from "../components/Navbar";
@@ -13,6 +13,28 @@ import SplitPaneChat from "../components/SplitPaneChat";
 import AddChatroomDialog from "../components/AddChatroomDialog";
 import { PanelGroup, Panel, PanelResizeHandle } from "react-resizable-panels";
 import { useStvPresenceTracking } from "../utils/stvChannelPresence";
+import {
+  MAIN_PANE_KEY,
+  MIN_PANE_WIDTH_PX,
+  minPaneSizePercent,
+  nextPaneSizes,
+  paneKey,
+  readSavedLayout,
+  renamePaneKey,
+  saveLayout,
+} from "../utils/splitPaneLayout";
+
+// Matches `.resize-handle { width: var(--space-02) }`.
+const RESIZE_HANDLE_WIDTH_PX = 4;
+const LAYOUT_SAVE_DELAY_MS = 150;
+
+// The main room saved with the split layout, if it can be shown next to the restored splits.
+const restoredMainChatroom = (saved) => {
+  const { chatrooms, splitPaneChatrooms } = useChatStore.getState();
+  const id = saved?.mainChatroomId;
+  if (id == null || splitPaneChatrooms.length === 0 || splitPaneChatrooms.includes(id)) return null;
+  return chatrooms.some((room) => room.id === id) ? id : null;
+};
 
 // Telemetry helpers
 const getRendererTracer = () =>
@@ -49,31 +71,98 @@ const endSpanError = (span, err) => {
 const ChatPage = () => {
   const { settings, updateSettings } = useSettings();
   const setCurrentChatroom = useChatStore((state) => state.setCurrentChatroom);
-  const splitPaneChatroomsRaw = useChatStore((state) => state.splitPaneChatrooms);
+  const splitPaneChatrooms = useChatStore((state) => state.splitPaneChatrooms);
   const removeFromSplitPane = useChatStore((state) => state.removeFromSplitPane);
+  const replaceInSplitPane = useChatStore((state) => state.replaceInSplitPane);
   // Collect who 7TV reports in every open channel from the start, for the chatters dialog.
   const stvChannelIds = useChatStore(
     useShallow((state) => state.chatrooms.map((room) => room.streamerData?.user_id).filter(Boolean)),
   );
   useStvPresenceTracking(stvChannelIds);
 
-  const [activeChatroomId, setActiveChatroomId] = useState(null);
+  const [savedLayout] = useState(readSavedLayout);
+  const [activeChatroomId, setActiveChatroomId] = useState(() => restoredMainChatroom(savedLayout));
   const [addChatroomOpen, setAddChatroomOpen] = useState(false);
   const kickUsername = localStorage.getItem("kickUsername");
   const kickId = localStorage.getItem("kickId");
-  
-  // Instrumented chatroom switching with telemetry
-  // Handle closing main panel when there are split panes
-  const splitPaneChatrooms = splitPaneChatroomsRaw.slice(0, MAX_SPLIT_PANE_COUNT);
 
-  useEffect(() => {
-    if (splitPaneChatroomsRaw.length > MAX_SPLIT_PANE_COUNT) {
-      splitPaneChatroomsRaw.slice(MAX_SPLIT_PANE_COUNT).forEach((chatroomId) => {
-        removeFromSplitPane(chatroomId);
-      });
+  // Pane sizes live in a ref: dragging must not re-render the chats. Each render derives the sizes for
+  // the current panes from the last layout, so adding or removing a pane keeps the other sizes.
+  const layoutRef = useRef(savedLayout && { keys: savedLayout.keys, sizes: savedLayout.sizes });
+  const paneKeys = [MAIN_PANE_KEY, ...splitPaneChatrooms.map(paneKey)];
+  const paneSizes = nextPaneSizes(layoutRef.current, paneKeys);
+
+  const activeChatroomIdRef = useRef(activeChatroomId);
+  activeChatroomIdRef.current = activeChatroomId;
+  const saveTimerRef = useRef(null);
+  const scheduleLayoutSave = () => {
+    clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      if (layoutRef.current) saveLayout(activeChatroomIdRef.current, layoutRef.current);
+    }, LAYOUT_SAVE_DELAY_MS);
+  };
+  useEffect(() => () => clearTimeout(saveTimerRef.current), []);
+
+  // layoutRef keeps the sizes the user chose, not the ones the width floor forces, so widening the window
+  // restores them. A changed pane set stores the intended sizes, before the floor clamps them.
+  const groupRef = useRef(null);
+  const applyingFloorRef = useRef(false);
+  const handleLayout = (keys, sizes) => {
+    if (applyingFloorRef.current || sizes.length !== keys.length) return;
+    const previous = layoutRef.current;
+    const samePanes = previous?.keys.length === keys.length && previous.keys.every((key, index) => key === keys[index]);
+    layoutRef.current = { keys, sizes: samePanes ? sizes : nextPaneSizes(previous, keys) };
+    scheduleLayoutSave();
+  };
+
+  // Panes keep MIN_PANE_WIDTH_PX; when the window is too narrow for all of them the pane area scrolls sideways.
+  const contentRef = useRef(null);
+  const [contentWidth, setContentWidth] = useState(0);
+  useLayoutEffect(() => {
+    const element = contentRef.current;
+    if (!element) return undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      // Rounded so resizing the window re-renders the chats every 8 px rather than every pixel.
+      setContentWidth(Math.round(entry.contentRect.width / 8) * 8);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const paneCount = paneKeys.length;
+  const groupMinWidth =
+    paneCount > 1 ? paneCount * MIN_PANE_WIDTH_PX + (paneCount - 1) * RESIZE_HANDLE_WIDTH_PX : undefined;
+  // No floor until the width is measured: a guessed floor would clamp a restored layout.
+  const minPaneSize = minPaneSizePercent(
+    contentWidth && Math.max(contentWidth, groupMinWidth ?? 0),
+    paneCount,
+    RESIZE_HANDLE_WIDTH_PX,
+  );
+
+  // The library only nudges one panel at a time when a minimum grows, which fails when several panes are
+  // below it at once. Re-apply the chosen sizes so every constraint is validated together.
+  useLayoutEffect(() => {
+    const group = groupRef.current;
+    if (!group || paneSizes.length < 2) return;
+    layoutRef.current = { keys: paneKeys, sizes: paneSizes };
+    applyingFloorRef.current = true;
+    try {
+      group.setLayout(paneSizes);
+    } finally {
+      applyingFloorRef.current = false;
     }
-  }, [splitPaneChatroomsRaw, removeFromSplitPane]);
+  }, [minPaneSize]);
 
+  // Bring a newly opened split into view when the pane area scrolls.
+  const previousSplitCountRef = useRef(splitPaneChatrooms.length);
+  useEffect(() => {
+    if (splitPaneChatrooms.length > previousSplitCountRef.current) {
+      const element = contentRef.current;
+      element?.scrollTo({ left: element.scrollWidth });
+    }
+    previousSplitCountRef.current = splitPaneChatrooms.length;
+  }, [splitPaneChatrooms.length]);
+
+  // Closing the main panel moves the first split into it.
   const handleCloseMainPanel = () => {
     if (splitPaneChatrooms.length > 0) {
       // Make the first split pane the new main panel
@@ -91,7 +180,19 @@ const ChatPage = () => {
     });
     
     const startTime = performance.now();
-    
+
+    // A room already open in a split swaps places with the main room instead of showing twice.
+    const { chatrooms, splitPaneChatrooms: splits } = useChatStore.getState();
+    if (newChatroomId != null && splits.includes(newChatroomId)) {
+      const previousMainIsRoom = chatrooms.some((room) => room.id === activeChatroomId);
+      if (previousMainIsRoom) {
+        layoutRef.current = renamePaneKey(layoutRef.current, paneKey(newChatroomId), paneKey(activeChatroomId));
+        replaceInSplitPane(newChatroomId, activeChatroomId);
+      } else {
+        removeFromSplitPane(newChatroomId);
+      }
+    }
+
     try {
       // Calculate unread messages for current chatroom before switching
       if (activeChatroomId) {
@@ -143,6 +244,7 @@ const ChatPage = () => {
 
   useEffect(() => {
     setCurrentChatroom(activeChatroomId);
+    scheduleLayoutSave();
   }, [activeChatroomId, setCurrentChatroom]);
 
   // Main asks for a room switch, e.g. when a "went live" notification is clicked.
@@ -167,9 +269,15 @@ const ChatPage = () => {
           <AddChatroomDialog open={addChatroomOpen} onOpenChange={setAddChatroomOpen} onChatroomAdded={handleChatroomSwitch} />
         </div>
 
-        <div className="chatContent">
-          <PanelGroup direction="horizontal" className="chatPanels">
-            <Panel defaultSize={splitPaneChatrooms.length > 0 ? 60 : 100} minSize={25}>
+        <div className="chatContent" ref={contentRef}>
+          <PanelGroup
+            ref={groupRef}
+            direction="horizontal"
+            className="chatPanels"
+            style={{ minWidth: groupMinWidth }}
+            onLayout={(sizes) => handleLayout(paneKeys, sizes)}>
+            {/* The library uses a panel id as the element's DOM id; "main" would match the app root's #main styles. */}
+            <Panel id="chatPane-main" order={0} defaultSize={paneSizes[0]} minSize={minPaneSize}>
               {activeChatroomId && activeChatroomId !== "mentions" ? (
                 <Chat
                   chatroomId={activeChatroomId}
@@ -179,6 +287,7 @@ const ChatPage = () => {
                   settings={settings}
                   updateSettings={updateSettings}
                   showCloseButton={splitPaneChatrooms.length > 0}
+                  closeLabel="Close main pane"
                   onClose={handleCloseMainPanel}
                 />
               ) : activeChatroomId === "mentions" ? (
@@ -196,11 +305,18 @@ const ChatPage = () => {
               )}
             </Panel>
 
+            {/* Panels are keyed by slot: a room swapped into a slot keeps the panel. A remounted panel renders
+                its defaultSize until the group's layout changes, which a same-size swap never does. */}
             {splitPaneChatrooms.map((chatroomId, index) => (
-                <Fragment key={chatroomId}>
-                  <PanelResizeHandle className="resize-handle" />
-                  <Panel defaultSize={40 / splitPaneChatrooms.length} minSize={20}>
+              <Fragment key={`slot-${index + 1}`}>
+                <PanelResizeHandle className="resize-handle" />
+                <Panel
+                  id={`chatPane-slot-${index + 1}`}
+                  order={index + 1}
+                  defaultSize={paneSizes[index + 1]}
+                  minSize={minPaneSize}>
                   <SplitPaneChat
+                    key={chatroomId}
                     chatroomId={chatroomId}
                     kickUsername={kickUsername}
                     kickId={kickId}

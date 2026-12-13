@@ -12,7 +12,17 @@ import relativeTime from "dayjs/plugin/relativeTime";
 import StreamerInfo from "./StreamerInfo";
 dayjs.extend(relativeTime);
 
-const Chat = ({ chatroomId, composerId, kickUsername, kickId, settings, updateSettings, showCloseButton, onClose }) => {
+const Chat = ({
+  chatroomId,
+  composerId,
+  kickUsername,
+  kickId,
+  settings,
+  updateSettings,
+  showCloseButton,
+  closeLabel,
+  onClose,
+}) => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
   const chatroom = useChatStore((state) => state.chatrooms.filter((chatroom) => chatroom.id === chatroomId)[0]);
@@ -75,6 +85,7 @@ const Chat = ({ chatroomId, composerId, kickUsername, kickId, settings, updateSe
         handleSearch={handleSearch}
         updateSettings={updateSettings}
         showCloseButton={showCloseButton}
+        closeLabel={closeLabel}
         onClose={onClose}
       />
 

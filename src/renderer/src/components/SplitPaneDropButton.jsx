@@ -23,7 +23,13 @@ const SplitPaneDropButton = () => {
       dropTargetForElements({
         element,
         getData: () => ({ type: "split-zone" }),
-        canDrop: ({ source }) => source.data.type === "chatroom-tab" && canAcceptMoreRef.current,
+        canDrop: ({ source }) => {
+          if (source.data.type !== "chatroom-tab" || !canAcceptMoreRef.current) return false;
+          // The main room and rooms already split are on screen.
+          const { currentChatroomId, splitPaneChatrooms } = useChatStore.getState();
+          const chatroomId = source.data.chatroomId;
+          return chatroomId !== currentChatroomId && !splitPaneChatrooms.includes(chatroomId);
+        },
         onDragEnter: () => setIsOver(true),
         onDragLeave: () => setIsOver(false),
         onDrop: ({ source }) => addToSplitPane(source.data.chatroomId),
