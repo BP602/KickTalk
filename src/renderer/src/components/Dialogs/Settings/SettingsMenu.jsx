@@ -20,6 +20,7 @@ const SETTINGS_MENU = [
     pages: [
       { key: "appearance", label: "Appearance" },
       { key: "chatEvents", label: "Chat Events" },
+      { key: "mutedUsers", label: "Muted Users" },
       { key: "moderation", label: "Moderation" },
       { key: "performance", label: "Performance" },
     ],

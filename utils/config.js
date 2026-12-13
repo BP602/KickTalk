@@ -12,10 +12,6 @@ const schema = {
         type: "boolean",
         default: false,
       },
-      dialogAlwaysOnTop: {
-        type: "boolean",
-        default: false,
-      },
       wrapChatroomsList: {
         type: "boolean",
         default: false,
@@ -36,7 +32,6 @@ const schema = {
     },
     default: {
       alwaysOnTop: false,
-      dialogAlwaysOnTop: false,
       wrapChatroomsList: false,
       compactChatroomsList: false,
       showTabImages: true,

@@ -16,6 +16,7 @@ import SettingsHeader from "./SettingsHeader";
 import SettingsMenu from "./SettingsMenu";
 import AboutSection from "./Sections/About";
 import { ModerationSection } from "./Sections/Moderation";
+import { MutedUsersSection } from "./Sections/MutedUsers";
 
 const Settings = () => {
   const { updateSettings, settings } = useSettings();
@@ -70,6 +71,7 @@ const Settings = () => {
     externalPlayers: <ExternalPlayersSection settingsData={settingsData} onChange={changeSetting} />,
     appearance: <AppearanceSection settingsData={settingsData} onChange={changeSetting} />,
     chatEvents: <ChatEventsSection settingsData={settingsData} onChange={changeSetting} />,
+    mutedUsers: <MutedUsersSection />,
     moderation: <ModerationSection settingsData={settingsData} onChange={changeSetting} />,
     performance: <PerformanceSection settingsData={settingsData} onChange={changeSetting} />,
     mentions: <MentionsSection settingsData={settingsData} onChange={changeSetting} />,

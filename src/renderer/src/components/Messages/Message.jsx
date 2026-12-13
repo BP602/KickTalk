@@ -7,6 +7,7 @@ import { isHighlightedMessage } from "../../utils/messageIdentity";
 import useChatStore from "../../providers/ChatProvider";
 import { ComposerIdentityContext } from "../Chat/composerIdentity";
 import useCosmeticsStore from "../../providers/CosmeticsProvider";
+import { applyStvCosmeticSettings } from "../../utils/stvCosmeticSettings";
 
 import ModActionMessage from "./ModActionMessage";
 import RegularMessage from "./RegularMessage";
@@ -46,7 +47,8 @@ const MessageComponent = ({
   const [rightClickedEmote, setRightClickedEmote] = useState(null);
   const composerId = useContext(ComposerIdentityContext);
 
-  const userStyle = useMemo(() => {
+  // The sender's full 7TV style; the user dialog gets this one, so it can honour a settings change on its own.
+  const senderStyle = useMemo(() => {
     if (!message?.sender || type === "replyThread") {
       return undefined;
     }
@@ -61,6 +63,9 @@ const MessageComponent = ({
 
     return getUserStyle(message?.sender?.username);
   }, [dialogUserStyle, getUserStyle, message?.sender, type]);
+
+  const sevenTVSettings = settings?.sevenTV;
+  const userStyle = useMemo(() => applyStvCosmeticSettings(senderStyle, sevenTVSettings), [senderStyle, sevenTVSettings]);
 
   const canModerate = useMemo(
     () => userChatroomInfo?.is_broadcaster || userChatroomInfo?.is_moderator || userChatroomInfo?.is_super_admin,
@@ -100,12 +105,12 @@ const MessageComponent = ({
           subscriberBadges,
           sevenTVEmotes: allStvEmotes,
           cords: [e.clientX, e.clientY],
-          userStyle,
+          userStyle: senderStyle,
           username,
         });
       }
     },
-    [allStvEmotes, chatroomId, chatroomName, getUserStyle, message?.sender, subscriberBadges, userChatroomInfo, userStyle, username],
+    [allStvEmotes, chatroomId, chatroomName, getUserStyle, message?.sender, senderStyle, subscriberBadges, userChatroomInfo, username],
   );
 
   const rgbaObjectToString = (rgba) => {

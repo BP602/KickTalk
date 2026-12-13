@@ -29,7 +29,7 @@ The [Carbon Design System](https://carbondesignsystem.com/) controls used in Set
 
 Chat, tabs, Settings and dialogs use tighter spacing. Chat messages and drafts use IBM Plex Sans at 14 px with a 20 px line height at 100% zoom. The rest of the interface uses Inter.
 
-With the main app window focused, use `Ctrl+-` to reduce text and spacing, `Ctrl++` to enlarge them, and `Ctrl+0` to reset to 100%. Use `Cmd` instead of `Ctrl` on macOS.
+With the main app window focused, use `Ctrl+-` to reduce text and spacing, `Ctrl++` to enlarge them, and `Ctrl+0` to reset to 100%. Use `Cmd` instead of `Ctrl` on macOS. **Settings → App → General → Zoom** sets the same value (80% to 150% in 10% steps); the slider follows keyboard zoom while Settings is open.
 
 The selected zoom is saved and restored after startup and page reloads.
 
@@ -549,6 +549,14 @@ Two harness details keep the scripted sends reaching the stub. The preload's per
 What it proves, reading the traces back from Tempo and the metrics from the receiver: for regular and reply sends, a mapped rejection (`SLOW_MODE_ERROR`, HTTP 422, including a rejected send followed by one explicit manual retry that is then confirmed), an unknown failure (HTTP 503), a local authentication failure (composer and provider spans, no HTTP status, no request), a request accepted and confirmed by a realtime echo (repeated with a duplicate publication of the same server ID), two identical concurrent actions that stay separate, a request accepted without an echo, an echo that arrives only after the 30-second timeout (it stays a separate server row and is not a confirmation), and a request still pending after 30 seconds. It asserts the full composer → provider → API (→ confirmation or timeout) span tree with a shared operation ID and the visible row's temp ID, the ERROR status and cause/reason (equal to the text the app showed), an HTTP status only when one was received, and exactly one stub request per message with no automatic retry (the single manual retry produces exactly one more). From the exported OTLP metrics it asserts exact cumulative counts and histogram observation counts for `kicktalk_message_send_outcomes_total` / `kicktalk_message_send_transition_duration_seconds` per outcome, message type and cause (latest snapshot per series, never a sum of repeated exports), only the bounded `outcome`, `message_type` and `cause` labels, monotonic counters, zero attempted-duration and measured timeout durations. It also asserts that receiver rejection (401) is survived and later recovered by both the main-process SDK and the renderer relay, that spans exported during rejection are neither replayed nor stored, that the two export paths are distinct (separate services and exporters), that a telemetry-disabled profile makes zero receiver requests while the enabled runs make many, that switching telemetry off at runtime (`window.app.store.set('telemetry', { enabled: false })`) leaves zero trace, relay or periodic metric requests at the receiver afterwards, and that no synthetic content or credential appears in any exported or stored payload.
 
 Output is one `PASS`/`FAIL` line per check with trace and temp IDs only. The exit status is 0 only if every check passed (2 for unmet prerequisites). Every wait is bounded, and the temporary directory, sockets, certificate and any leftover processes are removed on success, failure or interruption. A full run takes about a minute with the default concurrent launches, because the real 30-second confirmation timers and Tempo ingestion dominate. The failed and unconfirmed spans it creates are intentional test data in the local LGTM volume; nothing is sent to Kick.
+
+### 7TV paints and badges
+
+**Settings → Chat → Appearance → 7TV Paints** and **7TV Badges** (both on by default). Turning one off shows usernames in their normal color, or hides 7TV badges, in chat, the user card and the chatters list. Changes apply to open windows immediately.
+
+### Muted users
+
+**Mute** on a user card mutes that account on Kick; KickTalk hides messages from muted users. **Settings → Chat → Muted Users** lists current mutes by name with an **Unmute** button. An entry is removed only after Kick accepts the unmute; otherwise it stays and the row shows an error. The list is loaded from Kick at sign-in and follows mutes made while Settings is open.
 
 ### Live notifications
 

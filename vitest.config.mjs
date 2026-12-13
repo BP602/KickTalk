@@ -9,6 +9,7 @@ const jsdomTests = [
   'tests/emoteImageLifecycle.test.jsx',
   'tests/profileImageFallback.test.jsx',
   'tests/messagesHandler.test.jsx',
+  'tests/mutedUsersSettings.test.jsx',
   'tests/replyComposers.test.jsx',
   'tests/stvChannelPresence.test.jsx',
   'tests/streamerCardImage.test.jsx',

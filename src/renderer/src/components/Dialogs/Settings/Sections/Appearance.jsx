@@ -181,52 +181,62 @@ const AppearanceSection = ({ settingsData, onChange }) => {
             />
           </div>
         </div>
-        {/* <div className="settingsItem">
-                    <div
-                      className={clsx("settingSwitchItem", {
-                        active: settingsData?.sevenTV?.paints,
-                      })}>
-                      <span className="settingsItemTitle">7TV Paints</span>
+        <div className="settingsItem">
+          <div
+            className={clsx("settingSwitchItem", {
+              active: settingsData?.sevenTV?.paints !== false,
+            })}>
+            <div className="settingsItemTitleWithInfo">
+              <label id="settings-seventv-paints-label" className="settingsItemTitle" htmlFor="settings-seventv-paints">7TV Paints</label>
+              <SettingsInfo label="7TV Paints">
+                <p>Off shows usernames in their normal color instead of their 7TV paint, in chat, the user dialog and the chatters list.</p>
+              </SettingsInfo>
+            </div>
 
-                      <Toggle
-                        id="settings-seventv-paints"
-                        aria-labelledby="settings-seventv-paints-label"
-                        className="settingsCarbonControl settingsCarbonToggle"
-                        size="sm"
-                        hideLabel
-                        toggled={settingsData?.sevenTV?.paints || false}
-                        onToggle={(checked) =>
-                          changeSetting("sevenTV", {
-                            ...settingsData?.sevenTV,
-                            paints: checked,
-                          })
-                        }
-                      />
-                    </div>
-                  </div> */}
-        {/* <div className="settingsItem">
-                    <div
-                      className={clsx("settingSwitchItem", {
-                        active: settingsData?.sevenTV?.badges,
-                      })}>
-                      <span className="settingsItemTitle">7TV Badges</span>
+            <Toggle
+              id="settings-seventv-paints"
+              aria-labelledby="settings-seventv-paints-label"
+              className="settingsCarbonControl settingsCarbonToggle"
+              size="sm"
+              hideLabel
+              toggled={settingsData?.sevenTV?.paints !== false}
+              onToggle={(checked) =>
+                onChange("sevenTV", {
+                  ...settingsData?.sevenTV,
+                  paints: checked,
+                })
+              }
+            />
+          </div>
+        </div>
+        <div className="settingsItem">
+          <div
+            className={clsx("settingSwitchItem", {
+              active: settingsData?.sevenTV?.badges !== false,
+            })}>
+            <div className="settingsItemTitleWithInfo">
+              <label id="settings-seventv-badges-label" className="settingsItemTitle" htmlFor="settings-seventv-badges">7TV Badges</label>
+              <SettingsInfo label="7TV Badges">
+                <p>Off hides 7TV badges next to usernames in chat, the user dialog and the chatters list.</p>
+              </SettingsInfo>
+            </div>
 
-                      <Toggle
-                        id="settings-seventv-badges"
-                        aria-labelledby="settings-seventv-badges-label"
-                        className="settingsCarbonControl settingsCarbonToggle"
-                        size="sm"
-                        hideLabel
-                        toggled={settingsData?.sevenTV?.badges || false}
-                        onToggle={(checked) =>
-                          changeSetting("sevenTV", {
-                            ...settingsData?.sevenTV,
-                            badges: checked,
-                          })
-                        }
-                      />
-                    </div>
-                  </div> */}
+            <Toggle
+              id="settings-seventv-badges"
+              aria-labelledby="settings-seventv-badges-label"
+              className="settingsCarbonControl settingsCarbonToggle"
+              size="sm"
+              hideLabel
+              toggled={settingsData?.sevenTV?.badges !== false}
+              onToggle={(checked) =>
+                onChange("sevenTV", {
+                  ...settingsData?.sevenTV,
+                  badges: checked,
+                })
+              }
+            />
+          </div>
+        </div>
         {CHAT_MUTING_SETTINGS.map(({ key, fallback, label, subject }) => {
           const percent = settingsData?.chatrooms?.[key] ?? fallback;
           return (

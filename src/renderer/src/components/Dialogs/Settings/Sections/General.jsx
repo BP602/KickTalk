@@ -1,5 +1,6 @@
 import { Dropdown, Toggle } from "@carbon/react";
 import SettingsInfo from "./SettingsInfo";
+import SettingsSlider from "./SettingsSlider";
 import clsx from "clsx";
 
 const THEME_OPTIONS = [
@@ -12,6 +13,7 @@ const THEME_OPTIONS = [
 
 const GeneralSection = ({ settingsData, onChange }) => {
   const selectedTheme = THEME_OPTIONS.find(({ value }) => value === settingsData?.customTheme?.current) ?? THEME_OPTIONS[0];
+  const zoomPercent = Math.round((Number.isFinite(settingsData?.zoomFactor) ? settingsData.zoomFactor : 1) * 100);
 
   return (
     <div className="settingsContentSection">
@@ -105,6 +107,29 @@ const GeneralSection = ({ settingsData, onChange }) => {
                   autoUpdate: checked,
                 })
               }
+            />
+          </div>
+        </div>
+        <div className="settingsItem">
+          <div
+            className={clsx("settingSwitchItem", {
+              active: zoomPercent !== 100,
+            })}>
+            <div className="settingsItemTitleWithInfo">
+              <span className="settingsItemTitle">Zoom</span>
+              <SettingsInfo label="Zoom">
+                <p>Scale the main window, in percent. Ctrl + / Ctrl − also zoom the window and Ctrl+0 resets it to 100%.</p>
+              </SettingsInfo>
+            </div>
+
+            <SettingsSlider
+              id="settings-zoom"
+              label="Zoom"
+              value={zoomPercent}
+              min={80}
+              max={150}
+              step={10}
+              onCommit={(percent) => onChange("zoomFactor", percent / 100)}
             />
           </div>
         </div>

@@ -6,6 +6,8 @@ import { useDebounceValue } from "../../utils/hooks";
 import { KickBadges, StvBadges } from "../Cosmetics/Badges";
 import { useViewerCount } from "../Chat/hooks/useViewerCount";
 import { chatterSections } from "./chatterSections";
+import { useSettings } from "../../providers/SettingsProvider";
+import { applyStvCosmeticSettings } from "../../utils/stvCosmeticSettings";
 
 const compactCount = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 const exactCount = new Intl.NumberFormat();
@@ -99,6 +101,8 @@ const Chatters = () => {
   const [chattersData, setChattersData] = useState(null);
   const [query, setQuery] = useDebounceValue("", 200);
   const [open, setOpen] = useState({ chatted: true, watching: false });
+  const { settings } = useSettings();
+  const sevenTV = settings?.sevenTV;
 
   useEffect(() => {
     const chattersDataCleanup = window.app.chattersDialog.onData(setChattersData);
@@ -145,43 +149,49 @@ const Chatters = () => {
     [chattersData],
   );
 
-  const renderChatter = ({ chatter, stv }) => (
-    <button onClick={() => handleOpenUserDialog(chatter.username)} className="chatterListItem">
-      <div className="chatterListItemUser">
-        {stv?.badge || chatter?.identity?.badges?.length ? (
-          <div className="chatterListItemBadges">
-            {stv?.badge && <StvBadges badge={stv.badge} tooltip={false} />}
-            <KickBadges
-              badges={chatter?.identity?.badges}
-              subscriberBadges={chattersData?.streamerData?.subscriber_badges}
-              tooltip={false}
-            />
-          </div>
-        ) : null}
-        <UserName name={chatter.username} paint={stv?.paint} color={chatter?.identity?.color} />
-      </div>
-      {stv && (
-        <span className="chatterListItemStv" title="Also watching with 7TV">
-          7TV
-        </span>
-      )}
-      <span className="chatterListItemOpenBtn">OPEN</span>
-    </button>
-  );
-
-  const renderStvUser = (user) => (
-    <button onClick={() => handleOpenUserDialog(user.username)} className="chatterListItem">
-      <div className="chatterListItemUser">
-        {user.badge && (
-          <div className="chatterListItemBadges">
-            <StvBadges badge={user.badge} tooltip={false} />
-          </div>
+  const renderChatter = ({ chatter, stv }) => {
+    const style = applyStvCosmeticSettings(stv, sevenTV);
+    return (
+      <button onClick={() => handleOpenUserDialog(chatter.username)} className="chatterListItem">
+        <div className="chatterListItemUser">
+          {style?.badge || chatter?.identity?.badges?.length ? (
+            <div className="chatterListItemBadges">
+              {style?.badge && <StvBadges badge={style.badge} tooltip={false} />}
+              <KickBadges
+                badges={chatter?.identity?.badges}
+                subscriberBadges={chattersData?.streamerData?.subscriber_badges}
+                tooltip={false}
+              />
+            </div>
+          ) : null}
+          <UserName name={chatter.username} paint={style?.paint} color={chatter?.identity?.color} />
+        </div>
+        {stv && (
+          <span className="chatterListItemStv" title="Also watching with 7TV">
+            7TV
+          </span>
         )}
-        <UserName name={user.displayName} paint={user.paint} />
-      </div>
-      <span className="chatterListItemOpenBtn">OPEN</span>
-    </button>
-  );
+        <span className="chatterListItemOpenBtn">OPEN</span>
+      </button>
+    );
+  };
+
+  const renderStvUser = (user) => {
+    const style = applyStvCosmeticSettings(user, sevenTV);
+    return (
+      <button onClick={() => handleOpenUserDialog(user.username)} className="chatterListItem">
+        <div className="chatterListItemUser">
+          {style.badge && (
+            <div className="chatterListItemBadges">
+              <StvBadges badge={style.badge} tooltip={false} />
+            </div>
+          )}
+          <UserName name={user.displayName} paint={style.paint} />
+        </div>
+        <span className="chatterListItemOpenBtn">OPEN</span>
+      </button>
+    );
+  };
 
   const toggle = (section) => setOpen((prev) => ({ ...prev, [section]: !prev[section] }));
 
