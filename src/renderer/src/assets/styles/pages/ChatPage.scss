@@ -713,12 +713,9 @@
 }
 
 /** [Native Scrollbar Markers] **/
-// The thumb rests dimmed and stops --space-02 short of the list's bottom, so it never sits almost against the
-// composer. The track keeps its full height, so marker percentages still map onto the scroll range.
+// The thumb rests dimmed and brightens while hovered or dragged.
 .chatMessageScroller::-webkit-scrollbar-thumb {
   background-color: color-mix(in srgb, var(--scrollbar-thumb) 45%, transparent);
-  border-bottom: var(--space-02) solid transparent;
-  background-clip: padding-box;
 
   &:hover,
   &:active {

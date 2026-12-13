@@ -19,8 +19,9 @@
   flex-direction: column;
   align-items: center;
   position: relative;
-  // The right inset matches the message list's scrollbar, so the box ends where the scrollbar starts.
-  padding: var(--space-02) var(--scrollbar-width) var(--space-02) var(--space-03);
+  // No top inset, and a right inset matching the message list's scrollbar: whatever sits on top (the box, or the
+  // prompt or bars above it) has its top-right corner on the scrollbar's bottom-left corner.
+  padding: 0 var(--scrollbar-width) var(--space-02) var(--space-03);
 
   > .chatInputContainer {
     width: 100%;
@@ -37,6 +38,11 @@
     &:focus-within {
       border-bottom-color: color-mix(in srgb, var(--cds-focus) 45%, var(--cds-border-strong));
     }
+  }
+
+  // The -1px margin tucks the box under a bar above it; with nothing above, it would overlap the message list.
+  > .chatInputInfoBar:empty + .chatInputContainer {
+    margin-top: 0;
   }
 }
 
