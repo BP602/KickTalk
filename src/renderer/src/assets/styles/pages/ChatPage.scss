@@ -51,16 +51,22 @@
 
 // Messages fade out under the overlaid header, reaching the solid chat background at the top. The fade eases in
 // so most of it happens high in the header, and ends at the header's bottom so the oldest message stays fully
-// visible when scrolled to the top.
+// visible when scrolled to the top. A second, solid layer keeps the scrollbar column unfaded, since the header
+// stops short of it.
 .chatMessageScroller {
-  mask-image: linear-gradient(
-    to bottom,
-    transparent,
-    rgb(0 0 0 / 0.1) calc(var(--chat-header-height) * 0.25),
-    rgb(0 0 0 / 0.3) calc(var(--chat-header-height) * 0.5),
-    rgb(0 0 0 / 0.6) calc(var(--chat-header-height) * 0.75),
-    #000 var(--chat-header-height)
-  );
+  mask-image:
+    linear-gradient(
+      to bottom,
+      transparent,
+      rgb(0 0 0 / 0.1) calc(var(--chat-header-height) * 0.25),
+      rgb(0 0 0 / 0.3) calc(var(--chat-header-height) * 0.5),
+      rgb(0 0 0 / 0.6) calc(var(--chat-header-height) * 0.75),
+      #000 var(--chat-header-height)
+    ),
+    linear-gradient(#000, #000);
+  mask-size: 100% 100%, var(--scrollbar-width) 100%;
+  mask-position: 0 0, 100% 0;
+  mask-repeat: no-repeat;
 }
 
 // Keeps the oldest loaded message clear of the overlaid header when scrolled to the top.
@@ -73,7 +79,8 @@
   height: calc(var(--chat-composer-height, 0px) - var(--chat-composer-gap));
 }
 
-// Overlays the top of the message list so chat scrolls underneath the translucent header.
+// Overlays the top of the message list so chat scrolls underneath the translucent header. It stops at the list's
+// scrollbar, like the composer, so the scrollbar stays grabbable at the top.
 .chatStreamerInfo {
   display: flex;
   align-items: center;
@@ -81,7 +88,7 @@
   padding-inline: var(--space-03);
   gap: var(--space-02);
   position: absolute;
-  inset: 0 0 auto;
+  inset: 0 var(--scrollbar-width) auto 0;
   z-index: 10;
   justify-content: space-between;
   cursor: default;
