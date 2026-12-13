@@ -622,11 +622,10 @@
 /** [End of Mod Action Message] **/
 
 .supportEventMessage {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   padding: var(--space-01) var(--space-02);
   gap: var(--space-02);
-  max-width: 100%;
 
   .supportEventIcon {
     flex-shrink: 0;

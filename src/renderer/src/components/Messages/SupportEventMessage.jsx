@@ -294,9 +294,7 @@ const SupportEventMessage = memo(({ message, handleOpenUserDialog }) => {
 
   const messageStyle = eventColor
     ? {
-        background: eventColor.startsWith('var(')
-          ? `linear-gradient(90deg, color-mix(in srgb, ${eventColor} 20%, transparent), rgba(255, 255, 255, 0.05))`
-          : `linear-gradient(90deg, ${eventColor}33, rgba(255, 255, 255, 0.05))`,
+        background: `linear-gradient(90deg, color-mix(in srgb, ${eventColor} 20%, transparent), transparent 75%)`,
         borderLeft: `3px solid ${eventColor}`
       }
     : {};
