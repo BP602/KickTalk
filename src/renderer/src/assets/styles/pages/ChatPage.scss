@@ -51,22 +51,16 @@
 
 // Messages fade out under the overlaid header, reaching the solid chat background at the top. The fade eases in
 // so most of it happens high in the header, and ends at the header's bottom so the oldest message stays fully
-// visible when scrolled to the top. A second, solid layer keeps the scrollbar column unfaded, since the header
-// stops short of it.
+// visible when scrolled to the top.
 .chatMessageScroller {
-  mask-image:
-    linear-gradient(
-      to bottom,
-      transparent,
-      rgb(0 0 0 / 0.1) calc(var(--chat-header-height) * 0.25),
-      rgb(0 0 0 / 0.3) calc(var(--chat-header-height) * 0.5),
-      rgb(0 0 0 / 0.6) calc(var(--chat-header-height) * 0.75),
-      #000 var(--chat-header-height)
-    ),
-    linear-gradient(#000, #000);
-  mask-size: 100% 100%, var(--scrollbar-width) 100%;
-  mask-position: 0 0, 100% 0;
-  mask-repeat: no-repeat;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    rgb(0 0 0 / 0.1) calc(var(--chat-header-height) * 0.25),
+    rgb(0 0 0 / 0.3) calc(var(--chat-header-height) * 0.5),
+    rgb(0 0 0 / 0.6) calc(var(--chat-header-height) * 0.75),
+    #000 var(--chat-header-height)
+  );
 }
 
 // Keeps the oldest loaded message clear of the overlaid header when scrolled to the top.
@@ -79,13 +73,13 @@
   height: calc(var(--chat-composer-height, 0px) - var(--chat-composer-gap));
 }
 
-// Overlays the top of the message list so chat scrolls underneath the translucent header. It stops at the list's
-// scrollbar, like the composer, so the scrollbar stays grabbable at the top.
+// Overlays the top of the message list so chat scrolls underneath the translucent header. The header box stops at
+// the list's scrollbar so the thumb stays grabbable there; only its background spans the scrollbar column.
 .chatStreamerInfo {
   display: flex;
   align-items: center;
   min-height: var(--chat-header-height);
-  padding-inline: var(--space-03);
+  padding-inline: var(--space-03) max(0px, var(--space-03) - var(--scrollbar-width));
   gap: var(--space-02);
   position: absolute;
   inset: 0 var(--scrollbar-width) auto 0;
@@ -95,11 +89,13 @@
 
   // Same treatment as the pinned message: 55% layer with a blur, solid while hovered. It lives on a
   // pseudo-element so the header does not become a backdrop root for the streamer card's own blur.
+  // The background reaches over the scrollbar column but takes no pointer events, so drags reach the thumb.
   &::before {
     content: "";
     position: absolute;
-    inset: 0;
+    inset: 0 calc(-1 * var(--scrollbar-width)) 0 0;
     z-index: -1;
+    pointer-events: none;
     background: color-mix(in srgb, var(--cds-layer) 55%, transparent);
     backdrop-filter: blur(8px);
     transition: background-color 0.15s ease;
