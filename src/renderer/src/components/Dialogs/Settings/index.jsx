@@ -1,15 +1,15 @@
 import "../../../assets/styles/dialogs/Settings.scss";
+import "@assets/styles/dialogs/SettingsCarbon.scss";
 import { useEffect, useState } from "react";
 import { useSettings } from "../../../providers/SettingsProvider";
 
-import {
-  GeneralSection,
-  ChatroomSection,
-  NotificationsSection,
-  TelemetrySection,
-  CosmeticsSection,
-  ExternalPlayersSection,
-} from "./Sections/General";
+import { GeneralSection } from "./Sections/General";
+import { TabsSection } from "./Sections/Tabs";
+import { ExternalPlayersSection } from "./Sections/ExternalPlayers";
+import { AppearanceSection } from "./Sections/Appearance";
+import { PerformanceSection } from "./Sections/Performance";
+import { MentionsSection } from "./Sections/Mentions";
+import { TelemetrySection } from "./Sections/Telemetry";
 import { ChatEventsSection } from "./Sections/ChatEvents";
 import { LiveNotificationsSection } from "./Sections/LiveNotifications";
 import SettingsHeader from "./SettingsHeader";
@@ -64,6 +64,20 @@ const Settings = () => {
     window.app.logout();
   };
 
+  const pages = {
+    general: <GeneralSection settingsData={settingsData} onChange={changeSetting} />,
+    tabs: <TabsSection settingsData={settingsData} onChange={changeSetting} />,
+    externalPlayers: <ExternalPlayersSection settingsData={settingsData} onChange={changeSetting} />,
+    appearance: <AppearanceSection settingsData={settingsData} onChange={changeSetting} />,
+    chatEvents: <ChatEventsSection settingsData={settingsData} onChange={changeSetting} />,
+    moderation: <ModerationSection settingsData={settingsData} onChange={changeSetting} />,
+    performance: <PerformanceSection settingsData={settingsData} onChange={changeSetting} />,
+    mentions: <MentionsSection settingsData={settingsData} onChange={changeSetting} />,
+    liveNotifications: <LiveNotificationsSection settingsData={settingsData} rooms={rooms} />,
+    telemetry: <TelemetrySection settingsData={settingsData} onChange={changeSetting} />,
+    info: <AboutSection appInfo={appInfo} />,
+  };
+
   return (
     <div className="settingsDialogWrapper">
       <SettingsHeader onClose={() => window.app.settingsDialog.close()} appInfo={appInfo} />
@@ -71,34 +85,7 @@ const Settings = () => {
       <div className="settingsDialogContainer">
         <SettingsMenu activeSection={activeSection} setActiveSection={setActiveSection} onLogout={handleLogout} />
 
-        <div className="settingsContent">
-          {activeSection === "info" && <AboutSection appInfo={appInfo} />}
-          {activeSection === "general" && (
-            <>
-              <GeneralSection settingsData={settingsData} onChange={changeSetting} />
-              <ChatroomSection settingsData={settingsData} onChange={changeSetting} />
-              <CosmeticsSection settingsData={settingsData} onChange={changeSetting} />
-              <NotificationsSection settingsData={settingsData} onChange={changeSetting} />
-              <TelemetrySection settingsData={settingsData} onChange={changeSetting} />
-              <LiveNotificationsSection settingsData={settingsData} rooms={rooms} />
-            </>
-          )}
-          {activeSection === "externalPlayers" && (
-            <>
-              <ExternalPlayersSection settingsData={settingsData} onChange={changeSetting} />
-            </>
-          )}
-          {activeSection === "chatEvents" && (
-            <>
-              <ChatEventsSection settingsData={settingsData} onChange={changeSetting} />
-            </>
-          )}
-          {activeSection === "moderation" && (
-            <>
-              <ModerationSection settingsData={settingsData} onChange={changeSetting} />
-            </>
-          )}
-        </div>
+        <div className="settingsContent">{pages[activeSection]}</div>
       </div>
     </div>
   );

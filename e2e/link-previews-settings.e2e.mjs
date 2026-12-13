@@ -81,6 +81,7 @@ test('the Link Previews setting switches between off, clips, images and all link
 
   await page.locator('.titleBarSettingsBtn').click();
   const settings = await windowMatching(electronApp, 'settings.html');
+  await settings.getByRole('button', { name: 'Appearance', exact: true }).click();
   const select = async (label, stored) => {
     const dropdown = settings.getByRole('combobox', { name: 'Link Previews' });
     await dropdown.press('ArrowDown');
