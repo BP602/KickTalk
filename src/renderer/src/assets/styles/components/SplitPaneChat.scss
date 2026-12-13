@@ -3,29 +3,6 @@
   flex-direction: column;
   height: 100%;
   background: var(--bg-primary);
-  border-left: 1px solid var(--cds-border-subtle);
-}
-
-.splitPaneChatHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-02) var(--space-03);
-  gap: var(--space-02);
-  background: var(--cds-layer);
-  border-bottom: 1px solid var(--cds-border-subtle);
-  min-height: calc(var(--space-07) + var(--space-03));
-  flex-shrink: 0;
-}
-
-.splitPaneChatTitle {
-  font-size: var(--type-body);
-  font-weight: 600;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex: 1;
 }
 
 .splitPaneChatContent {
@@ -34,20 +11,4 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-}
-
-// Empty state for missing chatrooms
-.splitPaneChatEmpty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  color: var(--text-muted);
-  font-size: var(--type-body);
-  text-align: center;
-  padding: var(--space-04);
-
-  p {
-    margin: 0;
-  }
 }

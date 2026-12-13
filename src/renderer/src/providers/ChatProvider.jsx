@@ -699,11 +699,23 @@ const getInitialState = () => {
       chatHistoryLength: DEFAULT_CHAT_HISTORY_LENGTH
     },
     draftMessages: new Map(), // Store draft messages per chatroom
-    splitPaneChatrooms: [], // Store chatroom IDs for split pane view
+    splitPaneChatrooms: readSavedSplitPanes(chatrooms), // Chatroom IDs shown in split panes, in pane order
   };
 };
 
-export const MAX_SPLIT_PANE_COUNT = 3;
+const SPLIT_PANES_STORAGE_KEY = "splitPaneChatrooms";
+
+// Split panes saved by the last session, limited to rooms that still exist.
+function readSavedSplitPanes(chatrooms) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SPLIT_PANES_STORAGE_KEY));
+    if (!Array.isArray(saved)) return [];
+    const roomIds = new Set(chatrooms.map((room) => room.id));
+    return [...new Set(saved)].filter((id) => roomIds.has(id));
+  } catch {
+    return [];
+  }
+}
 
 const normalizeChatroomIdForSplitPane = (rawId) => {
   if (rawId == null) {
@@ -1681,8 +1693,11 @@ const useChatStore = create((set, get) => ({
     set((state) => {
       const messages = state.messages[chatroomId] || [];
 
-      const currentChatroomId = get().currentChatroomId;
-      const isRead = message?.is_old || chatroomId === currentChatroomId;
+      // Rooms on screen, in the main panel or a split pane, receive messages already read.
+      const isRead =
+        message?.is_old ||
+        chatroomId === state.currentChatroomId ||
+        (state.splitPaneChatrooms || []).some((id) => String(id) === String(chatroomId));
 
       const newMessage = {
         ...message,
@@ -2016,14 +2031,6 @@ const useChatStore = create((set, get) => ({
 
     set((state) => {
       const currentSplitPanes = state.splitPaneChatrooms || [];
-      if (currentSplitPanes.length >= MAX_SPLIT_PANE_COUNT) {
-        window.app?.telemetry?.recordEvent?.('split_pane_limit_reached', {
-          attemptedChatroomId: String(chatroomId),
-          limit: MAX_SPLIT_PANE_COUNT,
-        });
-        return state;
-      }
-
       const targetRoom = state.chatrooms.find((room) =>
         safeChatroomIdMatch(room.id, normalizedId, 'addToSplitPane:lookup'),
       );
@@ -2035,7 +2042,10 @@ const useChatStore = create((set, get) => ({
       const alreadySplit = currentSplitPanes.some((id) =>
         safeChatroomIdMatch(id, targetRoom.id, 'addToSplitPane:duplicate'),
       );
-      if (alreadySplit) {
+      // The main panel's room is already on screen.
+      const isMainRoom =
+        state.currentChatroomId != null && safeChatroomIdMatch(state.currentChatroomId, targetRoom.id, 'addToSplitPane:main');
+      if (alreadySplit || isMainRoom) {
         return state;
       }
 
@@ -2051,6 +2061,31 @@ const useChatStore = create((set, get) => ({
         (id) => !safeChatroomIdMatch(id, chatroomId, 'removeFromSplitPane'),
       ),
     }));
+  },
+
+  // Puts `replacementId` in the split slot holding `chatroomId`, e.g. the old main room when a split room moves to
+  // main. A replacement already in another split trades slots with `chatroomId`; a missing one frees the slot.
+  replaceInSplitPane: (chatroomId, replacementId) => {
+    set((state) => {
+      const splits = state.splitPaneChatrooms || [];
+      const index = splits.findIndex((id) => safeChatroomIdMatch(id, chatroomId, 'replaceInSplitPane'));
+      if (index === -1) return state;
+
+      const replacement = state.chatrooms.find((room) =>
+        safeChatroomIdMatch(room.id, replacementId, 'replaceInSplitPane:lookup'),
+      );
+      const next = [...splits];
+      if (!replacement) {
+        next.splice(index, 1);
+        return { splitPaneChatrooms: next };
+      }
+      const otherIndex = splits.findIndex((id) =>
+        safeChatroomIdMatch(id, replacement.id, 'replaceInSplitPane:duplicate'),
+      );
+      if (otherIndex !== -1) next[otherIndex] = splits[index];
+      next[index] = replacement.id;
+      return { splitPaneChatrooms: next };
+    });
   },
 
   clearSplitPane: () => {
@@ -3979,6 +4014,12 @@ const useChatStore = create((set, get) => ({
     }
   },
 }));
+
+useChatStore.subscribe((state, previous) => {
+  if (state.splitPaneChatrooms !== previous.splitPaneChatrooms) {
+    localStorage.setItem(SPLIT_PANES_STORAGE_KEY, JSON.stringify(state.splitPaneChatrooms));
+  }
+});
 
 if (window.location.pathname === "/" || window.location.pathname.endsWith("index.html")) {
   // Initialize connections when the store is created

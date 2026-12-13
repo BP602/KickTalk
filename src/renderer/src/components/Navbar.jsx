@@ -1,13 +1,20 @@
 import "@assets/styles/components/Navbar.scss";
 import clsx from "clsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import useChatStore, { MAX_SPLIT_PANE_COUNT } from "../providers/ChatProvider";
+import useChatStore from "../providers/ChatProvider";
 import { useSettings } from "../providers/SettingsProvider";
 import { monitorForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import { autoScrollForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element";
 import ChatroomTab from "./Navbar/ChatroomTab";
 
-const Navbar = ({ currentChatroomId, onSelectChatroom }) => {
+// `currentChatroomId` is the main pane's room. With split panes, the highlighted tab and tab clicks
+// belong to the pane whose composer was last focused: `selectedChatroomId` and `onTabSelect`.
+const Navbar = ({
+  currentChatroomId,
+  onSelectChatroom,
+  selectedChatroomId = currentChatroomId,
+  onTabSelect = onSelectChatroom,
+}) => {
   const { settings } = useSettings();
   const removeChatroom = useChatStore((state) => state.removeChatroom);
   const renameChatroom = useChatStore((state) => state.renameChatroom);
@@ -18,7 +25,6 @@ const Navbar = ({ currentChatroomId, onSelectChatroom }) => {
   }, [chatrooms]);
   const addToSplitPane = useChatStore((state) => state.addToSplitPane);
   const splitPaneChatrooms = useChatStore((state) => state.splitPaneChatrooms);
-  const canAcceptMoreSplitPanes = splitPaneChatrooms.length < MAX_SPLIT_PANE_COUNT;
   const wrapChatroomsList = settings?.general?.wrapChatroomsList;
 
   const [editingChatroomId, setEditingChatroomId] = useState(null);
@@ -31,6 +37,9 @@ const Navbar = ({ currentChatroomId, onSelectChatroom }) => {
 
     const currentIndex = orderedChatrooms.findIndex((chatroom) => chatroom.id === chatroomId);
     await removeChatroom(chatroomId);
+
+    // Removing a background tab keeps the room in the main panel.
+    if (chatroomId !== currentChatroomId) return;
 
     // Get the remaining chatrooms after removal
     const remainingChatrooms = orderedChatrooms.filter((chatroom) => chatroom.id !== chatroomId);
@@ -75,12 +84,13 @@ const Navbar = ({ currentChatroomId, onSelectChatroom }) => {
     });
   }, [orderedChatrooms, reorderChatrooms]);
 
-  // Select first chatroom on mount if no chatroom is currently selected
+  // Select a chatroom when none is selected, preferring one that is not already in a split pane
   useEffect(() => {
     if (orderedChatrooms.length > 0 && !currentChatroomId) {
-      onSelectChatroom(orderedChatrooms[0].id);
+      const room = orderedChatrooms.find((chatroom) => !splitPaneChatrooms.includes(chatroom.id)) ?? orderedChatrooms[0];
+      onSelectChatroom(room.id);
     }
-  }, [orderedChatrooms, currentChatroomId, onSelectChatroom]);
+  }, [orderedChatrooms, currentChatroomId, onSelectChatroom, splitPaneChatrooms]);
 
   // Setup horizontal mouse wheel scrolling
   useEffect(() => {
@@ -169,9 +179,8 @@ const Navbar = ({ currentChatroomId, onSelectChatroom }) => {
   }, []);
 
   const handleOpenInSplitPane = useCallback((chatroomId) => {
-    if (!canAcceptMoreSplitPanes) return;
     addToSplitPane(chatroomId);
-  }, [addToSplitPane, canAcceptMoreSplitPanes]);
+  }, [addToSplitPane]);
 
   return (
     <div
@@ -189,8 +198,8 @@ const Navbar = ({ currentChatroomId, onSelectChatroom }) => {
               key={chatroom.id}
               chatroom={chatroom}
               index={index}
-              currentChatroomId={currentChatroomId}
-              onSelectChatroom={onSelectChatroom}
+              currentChatroomId={selectedChatroomId}
+              onSelectChatroom={onTabSelect}
               onRemoveChatroom={handleRemoveChatroom}
               onRename={handleRename}
               editingChatroomId={editingChatroomId}
@@ -201,7 +210,7 @@ const Navbar = ({ currentChatroomId, onSelectChatroom }) => {
               renameInputRef={renameInputRef}
               settings={settings}
               onOpenInSplitPane={handleOpenInSplitPane}
-              canOpenInSplitPane={canAcceptMoreSplitPanes}
+              canOpenInSplitPane={chatroom.id !== currentChatroomId && !splitPaneChatrooms.includes(chatroom.id)}
             />
           ))}
         </div>

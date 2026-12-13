@@ -26,7 +26,18 @@ const viewersLabel = (viewers) => `${viewers.toLocaleString()} ${viewers === 1 ?
 const CHATTERS_SYNC_MS = 1_000;
 
 const StreamerInfo = memo(
-  ({ streamerData, isStreamerLive, chatroomId, userChatroomInfo, settings, updateSettings, handleSearch, showCloseButton, onClose }) => {
+  ({
+    streamerData,
+    isStreamerLive,
+    chatroomId,
+    userChatroomInfo,
+    settings,
+    updateSettings,
+    handleSearch,
+    showCloseButton,
+    closeLabel = "Close split pane",
+    onClose,
+  }) => {
     const [showPinnedMessage, setShowPinnedMessage] = useState(true);
     const [showPoll, setShowPoll] = useState(true);
     const hidePoll = useCallback(() => setShowPoll(false), []);
@@ -228,11 +239,11 @@ const StreamerInfo = memo(
                 <IconButton
                   kind="ghost"
                   size="sm"
-                  label="Close split pane"
+                  label={closeLabel}
                   align="bottom-end"
-                  className="splitPaneCloseBtn"
+                  className="splitPaneCloseBtn chatMinorIconBtn"
                   onClick={onClose}>
-                  <XIcon size={20} aria-hidden="true" />
+                  <XIcon size={14} aria-hidden="true" />
                 </IconButton>
               )}
             </div>

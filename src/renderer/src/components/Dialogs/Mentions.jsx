@@ -91,7 +91,7 @@ const Mentions = ({ setActiveChatroom, chatroomId, showCloseButton = false, onCl
             <IconButton
               kind="ghost"
               size="sm"
-              label="Close split pane"
+              label="Close main pane"
               align="bottom-end"
               className="mentionsCloseBtn"
               onClick={onClose}>
