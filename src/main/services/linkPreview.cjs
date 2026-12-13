@@ -120,9 +120,8 @@ const createLinkPreviewFetcher = ({ net, resolveHost, timeoutMs = TIMEOUT_MS }) 
       data: decode(await readHead(response, request, signal), contentType),
     });
     const title = clip(page.title, MAX_TITLE_LENGTH);
-    const image = page.images
-      ?.map((src) => (src.length <= MAX_URL_LENGTH ? URL.parse(src) : null))
-      .find((src) => src?.protocol === 'https:')?.href ?? null;
+    // The renderer loads the image itself: no address literals, ports or unregistered names such as .local.
+    const image = page.images?.map(previewUrl).find(Boolean)?.href ?? null;
     if (!title && !image) return null;
     return { kind: 'page', title, siteName: clip(page.siteName, MAX_SITE_NAME_LENGTH), image };
   };

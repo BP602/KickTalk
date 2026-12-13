@@ -95,6 +95,15 @@ describe('createLinkPreviewFetcher', () => {
     await expect(previews.get('https://news.example.com/a')).resolves.toMatchObject({ title: 'T', image: null });
   });
 
+  it('drops an image on an address literal or an unregistered host name', async () => {
+    const { previews } = fetcher({
+      'https://news.example.com/ip': { body: page('<meta property="og:title" content="T"><meta property="og:image" content="https://10.0.0.5/i.png">') },
+      'https://news.example.com/lan': { body: page('<meta property="og:title" content="T"><meta property="og:image" content="https://nas.local/i.png">') },
+    });
+    await expect(previews.get('https://news.example.com/ip')).resolves.toMatchObject({ title: 'T', image: null });
+    await expect(previews.get('https://news.example.com/lan')).resolves.toMatchObject({ title: 'T', image: null });
+  });
+
   it('refuses hosts that resolve to private addresses without requesting them', async () => {
     const { previews, requests } = fetcher(
       { 'https://intranet.example.com/': { body: page('<title>secret</title>') } },

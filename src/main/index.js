@@ -135,6 +135,7 @@ import { setAutoUpdateEnabled, update } from "./utils/update";
 import Store from "electron-store";
 import store from "../../utils/config";
 import { registerMainIpcHandlers } from "./ipcHandlers";
+import { installImageRequestGuard } from "./services/imageRequestGuard.cjs";
 
 
 // Initialize telemetry early if enabled
@@ -404,6 +405,8 @@ app.on("before-quit", () => {
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(async () => {
+  // Before any window: link previews load images from URLs in chat, which must not reach the local network.
+  installImageRequestGuard({ session: session.defaultSession, devUrl: isDev ? process.env.ELECTRON_RENDERER_URL : undefined });
   performanceSampler.sync();
   // powerMonitor is unavailable before the ready event.
   runtimeTelemetry.start(require("electron").powerMonitor, app, process);
