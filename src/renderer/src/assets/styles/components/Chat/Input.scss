@@ -1,7 +1,7 @@
 /** [Chat Input] **/
 
-// Overlays the bottom of the message list but stops at its scrollbar, so the scrollbar runs to the pane's bottom
-// edge beside the composer. The solid background hides messages scrolled behind it.
+// Overlays the bottom of the message list but stops at its scrollbar, so the scrollbar runs down beside the
+// composer to the box's bottom edge. The solid background hides messages scrolled behind it.
 .chatBoxContainer {
   position: absolute;
   inset: auto var(--scrollbar-width) 0 0;
@@ -23,7 +23,7 @@
   align-items: center;
   position: relative;
   // No right inset: .chatBoxContainer already ends at the scrollbar's left edge.
-  padding: 0 0 var(--space-02) var(--space-03);
+  padding: 0 0 var(--chat-composer-gap) var(--space-03);
 
   > .chatInputContainer {
     width: 100%;

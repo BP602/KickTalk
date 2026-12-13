@@ -28,7 +28,7 @@ const Chat = ({
   const containerRef = useRef(null);
   const composerRef = useRef(null);
 
-  // The composer overlays the bottom of the message list so the list's scrollbar runs to the window's bottom edge.
+  // The composer overlays the bottom of the message list so the list's scrollbar runs down beside it.
   // --chat-composer-height sizes the list's footer spacer; a list resting at the bottom stays there as it changes.
   useLayoutEffect(() => {
     const container = containerRef.current;

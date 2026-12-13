@@ -29,6 +29,9 @@
 
 .chatContainer {
   --chat-header-height: calc(var(--space-07) + var(--space-03));
+  // Space below the composer box. The message list stops the same distance above the pane's bottom edge, so its
+  // scrollbar ends level with the box's bottom.
+  --chat-composer-gap: var(--space-02);
 
   display: flex;
   flex-direction: column;
@@ -67,7 +70,7 @@
 
 // Keeps the newest message clear of the overlaid composer when scrolled to the bottom; Chat sets the height.
 .chatComposerSpacer {
-  height: var(--chat-composer-height, 0px);
+  height: calc(var(--chat-composer-height, 0px) - var(--chat-composer-gap));
 }
 
 // Overlays the top of the message list so chat scrolls underneath the translucent header.
@@ -686,6 +689,7 @@
 .chatBody {
   flex: 1 1 auto;
   min-height: 0;
+  padding-bottom: var(--chat-composer-gap);
   margin-right: 0;
   display: flex;
   max-width: 100%;
@@ -696,7 +700,7 @@
 /** [Scroll to Bottom Component] **/
 .chatContainer > .scrollToBottomBtn {
   position: absolute;
-  bottom: calc(var(--chat-composer-height, 0px) + 24px);
+  bottom: calc(var(--chat-composer-height, 0px) - var(--chat-composer-gap) + 24px);
   left: 0;
   right: 0;
   inline-size: max-content;
