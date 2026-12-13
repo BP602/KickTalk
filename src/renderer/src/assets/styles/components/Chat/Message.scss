@@ -320,16 +320,21 @@
   font-variant-numeric: tabular-nums;
 }
 
+// The card has a fixed height, so its text sets its own size instead of inheriting the chat row's font and line height:
+// two title lines (2 × 18px) and two meta lines (2 × 16px) with their gaps fill the 73px inside the padding.
 .linkPreviewInfo {
   display: flex;
   flex-direction: column;
   gap: var(--space-01);
   min-width: 0;
   padding: var(--space-02) var(--space-03);
+  font-size: var(--type-body);
+  line-height: 18px;
 }
 
 .linkPreviewTitle {
   display: -webkit-box;
+  flex: none;
   overflow: hidden;
   font-weight: 600;
   -webkit-box-orient: vertical;
@@ -340,6 +345,7 @@
   overflow: hidden;
   color: var(--cds-text-secondary);
   font-size: var(--type-label);
+  line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

@@ -96,6 +96,15 @@ test('the Link Previews setting switches between off, clips, images and all link
   await expect(news).toHaveAttribute('href', 'https://news.example.com/story');
   await expect(news.locator('.linkPreviewTitle')).toHaveText('Synthetic headline about a stream');
   await expect(news.locator('.linkPreviewMeta')).toHaveText('Example News');
+  // The wrapped title shows two whole lines and the site name stays inside the fixed-height card.
+  expect(await news.evaluate((card) => {
+    const title = card.querySelector('.linkPreviewTitle');
+    const meta = card.querySelector('.linkPreviewMeta');
+    return {
+      lines: title.clientHeight / parseFloat(getComputedStyle(title).lineHeight),
+      metaInside: meta.getBoundingClientRect().bottom <= card.getBoundingClientRect().bottom,
+    };
+  })).toEqual({ lines: 2, metaInside: true });
   await expect.poll(() => news.locator('img').evaluate((img) => img.complete && img.naturalWidth)).toBe(64);
   await expect(previews('clip ').locator('.linkPreviewTitle')).toHaveText('Crash');
   await expect(previews('pic ')).toHaveCount(1);
