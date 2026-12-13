@@ -242,7 +242,7 @@
   }
 }
 
-// Chatters, pin and the pinned-message controls are minor actions: small, muted and dimmed at rest like the
+// Chatters, pin, pane close and the pinned-message controls are minor actions: small, muted and dimmed at rest like the
 // chat-mode icon. The two-class prefix outranks Carbon's `.cds--btn--ghost:not([disabled]) svg`, which loads later.
 .chatStreamerInfoActions .chatMinorIconBtn.cds--btn--ghost,
 .pinnedMessageActions .chatMinorIconBtn.cds--btn--ghost,

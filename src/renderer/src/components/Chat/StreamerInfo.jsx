@@ -241,9 +241,9 @@ const StreamerInfo = memo(
                   size="sm"
                   label={closeLabel}
                   align="bottom-end"
-                  className="splitPaneCloseBtn"
+                  className="splitPaneCloseBtn chatMinorIconBtn"
                   onClick={onClose}>
-                  <XIcon size={20} aria-hidden="true" />
+                  <XIcon size={14} aria-hidden="true" />
                 </IconButton>
               )}
             </div>
