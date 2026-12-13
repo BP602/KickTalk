@@ -703,7 +703,6 @@ const getInitialState = () => {
   };
 };
 
-export const MAX_SPLIT_PANE_COUNT = 3;
 const SPLIT_PANES_STORAGE_KEY = "splitPaneChatrooms";
 
 // Split panes saved by the last session, limited to rooms that still exist.
@@ -712,7 +711,7 @@ function readSavedSplitPanes(chatrooms) {
     const saved = JSON.parse(localStorage.getItem(SPLIT_PANES_STORAGE_KEY));
     if (!Array.isArray(saved)) return [];
     const roomIds = new Set(chatrooms.map((room) => room.id));
-    return [...new Set(saved)].filter((id) => roomIds.has(id)).slice(0, MAX_SPLIT_PANE_COUNT);
+    return [...new Set(saved)].filter((id) => roomIds.has(id));
   } catch {
     return [];
   }
@@ -2032,10 +2031,6 @@ const useChatStore = create((set, get) => ({
 
     set((state) => {
       const currentSplitPanes = state.splitPaneChatrooms || [];
-      if (currentSplitPanes.length >= MAX_SPLIT_PANE_COUNT) {
-        return state;
-      }
-
       const targetRoom = state.chatrooms.find((room) =>
         safeChatroomIdMatch(room.id, normalizedId, 'addToSplitPane:lookup'),
       );

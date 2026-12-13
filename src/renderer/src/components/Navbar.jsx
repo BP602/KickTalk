@@ -1,7 +1,7 @@
 import "@assets/styles/components/Navbar.scss";
 import clsx from "clsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import useChatStore, { MAX_SPLIT_PANE_COUNT } from "../providers/ChatProvider";
+import useChatStore from "../providers/ChatProvider";
 import { useSettings } from "../providers/SettingsProvider";
 import { monitorForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import { autoScrollForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element";
@@ -25,7 +25,6 @@ const Navbar = ({
   }, [chatrooms]);
   const addToSplitPane = useChatStore((state) => state.addToSplitPane);
   const splitPaneChatrooms = useChatStore((state) => state.splitPaneChatrooms);
-  const canAcceptMoreSplitPanes = splitPaneChatrooms.length < MAX_SPLIT_PANE_COUNT;
   const wrapChatroomsList = settings?.general?.wrapChatroomsList;
 
   const [editingChatroomId, setEditingChatroomId] = useState(null);
@@ -180,9 +179,8 @@ const Navbar = ({
   }, []);
 
   const handleOpenInSplitPane = useCallback((chatroomId) => {
-    if (!canAcceptMoreSplitPanes) return;
     addToSplitPane(chatroomId);
-  }, [addToSplitPane, canAcceptMoreSplitPanes]);
+  }, [addToSplitPane]);
 
   return (
     <div
@@ -212,11 +210,7 @@ const Navbar = ({
               renameInputRef={renameInputRef}
               settings={settings}
               onOpenInSplitPane={handleOpenInSplitPane}
-              canOpenInSplitPane={
-                canAcceptMoreSplitPanes &&
-                chatroom.id !== currentChatroomId &&
-                !splitPaneChatrooms.includes(chatroom.id)
-              }
+              canOpenInSplitPane={chatroom.id !== currentChatroomId && !splitPaneChatrooms.includes(chatroom.id)}
             />
           ))}
         </div>

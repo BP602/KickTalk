@@ -137,16 +137,15 @@ describe('split pane store', () => {
     expect(useChatStore.getState().splitPaneChatrooms).toEqual([1]);
   });
 
-  it('saves splits and restores only rooms that still exist, up to the limit', async () => {
+  it('saves any number of splits and restores only rooms that still exist', async () => {
     await loadStore();
     const store = useChatStore.getState();
-    store.addToSplitPane(4);
-    store.addToSplitPane(2);
-    expect(JSON.parse(storage.get('splitPaneChatrooms'))).toEqual([4, 2]);
+    for (const id of [4, 2, 3, 5]) store.addToSplitPane(id);
+    expect(JSON.parse(storage.get('splitPaneChatrooms'))).toEqual([4, 2, 3, 5]);
 
     vi.resetModules();
     await loadStore({ splitPaneChatrooms: JSON.stringify([4, 42, 4, 2, 3, 5]) });
-    expect(useChatStore.getState().splitPaneChatrooms).toEqual([4, 2, 3]);
+    expect(useChatStore.getState().splitPaneChatrooms).toEqual([4, 2, 3, 5]);
 
     vi.resetModules();
     await loadStore({ splitPaneChatrooms: '{not json' });

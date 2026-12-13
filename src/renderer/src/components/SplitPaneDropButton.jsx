@@ -4,16 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { SquareSplitHorizontalIcon } from "@phosphor-icons/react";
 import { combine } from "@atlaskit/pragmatic-drag-and-drop/combine";
 import { dropTargetForElements, monitorForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
-import useChatStore, { MAX_SPLIT_PANE_COUNT } from "../providers/ChatProvider";
+import useChatStore from "../providers/ChatProvider";
 
 // Title-bar drop target: dropping a dragged chatroom tab here opens that room in a split pane.
 const SplitPaneDropButton = () => {
   const addToSplitPane = useChatStore((state) => state.addToSplitPane);
-  const canAcceptMore = useChatStore((state) => state.splitPaneChatrooms.length < MAX_SPLIT_PANE_COUNT);
   const [isOver, setIsOver] = useState(false);
   const ref = useRef(null);
-  const canAcceptMoreRef = useRef(canAcceptMore);
-  canAcceptMoreRef.current = canAcceptMore;
 
   useEffect(() => {
     const element = ref.current;
@@ -24,7 +21,7 @@ const SplitPaneDropButton = () => {
         element,
         getData: () => ({ type: "split-zone" }),
         canDrop: ({ source }) => {
-          if (source.data.type !== "chatroom-tab" || !canAcceptMoreRef.current) return false;
+          if (source.data.type !== "chatroom-tab") return false;
           // The main room and rooms already split are on screen.
           const { currentChatroomId, splitPaneChatrooms } = useChatStore.getState();
           const chatroomId = source.data.chatroomId;
@@ -42,14 +39,13 @@ const SplitPaneDropButton = () => {
   return (
     <IconButton
       ref={ref}
-      className={clsx("titleBarSplitBtn", isOver && canAcceptMore && "active")}
+      className={clsx("titleBarSplitBtn", isOver && "active")}
       wrapperClasses="titleBarIconSlot"
       kind="ghost"
       size="sm"
-      label={canAcceptMore ? "Split pane: drag a stream icon here" : `Split pane limit reached (${MAX_SPLIT_PANE_COUNT})`}
+      label="Split pane: drag a stream icon here"
       align="bottom-end"
-      autoAlign
-      aria-disabled={!canAcceptMore}>
+      autoAlign>
       <SquareSplitHorizontalIcon weight="bold" size={14} aria-hidden="true" />
     </IconButton>
   );
