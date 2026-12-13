@@ -713,18 +713,11 @@
 }
 
 /** [Native Scrollbar Markers] **/
-// The thumb and marker ticks share a 4px lane whose right edge lines up with the composer box (inset by
-// --space-03). Transparent borders keep the lane clear of the pane edge, and the thumb stops --space-02 above
-// the composer. The track keeps its full height, so marker percentages still map onto the scroll range.
-.chatMessageScroller::-webkit-scrollbar {
-  width: var(--space-04);
-}
-
+// The thumb rests dimmed and stops --space-02 short of the list's bottom, so it never sits almost against the
+// composer. The track keeps its full height, so marker percentages still map onto the scroll range.
 .chatMessageScroller::-webkit-scrollbar-thumb {
   background-color: color-mix(in srgb, var(--scrollbar-thumb) 45%, transparent);
-  border-style: solid;
-  border-color: transparent;
-  border-width: 0 var(--space-03) var(--space-02) 0;
+  border-bottom: var(--space-02) solid transparent;
   background-clip: padding-box;
 
   &:hover,
@@ -736,8 +729,6 @@
 // Track backgrounds paint below the native thumb and disappear with the
 // scrollbar itself. The track remains transparent between marker ticks.
 .chatMessageScroller::-webkit-scrollbar-track {
-  border-right: var(--space-03) solid transparent;
-  background-clip: padding-box;
   background-image: var(--scroll-marker-image, none);
   background-size: var(--scroll-marker-size, auto);
   background-position: var(--scroll-marker-position, 0 0);
