@@ -307,8 +307,10 @@
 
 /** [Poll] **/
 
-// Same surface as the pinned message: chat shows through until it is hovered or expanded.
-.poll {
+// Same surface as the pinned message: chat shows through until it is hovered or expanded. The prediction card
+// shares the poll's layout classes.
+.poll,
+.prediction {
   background: color-mix(in srgb, var(--cds-layer) 55%, transparent);
   backdrop-filter: blur(8px);
   transition: background-color 0.15s ease;
@@ -524,6 +526,22 @@
 
   > .pollNotice {
     color: var(--cds-text-error);
+  }
+}
+
+.predictionBet {
+  > .cds--form-item {
+    flex: 0 0 8rem;
+  }
+
+  // The points field takes digits only; the spinner arrows add nothing.
+  input[type="number"] {
+    appearance: textfield;
+
+    &::-webkit-inner-spin-button,
+    &::-webkit-outer-spin-button {
+      appearance: none;
+    }
   }
 }
 

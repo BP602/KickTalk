@@ -5,9 +5,10 @@ import useChatStore from "../../providers/ChatProvider";
 import { useAllStvEmotes } from "./hooks/useAllStvEmotes";
 import { useViewerCount } from "./hooks/useViewerCount";
 import { useStvChannelPresence } from "../../utils/stvChannelPresence";
-import { ChartBarHorizontalIcon, PushPinIcon, UserIcon, Sword, XIcon } from "@phosphor-icons/react";
+import { ChartBarHorizontalIcon, CoinsIcon, PushPinIcon, UserIcon, Sword, XIcon } from "@phosphor-icons/react";
 import Pin from "./Pin";
 import Poll from "./Poll";
+import Predictions from "./Predictions";
 import { convertDateToHumanReadable } from "../../utils/ChatUtils";
 import StreamerCardImage from "./StreamerCardImage";
 import StreamTitle from "./StreamTitle";
@@ -29,6 +30,8 @@ const StreamerInfo = memo(
     const [showPinnedMessage, setShowPinnedMessage] = useState(true);
     const [showPoll, setShowPoll] = useState(true);
     const hidePoll = useCallback(() => setShowPoll(false), []);
+    const [showPrediction, setShowPrediction] = useState(true);
+    const hidePrediction = useCallback(() => setShowPrediction(false), []);
     const [showStreamerCard, setShowStreamerCard] = useState(false);
     const [streamlinkSettings, setStreamlinkSettings] = useState({ enabled: false, quality: "best" });
 
@@ -38,6 +41,9 @@ const StreamerInfo = memo(
     const pinDetails = useChatStore(useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)?.pinDetails));
     const pollDetails = useChatStore((state) => state.chatrooms.find((room) => room.id === chatroomId)?.pollDetails);
     const signedIn = useChatStore((state) => Boolean(state.currentUser));
+    const predictionDetails = useChatStore((state) => state.chatrooms.find((room) => room.id === chatroomId)?.predictionDetails);
+    const refreshPrediction = useChatStore((state) => state.refreshPrediction);
+    const slug = streamerData?.slug;
     const livestreamId = isStreamerLive ? (streamerData?.livestream?.id ?? null) : null;
     const viewers = useViewerCount(livestreamId, streamerData?.livestream?.viewer_count);
 
@@ -52,6 +58,16 @@ const StreamerInfo = memo(
     useEffect(() => {
       if (pollShownAt) setShowPoll(true);
     }, [pollShownAt]);
+
+    // Predictions need an account: Kick broadcasts them only to signed-in viewers, and the endpoint has the own bet.
+    const showsPrediction = signedIn && Boolean(predictionDetails);
+    const predictionShownAt = predictionDetails?.shownAt;
+    useEffect(() => {
+      if (predictionShownAt) setShowPrediction(true);
+    }, [predictionShownAt]);
+    useEffect(() => {
+      if (signedIn && slug) refreshPrediction(chatroomId, slug);
+    }, [signedIn, slug, chatroomId, refreshPrediction]);
 
     // Get Streamlink settings and subscribe to changes
     useEffect(() => {
@@ -167,6 +183,19 @@ const StreamerInfo = memo(
 
               <ChattersBtn chatroomId={chatroomId} streamerData={streamerData} viewers={viewers} />
 
+              {showsPrediction && (
+                <IconButton
+                  kind="ghost"
+                  size="sm"
+                  label="Prediction"
+                  align="bottom-end"
+                  className="predictionBtn chatMinorIconBtn"
+                  aria-pressed={showPrediction}
+                  onClick={() => setShowPrediction(!showPrediction)}>
+                  <CoinsIcon weight={showPrediction ? "fill" : "regular"} size={14} aria-hidden="true" />
+                </IconButton>
+              )}
+
               {pollDetails && (
                 <IconButton
                   kind="ghost"
@@ -257,6 +286,16 @@ const StreamerInfo = memo(
         </ContextMenuContent>
 
         <div className="chatOverlays">
+          {showsPrediction && (
+            <Predictions
+              key={predictionDetails.shownAt}
+              predictionDetails={predictionDetails}
+              chatroomId={chatroomId}
+              slug={slug}
+              open={showPrediction}
+              onHide={hidePrediction}
+            />
+          )}
           {pollDetails && (
             <Poll
               key={pollDetails.shownAt}

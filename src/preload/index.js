@@ -15,6 +15,9 @@ import {
   getInitialPollInfo,
   getSubmitPollVote,
   getDeletePoll,
+  getLatestPrediction,
+  getChannelPoints,
+  getSubmitPredictionVote,
   getLivestreamViewers,
 
   // Mod Actions
@@ -641,6 +644,14 @@ if (process.contextIsolated) {
         },
         // Resolves to the HTTP status, or null when signed out; rejects when Kick refuses the deletion.
         getDeletePoll: (channelName) => withAuth((token, session) => getDeletePoll(channelName, token, session)),
+        // Each resolves to Kick's response body, or null when signed out; rejects when Kick refuses the request.
+        getLatestPrediction: (channelName) => withAuth((token, session) => getLatestPrediction(channelName, token, session)),
+        getChannelPoints: (channelName) => withAuth((token, session) => getChannelPoints(channelName, token, session)),
+        getSubmitPredictionVote: (channelName, outcomeId, amount) => {
+          if (typeof outcomeId !== "string" || !outcomeId) return Promise.reject(new TypeError("Invalid prediction outcome"));
+          if (!Number.isInteger(amount) || amount < 10 || amount > 250_000) return Promise.reject(new RangeError("Invalid prediction amount"));
+          return withAuth((token, session) => getSubmitPredictionVote(channelName, outcomeId, amount, token, session));
+        },
         // Resolves to { viewers, showViewCount } or null; rejects on a non-integer id or a failed request.
         getLivestreamViewers: (livestreamId) => getLivestreamViewers(livestreamId),
         // Preview fields of a public Kick clip, or null when it does not exist; the id is validated in getClipInfo.

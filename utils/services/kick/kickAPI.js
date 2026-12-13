@@ -565,6 +565,39 @@ const getDeletePoll = async (channelName, sessionCookie, kickSession) => {
   return response.status;
 };
 
+const authHeaders = (sessionCookie, kickSession) => ({
+  Accept: "application/json",
+  Authorization: `Bearer ${sessionCookie}`,
+  "X-XSRF-TOKEN": kickSession,
+});
+
+// The channel's latest channel-points prediction with the account's own bet: `{ data: { prediction, user_vote } }`,
+// or `{ data: null }` when the channel has none.
+const getLatestPrediction = async (channelName, sessionCookie, kickSession) => {
+  const response = await axios.get(`${APIUrl}/api/v2/channels/${channelName}/predictions/latest`, {
+    headers: authHeaders(sessionCookie, kickSession),
+  });
+  return response.data;
+};
+
+// The account's channel-points balance in the channel: `{ data: { points } }`.
+const getChannelPoints = async (channelName, sessionCookie, kickSession) => {
+  const response = await axios.get(`${APIUrl}/api/v2/channels/${channelName}/points`, {
+    headers: authHeaders(sessionCookie, kickSession),
+  });
+  return response.data;
+};
+
+// Bets channel points on a prediction outcome. Kick answers `{ data: { prediction, user_vote } }`.
+const getSubmitPredictionVote = async (channelName, outcomeId, amount, sessionCookie, kickSession) => {
+  const response = await axios.post(
+    `${APIUrl}/api/v2/channels/${channelName}/predictions/vote`,
+    { outcome_id: outcomeId, amount },
+    { headers: authHeaders(sessionCookie, kickSession) },
+  );
+  return response.data;
+};
+
 const getUserKickId = async (sessionCookie, kickSession) => {
   const response = await axios.get(`${APIUrl}/api/v1/user`, {
     headers: {
@@ -965,6 +998,9 @@ export {
   getInitialPollInfo,
   getSubmitPollVote,
   getDeletePoll,
+  getLatestPrediction,
+  getChannelPoints,
+  getSubmitPredictionVote,
   getLivestreamViewers,
 
   // Channel Commands

@@ -7,6 +7,8 @@ const CHANNEL_EVENTS = new Set([
   "ChatroomUpdatedEvent",
   "PollUpdateEvent",
   "PollDeleteEvent",
+  "PredictionCreated",
+  "PredictionUpdated",
 ]);
 
 // The renderer owns consumers only; main owns discovery, credentials and sockets.
