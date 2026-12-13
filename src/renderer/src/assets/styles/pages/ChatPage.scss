@@ -29,6 +29,9 @@
 
 .chatContainer {
   --chat-header-height: calc(var(--space-07) + var(--space-03));
+  // Space below the composer box. The message list stops the same distance above the pane's bottom edge, so its
+  // scrollbar ends level with the box's bottom.
+  --chat-composer-gap: var(--space-02);
 
   display: flex;
   flex-direction: column;
@@ -65,26 +68,34 @@
   height: var(--chat-header-height);
 }
 
-// Overlays the top of the message list so chat scrolls underneath the translucent header.
+// Keeps the newest message clear of the overlaid composer when scrolled to the bottom; Chat sets the height.
+.chatComposerSpacer {
+  height: calc(var(--chat-composer-height, 0px) - var(--chat-composer-gap));
+}
+
+// Overlays the top of the message list so chat scrolls underneath the translucent header. The header box stops at
+// the list's scrollbar so the thumb stays grabbable there; only its background spans the scrollbar column.
 .chatStreamerInfo {
   display: flex;
   align-items: center;
   min-height: var(--chat-header-height);
-  padding-inline: var(--space-03);
+  padding-inline: var(--space-03) max(0px, var(--space-03) - var(--scrollbar-width));
   gap: var(--space-02);
   position: absolute;
-  inset: 0 0 auto;
+  inset: 0 var(--scrollbar-width) auto 0;
   z-index: 10;
   justify-content: space-between;
   cursor: default;
 
   // Same treatment as the pinned message: 55% layer with a blur, solid while hovered. It lives on a
   // pseudo-element so the header does not become a backdrop root for the streamer card's own blur.
+  // The background reaches over the scrollbar column but takes no pointer events, so drags reach the thumb.
   &::before {
     content: "";
     position: absolute;
-    inset: 0;
+    inset: 0 calc(-1 * var(--scrollbar-width)) 0 0;
     z-index: -1;
+    pointer-events: none;
     background: color-mix(in srgb, var(--cds-layer) 55%, transparent);
     backdrop-filter: blur(8px);
     transition: background-color 0.15s ease;
@@ -681,6 +692,7 @@
 .chatBody {
   flex: 1 1 auto;
   min-height: 0;
+  padding-bottom: var(--chat-composer-gap);
   margin-right: 0;
   display: flex;
   max-width: 100%;
@@ -691,7 +703,7 @@
 /** [Scroll to Bottom Component] **/
 .chatContainer > .scrollToBottomBtn {
   position: absolute;
-  bottom: 24px;
+  bottom: calc(var(--chat-composer-height, 0px) - var(--chat-composer-gap) + 24px);
   left: 0;
   right: 0;
   inline-size: max-content;
@@ -713,6 +725,16 @@
 }
 
 /** [Native Scrollbar Markers] **/
+// The thumb rests dimmed and brightens while hovered or dragged.
+.chatMessageScroller::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--scrollbar-thumb) 45%, transparent);
+
+  &:hover,
+  &:active {
+    background-color: var(--scrollbar-thumb);
+  }
+}
+
 // Track backgrounds paint below the native thumb and disappear with the
 // scrollbar itself. The track remains transparent between marker ticks.
 .chatMessageScroller::-webkit-scrollbar-track {

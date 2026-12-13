@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { userKickTalkBadges } from "@utils/kickTalkBadges";
 import ChatInput from "./Input";
 import useChatStore from "../../providers/ChatProvider";
@@ -25,6 +25,29 @@ const Chat = ({
   autoFocus,
 }) => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const containerRef = useRef(null);
+  const composerRef = useRef(null);
+
+  // The composer overlays the bottom of the message list so the list's scrollbar runs down beside it.
+  // --chat-composer-height sizes the list's footer spacer; a list resting at the bottom stays there as it changes.
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    const composer = composerRef.current;
+    if (!container || !composer) return;
+
+    const syncComposerHeight = () => {
+      const scroller = container.querySelector(".chatMessageScroller");
+      const atBottom = scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 1;
+      container.style.setProperty("--chat-composer-height", `${composer.getBoundingClientRect().height}px`);
+      if (atBottom) scroller.scrollTop = scroller.scrollHeight;
+    };
+    syncComposerHeight();
+
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(syncComposerHeight);
+    observer.observe(composer);
+    return () => observer.disconnect();
+  }, []);
 
   const chatroom = useChatStore((state) => state.chatrooms.filter((chatroom) => chatroom.id === chatroomId)[0]);
   const messages = useChatStore(useShallow((state) => state.messages[chatroomId] || []));
@@ -75,7 +98,7 @@ const Chat = ({
   }, [handleSearch]);
 
   return (
-    <div className="chatContainer">
+    <div className="chatContainer" ref={containerRef}>
       <StreamerInfo
         streamerData={chatroom?.streamerData}
         streamStatus={chatroom?.streamStatus}
@@ -107,7 +130,7 @@ const Chat = ({
           />
         </ComposerIdentityContext.Provider>
       </div>
-      <div className="chatBoxContainer">
+      <div className="chatBoxContainer" ref={composerRef}>
         <ChatInput chatroomId={chatroomId} composerId={composerId} settings={settings} autoFocus={autoFocus} />
       </div>
     </div>
