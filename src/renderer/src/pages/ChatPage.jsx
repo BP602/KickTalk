@@ -241,6 +241,8 @@ const ChatPage = () => {
     }
     layoutRef.current = swapPaneKeys(layoutRef.current, paneKey(chatroomId), paneKey(newChatroomId));
     replaceInSplitPane(chatroomId, newChatroomId);
+    // The main room is unchanged and the panel library reports no layout, so save the new keys here.
+    scheduleLayoutSave();
   };
 
   // Tab clicks change the pane whose composer was last focused: main, or the split's room. The target
@@ -343,7 +345,7 @@ const ChatPage = () => {
                 />
               ) : activeChatroomId === "mentions" ? (
                 <Mentions
-                  setActiveChatroom={setActiveChatroomId}
+                  setActiveChatroom={handleChatroomSwitch}
                   chatroomId={activeChatroomId}
                   showCloseButton={splitPaneChatrooms.length > 0}
                   onClose={handleCloseMainPanel}
