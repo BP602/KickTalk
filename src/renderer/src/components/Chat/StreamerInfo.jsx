@@ -53,6 +53,7 @@ const StreamerInfo = memo(
       }
     }, [pinDetails]);
 
+    const showsPoll = settings?.chatrooms?.eventVisibility?.polls !== false && Boolean(pollDetails);
     // A new poll shows even if the previous one was hidden.
     const pollShownAt = pollDetails?.shownAt;
     useEffect(() => {
@@ -60,14 +61,15 @@ const StreamerInfo = memo(
     }, [pollShownAt]);
 
     // Predictions need an account: Kick broadcasts them only to signed-in viewers, and the endpoint has the own bet.
-    const showsPrediction = signedIn && Boolean(predictionDetails);
+    const predictionsEnabled = settings?.chatrooms?.eventVisibility?.predictions !== false;
+    const showsPrediction = predictionsEnabled && signedIn && Boolean(predictionDetails);
     const predictionShownAt = predictionDetails?.shownAt;
     useEffect(() => {
       if (predictionShownAt) setShowPrediction(true);
     }, [predictionShownAt]);
     useEffect(() => {
-      if (signedIn && slug) refreshPrediction(chatroomId, slug);
-    }, [signedIn, slug, chatroomId, refreshPrediction]);
+      if (predictionsEnabled && signedIn && slug) refreshPrediction(chatroomId, slug);
+    }, [predictionsEnabled, signedIn, slug, chatroomId, refreshPrediction]);
 
     // Get Streamlink settings and subscribe to changes
     useEffect(() => {
@@ -196,7 +198,7 @@ const StreamerInfo = memo(
                 </IconButton>
               )}
 
-              {pollDetails && (
+              {showsPoll && (
                 <IconButton
                   kind="ghost"
                   size="sm"
@@ -296,7 +298,7 @@ const StreamerInfo = memo(
               onHide={hidePrediction}
             />
           )}
-          {pollDetails && (
+          {showsPoll && (
             <Poll
               key={pollDetails.shownAt}
               pollDetails={pollDetails}
