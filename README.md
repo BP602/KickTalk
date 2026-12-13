@@ -29,7 +29,7 @@ The [Carbon Design System](https://carbondesignsystem.com/) controls used in Set
 
 Chat, tabs, Settings and dialogs use tighter spacing. Chat messages and drafts use IBM Plex Sans at 14 px with a 20 px line height at 100% zoom. The rest of the interface uses Inter.
 
-With the main app window focused, use `Ctrl+-` to reduce text and spacing, `Ctrl++` to enlarge them, and `Ctrl+0` to reset to 100%. Use `Cmd` instead of `Ctrl` on macOS.
+With the main app window focused, use `Ctrl+-` to reduce text and spacing, `Ctrl++` to enlarge them, and `Ctrl+0` to reset to 100%. Use `Cmd` instead of `Ctrl` on macOS. **Settings → App → General → Zoom** sets the same value (80% to 150% in 10% steps); the slider follows keyboard zoom while Settings is open.
 
 The selected zoom is saved and restored after startup and page reloads.
 
@@ -210,13 +210,13 @@ The Grafana dashboard [`docs/grafana/kicktalk-health.json`](docs/grafana/kicktal
 
 #### Settings telemetry health
 
-The active **Settings → General → Telemetry & Analytics** surface retains the existing telemetry opt-in and shows main-process and renderer export health separately. Disabled, not configured (including invalid configuration), and no export result yet are not successful exports. “Receiver accepted” means only that the receiver accepted an export; it does not prove backend storage. A later accepted export replaces the current failure state while the last failure timestamp remains visible alongside the last-result timestamp. Reasons are fixed, safe classifications; endpoint details and raw exceptions are not displayed.
+The active **Settings → Privacy → Telemetry** surface retains the existing telemetry opt-in and shows main-process and renderer export health separately. Disabled, not configured (including invalid configuration), and no export result yet are not successful exports. “Receiver accepted” means only that the receiver accepted an export; it does not prove backend storage. A later accepted export replaces the current failure state while the last failure timestamp remains visible alongside the last-result timestamp. Reasons are fixed, safe classifications; endpoint details and raw exceptions are not displayed.
 
 “Main process” reports main-process trace exports; “Renderer process” reports the renderer trace relay. These are trace-health results, not metric-health results: a successful metric export does not overwrite a failed trace result. Runtime metric consent gating is separate. SDK initialization remains unchanged: if telemetry was disabled at startup, enabling it later reports that a normal reload/restart is required rather than silently initializing or probing.
 
 Opening Settings only reads/subscribes to existing health; it does not probe a receiver or export a diagnostic. **Run diagnostic** is an explicit, opt-in action using a synthetic trace. Its receiver result and backend storage/readback result are displayed independently: unavailable or not-run readback is never storage success. A returned synthetic trace ID can be copied for a controlled lookup; clipboard failure selects the ID for manual copying. The readout adds no chat, room or user identifiers, and does not expose credentials or request data. Diagnostics require valid configuration; if initialization requires a restart, the readout says so rather than claiming success.
 
-**Copy problem report** (Settings > General, below Telemetry health) works with telemetry on or off. The user picks a fixed category (chat stopped, send failed, media missing, freeze/crash, other) and gets a plain-text report on the clipboard, or selected for manual copying if the clipboard is unavailable: version, platform, the per-launch `app.session.id`, exporter states, realtime room counts (ready, reconnecting, failed), gateway state, the age of the last Kick chat message received in main, and how many receiving rooms have a stalled chat pipeline. With telemetry on, main also exports one `app.problem_report` span with the same counts and the report contains its trace ID; with telemetry off nothing is sent. The report contains no account names, messages or channel names. To investigate, search Tempo for `{ resource.app.session.id = "<session>" }`.
+**Copy problem report** (Settings > Privacy > Telemetry, below Telemetry health) works with telemetry on or off. The user picks a fixed category (chat stopped, send failed, media missing, freeze/crash, other) and gets a plain-text report on the clipboard, or selected for manual copying if the clipboard is unavailable: version, platform, the per-launch `app.session.id`, exporter states, realtime room counts (ready, reconnecting, failed), gateway state, the age of the last Kick chat message received in main, and how many receiving rooms have a stalled chat pipeline. With telemetry on, main also exports one `app.problem_report` span with the same counts and the report contains its trace ID; with telemetry off nothing is sent. The report contains no account names, messages or channel names. To investigate, search Tempo for `{ resource.app.session.id = "<session>" }`.
 
 The renderer watches whether Kick chat messages reach the chat store. It reports a stall when five or more messages are pending and at least 60 seconds have passed since the first one. A subscription celebration discarded as a duplicate or a replay of a row already in the store does not count toward the threshold. Neither clears an existing stall without changing the store. `chat.pipeline.stalled` includes the room ID, pending count and age, time since the last applied message, and window visibility. `chat.pipeline.recovered` records whether a message was applied or the room closed. Healthy and quiet rooms emit neither event.
 
@@ -390,7 +390,7 @@ Verification uses `scripts/otel-perf-smoke.mjs` on an isolated headless display;
 
 ### Emote animation
 
-Settings → General → **Animate Emotes** (default on). Turning it off shows still frames for Kick and 7TV message emotes, zero-width overlays, picker and suggestion entries, composer emotes, tooltips and 7TV set-update messages. A shared `IntersectionObserver` selects stills for offscreen occurrences. Document visibility pauses hidden-window animation; visible but unfocused windows keep animating. Hidden-window detection depends on the Chromium background-throttling policy from the hidden-window card.
+Settings → Chat → Appearance → **Animate Emotes** (default on). Turning it off shows still frames for Kick and 7TV message emotes, zero-width overlays, picker and suggestion entries, composer emotes, tooltips and 7TV set-update messages. A shared `IntersectionObserver` selects stills for offscreen occurrences. Document visibility pauses hidden-window animation; visible but unfocused windows keep animating. Hidden-window detection depends on the Chromium background-throttling policy from the hidden-window card.
 
 7TV stills use the provider's `static_name` metadata, including responsive 1x to 4x sources. Files whose `static_name` equals `name` already contain a single frame. Kick GIFs and sources without still metadata use `ImageDecoder` frame 0 and a PNG object URL. At most four snapshots decode concurrently. The LRU targets 256 entries and evicts only unused snapshots; mounted occurrences retain their URLs until unmount or a source change. Failed decodes use the existing image error handling without re-enabling animation.
 
@@ -550,9 +550,17 @@ What it proves, reading the traces back from Tempo and the metrics from the rece
 
 Output is one `PASS`/`FAIL` line per check with trace and temp IDs only. The exit status is 0 only if every check passed (2 for unmet prerequisites). Every wait is bounded, and the temporary directory, sockets, certificate and any leftover processes are removed on success, failure or interruption. A full run takes about a minute with the default concurrent launches, because the real 30-second confirmation timers and Tempo ingestion dominate. The failed and unconfirmed spans it creates are intentional test data in the local LGTM volume; nothing is sent to Kick.
 
+### 7TV paints and badges
+
+**Settings → Chat → Appearance → 7TV Paints** and **7TV Badges** (both on by default). Turning one off shows usernames in their normal color, or hides 7TV badges, in chat, the user card and the chatters list. Changes apply to open windows immediately.
+
+### Muted users
+
+**Mute** on a user card mutes that account on Kick; KickTalk hides messages from muted users. **Settings → Chat → Muted Users** lists current mutes by name with an **Unmute** button. An entry is removed only after Kick accepts the unmute; otherwise it stays and the row shows an error. The list is loaded from Kick at sign-in and follows mutes made while Settings is open.
+
 ### Live notifications
 
-Right-click a chatroom tab and choose **Notify When Live** (or **Stop Notifying When Live**), or switch streamers on in **Settings > General > Live Notifications**. Both write `liveNotifications.streamers` (chatroom ids) in the electron-store settings and stay in sync. Every streamer is off by default. The Settings window lists the rooms that were open in the main window when Settings was opened (the main window passes the roster). Rooms added while Settings is open appear the next time it is opened.
+Right-click a chatroom tab and choose **Notify When Live** (or **Stop Notifying When Live**), or switch streamers on in **Settings > Notifications > Live**. Both write `liveNotifications.streamers` (chatroom ids) in the electron-store settings and stay in sync. Every streamer is off by default. The Settings window lists the rooms that were open in the main window when Settings was opened, in tab order (the main window passes the roster). Rooms added while Settings is open appear the next time it is opened.
 
 A native OS notification ("<streamer> is live", with the stream title) is shown only for an offline-to-live transition delivered as a `StreamerIsLive` or `LivestreamUpdated` push event. Clicking it restores and focuses the window and selects that room. Startup, reconnect and the initial chatroom-info fetch only update state and never notify; a repeat event for the same livestream id does not re-notify, and an event whose `created_at` is more than 5 minutes old is treated as stale. If **Enable Notifications** and **Sound** are on in Settings, the existing notification sound also plays; the OS notification itself is silent.
 

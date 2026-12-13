@@ -83,17 +83,12 @@ const MessagesHandler = memo(
     const currentUser = useChatStore((state) => state.currentUser);
 
     const eventVisibility = settings?.chatrooms?.eventVisibility;
-    const showModActions = settings?.chatrooms?.showModActions !== false;
 
     const filteredMessages = useMemo(() => {
       if (!messages?.length) return [];
 
       return messages.filter((message) => {
         if (message?.chatroom_id != chatroomId) return false;
-
-        if (message?.type === "mod_action") {
-          return showModActions;
-        }
 
         let metadata = {};
         if (typeof message?.metadata === "string") {
@@ -152,7 +147,7 @@ const MessagesHandler = memo(
 
         return message?.sender?.id && !silencedUserIds.has(message?.sender?.id);
       });
-    }, [messages, chatroomId, silencedUserIds, eventVisibility, showModActions]);
+    }, [messages, chatroomId, silencedUserIds, eventVisibility]);
 
     const kickTalkBadgeMap = useMemo(() => createKickTalkBadgeMap(kickTalkBadges), [kickTalkBadges]);
 

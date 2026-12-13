@@ -436,6 +436,12 @@
             position: relative;
           }
 
+          .settingsItemError {
+            flex-basis: 100%;
+            margin: 0;
+            color: var(--cds-text-error);
+          }
+
           &.active {
             border-color: var(--settings-hairline);
             background-color: var(--settings-tint);

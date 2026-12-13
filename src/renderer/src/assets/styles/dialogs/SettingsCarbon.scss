@@ -117,6 +117,12 @@
   .cds--slider {
     @include theme.slider-track;
   }
+
+  // Re-enable Carbon's track tick at the setting's default instead of the midpoint.
+  &.hasDefault .cds--slider .cds--slider__track::before {
+    content: "";
+    inset-inline-start: var(--slider-default);
+  }
 }
 
 .settingsCarbonSliderValue {

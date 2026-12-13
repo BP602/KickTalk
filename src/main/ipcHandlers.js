@@ -14,6 +14,7 @@ import { telemetryHealth, configurationReason } from "./services/telemetryHealth
 import { PROBLEM_SYMPTOMS, createProblemReport } from "./services/problemReport.cjs";
 import { sanitizeRendererExport } from "./services/rendererTraceSanitizer.cjs";
 import { CHAT_ERROR_CODES } from "../../utils/constants";
+import { DEFAULT_ZOOM_FACTOR, normalizeZoomFactor, stepZoomFactor } from "./zoom";
 
 // Reusable crypto-grade request ID generator
 const genRequestId = () => {
@@ -723,6 +724,12 @@ export function registerMainIpcHandlers({
   });
 
   ipcMain.handle("store:set", (e, { key, value }) => {
+    // Zoom is clamped and rounded before it is stored, so the helper stores and broadcasts the final value.
+    if (key === "zoomFactor") {
+      if (applyZoomFactor(value) === null) throw new TypeError("zoomFactor must be a finite number");
+      return;
+    }
+
     const result = store.set(key, value);
     if (key === "telemetry") performanceSampler.sync();
     if (key === "telemetry" || key === "telemetry.enabled") telemetryHealth.notify();
@@ -1038,7 +1045,7 @@ export function registerMainIpcHandlers({
 
     mainWindow.webContents.on("did-finish-load", () => {
       // Apply zoom after Chromium has initialized the page.
-      mainWindow.webContents.setZoomFactor(store.get("zoomFactor"));
+      mainWindow.webContents.setZoomFactor(normalizeZoomFactor(store.get("zoomFactor")) ?? DEFAULT_ZOOM_FACTOR);
     });
 
     // HMR for renderer base on electron-vite cli.
@@ -1156,22 +1163,27 @@ export function registerMainIpcHandlers({
     });
   };
 
+  // Single path for every zoom change (Settings slider, keyboard, mouse wheel): clamp, apply, persist, broadcast.
+  // Returns the applied factor, or null when the input is not a finite number.
+  const applyZoomFactor = (value) => {
+    const zoomFactor = normalizeZoomFactor(value);
+    if (zoomFactor === null) return null;
+
+    mainWindow.webContents.setZoomFactor(zoomFactor);
+    store.set("zoomFactor", zoomFactor);
+    BrowserWindow.getAllWindows().forEach((window) => {
+      window.webContents.send("store:updated", { zoomFactor });
+    });
+    return zoomFactor;
+  };
+
+  const stepZoom = (direction) => applyZoomFactor(stepZoomFactor(mainWindow.webContents.getZoomFactor(), direction));
+
   const setupLocalShortcuts = () => {
     mainWindow.webContents.on("zoom-changed", (event, zoomDirection) => {
-      if (zoomDirection === "in") {
+      if (zoomDirection === "in" || zoomDirection === "out") {
         event.preventDefault();
-        if (mainWindow.webContents.getZoomFactor() < 1.5) {
-          const newZoomFactor = mainWindow.webContents.getZoomFactor() + 0.1;
-          mainWindow.webContents.setZoomFactor(newZoomFactor);
-          store.set("zoomFactor", newZoomFactor);
-        }
-      } else if (zoomDirection === "out") {
-        event.preventDefault();
-        if (mainWindow.webContents.getZoomFactor() > 0.8) {
-          const newZoomFactor = mainWindow.webContents.getZoomFactor() - 0.1;
-          mainWindow.webContents.setZoomFactor(newZoomFactor);
-          store.set("zoomFactor", newZoomFactor);
-        }
+        stepZoom(zoomDirection);
       }
     });
 
@@ -1179,33 +1191,22 @@ export function registerMainIpcHandlers({
       if (!mainWindow.isFocused()) return;
 
       if (input.control || input.meta) {
-        // if mouse scroll up zoom in mouse only
-
+        // Zoom in with Ctrl/Cmd + Plus
         if (input.key === "=" || input.key === "+") {
           event.preventDefault();
-          if (mainWindow.webContents.getZoomFactor() < 1.5) {
-            const newZoomFactor = mainWindow.webContents.getZoomFactor() + 0.1;
-            mainWindow.webContents.setZoomFactor(newZoomFactor);
-            store.set("zoomFactor", newZoomFactor);
-          }
+          stepZoom("in");
         }
 
         // Zoom out with Ctrl/Cmd + Minus
         else if (input.key === "-") {
           event.preventDefault();
-          if (mainWindow.webContents.getZoomFactor() > 0.8) {
-            const newZoomFactor = mainWindow.webContents.getZoomFactor() - 0.1;
-            mainWindow.webContents.setZoomFactor(newZoomFactor);
-            store.set("zoomFactor", newZoomFactor);
-          }
+          stepZoom("out");
         }
 
         // Reset zoom with Ctrl/Cmd + 0
         else if (input.key === "0") {
           event.preventDefault();
-          const newZoomFactor = 1;
-          mainWindow.webContents.setZoomFactor(newZoomFactor);
-          store.set("zoomFactor", newZoomFactor);
+          applyZoomFactor(DEFAULT_ZOOM_FACTOR);
         }
       }
     });

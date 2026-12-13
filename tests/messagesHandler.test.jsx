@@ -38,7 +38,7 @@ const settingsWith = (chatrooms = {}) => ({
   general: { timestampFormat: 'disabled' },
   moderation: {},
   notifications: {},
-  chatrooms: { showModActions: true, ...chatrooms },
+  chatrooms: { ...chatrooms },
   sevenTV: {},
 });
 
@@ -75,17 +75,6 @@ const system = (id, content) => ({
   chatroom_id: ROOM,
   type: 'system',
   content,
-  created_at: CREATED_AT,
-  metadata: {},
-  deleted: false,
-});
-
-const modBan = (id) => ({
-  id,
-  chatroom_id: ROOM,
-  type: 'mod_action',
-  modAction: 'banned',
-  modActionDetails: { user: { username: 'troll' }, banned_by: { username: 'mod1' } },
   created_at: CREATED_AT,
   metadata: {},
   deleted: false,
@@ -261,14 +250,6 @@ describe('event visibility and filtering', () => {
     expect(rowTexts(renderList([raid]).container)).toHaveLength(1);
     cleanup();
     expect(rowTexts(renderList([raid], { eventVisibility: { raids: false } }).container)).toEqual([]);
-  });
-
-  it('hides mod action rows only while showModActions is off', () => {
-    const ban = modBan('ma1');
-
-    expect(rowTexts(renderList([ban]).container)).toEqual(['mod1 permanently banned troll']);
-    cleanup();
-    expect(rowTexts(renderList([ban], { showModActions: false }).container)).toEqual([]);
   });
 
   it('reads metadata stored as a JSON string for both the text and the visibility rule', () => {

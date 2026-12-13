@@ -24,8 +24,11 @@ export const getStreamerName = (room) => room?.streamerData?.user?.username || r
 
 // The Settings window cannot rely on the shared localStorage (signed-out preloads clear it), so the
 // main window hands it this roster when opening the dialog.
+// In tab order, as the navbar sorts them.
 export const getLiveNotificationRoster = (chatrooms) =>
-  (chatrooms || []).map((room) => ({ id: String(room.id), name: getStreamerName(room) }));
+  [...(chatrooms || [])]
+    .sort((a, b) => (a.order || 0) - (b.order || 0))
+    .map((room) => ({ id: String(room.id), name: getStreamerName(room) }));
 
 // Resolves an id received over IPC (always a string) to the id the chatroom is stored under.
 export const findChatroomId = (chatrooms, id) => (chatrooms || []).find((room) => String(room.id) === String(id))?.id;

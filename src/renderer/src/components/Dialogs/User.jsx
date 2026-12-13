@@ -19,6 +19,8 @@ import { KickBadges, KickTalkBadges, StvBadges } from "../Cosmetics/Badges";
 import { TooltipProvider } from "../Shared/Tooltip";
 import ImageWithFallback from "../Shared/ImageWithFallback";
 import { kickChannelSlug } from "../../utils/chatroomProfile";
+import { applyStvCosmeticSettings } from "../../utils/stvCosmeticSettings";
+import { useSettings } from "../../providers/SettingsProvider";
 
 const kickTalkBadgeMap = createKickTalkBadgeMap(userKickTalkBadges);
 
@@ -123,7 +125,8 @@ const User = () => {
   const [isDialogPinned, setIsDialogPinned] = useState(false);
   const [dialogUserStyle, setDialogUserStyle] = useState(null);
   const [isUserSilenced, setIsUserSilenced] = useState(false);
-  const [settings, setSettings] = useState({});
+  // Live: the dialog window gets setting changes while it is open.
+  const { settings } = useSettings();
   const dialogLogsRef = useRef(null);
   // The user shown now, for log updates: reply-thread updates also carry the other people in the thread.
   const senderIdRef = useRef(null);
@@ -156,9 +159,6 @@ const User = () => {
       setUserLogs([]);
       const chatrooms = JSON.parse(localStorage.getItem("chatrooms")) || [];
       const currentChatroom = chatrooms.find((chatroom) => chatroom.id === chatroomId);
-      const settings = await window.app.store.get();
-
-      setSettings(settings);
       setDialogData({
         sender,
         chatroomId,
@@ -292,8 +292,12 @@ const User = () => {
 
   const sender = dialogData?.sender;
   const userBadges = sender?.identity?.badges ?? profileBadges(userProfile);
-  const stvBadge = dialogData?.userStyle?.badge;
-  const paint = dialogData?.userStyle?.paint;
+  const stvStyle = useMemo(
+    () => applyStvCosmeticSettings(dialogData?.userStyle, settings?.sevenTV),
+    [dialogData?.userStyle, settings?.sevenTV],
+  );
+  const stvBadge = stvStyle?.badge;
+  const paint = stvStyle?.paint;
   const kickTalkBadges = getKickTalkBadgesForUsername(kickTalkBadgeMap, sender?.username);
   const hasBadges = userBadges.length > 0 || Boolean(stvBadge) || Boolean(kickTalkBadges?.length);
   const channelSlug = kickChannelSlug(sender);

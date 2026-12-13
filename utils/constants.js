@@ -12,9 +12,9 @@ export const DEFAULT_CHAT_HISTORY_LENGTH = 400;
 export const DEFAULT_SCROLL_SEEK_VELOCITY = 700;
 // Settings > Chatroom muting sliders: percent faded until the message row is hovered.
 export const CHAT_MUTING_SETTINGS = [
-  { key: "badgeMuting", cssVar: "--chat-badge-opacity", fallback: 50, label: "Badge Muting", subject: "chat badges" },
-  { key: "emoteMuting", cssVar: "--chat-emote-opacity", fallback: 0, label: "Emote Muting", subject: "chat emotes" },
-  { key: "usernameMuting", cssVar: "--chat-username-opacity", fallback: 0, label: "Username Color Muting", subject: "usernames" },
+  { key: "badgeMuting", cssVar: "--chat-badge-opacity", fallback: 40, label: "Badge Muting", subject: "chat badges" },
+  { key: "emoteMuting", cssVar: "--chat-emote-opacity", fallback: 30, label: "Emote Muting", subject: "chat emotes" },
+  { key: "usernameMuting", cssVar: "--chat-username-opacity", fallback: 10, label: "Username Color Muting", subject: "usernames" },
 ];
 
 const kickTalkCDN = "https://cdn.kicktalk.app";

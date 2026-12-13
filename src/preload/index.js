@@ -627,8 +627,11 @@ if (process.contextIsolated) {
           const response = await getInitialChatroomMessages(channelID);
           return sanitizeAxiosResponse(response);
         },
-        getSilenceUser: (userId) => withAuth((token, session) => getSilenceUser(userId, token, session)),
-        getUnsilenceUser: (userId) => withAuth((token, session) => getUnsilenceUser(userId, token, session)),
+        // Resolve to { status, data }, or null when signed out; a failed request rejects.
+        getSilenceUser: async (userId) =>
+          sanitizeAxiosResponse(await withAuth((token, session) => getSilenceUser(userId, token, session))),
+        getUnsilenceUser: async (userId) =>
+          sanitizeAxiosResponse(await withAuth((token, session) => getUnsilenceUser(userId, token, session))),
         getPinMessage: (data) => withAuth((token, session) => getPinMessage(data, token, session)),
         getUnpinMessage: (chatroomName) => withAuth((token, session) => getUnpinMessage(chatroomName, token, session)),
         getSubmitPollVote: (channelName, optionId) =>
