@@ -8,6 +8,7 @@ import { join, basename } from "path";
 import { pathToFileURL } from "node:url";
 import { forwardReplyOpen } from "./replyOpen";
 import { createLiveNotifier } from "./services/liveNotification.cjs";
+import { createLinkPreviewFetcher } from "./services/linkPreview.cjs";
 import { buildStreamlinkArgs } from "./services/streamlinkArgs.cjs";
 import { telemetryHealth, configurationReason } from "./services/telemetryHealth.cjs";
 import { PROBLEM_SYMPTOMS, createProblemReport } from "./services/problemReport.cjs";
@@ -37,6 +38,7 @@ export function registerMainIpcHandlers({
   Tray,
   dialog,
   ipcMain,
+  net,
   screen,
   session,
   shell,
@@ -1541,6 +1543,19 @@ export function registerMainIpcHandlers({
       }
     }
     return runtimeTelemetry.recordAssetFailure(payload);
+  });
+
+  // Chat messages render in the main window and the user, reply-thread and search dialogs.
+  const linkPreviews = createLinkPreviewFetcher({ net, resolveHost: (host) => session.defaultSession.resolveHost(host) });
+  ipcMain.handle("linkPreview:get", (event, url) => {
+    if (mainWindow && event.sender === mainWindow.webContents) {
+      requireMainRendererSender(event);
+    } else if (!isDetachedDialogSender(event, userDialog, 'user.html') &&
+        !isDetachedDialogSender(event, replyThreadDialog, 'replyThread.html') &&
+        !isDetachedDialogSender(event, searchDialog, 'search.html')) {
+      throw new Error('Invalid link preview sender');
+    }
+    return linkPreviews.get(url);
   });
 
   ipcMain.handle("telemetry:recordRendererSnapshot", (e, snapshot) => {

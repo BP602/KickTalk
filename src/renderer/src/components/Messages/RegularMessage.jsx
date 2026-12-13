@@ -8,6 +8,7 @@ import ModActions from "./ModActions";
 import useChatStore from "../../providers/ChatProvider";
 import { ComposerIdentityContext } from "../Chat/composerIdentity";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../Shared/Tooltip";
+import LinkPreviews from "./LinkPreviews";
 
 // Mounted only while the tooltip is open, so nothing ticks for the rest of the list.
 // Uses the chat timestamp setting; when timestamps are hidden it falls back to "h:mm a".
@@ -180,6 +181,8 @@ const RegularMessage = memo(
         </div>{" "}
 
         <div className="chatMessageContent">{messageContent}</div>
+
+        {!message.deleted && <LinkPreviews content={message.content} mode={settings?.chatrooms?.linkPreviews} />}
 
         {message.isOptimistic && message.state === "failed" ? (
           <div className="chatMessageFailure">

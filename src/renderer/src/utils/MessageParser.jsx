@@ -138,9 +138,10 @@ const rules = [
 
       if (!isIcann || !domain) return url;
 
+      // Shown without "https://" and a leading "www."; plain http:// stays visible. The full address is the tooltip.
       return (
-        <a style={{ color: "#c3d6c9" }} key={`link-${index}`} href={url} target="_blank" rel="noreferrer">
-          {url}
+        <a style={{ color: "#c3d6c9" }} key={`link-${index}`} href={url} title={url} target="_blank" rel="noreferrer">
+          {url.replace(/^https:\/\/(?:www\.)?/i, "").replace(/^(http:\/\/)www\./i, "$1")}
         </a>
       );
     },

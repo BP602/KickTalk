@@ -46,7 +46,7 @@ try {
   }
 } catch {}
 
-const { app, shell, BrowserWindow, ipcMain, screen, session, Tray, Menu, dialog, Notification } = require("electron");
+const { app, shell, BrowserWindow, ipcMain, net, screen, session, Tray, Menu, dialog, Notification } = require("electron");
 // Before telemetry initialization reads the consent setting below.
 if (app.isPackaged && process.platform === "win32") {
   applyInstallerPreferences(store, join(dirname(process.execPath), "install-preferences.json"));
@@ -371,6 +371,7 @@ mainIpc = registerMainIpcHandlers({
   Tray,
   dialog,
   ipcMain,
+  net,
   screen,
   session,
   shell,

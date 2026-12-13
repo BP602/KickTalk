@@ -397,6 +397,16 @@ describe('main IPC handlers', () => {
     });
   });
 
+  describe('link previews', () => {
+    it('answers message renderers and refuses other senders', async () => {
+      const h = createHarness();
+      h.api.createWindow();
+
+      await expect(h.invokeFrom('linkPreview:get', mainRendererEvent(h.instances[0]), 'http://example.com/')).resolves.toBeNull();
+      expect(() => h.invokeFrom('linkPreview:get', foreignEvent(), 'https://example.com/')).toThrow('Invalid link preview sender');
+    });
+  });
+
   describe('realtime room list', () => {
     it('forwards room updates only from the main renderer frame', () => {
       const h = createHarness();

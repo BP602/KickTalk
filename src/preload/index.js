@@ -10,7 +10,7 @@ import {
   getUserChatroomInfo,
   getSelfChatroomInfo,
   getSilencedUsers,
-  getLinkThumbnail,
+  getClipInfo,
   getInitialChatroomMessages,
   getInitialPollInfo,
   getSubmitPollVote,
@@ -554,6 +554,11 @@ if (process.contextIsolated) {
         },
       },
 
+      // Open Graph previews for chat links ("All links" previews), fetched in main
+      linkPreview: {
+        get: (url) => ipcRenderer.invoke("linkPreview:get", url),
+      },
+
       // Kick API
       kick: {
         realtime: {
@@ -630,6 +635,8 @@ if (process.contextIsolated) {
           withAuth((token, session) => getSubmitPollVote(channelName, optionId, token, session)),
         // Resolves to { viewers, showViewCount } or null; rejects on a non-integer id or a failed request.
         getLivestreamViewers: (livestreamId) => getLivestreamViewers(livestreamId),
+        // Preview fields of a public Kick clip, or null when it does not exist; the id is validated in getClipInfo.
+        getClipInfo: (clipId) => getClipInfo(clipId),
       },
 
       // kickChannelActions: {

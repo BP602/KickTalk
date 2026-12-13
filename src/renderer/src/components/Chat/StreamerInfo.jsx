@@ -246,6 +246,7 @@ const StreamerInfo = memo(
             chatroomId={chatroomId}
             canModerate={canModerate}
             userChatroomInfo={userChatroomInfo}
+            linkPreviewMode={settings?.chatrooms?.linkPreviews}
           />
         )}
       </ContextMenu>

@@ -64,12 +64,18 @@ const schema = {
         type: "boolean",
         default: true,
       },
+      linkPreviews: {
+        type: "string",
+        enum: ["off", "clips", "images", "full"],
+        default: "images",
+      },
     },
     default: {
       showModActions: true,
       batchingInterval: 0,
       batching: false,
       showInfoBar: true,
+      linkPreviews: "images",
     },
   },
   notifications: {
