@@ -3,7 +3,7 @@ import Chat from "./Chat";
 import { splitComposerId } from "./Chat/composerIdentity";
 
 // Split panes only hold rooms that exist: removing a room or restoring saved splits drops missing ones.
-const SplitPaneChat = ({ chatroomId, kickUsername, kickId, settings, updateSettings, onClose }) => {
+const SplitPaneChat = ({ chatroomId, kickUsername, kickId, settings, updateSettings, onClose, onChangeRoom }) => {
   return (
     <div className="splitPaneChat">
       <div className="splitPaneChatContent">
@@ -16,6 +16,7 @@ const SplitPaneChat = ({ chatroomId, kickUsername, kickId, settings, updateSetti
           updateSettings={updateSettings}
           showCloseButton={true}
           onClose={onClose}
+          onChangeRoom={onChangeRoom}
         />
       </div>
     </div>

@@ -2068,7 +2068,8 @@ const useChatStore = create((set, get) => ({
     }));
   },
 
-  // Puts `replacementId` in the split slot holding `chatroomId`, e.g. the old main room when a split room moves to main.
+  // Puts `replacementId` in the split slot holding `chatroomId`, e.g. the old main room when a split room moves to
+  // main. A replacement already in another split trades slots with `chatroomId`; a missing one frees the slot.
   replaceInSplitPane: (chatroomId, replacementId) => {
     set((state) => {
       const splits = state.splitPaneChatrooms || [];
@@ -2078,14 +2079,16 @@ const useChatStore = create((set, get) => ({
       const replacement = state.chatrooms.find((room) =>
         safeChatroomIdMatch(room.id, replacementId, 'replaceInSplitPane:lookup'),
       );
-      const replacementAlreadySplit =
-        replacement && splits.some((id) => safeChatroomIdMatch(id, replacement.id, 'replaceInSplitPane:duplicate'));
       const next = [...splits];
-      if (replacement && !replacementAlreadySplit) {
-        next[index] = replacement.id;
-      } else {
+      if (!replacement) {
         next.splice(index, 1);
+        return { splitPaneChatrooms: next };
       }
+      const otherIndex = splits.findIndex((id) =>
+        safeChatroomIdMatch(id, replacement.id, 'replaceInSplitPane:duplicate'),
+      );
+      if (otherIndex !== -1) next[otherIndex] = splits[index];
+      next[index] = replacement.id;
       return { splitPaneChatrooms: next };
     });
   },

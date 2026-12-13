@@ -19,9 +19,10 @@ import {
   minPaneSizePercent,
   nextPaneSizes,
   paneKey,
+  evenNeighbourSizes,
   readSavedLayout,
-  renamePaneKey,
   saveLayout,
+  swapPaneKeys,
 } from "../utils/splitPaneLayout";
 
 // Matches `.resize-handle { width: var(--space-02) }`.
@@ -186,7 +187,7 @@ const ChatPage = () => {
     if (newChatroomId != null && splits.includes(newChatroomId)) {
       const previousMainIsRoom = chatrooms.some((room) => room.id === activeChatroomId);
       if (previousMainIsRoom) {
-        layoutRef.current = renamePaneKey(layoutRef.current, paneKey(newChatroomId), paneKey(activeChatroomId));
+        layoutRef.current = swapPaneKeys(layoutRef.current, paneKey(newChatroomId), paneKey(activeChatroomId));
         replaceInSplitPane(newChatroomId, activeChatroomId);
       } else {
         removeFromSplitPane(newChatroomId);
@@ -230,6 +231,28 @@ const ChatPage = () => {
     }
   };
 
+  // A split pane's title menu puts another room in that pane. The main room, or a room in another split,
+  // trades places with the pane's room; each pane keeps its size.
+  const handleChangeSplitRoom = (chatroomId, newChatroomId) => {
+    if (newChatroomId === chatroomId) return;
+    if (newChatroomId === activeChatroomId) {
+      handleChatroomSwitch(chatroomId);
+      return;
+    }
+    layoutRef.current = swapPaneKeys(layoutRef.current, paneKey(chatroomId), paneKey(newChatroomId));
+    replaceInSplitPane(chatroomId, newChatroomId);
+  };
+
+  // Double-clicking a divider evens out the two panes beside it. The library's hit area is wider than the
+  // handle, so the click can land on a pane; the handle under the pointer is the one not "inactive".
+  const handlePanelsDoubleClick = () => {
+    const group = groupRef.current;
+    const handles = [...(contentRef.current?.querySelectorAll("[data-panel-resize-handle-id]") ?? [])];
+    const index = handles.findIndex((handle) => handle.getAttribute("data-resize-handle-state") !== "inactive");
+    if (!group || index === -1) return;
+    group.setLayout(evenNeighbourSizes(group.getLayout(), index));
+  };
+
   // The title-bar bell toggles the mentions view and returns to the room it was opened from.
   const lastRoomRef = useRef(null);
   const toggleMentions = () => {
@@ -269,7 +292,7 @@ const ChatPage = () => {
           <AddChatroomDialog open={addChatroomOpen} onOpenChange={setAddChatroomOpen} onChatroomAdded={handleChatroomSwitch} />
         </div>
 
-        <div className="chatContent" ref={contentRef}>
+        <div className="chatContent" ref={contentRef} onDoubleClick={handlePanelsDoubleClick}>
           <PanelGroup
             ref={groupRef}
             direction="horizontal"
@@ -323,6 +346,7 @@ const ChatPage = () => {
                     settings={settings}
                     updateSettings={updateSettings}
                     onClose={() => removeFromSplitPane(chatroomId)}
+                    onChangeRoom={(newChatroomId) => handleChangeSplitRoom(chatroomId, newChatroomId)}
                   />
                 </Panel>
               </Fragment>

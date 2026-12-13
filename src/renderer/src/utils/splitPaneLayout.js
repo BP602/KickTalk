@@ -60,9 +60,22 @@ export const nextPaneSizes = (previous, keys) => {
   });
 };
 
-// A room swapped between main and a split keeps the split's slot and size.
-export const renamePaneKey = (layout, from, to) =>
-  layout ? { ...layout, keys: layout.keys.map((key) => (key === from ? to : key)) } : layout;
+// Rooms that trade places keep the slots and sizes: a room moving into a pane takes that pane's size.
+// `b` need not be in the layout, e.g. the main room moving into a split.
+export const swapPaneKeys = (layout, a, b) =>
+  layout
+    ? { ...layout, keys: layout.keys.map((key) => (key === a ? b : key === b ? a : key)) }
+    : layout;
+
+// Sizes after double-clicking the divider at `handleIndex`: the two panes beside it share their
+// combined size evenly and the others keep theirs.
+export const evenNeighbourSizes = (sizes, handleIndex) => {
+  const next = [...sizes];
+  const half = (sizes[handleIndex] + sizes[handleIndex + 1]) / 2;
+  next[handleIndex] = half;
+  next[handleIndex + 1] = half;
+  return next;
+};
 
 // Minimum pane size in percent so no pane gets narrower than MIN_PANE_WIDTH_PX in a group of
 // `groupWidth` px holding `count` panes separated by `handleWidth` px resize handles.

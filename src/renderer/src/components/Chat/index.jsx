@@ -22,6 +22,7 @@ const Chat = ({
   showCloseButton,
   closeLabel,
   onClose,
+  onChangeRoom,
 }) => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
@@ -87,6 +88,7 @@ const Chat = ({
         showCloseButton={showCloseButton}
         closeLabel={closeLabel}
         onClose={onClose}
+        onChangeRoom={onChangeRoom}
       />
 
       <div className="chatBody">

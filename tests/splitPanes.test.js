@@ -3,11 +3,12 @@ import './support/storeIsolation';
 import './support/componentStubs';
 import './support/messageStubs';
 import {
+  evenNeighbourSizes,
   MAIN_PANE_KEY,
   minPaneSizePercent,
   nextPaneSizes,
   paneKey,
-  renamePaneKey,
+  swapPaneKeys,
 } from '../src/renderer/src/utils/splitPaneLayout';
 
 const sum = (sizes) => sizes.reduce((a, b) => a + b, 0);
@@ -35,9 +36,18 @@ describe('pane sizes', () => {
     expect(nextPaneSizes(dragged, [MAIN_PANE_KEY])).toEqual([100]);
   });
 
-  it('keeps the slot size when a split room swaps with the main room', () => {
-    const swapped = renamePaneKey(dragged, paneKey(2), paneKey(1));
+  it('keeps the slot sizes when rooms trade places', () => {
+    const swapped = swapPaneKeys(dragged, paneKey(2), paneKey(1));
     expect(nextPaneSizes(swapped, [MAIN_PANE_KEY, paneKey(1)])).toEqual([80, 20]);
+
+    const three = { keys: [MAIN_PANE_KEY, paneKey(2), paneKey(3)], sizes: [50, 35, 15] };
+    const traded = swapPaneKeys(three, paneKey(2), paneKey(3));
+    expect(nextPaneSizes(traded, [MAIN_PANE_KEY, paneKey(3), paneKey(2)])).toEqual([50, 35, 15]);
+  });
+
+  it('evens out only the two panes beside a double-clicked divider', () => {
+    expect(evenNeighbourSizes([80, 20], 0)).toEqual([50, 50]);
+    expect(evenNeighbourSizes([40, 45, 15], 1)).toEqual([40, 30, 30]);
   });
 
   it('opens the first split at the default share', () => {
@@ -111,7 +121,7 @@ describe('split pane store', () => {
     expect(useChatStore.getState().splitPaneChatrooms).toEqual([2]);
   });
 
-  it('swaps a room into the split slot of the room moving to main', async () => {
+  it('swaps a room into the split slot of the room it replaces', async () => {
     await loadStore();
     const store = useChatStore.getState();
     store.setCurrentChatroom(1);
@@ -120,11 +130,11 @@ describe('split pane store', () => {
     store.replaceInSplitPane(2, 1);
     expect(useChatStore.getState().splitPaneChatrooms).toEqual([1, 3]);
 
-    // A replacement already in a split, or gone, frees the slot instead of duplicating a room.
+    // A replacement already in another split trades slots instead of showing twice; a gone one frees the slot.
     store.replaceInSplitPane(1, 3);
-    expect(useChatStore.getState().splitPaneChatrooms).toEqual([3]);
+    expect(useChatStore.getState().splitPaneChatrooms).toEqual([3, 1]);
     store.replaceInSplitPane(3, 99);
-    expect(useChatStore.getState().splitPaneChatrooms).toEqual([]);
+    expect(useChatStore.getState().splitPaneChatrooms).toEqual([1]);
   });
 
   it('saves splits and restores only rooms that still exist, up to the limit', async () => {
