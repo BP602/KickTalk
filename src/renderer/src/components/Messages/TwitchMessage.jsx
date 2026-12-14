@@ -1,0 +1,397 @@
+import "@assets/styles/components/Chat/TwitchMessage.scss";
+import { Fragment, memo, useCallback, useContext, useMemo } from "react";
+import clsx from "clsx";
+import { ArrowBendUpLeftIcon, ArrowBendUpRightIcon, CopyIcon, EyeSlashIcon } from "@phosphor-icons/react";
+import useChatStore from "../../providers/ChatProvider";
+import { isTwitchId, twitchId } from "../../providers/twitchMessages";
+import { ComposerIdentityContext } from "../Chat/composerIdentity";
+import { getTimestampFormat } from "../../utils/ChatUtils";
+import { stvEmoteIndex, useTwitchStvEmotes } from "../../utils/twitchStvEmotes";
+import Emote from "../Cosmetics/Emote";
+import TwitchEventMessage from "./TwitchEventMessage";
+
+// Twitch rows are native: their fragments, badges, colors and reply quotes come straight from the Twitch event and
+// are never routed through the Kick/7TV parser, cosmetics or user dialog. Every value that becomes a URL or a CSS
+// color is validated here, because the event is remote input.
+
+const LOGIN_PATTERN = /^[A-Za-z0-9_]{1,25}$/;
+const COLOR_PATTERN = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+const EMOTE_ID_PATTERN = /^[\w-]{1,64}$/;
+const URL_PATTERN = /https?:\/\/[^\s<>"']+/gi;
+const TRAILING_PUNCTUATION = /[.,!?;:)\]]+$/;
+const WHITESPACE_SPLIT = /(\s+)/;
+
+export const isTwitchRow = (message) => message?.platform === "twitch" || isTwitchId(message?.chatroom_id);
+
+export const twitchProfileUrl = (login) =>
+  typeof login === "string" && LOGIN_PATTERN.test(login) ? `https://www.twitch.tv/${login.toLowerCase()}` : null;
+
+const safeHttpUrl = (value) => {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+  } catch {
+    return null;
+  }
+};
+
+const safeColor = (color) => (typeof color === "string" && COLOR_PATTERN.test(color) ? color : undefined);
+
+const emoteUrl = (id, scale) =>
+  `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(id)}/default/dark/${scale}`;
+
+const rgbaObjectToString = (rgba) => {
+  if (!rgba) return "transparent";
+  if (typeof rgba === "string") return rgba;
+  if (typeof rgba === "object" && rgba.r !== undefined) {
+    return `rgba(${rgba.r}, ${rgba.g}, ${rgba.b}, ${rgba.a})`;
+  }
+  return "transparent";
+};
+
+/**
+ * The highlight rule for a Twitch row. Twitch mentions are decided by the Twitch transport (`isMention`, matched
+ * against the signed-in Twitch login); the Kick username and Kick id never apply here. Custom phrases are the
+ * user's own and apply to both platforms. Own messages never highlight.
+ */
+export const isTwitchHighlighted = (message, notifications, ownSenderId) => {
+  if (!notifications?.background || message?.type === "system") return false;
+  if (ownSenderId && message?.sender?.id === ownSenderId) return false;
+  if (message?.isMention === true) return true;
+
+  const content = typeof message?.content === "string" ? message.content.toLowerCase() : "";
+  if (!content || !Array.isArray(notifications?.phrases)) return false;
+  return notifications.phrases.some(
+    (phrase) => typeof phrase === "string" && phrase && content.includes(phrase.toLowerCase()),
+  );
+};
+
+const TextWithLinks = ({ text }) => {
+  const parts = [];
+  let last = 0;
+
+  for (const match of text.matchAll(URL_PATTERN)) {
+    const raw = match[0];
+    const trimmed = raw.replace(TRAILING_PUNCTUATION, "");
+    const href = safeHttpUrl(trimmed);
+    if (!href) continue;
+
+    if (match.index > last) parts.push(text.slice(last, match.index));
+    parts.push(
+      <a key={match.index} href={href} target="_blank" rel="noopener noreferrer">
+        {trimmed}
+      </a>,
+    );
+    last = match.index + trimmed.length;
+  }
+
+  if (!parts.length) return text;
+  if (last < text.length) parts.push(text.slice(last));
+  return parts.map((part, index) => (typeof part === "string" ? <Fragment key={`t${index}`}>{part}</Fragment> : part));
+};
+
+/**
+ * The message body from the raw Twitch fragments; plain content when the event carried none. `stvEmotes` (name to
+ * emote, see utils/twitchStvEmotes) turns 7TV emote names in text fragments into emotes. A zero-width 7TV emote
+ * overlays the 7TV emote before it, as in Kick rows: whitespace between them keeps the pairing, other content ends it.
+ */
+export const TwitchFragments = memo(({ message, stvEmotes = null }) => {
+  const fragments =
+    Array.isArray(message?.fragments) && message.fragments.length
+      ? message.fragments
+      : typeof message?.content === "string" && message.content
+        ? [{ type: "text", text: message.content }]
+        : null;
+  if (!fragments) return null;
+
+  const parts = [];
+  let lastStv = null;
+  const pushText = (text) => {
+    const previous = parts[parts.length - 1];
+    if (previous?.kind === "text") previous.text += text;
+    else parts.push({ kind: "text", text });
+  };
+  const pushNode = (node) => {
+    parts.push({ kind: "node", node });
+    lastStv = null;
+  };
+
+  fragments.forEach((fragment, index) => {
+    const text = typeof fragment?.text === "string" ? fragment.text : "";
+
+    const id = fragment?.emote?.id;
+    if (fragment?.type === "emote" && typeof id === "string" && EMOTE_ID_PATTERN.test(id)) {
+      pushNode(
+        <span key={`n${index}`} className="twitchEmoteWrapper">
+          <img
+            className="twitchEmote"
+            src={emoteUrl(id, "1.0")}
+            srcSet={`${emoteUrl(id, "1.0")} 1x, ${emoteUrl(id, "2.0")} 2x, ${emoteUrl(id, "3.0")} 3x`}
+            alt={text}
+            title={text}
+            loading="lazy"
+            draggable={false}
+          />
+        </span>,
+      );
+      return;
+    }
+
+    if (fragment?.type === "cheermote") {
+      pushNode(
+        <span key={`n${index}`} className="twitchCheermote">
+          {text}
+        </span>,
+      );
+      return;
+    }
+
+    if (fragment?.type === "mention") {
+      pushNode(
+        <span key={`n${index}`} className="twitchMention">
+          {text}
+        </span>,
+      );
+      return;
+    }
+
+    if (!stvEmotes) {
+      pushText(text);
+      return;
+    }
+    for (const piece of text.split(WHITESPACE_SPLIT)) {
+      if (!piece) continue;
+      const emote = stvEmotes.get(piece);
+      if (!emote) {
+        pushText(piece);
+        if (/\S/.test(piece)) lastStv = null;
+      } else if (emote.isZeroWidth && lastStv) {
+        if (!lastStv.overlays.some((overlay) => overlay.id === emote.id)) lastStv.overlays.push(emote);
+      } else {
+        lastStv = { kind: "stv", emote, overlays: [] };
+        parts.push(lastStv);
+      }
+    }
+  });
+
+  return parts.map((part, index) => {
+    if (part.kind === "node") return part.node;
+    if (part.kind === "stv")
+      return <Emote key={`s${index}`} emote={part.emote} overlaidEmotes={part.overlays} type="stv" />;
+    return <TextWithLinks key={`t${index}`} text={part.text} />;
+  });
+});
+TwitchFragments.displayName = "TwitchFragments";
+
+const TwitchBadges = memo(({ badges, badgeMap }) => {
+  if (!Array.isArray(badges) || !badges.length || !badgeMap) return null;
+
+  return badges.map((badge, index) => {
+    const url = badgeMap[`${badge?.set_id}/${badge?.id}`];
+    if (typeof url !== "string" || !url.startsWith("https://")) return null;
+    const title = String(badge.set_id).replace(/[_-]+/g, " ");
+    return (
+      <div className="chatroomBadge" key={`${badge.set_id}/${badge.id}/${index}`}>
+        <img className="chatroomBadgeIcon" src={url} alt={title} title={title} />
+      </div>
+    );
+  });
+});
+TwitchBadges.displayName = "TwitchBadges";
+
+const TwitchReplyQuote = ({ reply }) => {
+  if (!reply || typeof reply !== "object") return null;
+
+  const name = reply.parent_user_name || reply.parent_user_login;
+  const deleted = reply.parent_message_deleted === true;
+  const body = !deleted && typeof reply.parent_message_body === "string" ? reply.parent_message_body : "";
+  if (!name && !body && !deleted) return null;
+
+  return (
+    <span className="chatMessageReplyText twitchReplyText">
+      <ArrowBendUpRightIcon className="chatMessageReplySymbol" size={16} aria-hidden="true" />
+      {name && (
+        <span className="chatMessageReplyTextSender">
+          <span className="chatMessageReplyTextSenderUsername twitchReplyUser">@{name}</span>
+        </span>
+      )}
+      <span className="chatMessageReplyTextContent" title={body || undefined}>
+        {deleted ? <em>Original message deleted</em> : body}
+      </span>
+    </span>
+  );
+};
+
+const TwitchMessage = memo(({ message, room, badges, settings, type }) => {
+  const composerId = useContext(ComposerIdentityContext);
+  const accountId = useChatStore((state) => state.twitchStatus?.account?.id);
+  const muteTwitchUser = useChatStore((state) => state.muteTwitchUser);
+  const stvSets = useTwitchStvEmotes(message?.chatroom_id);
+  const stvEmotes = settings?.sevenTV?.emotes === false ? null : stvEmoteIndex(stvSets);
+
+  const sender = message?.sender;
+  const name = sender?.displayName || sender?.username || "";
+  const ownSenderId = accountId ? twitchId(accountId) : null;
+  const isOwn = !!ownSenderId && sender?.id === ownSenderId;
+  const profileUrl = twitchProfileUrl(sender?.username);
+  const color = safeColor(sender?.identity?.color);
+  const state = message?.state;
+  const isDialog = type === "dialog";
+
+  const highlighted = useMemo(
+    () => isTwitchHighlighted(message, settings?.notifications, ownSenderId),
+    [message, settings?.notifications, ownSenderId],
+  );
+
+  const timestampFormat = settings?.general?.timestampFormat;
+  const timestamp = useMemo(
+    () => getTimestampFormat(message?.created_at, timestampFormat),
+    [message?.created_at, timestampFormat],
+  );
+
+  const sourceLogin = message?.sourceLogin;
+  const showSource =
+    typeof sourceLogin === "string" &&
+    LOGIN_PATTERN.test(sourceLogin) &&
+    (message.sourceBroadcasterId
+      ? twitchId(message.sourceBroadcasterId) !== message.chatroom_id
+      : sourceLogin.toLowerCase() !== room?.username?.toLowerCase());
+
+  const canReply = accountId && message?.id && (!state || state === "sent");
+
+  const handleReply = useCallback(() => {
+    window.dispatchEvent(new CustomEvent("twitch:reply", { detail: { message, composerId } }));
+  }, [message, composerId]);
+
+  const handleCopy = useCallback(() => {
+    if (message?.content) navigator.clipboard?.writeText(message.content);
+  }, [message?.content]);
+
+  const handleMute = useCallback(() => {
+    if (sender?.id) muteTwitchUser?.(sender.id);
+  }, [muteTwitchUser, sender?.id]);
+
+  if (message?.type === "system") {
+    return (
+      <div
+        className={clsx("chatMessageItem twitchMessageItem", message.notice && "supportEvent")}
+        data-message-id={message.id}
+        data-platform="twitch">
+        {message.notice ? (
+          <TwitchEventMessage message={message} room={room} stvEmotes={stvEmotes} />
+        ) : (
+          <span className="systemMessage">{message.content}</span>
+        )}
+      </div>
+    );
+  }
+
+  const usernameNode = profileUrl ? (
+    <a
+      className="chatMessageUsername twitchUsername"
+      href={profileUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      style={color ? { color } : undefined}
+    >
+      <span>{name}</span>
+    </a>
+  ) : (
+    <span className="chatMessageUsername twitchUsername" style={color ? { color } : undefined}>
+      <span>{name}</span>
+    </span>
+  );
+
+  const failure = state === "failed" || state === "uncertain";
+  const failureText =
+    state === "uncertain"
+      ? "Twitch did not confirm this message. It may have been sent."
+      : "Twitch could not send this message. You can copy it.";
+
+  return (
+    <div
+      className={clsx(
+        "chatMessageItem",
+        "twitchMessageItem",
+        highlighted && "highlighted",
+        state === "pending" && "optimistic",
+        state === "failed" && "failed",
+        state === "uncertain" && "uncertain",
+        isDialog && "dialogChatMessageItem",
+      )}
+      style={{
+        backgroundColor: highlighted ? rgbaObjectToString(settings?.notifications?.backgroundRgba) : "transparent",
+      }}
+      data-message-id={message?.id}
+      data-platform="twitch"
+      data-state={state}
+    >
+      <div className={clsx(message?.type === "reply" && message?.reply && "chatMessageReply")}>
+        {message?.type === "reply" && <TwitchReplyQuote reply={message.reply} />}
+
+        <span className="chatMessageContainer">
+          <div className="chatMessageUser">
+            {timestampFormat !== "disabled" && timestamp && <span className="chatMessageTimestamp">{timestamp}</span>}
+
+            <div className="chatMessageBadges">
+              <TwitchBadges badges={message?.badges} badgeMap={badges} />
+            </div>
+
+            {usernameNode}
+          </div>{" "}
+          {showSource && (
+            <span className="twitchSharedSource" title={`Sent in shared chat from ${sourceLogin}`}>
+              via {sourceLogin}
+            </span>
+          )}
+          <div className="chatMessageContent">
+            <TwitchFragments message={message} stvEmotes={stvEmotes} />
+          </div>
+          {state === "pending" && (
+            <span className="twitchPending" role="status">
+              Sending…
+            </span>
+          )}
+          {failure ? (
+            <div className="chatMessageFailure">
+              <span className="chatMessageFailureReason" role="status">
+                {failureText}
+              </span>
+              <div className="chatMessageActions">
+                <button onClick={handleCopy} className="chatMessageActionButton" aria-label="Copy message">
+                  <CopyIcon weight="fill" size={16} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            !isDialog && (
+              <div className="chatMessageActions">
+                {canReply && (
+                  <button onClick={handleReply} className="chatMessageActionButton" aria-label={`Reply to ${name}`}>
+                    <ArrowBendUpLeftIcon weight="fill" size={16} aria-hidden="true" />
+                  </button>
+                )}
+                <button onClick={handleCopy} className="chatMessageActionButton" aria-label="Copy Message">
+                  <CopyIcon weight="fill" size={16} aria-hidden="true" />
+                </button>
+                {accountId && !isOwn && sender?.id && (
+                  <button
+                    onClick={handleMute}
+                    className="chatMessageActionButton"
+                    aria-label={`Mute ${name} locally`}
+                    title="Hide this user's Twitch messages in KickTalk. Does not moderate Twitch."
+                  >
+                    <EyeSlashIcon weight="fill" size={16} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )
+          )}
+        </span>
+      </div>
+    </div>
+  );
+});
+TwitchMessage.displayName = "TwitchMessage";
+
+export default TwitchMessage;

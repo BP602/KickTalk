@@ -6,7 +6,7 @@ test('launches the built app from out/ with the isolated display and renders the
   await expect(page.locator('.chatPageContainer')).toBeVisible();
   await expect(page.locator('.chatWrapper .chatNavigation')).toBeVisible();
   await expect(page.locator('.chatContent')).toBeVisible();
-  await expect(page.locator('.titleBarSignInBtn')).toHaveAccessibleName('Sign In');
+  await expect(page.locator('.titleBarSignInBtn')).toHaveAccessibleName('Sign in to Kick');
   await expect(page.locator('.titleBarSettingsBtn')).toHaveAccessibleName('Settings');
 
   // The app sees only the isolated display: the gamescope-* socket, or the runner's own Xvfb.

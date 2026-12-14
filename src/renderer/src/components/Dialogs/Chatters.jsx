@@ -5,21 +5,20 @@ import { CaretRightIcon, InfoIcon, XIcon } from "@phosphor-icons/react";
 import { useDebounceValue } from "../../utils/hooks";
 import { KickBadges, StvBadges } from "../Cosmetics/Badges";
 import { useViewerCount } from "../Chat/hooks/useViewerCount";
-import { chatterSections } from "./chatterSections";
+import { chatterSearch, chatterSections } from "./chatterSections";
 import { useSettings } from "../../providers/SettingsProvider";
 import { applyStvCosmeticSettings } from "../../utils/stvCosmeticSettings";
 
 const compactCount = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 const exactCount = new Intl.NumberFormat();
+const rateCount = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 2 });
+const exactRate = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 // Matches `.chatterListItem` in Chatters.scss.
 const ROW_HEIGHT = 40;
-// The Watching figure, or why there is none. The store keeps `streamerData.livestream` only while the channel is live,
-// and Kick can hide the count of a live stream.
-const watchingStat = (data, livestreamId, viewers) => {
-  if (!data) return { value: "\u00a0", title: undefined };
+const watchingStat = (viewers, live, unavailable) => {
   if (viewers !== null) return { value: compactCount.format(viewers), title: `${exactCount.format(viewers)} watching` };
-  if (!livestreamId) return { value: "Offline", title: "The channel is not live" };
-  return { value: "Hidden", title: "The streamer hides the viewer count" };
+  if (live === false) return { value: "Offline", title: "The channel is not live" };
+  return unavailable;
 };
 
 // A username in its 7TV paint when it has one, as chat draws it, else in its Kick colour.
@@ -95,39 +94,101 @@ const List = ({ id, items, itemKey, empty, renderItem }) => (
   </div>
 );
 
-const NO_STV_USERS = [];
+const EMPTY = [];
+
+// Combined incoming messages over the sender's last 60 seconds. It follows the data and update events itself, so a
+// rate-only update re-renders this line and not the lists.
+const MessageRate = () => {
+  const [rate, setRate] = useState(null);
+
+  useEffect(() => {
+    const dataCleanup = window.app.chattersDialog.onData(({ sessionId, messagesPerSecond }) =>
+      setRate({ sessionId, value: messagesPerSecond }),
+    );
+    const updateCleanup = window.app.chattersDialog.onUpdate(({ sessionId, messagesPerSecond }) => {
+      if (messagesPerSecond === undefined) return;
+      setRate((prev) => (prev?.sessionId === sessionId ? { sessionId, value: messagesPerSecond } : prev));
+    });
+    return () => {
+      dataCleanup();
+      updateCleanup();
+    };
+  }, []);
+
+  if (typeof rate?.value !== "number") return null;
+  const help = `${exactRate.format(rate.value)} incoming messages per second, averaged over the last 60 seconds`;
+  return (
+    <>
+      <p className="chattersRate" title={help} aria-describedby="chatters-rate-help">
+        {rateCount.format(rate.value)} msg/s
+      </p>
+      <span id="chatters-rate-help" hidden>
+        {help}
+      </span>
+    </>
+  );
+};
+
+const renderTwitchChatter = ({ username, displayName }) => (
+  <div className="chatterListItem">
+    <div className="chatterListItemUser">
+      <span dir="auto">{displayName}</span>
+      {displayName.toLowerCase() !== username.toLowerCase() && (
+        <span className="chatterListItemLogin">@{username}</span>
+      )}
+    </div>
+  </div>
+);
 
 const Chatters = () => {
   const [chattersData, setChattersData] = useState(null);
   const [query, setQuery] = useDebounceValue("", 200);
-  const [open, setOpen] = useState({ chatted: true, watching: false });
+  const [open, setOpen] = useState({ chatted: true, watching: false, twitch: true });
   const { settings } = useSettings();
   const sevenTV = settings?.sevenTV;
 
   useEffect(() => {
     const chattersDataCleanup = window.app.chattersDialog.onData(setChattersData);
-    const updateCleanup = window.app.chattersDialog.onUpdate(({ chatters, stvUsers }) =>
-      setChattersData((prev) => (prev ? { ...prev, chatters, stvUsers } : prev)),
-    );
+    // A rate-only update leaves the lists' state untouched; MessageRate handles it.
+    const updateCleanup = window.app.chattersDialog.onUpdate(({ sessionId, kick, twitch }) => {
+      if (!kick && !twitch) return;
+      setChattersData((prev) => prev?.sessionId === sessionId ? {
+        ...prev,
+        kick: kick ? { ...prev.kick, ...kick } : prev.kick,
+        twitch: twitch ? { ...prev.twitch, ...twitch } : prev.twitch,
+      } : prev);
+    });
     return () => {
       chattersDataCleanup();
       updateCleanup();
     };
   }, []);
 
-  const livestreamId = chattersData?.streamerData?.livestream?.id ?? null;
-  const viewers = useViewerCount(livestreamId, chattersData?.viewers);
-  const watching = watchingStat(chattersData, livestreamId, viewers);
+  const { kick, twitch } = chattersData ?? {};
+  const livestreamId = kick?.livestreamId ?? null;
+  const viewers = useViewerCount(livestreamId, kick?.viewers);
+  const kickWatching = watchingStat(viewers, Boolean(livestreamId), {
+    value: "Hidden",
+    title: "The streamer hides the viewer count",
+  });
+  const twitchWatching = twitch && watchingStat(twitch.viewers, twitch.live, {
+    value: "Unavailable",
+    title: twitch.status === "signed-out" ? "Sign in to Twitch to see the viewer count" : "No Twitch viewer count available",
+  });
+  const kickChatters = kick?.chatters ?? EMPTY;
   // Collected by the chat window since it opened the channel; see utils/stvChannelPresence.js.
-  const stvUsers = chattersData?.stvUsers ?? NO_STV_USERS;
-  const sections = useMemo(
-    () => chatterSections(chattersData?.chatters ?? [], stvUsers, query),
-    [chattersData?.chatters, stvUsers, query],
-  );
+  const stvUsers = kick?.stvUsers ?? EMPTY;
+  const sections = useMemo(() => chatterSections(kickChatters, stvUsers, query), [kickChatters, stvUsers, query]);
+  const twitchChatters = twitch?.chatters ?? EMPTY;
+  const filteredTwitchChatters = useMemo(() => {
+    if (!query) return twitchChatters;
+    const matches = chatterSearch(query);
+    return twitchChatters.filter(({ displayName, username }) => matches(displayName, username));
+  }, [query, twitchChatters]);
 
   const handleOpenUserDialog = useCallback(
     async (username) => {
-      const user = await window.app.kick.getUserChatroomInfo(chattersData?.streamerData?.user?.username, username);
+      const user = await window.app.kick.getUserChatroomInfo(kick.name, username);
       if (!user?.data?.id) return;
 
       const sender = {
@@ -139,14 +200,14 @@ const Chatters = () => {
       window.app.userDialog.open({
         sender,
         fetchedUser: user?.data,
-        chatroomId: chattersData?.chatroomId,
-        sevenTVEmotes: chattersData?.channel7TVEmotes,
-        subscriberBadges: chattersData?.streamerData?.subscriber_badges,
-        userChatroomInfo: chattersData?.userChatroomInfo,
+        chatroomId: kick.chatroomId,
+        sevenTVEmotes: kick.channel7TVEmotes,
+        subscriberBadges: kick.subscriberBadges,
+        userChatroomInfo: kick.userChatroomInfo,
         cords: [0, 300],
       });
     },
-    [chattersData],
+    [kick],
   );
 
   const renderChatter = ({ chatter, stv }) => {
@@ -159,7 +220,7 @@ const Chatters = () => {
               {style?.badge && <StvBadges badge={style.badge} tooltip={false} />}
               <KickBadges
                 badges={chatter?.identity?.badges}
-                subscriberBadges={chattersData?.streamerData?.subscriber_badges}
+                subscriberBadges={kick.subscriberBadges}
                 tooltip={false}
               />
             </div>
@@ -194,13 +255,24 @@ const Chatters = () => {
   };
 
   const toggle = (section) => setOpen((prev) => ({ ...prev, [section]: !prev[section] }));
+  const searchLabel = kick ? "Search chatters and 7TV viewers" : "Search chatters";
+  const twitchEmpty = twitch?.status === "signed-out"
+    ? "Sign in to Twitch to see people chatting."
+    : twitch?.status === "room-closed"
+      ? "This Twitch chat is closed."
+      : query ? "No matches" : "Nobody has chatted in recent Twitch messages.";
 
   return (
     <div className="chattersContainer">
       <div className="chattersHead">
-        <h2>
-          Chatters <span>{chattersData?.streamerData?.user?.username || ""}</span>
-        </h2>
+        <div className="chattersHeadMain">
+          <h2>
+            Chatters
+            {kick?.name && <span>{kick.name}</span>}
+            {twitch && <span>{twitch.name}</span>}
+          </h2>
+          <MessageRate />
+        </div>
 
         <IconButton
           kind="ghost"
@@ -214,70 +286,100 @@ const Chatters = () => {
         </IconButton>
       </div>
 
-      <dl className="chattersStats">
-        <Stat label="Watching" value={watching.value} title={watching.title} />
-        <Stat
-          label="Chatted"
-          value={exactCount.format(sections.chattedTotal)}
-          info={
-            <Info label="Why fewer people chatted than watch">
-              Kick shares how many people watch, not who they are. Only people seen in chat since KickTalk opened this room
-              are listed, including the recent messages it loaded.
-            </Info>
-          }
-        />
-        <Stat label="On 7TV" value={exactCount.format(stvUsers.length)} />
-      </dl>
+      {(kick || twitch) && (
+        <dl className={kick && twitch ? "chattersStats chattersStatsPaired" : "chattersStats"}>
+          {kick && <Stat label={twitch ? "Kick watching" : "Watching"} {...kickWatching} />}
+          {twitch && <Stat label={kick ? "Twitch watching" : "Watching"} {...twitchWatching} />}
+          {kick && (
+            <>
+              <Stat
+                label={twitch ? "Kick chatted" : "Chatted"}
+                value={exactCount.format(sections.chattedTotal)}
+                info={
+                  <Info label="Why fewer people chatted than watch">
+                    Kick shares how many people watch, not who they are. Only people seen in chat since KickTalk opened this room
+                    are listed, including the recent messages it loaded.
+                  </Info>
+                }
+              />
+              <Stat label={twitch ? "Kick on 7TV" : "On 7TV"} value={exactCount.format(stvUsers.length)} />
+            </>
+          )}
+        </dl>
+      )}
 
       <div className="chattersSearch">
         <Search
           id="chatters-search"
           size="sm"
-          labelText="Search chatters and 7TV viewers"
-          placeholder="Search chatters and 7TV viewers"
+          labelText={searchLabel}
+          placeholder={searchLabel}
           closeButtonLabelText="Clear search"
           onChange={(e) => setQuery(e.target.value.trim())}
         />
       </div>
 
       <div className="chattersSections">
-        <Section
-          id="chatters-chatted"
-          title="Chatted"
-          shown={sections.chatted.length}
-          total={sections.chattedTotal}
-          open={open.chatted}
-          onToggle={() => toggle("chatted")}>
-          <List
-            id="chatters-chatted"
-            items={sections.chatted}
-            itemKey={({ chatter }) => chatter.id}
-            empty={query ? "No matches" : "Nobody has chatted yet."}
-            renderItem={renderChatter}
-          />
-        </Section>
+        {kick && (
+          <>
+            <Section
+              id="chatters-chatted"
+              title={twitch ? "Kick chatters" : "Chatted"}
+              shown={sections.chatted.length}
+              total={sections.chattedTotal}
+              open={open.chatted}
+              onToggle={() => toggle("chatted")}>
+              <List
+                id="chatters-chatted"
+                items={sections.chatted}
+                itemKey={({ chatter }) => chatter.id}
+                empty={query ? "No matches" : "Nobody has chatted yet."}
+                renderItem={renderChatter}
+              />
+            </Section>
 
-        <Section
-          id="chatters-watching"
-          title="Watching with 7TV"
-          shown={sections.watching.length}
-          total={sections.watchingTotal}
-          open={open.watching}
-          onToggle={() => toggle("watching")}
-          info={
-            <Info label="About 7TV viewers">
-              People 7TV reports in this channel since KickTalk opened it. 7TV only reports users with a badge, paint or
-              personal emotes, you included. Anyone who also chatted is in both lists, with a 7TV mark under Chatted.
-            </Info>
-          }>
-          <List
-            id="chatters-watching"
-            items={sections.watching}
-            itemKey={(user) => user.kickId}
-            empty={query ? "No matches" : "Nobody seen yet. 7TV users appear here as their clients report them."}
-            renderItem={renderStvUser}
-          />
-        </Section>
+            <Section
+              id="chatters-watching"
+              title="Watching with 7TV"
+              shown={sections.watching.length}
+              total={sections.watchingTotal}
+              open={open.watching}
+              onToggle={() => toggle("watching")}
+              info={
+                <Info label="About 7TV viewers">
+                  People 7TV reports in this channel since KickTalk opened it. 7TV only reports users with a badge, paint or
+                  personal emotes, you included. Anyone who also chatted is in both lists, with a 7TV mark under Chatted.
+                </Info>
+              }>
+              <List
+                id="chatters-watching"
+                items={sections.watching}
+                itemKey={(user) => user.kickId}
+                empty={query ? "No matches" : "Nobody seen yet. 7TV users appear here as their clients report them."}
+                renderItem={renderStvUser}
+              />
+            </Section>
+          </>
+        )}
+
+        {twitch && (
+          <Section
+            id="chatters-twitch"
+            title="Twitch chatters"
+            shown={filteredTwitchChatters.length}
+            total={twitchChatters.length}
+            open={open.twitch}
+            onToggle={() => toggle("twitch")}>
+            <p className="chattersListNote">People seen in recent retained Twitch messages, not a viewer list.</p>
+            <List
+              id="chatters-twitch"
+              items={filteredTwitchChatters}
+              itemKey={(chatter) => chatter.id}
+              empty={twitchEmpty}
+              renderItem={renderTwitchChatter}
+            />
+          </Section>
+        )}
       </div>
     </div>
   );

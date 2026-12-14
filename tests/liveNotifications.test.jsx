@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import './support/storeIsolation';
 import './support/componentStubs';
 import './support/messageStubs';
-import { findChatroomId, isLiveNotificationEnabled, withLiveNotification } from '../src/renderer/src/utils/liveNotifications';
+import {
+  findChatroomId,
+  getLiveNotificationRoster,
+  isLiveNotificationEnabled,
+  withLiveNotification,
+} from '../src/renderer/src/utils/liveNotifications';
 
 describe('live notification settings', () => {
   it('is off for every streamer by default', () => {
@@ -19,6 +24,38 @@ describe('live notification settings', () => {
     const off = withLiveNotification(on, 42, false);
     expect(isLiveNotificationEnabled(off, 42)).toBe(false);
     expect(isLiveNotificationEnabled(off, 7)).toBe(true);
+  });
+
+  it('switches a combined tab by both of its rooms, which keep their choice when separated', () => {
+    const tab = [42, 'twitch:9'];
+    const twitchOnly = withLiveNotification(undefined, 'twitch:9', true);
+    expect(isLiveNotificationEnabled(twitchOnly, tab)).toBe(false);
+    const on = withLiveNotification(twitchOnly, tab, true);
+    expect(on.streamers).toEqual(['42', 'twitch:9']);
+    expect(isLiveNotificationEnabled(on, tab)).toBe(true);
+    expect(isLiveNotificationEnabled(on, 'twitch:9')).toBe(true);
+    expect(withLiveNotification(on, tab, false).streamers).toEqual([]);
+    expect(isLiveNotificationEnabled(on, [])).toBe(false);
+  });
+
+  it('lists one roster entry per tab in tab order, naming Twitch rooms and combined tabs', () => {
+    const rooms = [
+      { id: 'twitch:9', platform: 'twitch', username: 'pal', displayName: 'Pal', order: 2 },
+      { id: 42, platform: 'kick', username: 'streamer', order: 1, streamerData: { user: { username: 'Streamer' } } },
+      { id: 'twitch:5', platform: 'twitch', username: 'solo', displayName: 'Solo', order: 3 },
+      { id: 7, platform: 'kick', username: 'seven', order: 4 },
+      { id: 'twitch:6', platform: 'twitch', username: 'six', displayName: 'Six', order: 5 },
+    ];
+    const pairs = [
+      { kickId: 42, twitchId: 'twitch:9', combined: true },
+      { kickId: 7, twitchId: 'twitch:6', combined: false },
+    ];
+    expect(getLiveNotificationRoster(rooms, pairs)).toEqual([
+      { id: '42', ids: ['42', 'twitch:9'], name: 'Streamer (Kick + Twitch)' },
+      { id: 'twitch:5', ids: ['twitch:5'], name: 'Solo (Twitch)' },
+      { id: '7', ids: ['7'], name: 'seven' },
+      { id: 'twitch:6', ids: ['twitch:6'], name: 'Six (Twitch)' },
+    ]);
   });
 });
 
@@ -145,6 +182,23 @@ describe('going live', () => {
 
     expect(shown()).toHaveLength(1);
     expect(played).not.toHaveBeenCalled();
+  });
+
+  it('stays silent while the combined Twitch room is already live, and announces after it ends', async () => {
+    const twitch = (live) => ({ id: 'twitch:9', platform: 'twitch', username: 'pal', live });
+    useChatStore.setState({
+      pairs: [{ kickId: 42, twitchId: 'twitch:9', combined: true }],
+      chatrooms: [...useChatStore.getState().chatrooms, twitch(true)],
+    });
+    await receive('StreamerIsLive', livestream(1001));
+    expect(shown()).toEqual([]);
+
+    await receive('StopStreamBroadcast', { id: 1001 });
+    useChatStore.setState({
+      chatrooms: useChatStore.getState().chatrooms.map((room) => (room.id === 'twitch:9' ? twitch(false) : room)),
+    });
+    await receive('StreamerIsLive', livestream(1002));
+    expect(shown()).toEqual([{ chatroomId: '42', streamerName: 'Streamer', streamTitle: 'title 1002' }]);
   });
 
   it('still updates live state when the notification cannot be shown', async () => {

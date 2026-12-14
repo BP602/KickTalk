@@ -9,6 +9,9 @@ const QUALITY_OPTIONS = ["best", "1080p60", "1080p", "720p60", "720p", "480p", "
 
 const optionToString = (item) => item?.label ?? "";
 
+// Streamlink's guide to using a Twitch account (Turbo, subscriptions) through its own config file.
+const STREAMLINK_TWITCH_AUTH_GUIDE = "https://streamlink.github.io/cli/plugins/twitch.html#authentication";
+
 const ExternalPlayersSection = ({ settingsData, onChange }) => {
   const [streamlinkInfo, setStreamlinkInfo] = useState({ available: false, path: "", checking: false });
 
@@ -128,6 +131,56 @@ const ExternalPlayersSection = ({ settingsData, onChange }) => {
         </div>
 
         <div className="settingsItem">
+          <div
+            className={clsx("settingSwitchItem", {
+              active: settingsData?.streamlink?.enabled && (settingsData?.streamlink?.twitchLowLatency ?? true),
+            })}>
+            <div className="settingsItemTitleWithInfo">
+              <label id="streamlink-twitch-low-latency-label" className="settingsItemTitle" htmlFor="streamlink-twitch-low-latency">Twitch Low Latency</label>
+              <SettingsInfo label="Twitch Low Latency">
+                <p>Enable Twitch low-latency mode on the next stream launch. On by default. This toggle controls --twitch-low-latency, including any saved copies in Custom Arguments. Streamlink filters out Twitch ads on its own.</p>
+              </SettingsInfo>
+            </div>
+
+            <Toggle
+              id="streamlink-twitch-low-latency"
+              aria-labelledby="streamlink-twitch-low-latency-label"
+              className="settingsCarbonControl settingsCarbonToggle"
+              size="sm"
+              hideLabel
+              toggled={settingsData?.streamlink?.twitchLowLatency ?? true}
+              disabled={!settingsData?.streamlink?.enabled}
+              onToggle={(checked) =>
+                onChange("streamlink", {
+                  ...settingsData?.streamlink,
+                  twitchLowLatency: checked,
+                })
+              }
+            />
+          </div>
+        </div>
+
+        <div className="settingsItem">
+          <div className="settingNumericItem">
+            <div className="settingsItemTitleWithInfo">
+              <span className="settingsItemTitle">Twitch Turbo</span>
+              <SettingsInfo label="Twitch Turbo">
+                <p>Streamlink skips Twitch ads on its own, pausing the stream while they run. With Twitch Turbo, Streamlink can avoid them by sending your twitch.tv browser login, set up in Streamlink's own Twitch config file as its guide describes. KickTalk's Twitch sign-in cannot be used for this, and KickTalk never stores that token.</p>
+              </SettingsInfo>
+            </div>
+
+            <div className="settingsCarbonFieldGroup">
+              <Button
+                kind="secondary"
+                size="sm"
+                onClick={() => window.app.utils.openExternal(STREAMLINK_TWITCH_AUTH_GUIDE)}>
+                Open Streamlink Guide
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        <div className="settingsItem">
           <div className={clsx("settingNumericItem")}> 
             <div className="settingsItemTitleWithInfo">
               <span className="settingsItemTitle">Streamlink Path</span>
@@ -237,7 +290,7 @@ const ExternalPlayersSection = ({ settingsData, onChange }) => {
             <div className="settingsItemTitleWithInfo">
               <span className="settingsItemTitle">Custom Arguments</span>
               <SettingsInfo label="Custom Arguments">
-                <p>Additional Streamlink arguments, including player options via --player-args. Defaults to --player-args="--cache=no --speed=1.01" for mpv. Use the Kick Low Latency toggle for --kick-low-latency; it takes precedence over saved copies here. Leave empty to add no custom arguments.</p>
+                <p>Additional Streamlink arguments, including player options via --player-args. Defaults to --player-args="--cache=no --speed=1.01" for mpv. Use the Kick and Twitch Low Latency toggles for --kick-low-latency and --twitch-low-latency; they take precedence over saved copies here. Leave empty to add no custom arguments.</p>
               </SettingsInfo>
             </div>
 

@@ -40,6 +40,7 @@ const MessageComponent = ({
   username,
   userId,
   chatroomName,
+  "data-message-id": dataMessageId,
 }) => {
   const messageRef = useRef(null);
   const getDeleteMessage = useChatStore(useShallow((state) => state.getDeleteMessage));
@@ -287,6 +288,7 @@ const MessageComponent = ({
 
   const messageContent = (
     <div
+      data-message-id={dataMessageId}
       className={clsx(
         "chatMessageItem",
         message.is_old && type !== "replyThread" && "old",

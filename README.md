@@ -2,7 +2,7 @@
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/BP602/KickTalk)
 
-An Application for Kick to enhance your experience as a chatter.
+A desktop chat client for Kick with optional Twitch chat. Use either platform on its own, or pair a Kick channel and a Twitch channel in one tab.
 
 Designed & Developed by Dark
 Developed by ftk789
@@ -33,9 +33,25 @@ With the main app window focused, use `Ctrl+-` to reduce text and spacing, `Ctrl
 
 The selected zoom is saved and restored after startup and page reloads.
 
+## Chat refresh
+
+In **Settings → Performance**, drag **Chat FPS limit** from 15 to 360 FPS (default 60). Lower it to save resources or match your monitor’s refresh rate. **Uncapped** uses every available display frame. **Custom** uses a batching interval; previous positive batching settings carry over here. The limit controls when the list refreshes, not how many messages it accepts. Kick and Twitch continue receiving while you scroll back. A combined tab refreshes both together.
+
+**Kick chatroom limit** and **Twitch chatroom limit**, also in **Settings → Performance**, cap how many chatrooms you can open on each platform (default 20 each; up to 50 Kick and 60 Twitch). A combined Kick and Twitch tab uses one of each. More Kick chatrooms mean more requests to Kick at startup and reconnect, and Kick may temporarily refuse them so that some chatrooms don't load. Twitch connects at most 20 channels every 10 seconds, and one Twitch chat connection supports 60. Lowering a limit doesn't close open chatrooms; it only blocks adding more.
+
+Twitch chatrooms show subscriptions, gifted subscriptions, raids and announcements as event rows, and a row when the stream starts or ends. Twitch has no stream start or end chat event, so KickTalk checks the open Twitch channels' live status once a minute while you're signed in; a start or end appears up to a minute late. The **Subscriptions**, **Raids** and **Stream Status** switches in **Settings → Chat Events** apply to both platforms. Twitch removed hosting in October 2022, so Twitch chatrooms have no host events.
+
+Hover over or focus **Chatters** to see incoming messages per second over the last minute. Open Chatters to keep the rate visible. A paired tab combines Kick and Twitch. This rate follows the open rooms even while you scroll back or switch tabs, without enabling the performance overlay.
+
+Enable **Show chat performance** for a local readout above each composer. **In** and **Mounted** show messages per second averaged over the last 60 seconds, or since measuring began if sooner. The rates update every second, so one message every six seconds reads **0.17 msg/s**. **In** excludes history, muted senders and local echoes. **Mounted** counts first appearances in the virtualized list, not physical frames.
+
+**Pending** is the current number waiting to mount. **Skipped** counts lines passed over without mounting in the last sample; they can still be in scrollback. **p95** is the 95th-percentile delay from store arrival to first mount in that sample. Reading history or hiding the window pauses the meter and clears the averaging window.
+
+Watch for sustained pending counts, skips and rising delay during bursts. A large batch can exceed the viewport even when the newest line is current. The meter does not measure network loss, GPU presentation or monitor refresh rate. To replay a synthetic paired burst without a login, build the app and run `npm run test:e2e -- chat-refresh` (see GUI smoke tests).
+
 ## External player defaults
 
-Enable Streamlink in **Settings > External Players** after installing Streamlink and mpv. Streamlink integration is off by default; the separate Kick Low Latency switch is on by default. Fresh settings use this command:
+Enable Streamlink in **Settings > External Players** after installing Streamlink and mpv. Streamlink integration is off by default; the separate Kick Low Latency and Twitch Low Latency switches are on by default. Fresh settings use this command for a Kick channel:
 
 ```bash
 streamlink "https://kick.com/CHANNEL" best \
@@ -44,9 +60,11 @@ streamlink "https://kick.com/CHANNEL" best \
   --player-args="--cache=no --speed=1.01"
 ```
 
-Kick Low Latency controls the standalone `--kick-low-latency` flag on every launch. When on, it adds the flag once; when off, it omits the flag even if Custom Arguments contains saved copies. Profiles without a saved toggle use the on default. Saved Custom Arguments are not rewritten.
+Twitch channels open at `https://www.twitch.tv/CHANNEL` with `--twitch-low-latency` in place of `--kick-low-latency`. Streamlink 7.5.0 and later filter out Twitch ads without an option; KickTalk does not pass the deprecated `--twitch-disable-ads`. To avoid ads with Twitch Turbo, set up Streamlink's own Twitch authentication; **Settings > External Players > Twitch Turbo** opens [its guide](https://streamlink.github.io/cli/plugins/twitch.html#authentication). KickTalk's Twitch sign-in cannot be used for this.
 
-Player options stay in Custom Arguments via `--player-args`. To use the fresh defaults in an existing profile, select quality `best`, set Player Command to `mpv`, set Custom Arguments to `--player-args="--cache=no --speed=1.01"`, and turn on Kick Low Latency. An empty Player Command uses Streamlink's player auto-detection; empty Custom Arguments adds no custom options and does not change the toggle.
+Kick Low Latency controls the standalone `--kick-low-latency` flag on Kick launches, and Twitch Low Latency controls `--twitch-low-latency` on Twitch launches. When on, a switch adds its flag once; when off, it omits the flag even if Custom Arguments contains saved copies. Neither flag is passed to the other site. Profiles without a saved switch use the on default. Saved Custom Arguments are not rewritten.
+
+Player options stay in Custom Arguments via `--player-args`. To use the fresh defaults in an existing profile, select quality `best`, set Player Command to `mpv`, set Custom Arguments to `--player-args="--cache=no --speed=1.01"`, and turn on Kick Low Latency and Twitch Low Latency. An empty Player Command uses Streamlink's player auto-detection; empty Custom Arguments adds no custom options and does not change the toggle.
 
 Settings changes apply to the next stream launch, not a player already running. Saved player commands and custom arguments, including explicitly cleared fields, are preserved across Settings reloads.
 
@@ -550,6 +568,26 @@ What it proves, reading the traces back from Tempo and the metrics from the rece
 
 Output is one `PASS`/`FAIL` line per check with trace and temp IDs only. The exit status is 0 only if every check passed (2 for unmet prerequisites). Every wait is bounded, and the temporary directory, sockets, certificate and any leftover processes are removed on success, failure or interruption. A full run takes about a minute with the default concurrent launches, because the real 30-second confirmation timers and Tempo ingestion dominate. The failed and unconfirmed spans it creates are intentional test data in the local LGTM volume; nothing is sent to Kick.
 
+### Twitch chat (optional)
+
+Kick and Twitch sign-ins are independent. You can use Kick without signing in to Twitch, or use Twitch without signing in to Kick. KickTalk does not contact Twitch until you choose to sign in to Twitch.
+
+- **Sign in:** choose **Sign in to Twitch** in **Settings → Accounts**. Twitch opens in your browser and returns to a loopback address on this computer (`http://localhost:17653/twitch/callback`). To switch Twitch accounts, sign out there, then sign in with the other account. Twitch credentials are kept in the OS secure storage when it is available; otherwise the sign-in lasts for the current session only and you sign in again after restart. The app validates saved sessions at startup and validates the token hourly while signed in.
+- **Add channels:** sign in to Twitch before adding a Twitch channel in **Add Chatroom**. Fill in only the Twitch field for a Twitch-only tab, or fill in both fields to pair a Twitch channel with a Kick channel.
+- **Linked channel suggestions:** after signing in to Twitch, enter a Kick or Twitch channel in **Add Chatroom**. The **7TV matching** dot pulses during lookup and turns steady green when 7TV responds, even if there's no verified match. You can edit or clear a suggestion, enter the other channel yourself, or add just one channel. Matching names never connect automatically.
+- **Combined by default, or separate:** in **Add Chatroom**, choose **Combined** for one shared tab or **Separate** for two tabs. A combined tab is anchored on the Kick channel and uses one avatar. It prefers Kick by default; right-click the tab and choose **Use Twitch Profile Icon** to switch, or **Use Kick Profile Icon** to switch back. If the preferred image is unavailable, the tab uses the other one. Hover or keyboard-focus a tab to see its platform logos over the avatar. A faint edge marks each row's platform (green for Kick, purple for Twitch). Right-click the tab and choose **Separate Kick and Twitch** to get independent tabs, then **Combine with …** to merge them again.
+- **Joining an open tab:** when you add only one channel and exactly one verified 7TV-linked counterpart is already open in its own, unpaired tab, the new channel joins that tab. Existing pairs stay as they are. If you clear a suggested counterpart, the channel opens in its own tab.
+- **Connection status:** the header shows muted Kick and Twitch logos. Hover or keyboard-focus a logo to reveal its platform color and connection details. A dot flags a connection that isn't ready or may have missed messages. Click a failed or dropped connection to retry it.
+- **Chatters:** the combined chat header adds the available Kick and Twitch viewer counts; it doesn't deduplicate people watching on both platforms. Open Chatters for the separate counts and searchable chatter lists. Twitch lists people seen in the chat messages KickTalk still has, not everyone watching. Kick's 7TV viewer list is unchanged.
+- **Sending:** the muted logo at the left of the message box shows where the message goes and reveals its platform color on hover or keyboard focus. Click it or press **Ctrl+Shift+S** (**Cmd+Shift+S** on macOS) to switch between Kick and Twitch. The placeholder names the destination, for example "Message #channel on Twitch". A message is never crossposted to both. A reply goes to the platform of the message you reply to, and the destination stays locked until you send or cancel it.
+- **Shared chat:** Twitch Shared Chat messages from another channel in the session are labeled with their source channel.
+- **Chat history (off by default):** turn on **Load Twitch chat history** in **Settings → Accounts** to show up to 100 recent messages when a Twitch chat opens, and to fill in messages missed while Twitch chat reconnects. History comes from the third-party [Recent Messages](https://recent-messages.robotty.de/) service, which receives the channel names you open but never your Twitch sign-in. History rows are never counted as mentions or unread messages. With history off, KickTalk shows only chat received while it is connected.
+- **Reconnect gaps:** after a dropped connection the room shows that messages may have been missed. With history on, KickTalk asks the history service for the missed span; the notice then says how many messages were restored, or stays if history was unavailable or may be incomplete.
+- **Local mutes:** muting a Twitch chatter hides their messages in KickTalk only. Mutes are kept in memory and cleared when you sign out, switch Twitch accounts, or restart the app. No moderation action is sent to Twitch.
+- **Uncertain sends:** if KickTalk cannot confirm a Twitch send, the row is marked uncertain. Check chat before retrying.
+
+For development, register a **public** Twitch application with redirect URL `http://localhost:17653/twitch/callback` and set its Client ID as `MAIN_VITE_KT_TWITCH_CLIENT_ID` (see `.env.example`). The app uses no client secret. Twitch behavior against the live service has not been verified in this document.
+
 ### 7TV paints and badges
 
 **Settings → Chat → Appearance → 7TV Paints** and **7TV Badges** (both on by default). Turning one off shows usernames in their normal color, or hides 7TV badges, in chat, the user card and the chatters list. Changes apply to open windows immediately.
@@ -560,9 +598,11 @@ Output is one `PASS`/`FAIL` line per check with trace and temp IDs only. The exi
 
 ### Live notifications
 
-Right-click a chatroom tab and choose **Notify When Live** (or **Stop Notifying When Live**), or switch streamers on in **Settings > Notifications > Live**. Both write `liveNotifications.streamers` (chatroom ids) in the electron-store settings and stay in sync. Every streamer is off by default. The Settings window lists the rooms that were open in the main window when Settings was opened, in tab order (the main window passes the roster). Rooms added while Settings is open appear the next time it is opened.
+Right-click a chatroom tab and choose **Notify When Live** (or **Stop Notifying When Live**), or switch streamers on in **Settings > Notifications > Live**. Both write `liveNotifications.streamers` (chatroom ids: the Kick id, or `twitch:<user id>`) in the electron-store settings and stay in sync. Every streamer is off by default. A combined Kick and Twitch tab switches both of its rooms, which keep that choice if separated. The Settings window lists the tabs that were open in the main window when Settings was opened, in tab order (the main window passes the roster). Rooms added while Settings is open appear the next time it is opened.
 
 A native OS notification ("<streamer> is live", with the stream title) is shown only for an offline-to-live transition delivered as a `StreamerIsLive` or `LivestreamUpdated` push event. Clicking it restores and focuses the window and selects that room. Startup, reconnect and the initial chatroom-info fetch only update state and never notify; a repeat event for the same livestream id does not re-notify, and an event whose `created_at` is more than 5 minutes old is treated as stale. If **Enable Notifications** and **Sound** are on in Settings, the existing notification sound also plays; the OS notification itself is silent.
+
+Twitch rooms notify ("<streamer> is live on Twitch") when the once-a-minute live check finds a new broadcast after a known offline status, so the notification can arrive up to a minute after the stream starts. The first check after opening a room or signing in only records the status. The same broadcast id, broadcast start, 5-minute staleness and sound rules apply. A combined tab notifies once: a platform going live while the other one is already live stays silent.
 
 The renderer sends `{ chatroomId, streamerName, streamTitle }` over `liveNotification:show`; main (`src/main/services/liveNotification.cjs`) accepts it only from the main window, validates and bounds it, and issues the `Notification`. A missed live event (for example while the machine was suspended) means no notification; see the board card on live status after suspend/wake.
 

@@ -10,75 +10,57 @@ import NOWWHAT from "../../assets/images/NOWWHAT.avif?asset";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import { KickBadges } from "../Cosmetics/Badges";
+import TwitchMessage from "../Messages/TwitchMessage";
+import { isTwitchId } from "../../providers/twitchMessages";
 
 dayjs.extend(relativeTime);
 
-const Mentions = ({ setActiveChatroom, chatroomId, showCloseButton = false, onClose }) => {
+const Mentions = ({ setActiveChatroom, showCloseButton = false, onClose }) => {
   const [selectedChatroom, setSelectedChatroom] = useState("all");
   const {
     mentions,
-    getAllMentions,
-    getChatroomMentions,
-    getUnreadMentionCount,
-    getChatroomUnreadMentionCount,
-    markAllMentionsAsRead,
-    markChatroomMentionsAsRead,
     clearAllMentions,
     clearChatroomMentions,
     chatrooms,
+    pairs,
+    twitchBadges,
   } = useChatStore(
     useShallow((state) => ({
       mentions: state.mentions,
-      getAllMentions: state.getAllMentions,
-      getChatroomMentions: state.getChatroomMentions,
-      getUnreadMentionCount: state.getUnreadMentionCount,
-      getChatroomUnreadMentionCount: state.getChatroomUnreadMentionCount,
-      markMentionAsRead: state.markMentionAsRead,
-      markAllMentionsAsRead: state.markAllMentionsAsRead,
-      markChatroomMentionsAsRead: state.markChatroomMentionsAsRead,
       clearAllMentions: state.clearAllMentions,
       clearChatroomMentions: state.clearChatroomMentions,
       chatrooms: state.chatrooms,
+      pairs: state.pairs,
+      twitchBadges: state.twitchBadges,
     })),
   );
-
-  const filteredMentions = useMemo(() => {
-    const allMentions = selectedChatroom === "all" ? getAllMentions() : getChatroomMentions(selectedChatroom);
-    return allMentions;
-  }, [selectedChatroom, mentions, getChatroomMentions]);
-
-  const unreadCount = useMemo(() => {
-    return selectedChatroom === "all" ? getUnreadMentionCount() : getChatroomUnreadMentionCount(selectedChatroom);
-  }, [selectedChatroom, getUnreadMentionCount, getChatroomUnreadMentionCount]);
-
-  const handleMarkAllAsRead = () => {
-    if (selectedChatroom === "all") {
-      markAllMentionsAsRead();
-    } else {
-      markChatroomMentionsAsRead(selectedChatroom);
-    }
-  };
-
-  const handleClearAll = () => {
-    if (selectedChatroom === "all") {
-      clearAllMentions();
-    } else {
-      clearChatroomMentions(selectedChatroom);
-    }
-  };
-
-  const formatTimestamp = (timestamp) => {
-    return dayjs(timestamp).format("HH:mm A");
-  };
 
   const chatroomOptions = useMemo(
     () => [
       { value: "all", label: "All Chatrooms" },
-      ...chatrooms.map((chatroom) => ({ value: chatroom.id, label: chatroom.displayName || chatroom.username })),
+      ...chatrooms.map((chatroom) => {
+        const name = chatroom.displayName || chatroom.username;
+        return { value: chatroom.id, label: isTwitchId(chatroom.id) ? `${name} (Twitch)` : name };
+      }),
     ],
     [chatrooms],
   );
   const selectedOption = chatroomOptions.find((option) => option.value === selectedChatroom) ?? chatroomOptions[0];
+  const filter = selectedOption.value;
+  const filteredMentions = useMemo(
+    () => (filter === "all" ? useChatStore.getState().getAllMentions() : mentions[filter] ?? []),
+    [filter, mentions],
+  );
+
+  const handleClearAll = () => {
+    if (filter === "all") {
+      clearAllMentions();
+    } else {
+      clearChatroomMentions(filter);
+    }
+  };
+
+  const formatTimestamp = (timestamp) => dayjs(timestamp).format("HH:mm A");
   return (
     <div className="mentionsDialog">
       <div className="mentionsHeader">
@@ -130,13 +112,16 @@ const Mentions = ({ setActiveChatroom, chatroomId, showCloseButton = false, onCl
         {filteredMentions.length === 0 ? (
           <div className="mentionsEmpty">
             <img src={NOWWHAT} alt="No mentions" />
-            <p>{selectedChatroom === "all" ? "No Mentions..." : "No mentions in this chatroom..."}</p>
+            <p>{filter === "all" ? "No Mentions..." : "No mentions in this chatroom..."}</p>
           </div>
         ) : (
           <div className="mentionsList">
             {filteredMentions.map((mention) => {
+              const twitch = mention.platform === "twitch" || isTwitchId(mention.chatroomId);
+              const twitchRoom = twitch ? chatrooms.find((room) => room.id === mention.chatroomId) : undefined;
+              const pair = twitch ? pairs?.find((pair) => pair.combined && pair.twitchId === mention.chatroomId) : undefined;
               return (
-                <div key={mention.id} className={clsx("mentionItem", !mention.isRead && "unread")}>
+                <div key={`${mention.chatroomId}:${mention.id}`} className={clsx("mentionItem", !mention.isRead && "unread")}>
                   <div className="mentionHeader">
                     <div className="mentionMeta">
                       <Tag size="sm" type="gray" className="mentionType">
@@ -144,6 +129,7 @@ const Mentions = ({ setActiveChatroom, chatroomId, showCloseButton = false, onCl
                       </Tag>
                       <span className="mentionChatroom">
                         #{mention.chatroomInfo?.displayName || mention.chatroomInfo?.streamerUsername}
+                        {twitch && " (Twitch)"}
                       </span>
                       <span className="mentionTime">{formatTimestamp(mention.timestamp)}</span>
                     </div>
@@ -155,26 +141,36 @@ const Mentions = ({ setActiveChatroom, chatroomId, showCloseButton = false, onCl
                         label="Go to channel"
                         align="left"
                         className="mentionActionBtn"
-                        onClick={() => setActiveChatroom(mention.chatroomId)}>
+                        onClick={() => setActiveChatroom(pair?.kickId ?? mention.chatroomId)}>
                         <ArrowUpRightIcon size={14} weight="bold" aria-hidden="true" />
                       </IconButton>
                     </div>
                   </div>
 
                   <div className="mentionMessage">
-                    {mention?.message?.sender?.identity?.badges?.length > 0 && (
-                      <KickBadges badges={mention?.message?.sender?.identity?.badges} />
+                    {twitch ? (
+                      <TwitchMessage
+                        message={mention.message}
+                        room={twitchRoom}
+                        badges={twitchBadges?.[mention.chatroomId]}
+                        type="dialog"
+                      />
+                    ) : (
+                      <>
+                        {mention?.message?.sender?.identity?.badges?.length > 0 && (
+                          <KickBadges badges={mention?.message?.sender?.identity?.badges} />
+                        )}
+                        <span className="mentionSender" style={{ color: mention?.message?.sender?.identity?.color }}>
+                          {mention?.message?.sender?.username}{" "}
+                        </span>
+                        <MessageParser
+                          message={mention.message}
+                          chatroomId={mention.chatroomId}
+                          chatroomName={mention.chatroomInfo?.slug}
+                          type="minified"
+                        />
+                      </>
                     )}
-                    <span className="mentionSender" style={{ color: mention?.message?.sender?.identity?.color }}>
-                      {mention?.message?.sender?.username}{" "}
-                    </span>
-
-                    <MessageParser
-                      message={mention.message}
-                      chatroomId={mention.chatroomId}
-                      chatroomName={mention.chatroomInfo?.slug}
-                      type="minified"
-                    />
                   </div>
                 </div>
               );

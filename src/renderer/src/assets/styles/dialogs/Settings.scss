@@ -442,6 +442,13 @@
             color: var(--cds-text-error);
           }
 
+          .settingsItemNote {
+            flex-basis: 100%;
+            margin: 0;
+            font-size: var(--type-caption);
+            color: var(--cds-text-helper);
+          }
+
           &.active {
             border-color: var(--settings-hairline);
             background-color: var(--settings-tint);

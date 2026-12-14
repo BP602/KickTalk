@@ -1,0 +1,153 @@
+// The Twitch composer reuses the Kick composer's markup and classes (see Input.scss); this file only adds what
+// a plain <textarea> and the platform toggle need to look the same.
+
+// Only scopes the toggle's keyboard shortcut; takes no part in the layout.
+.platformComposer {
+  display: contents;
+}
+
+// Sits at the left edge of the input box, passed to both editors as `leading`.
+.platformComposerToggle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-right: var(--space-02);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-02);
+  color: var(--cds-icon-primary);
+  cursor: pointer;
+
+  > .platformLogo {
+    display: grid;
+  }
+
+  &:where(:enabled):hover {
+    background: var(--cds-background-hover);
+  }
+
+  &:where(:enabled):active {
+    background: var(--cds-background-active);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--cds-focus);
+    outline-offset: -2px;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+}
+
+// The toggle's 28px hit area already insets its icon, so the box's usual left padding would only cost editor width.
+.chatInputWrapper > .chatInputContainer:has(> .platformComposerToggle) {
+  padding-left: var(--space-02);
+
+  // The emote button already has its own hit area; leave the gutter on its outer edge only.
+  > .chatInputActions {
+    padding-inline-start: 0;
+  }
+}
+
+.twitchInput {
+  .chatInputBox .twitchInputField {
+    display: block;
+    box-sizing: border-box;
+    // Grows with its text up to the Kick editor's maximum height, then scrolls.
+    field-sizing: content;
+    height: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0 var(--space-03) 0 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    font: inherit;
+    line-height: inherit;
+    resize: none;
+
+    // Keep an empty composer one line high even when its destination hint is wider than a split pane.
+    &:placeholder-shown {
+      field-sizing: fixed;
+    }
+
+    &::placeholder {
+      color: var(--cds-text-placeholder);
+      opacity: 1;
+      white-space: pre;
+      text-overflow: ellipsis;
+    }
+
+    &::selection {
+      background-color: color-mix(in srgb, var(--cds-text-primary) 15%, transparent);
+    }
+
+    &:disabled {
+      cursor: not-allowed;
+    }
+  }
+
+  .chatInputContainer.pending .chatInputBox {
+    opacity: 0.6;
+  }
+
+  .twitchInputError {
+    color: var(--cds-text-error);
+  }
+
+  .twitchInputCounter {
+    padding-inline: var(--space-02);
+    color: var(--cds-text-secondary);
+    font-size: var(--type-caption);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+
+    &.over {
+      color: var(--cds-text-error);
+    }
+  }
+
+  // Kick's sections shrink to share the dialog and clip what overflows; here every section keeps its full height
+  // so `.dialogBody` scrolls through all of them.
+  .twitchEmoteDialog .dialogBodySection {
+    flex: none;
+    min-height: 0;
+
+    &:not(.opened) > .emoteItems,
+    &:not(.opened) > .twitchEmoteStatus {
+      display: none;
+    }
+  }
+
+  .twitchEmoteStatus {
+    margin: 0;
+    color: var(--cds-text-secondary);
+  }
+
+  // Surface, position and size come from the Kick `.emoteDialog`; only the search field is Twitch's own.
+  .twitchEmoteSearch {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    padding: 0 var(--space-03);
+    background: var(--cds-field);
+    border: 0;
+    border-bottom: 1px solid var(--cds-border-strong);
+    color: var(--cds-text-primary);
+    font: inherit;
+
+    &::placeholder {
+      color: var(--cds-text-placeholder);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--cds-focus);
+      outline-offset: -2px;
+    }
+  }
+}

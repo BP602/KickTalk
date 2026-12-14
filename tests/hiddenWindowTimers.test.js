@@ -52,18 +52,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('keeps a delayed batch queued until an actual wake-up, then preserves order without duplicates', async () => {
-  for (const id of ['m1', 'm2', 'm2', 'm3']) await useChatStore.getState().handleKickMessage(42, event(id));
+it('applies Kick messages in arrival order without settings IPC or a timer wake-up even with batching enabled', async () => {
+  const { handleKickMessage } = useChatStore.getState();
+  const receipts = [handleKickMessage(42, event('m1'))];
   advanceWithoutWake(2500);
-  expect(rows()).toEqual([]);
+  for (const id of ['m2', 'm2', 'm3']) receipts.push(handleKickMessage(42, event(id)));
+  const applied = rows();
+  expect(applied.map(row => row.id)).toEqual(['m1', 'm2', 'm3']);
+  expect(applied[0].arrival).toBeLessThan(applied[1].arrival);
+  expect(applied[1].arrival).toBeLessThan(applied[2].arrival);
+  expect(window.app.store.get).not.toHaveBeenCalledWith('chatrooms');
+  await Promise.all(receipts);
   await wake();
-  expect(rows().map(row => row.id)).toEqual(['m1', 'm2', 'm3']);
-  await wake();
-  expect(rows().map(row => row.id)).toEqual(['m1', 'm2', 'm3']);
+  expect(rows()).toBe(applied);
 });
 
-const replayCases = [['celebration', false], ['history', false], ['history', true]];
-it.each(replayCases)('does not count a %s replay as the fifth pending chat message (batching %s)', async (replay, batching) => {
+it.each(['celebration', 'history'])('does not count a %s replay as the fifth pending chat message', async (replay) => {
   const { default: ConnectionManager } = await import('../utils/services/connectionManager.js');
   let deliver;
   ConnectionManager.mockImplementationOnce(function () {
@@ -77,13 +81,12 @@ it.each(replayCases)('does not count a %s replay as the fifth pending chat messa
   const history = event('history');
   if (replay === 'history') store.addInitialChatroomMessages(42, [{ ...JSON.parse(history.data), metadata: '{}' }]);
 
-  const { promise: settings, resolve: resume } = Promise.withResolvers();
-  window.app.store.get.mockImplementation(() => settings);
-  for (const id of ['one', 'two', 'three', 'four']) deliver(event(id));
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const malformed = (id) => ({ event: 'ChatMessageEvent', data: `{"id":"${id}"` });
+  for (const id of ['one', 'two', 'three', 'four']) deliver(malformed(id));
   advanceWithoutWake(60_000);
 
   if (replay === 'celebration') {
-    window.app.store.get.mockResolvedValueOnce({});
     await store.handleSubscriptionEvent(42, { id: 'sub', username: 'fixture_subscriber' });
   }
   const celebration = {
@@ -102,20 +105,15 @@ it.each(replayCases)('does not count a %s replay as the fifth pending chat messa
   expect(rows().map((row) => row.id)).toEqual(previous);
   expect(stalled()).toBe(0);
 
-  deliver(event('five'));
+  deliver(malformed('five'));
   expect(stalled()).toBe(1);
   deliver(duplicate);
   expect(stalled()).toBe(1);
 
-  resume({ batching, batchingInterval: 1000 });
-  await settings;
-  if (batching) {
-    expect(stalled()).toBe(1);
-    advanceWithoutWake(1000);
-    await wake();
-  }
-  expect(rows().map((row) => row.id)).toEqual([...previous, 'one', 'two', 'three', 'four', 'five']);
+  deliver(event('recovery'));
+  expect(rows().map((row) => row.id)).toEqual([...previous, 'recovery']);
   expect(stalled()).toBe(0);
+  await Promise.resolve();
 });
 
 it('applies an overdue unconfirmed-send deadline at the next wake-up', async () => {
@@ -126,25 +124,29 @@ it('applies an overdue unconfirmed-send deadline at the next wake-up', async () 
   expect(rows()[0]).toMatchObject({ state: 'failed', failureReason: expect.stringMatching(/could not be confirmed/i) });
 });
 
-it('reconciles a queued echo when its batch and the older send deadline both become runnable on restore', async () => {
+it('reconciles a late echo with the send that timed out on wake-up', async () => {
   void useChatStore.getState().sendMessage(42, 'echoed');
-  advanceWithoutWake(29500);
+  advanceWithoutWake(60_000);
+  await wake();
+  expect(rows()[0]).toMatchObject({ state: 'failed', failureCode: 'SEND_TIMEOUT' });
+
   await useChatStore.getState().handleKickMessage(42, event('server-1', 'echoed', 9));
-  advanceWithoutWake(30500);
-  expect(rows().map(row => row.state)).toEqual(['optimistic']);
-  await wake(); // send timeout (30s) precedes batch flush (30.5s)
   expect(rows()).toHaveLength(1);
   expect(rows()[0]).toMatchObject({ id: 'server-1', state: 'confirmed', isOptimistic: false });
   expect(rows()[0]).not.toHaveProperty('failureReason');
   expect(rows()[0]).not.toHaveProperty('failureCode');
 });
 
-it('keeps an echo flushed before the deadline confirmed at subsequent wake-ups', async () => {
+it('confirms an echo immediately and cancels the send deadline before wake-up', async () => {
   void useChatStore.getState().sendMessage(42, 'echoed');
-  advanceWithoutWake(20000);
-  await useChatStore.getState().handleKickMessage(42, event('server-1', 'echoed', 9));
-  advanceWithoutWake(1000); await wake();
-  advanceWithoutWake(39000); await wake();
+  advanceWithoutWake(29_500);
+  const receipt = useChatStore.getState().handleKickMessage(42, event('server-1', 'echoed', 9));
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0]).toMatchObject({ id: 'server-1', state: 'confirmed' });
+  expect(pending.size).toBe(0);
+  advanceWithoutWake(30_500);
+  await wake();
+  await receipt;
   expect(rows()).toHaveLength(1);
   expect(rows()[0]).toMatchObject({ id: 'server-1', state: 'confirmed' });
 });
@@ -153,7 +155,6 @@ it('does not replace a definitively rejected send with a later identical message
   window.app.kick.sendMessage.mockRejectedValue({ response: { status: 429 } });
   await useChatStore.getState().sendMessage(42, 'same content');
   await useChatStore.getState().handleKickMessage(42, event('later-other-send', 'same content', 9));
-  advanceWithoutWake(1000); await wake();
   expect(rows()).toHaveLength(2);
   expect(rows()[0]).toMatchObject({ state: 'failed', failureReason: expect.stringMatching(/rate limit/i) });
   expect(rows()[1].id).toBe('later-other-send');
@@ -165,7 +166,6 @@ it('prefers the current pending send over an older uncertain send with identical
   const oldTempId = rows()[0].tempId;
   void useChatStore.getState().sendMessage(42, 'same content');
   await useChatStore.getState().handleKickMessage(42, event('current-echo', 'same content', 9));
-  advanceWithoutWake(1000); await wake();
   expect(rows()).toHaveLength(2);
   expect(rows()[0]).toMatchObject({ tempId: oldTempId, state: 'failed', failureCode: 'SEND_TIMEOUT' });
   expect(rows()[1]).toMatchObject({ id: 'current-echo', state: 'confirmed' });

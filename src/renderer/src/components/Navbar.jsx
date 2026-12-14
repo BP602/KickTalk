@@ -7,6 +7,9 @@ import { monitorForElements } from "@atlaskit/pragmatic-drag-and-drop/element/ad
 import { autoScrollForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element";
 import ChatroomTab from "./Navbar/ChatroomTab";
 
+const NO_PAIRS = [];
+const roomName = (room) => room.displayName || room.username;
+
 // `currentChatroomId` is the main pane's room. With split panes, the highlighted tab and tab clicks
 // belong to the pane whose composer was last focused: `selectedChatroomId` and `onTabSelect`.
 const Navbar = ({
@@ -19,10 +22,60 @@ const Navbar = ({
   const removeChatroom = useChatStore((state) => state.removeChatroom);
   const renameChatroom = useChatStore((state) => state.renameChatroom);
   const reorderChatrooms = useChatStore((state) => state.reorderChatrooms);
+  const setPair = useChatStore((state) => state.setPair);
   const chatrooms = useChatStore((state) => state.chatrooms);
-  const orderedChatrooms = useMemo(() => {
-    return [...chatrooms].sort((a, b) => (a.order || 0) - (b.order || 0));
-  }, [chatrooms]);
+  const pairs = useChatStore((state) => state.pairs ?? NO_PAIRS);
+
+  // A Twitch room combined with a Kick room has no tab: the Kick room's tab stands for both. Rooms that are
+  // paired but shown separately, or not paired, each keep their own tab and can be combined from it.
+  const { visibleChatrooms, childByAnchor, combineTargets } = useMemo(() => {
+    const sorted = [...chatrooms].sort((a, b) => (a.order || 0) - (b.order || 0));
+    const byId = new Map(sorted.map((room) => [room.id, room]));
+    const pairOfKick = new Map();
+    const pairOfTwitch = new Map();
+    const children = new Map();
+    const hidden = new Set();
+    for (const pair of pairs) {
+      if (!byId.has(pair.kickId) || !byId.has(pair.twitchId)) continue;
+      pairOfKick.set(pair.kickId, pair);
+      pairOfTwitch.set(pair.twitchId, pair);
+      if (pair.combined) {
+        children.set(pair.kickId, byId.get(pair.twitchId));
+        hidden.add(pair.twitchId);
+      }
+    }
+
+    const targets = new Map();
+    for (const room of sorted) {
+      if (hidden.has(room.id) || children.has(room.id)) continue;
+      const isTwitch = room.platform === "twitch";
+      const pair = isTwitch ? pairOfTwitch.get(room.id) : pairOfKick.get(room.id);
+      if (pair) {
+        const other = byId.get(isTwitch ? pair.kickId : pair.twitchId);
+        targets.set(room.id, [{ kickId: pair.kickId, twitchId: pair.twitchId, label: roomName(other) }]);
+        continue;
+      }
+      const options = sorted.filter(
+        (other) =>
+          (other.platform === "twitch") !== isTwitch &&
+          !(other.platform === "twitch" ? pairOfTwitch : pairOfKick).has(other.id),
+      );
+      targets.set(
+        room.id,
+        options.map((other) => ({
+          kickId: isTwitch ? other.id : room.id,
+          twitchId: isTwitch ? room.id : other.id,
+          label: roomName(other),
+        })),
+      );
+    }
+
+    return {
+      visibleChatrooms: sorted.filter((room) => !hidden.has(room.id)),
+      childByAnchor: children,
+      combineTargets: targets,
+    };
+  }, [chatrooms, pairs]);
   const addToSplitPane = useChatStore((state) => state.addToSplitPane);
   const splitPaneChatrooms = useChatStore((state) => state.splitPaneChatrooms);
   const wrapChatroomsList = settings?.general?.wrapChatroomsList;
@@ -33,16 +86,19 @@ const Navbar = ({
   const renameInputRef = useRef(null);
   const navbarContainerRef = useRef(null);
 
-  const handleRemoveChatroom = async (chatroomId) => {
+  // Removing a combined tab removes both of its rooms, unless `only` names just the one room.
+  const handleRemoveChatroom = async (chatroomId, { only = false } = {}) => {
+    const child = only ? undefined : childByAnchor.get(chatroomId);
+    const removed = child ? [child.id, chatroomId] : [chatroomId];
 
-    const currentIndex = orderedChatrooms.findIndex((chatroom) => chatroom.id === chatroomId);
-    await removeChatroom(chatroomId);
+    const currentIndex = visibleChatrooms.findIndex((chatroom) => chatroom.id === chatroomId);
+    for (const id of removed) await removeChatroom(id);
 
     // Removing a background tab keeps the room in the main panel.
     if (chatroomId !== currentChatroomId) return;
 
     // Get the remaining chatrooms after removal
-    const remainingChatrooms = orderedChatrooms.filter((chatroom) => chatroom.id !== chatroomId);
+    const remainingChatrooms = visibleChatrooms.filter((chatroom) => !removed.includes(chatroom.id));
 
     // If there are chatrooms available select next in list else select one behind
     if (remainingChatrooms.length) {
@@ -70,27 +126,28 @@ const Navbar = ({
           const destinationIndex = destination.data.index;
           if (destinationIndex == null) return;
 
-          const current = Array.from(orderedChatrooms);
+          // Tabs are the visible rooms; a combined tab's hidden Twitch room travels right behind its anchor.
+          const current = Array.from(visibleChatrooms);
           const fromIndex = current.findIndex((chatroom) => chatroom.id === sourceId);
           const boundedDestinationIndex = Math.max(0, Math.min(destinationIndex, current.length - 1));
 
           if (fromIndex !== -1 && boundedDestinationIndex !== -1 && fromIndex !== boundedDestinationIndex) {
             const [removed] = current.splice(fromIndex, 1);
             current.splice(boundedDestinationIndex, 0, removed);
-            reorderChatrooms(current);
+            reorderChatrooms(current.flatMap((room) => (childByAnchor.has(room.id) ? [room, childByAnchor.get(room.id)] : [room])));
           }
         }
       },
     });
-  }, [orderedChatrooms, reorderChatrooms]);
+  }, [visibleChatrooms, childByAnchor, reorderChatrooms]);
 
   // Select a chatroom when none is selected, preferring one that is not already in a split pane
   useEffect(() => {
-    if (orderedChatrooms.length > 0 && !currentChatroomId) {
-      const room = orderedChatrooms.find((chatroom) => !splitPaneChatrooms.includes(chatroom.id)) ?? orderedChatrooms[0];
+    if (visibleChatrooms.length > 0 && !currentChatroomId) {
+      const room = visibleChatrooms.find((chatroom) => !splitPaneChatrooms.includes(chatroom.id)) ?? visibleChatrooms[0];
       onSelectChatroom(room.id);
     }
-  }, [orderedChatrooms, currentChatroomId, onSelectChatroom, splitPaneChatrooms]);
+  }, [visibleChatrooms, currentChatroomId, onSelectChatroom, splitPaneChatrooms]);
 
   // Setup horizontal mouse wheel scrolling
   useEffect(() => {
@@ -182,6 +239,9 @@ const Navbar = ({
     addToSplitPane(chatroomId);
   }, [addToSplitPane]);
 
+  const handleCombine = useCallback(({ kickId, twitchId }) => setPair?.(kickId, twitchId, true), [setPair]);
+  const handleSeparate = useCallback(({ kickId, twitchId }) => setPair?.(kickId, twitchId, false), [setPair]);
+
   return (
     <div
       className={clsx(
@@ -193,10 +253,14 @@ const Navbar = ({
     >
       <div className="chatroomsList">
         <div className={clsx("chatroomsContainer", wrapChatroomsList && "chatroomsContainerWrapMode")}>
-          {orderedChatrooms.map((chatroom, index) => (
+          {visibleChatrooms.map((chatroom, index) => (
             <ChatroomTab
               key={chatroom.id}
               chatroom={chatroom}
+              twitchChild={childByAnchor.get(chatroom.id)}
+              combineTargets={combineTargets.get(chatroom.id)}
+              onCombine={handleCombine}
+              onSeparate={handleSeparate}
               index={index}
               currentChatroomId={selectedChatroomId}
               onSelectChatroom={onTabSelect}

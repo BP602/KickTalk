@@ -1,13 +1,16 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { chatroomErrorHandler, getChatSendFailure } from "../utils/chatErrors";
-import { announceWentLive } from "../utils/liveNotifications";
+import { announceWentLive, isPartnerLive, playNotificationAudio } from "../utils/liveNotifications";
 import { withRefreshedProfilePic } from "../utils/chatroomProfile";
 import { startPageLifecycleTelemetry } from "../telemetry/pageLifecycleTelemetry";
 import { createChatPipelineWatchdog } from "../telemetry/chatPipeline";
 
 // Helper function to safely compare chatroom IDs and report mismatches
 const safeChatroomIdMatch = (roomId, chatroomId, context = 'unknown') => {
+  // Twitch ids are 'twitch:<broadcasterId>' strings: compare them exactly, never through a numeric parse.
+  if (isTwitchRoomId(roomId) || isTwitchRoomId(chatroomId)) return roomId === chatroomId;
+
   const numericRoomId = typeof roomId === 'string' ? parseInt(roomId, 10) : roomId;
   const numericChatroomId = typeof chatroomId === 'string' ? parseInt(chatroomId, 10) : chatroomId;
 
@@ -75,6 +78,66 @@ import { createMentionRegex } from "@utils/regex";
 import { clearChatroomEmoteCache } from "../utils/MessageParser";
 import dayjs from "dayjs";
 import { recordChatModeFeatureUsage } from "../telemetry/chatModeTelemetry";
+import { createRoomViews, nextArrival, roomLimitError, roomWithKey, saveRoomPairs } from "./roomViews.js";
+import { createTwitchSlice, startTwitch } from "./twitchSlice.js";
+import { createRoomRates } from "../utils/chatRates.js";
+import { isTwitchRoomId } from "../utils/splitPaneLayout.js";
+
+// Only Kick rooms ever reach the Kick manager, realtime stages, 7TV and presence updates.
+const isKickRoom = (room) => room != null && room.platform !== "twitch" && !isTwitchRoomId(room.id);
+
+// A room is on screen when it is the main room or a split pane, or when it is the Twitch half of a
+// combined pair whose Kick anchor is on screen.
+const isRoomOnScreen = (state, roomId) => {
+  const shown = (id) =>
+    id != null &&
+    (String(id) === String(state.currentChatroomId) ||
+      (state.splitPaneChatrooms || []).some((splitId) => String(splitId) === String(id)));
+  if (shown(roomId)) return true;
+  return (state.pairs || []).some(
+    (pair) => pair.combined && String(pair.twitchId) === String(roomId) && shown(pair.kickId),
+  );
+};
+
+// Rows of a combined pair's Twitch half become read once the pair shares an on-screen pane.
+const markVisiblePairsRead = (store) => {
+  const state = store.getState();
+  const stale = (state.pairs || []).filter(
+    (pair) =>
+      pair.combined && isRoomOnScreen(state, pair.twitchId) && state.messages[pair.twitchId]?.some((row) => !row.isRead),
+  );
+  if (!stale.length) return;
+  store.setState((current) => {
+    const messages = { ...current.messages };
+    for (const { twitchId } of stale) {
+      messages[twitchId] = (messages[twitchId] || []).map((row) => (row.isRead ? row : { ...row, isRead: true }));
+    }
+    return { messages };
+  });
+};
+
+// Persisted room list: runtime-only fields stay out, Twitch live status is refetched on launch.
+const persistableRoom = (room) => {
+  const { pinDetails, pollDetails, predictionDetails, chatters, ...rest } = room;
+  if (room.platform !== "twitch") return rest;
+  const { live, viewers, ...twitchRest } = rest;
+  return twitchRest;
+};
+
+const saveChatrooms = (rooms) => {
+  localStorage.setItem("chatrooms", JSON.stringify(rooms.map(persistableRoom)));
+  localStorage.setItem("chatrooms_version", STORAGE_VERSION.toString());
+};
+
+// Persist membership and Twitch channel metadata, not its changing live status or viewer count.
+const chatroomsChanged = (rooms, previous) =>
+  rooms.length !== previous.length || rooms.some((room, index) => {
+    const old = previous[index];
+    return room.id !== old.id || (room !== old && room.platform === "twitch" && (
+      room.displayName !== old.displayName || room.customDisplayName !== old.customDisplayName ||
+      room.avatar !== old.avatar || room.title !== old.title || room.slug !== old.slug
+    ));
+  });
 
 // Renderer tracing helpers (no direct imports to avoid ESM/CSP issues)
 const getRendererTracer = () =>
@@ -135,17 +198,15 @@ const chatPipeline = createChatPipelineWatchdog({
 // Read by the main process when the user creates a problem report.
 if (typeof window !== 'undefined') window.__KT_CHAT_PIPELINE__ = Object.freeze({ snapshot: () => chatPipeline.snapshot() });
 
-// Keep watchdog bookkeeping out of queued messages that are also passed to the store and logs.
-let untrackedBatchMessages;
-
 // Every message goes to its sender's log, which the user dialog shows; replies also go to their thread's log.
 const logChatMessage = (chatroomId, message) => {
+  if (message.platform === "twitch") return;
   const entry = { chatroomId, userId: message.sender.id, message };
   if (message?.type === "reply") window.app.replyLogs.add(entry);
   window.app.logs.add(entry);
 };
 
-const applyRealtimeMessage = (get, chatroomId, message, pending = true) => {
+const applyRealtimeMessage = (get, chatroomId, message, pending) => {
   const { addMessage, messages } = get();
   addMessage(chatroomId, message);
   if (get().messages[chatroomId] !== messages[chatroomId]) chatPipeline.applied(chatroomId);
@@ -219,6 +280,10 @@ const cancelConfirmationTimeout = (message) => {
   }
 };
 
+const cancelConfirmationTimeouts = (roomMessages) => {
+  for (const messages of Object.values(roomMessages)) messages.forEach(cancelConfirmationTimeout);
+};
+
 const confirmSend = (message) => {
   const lifecycle = message?.[SEND_LIFECYCLE];
   if (!lifecycle || lifecycle.confirmed) return;
@@ -237,23 +302,18 @@ const confirmSend = (message) => {
 // chatroom id -> last livestream id announced as "went live", so repeated events stay silent
 const announcedLivestreams = new Map();
 
-const playNotificationAudio = async (settings) => {
-  const soundUrl = await window.app.notificationSounds.getSoundUrl(settings?.soundFile);
-  const audio = new Audio(soundUrl);
-  audio.volume = settings?.volume || 0.1;
-  await audio.play();
-};
-
 // Applies a live push event and announces it only if it flipped the room from offline to live.
 // Initial chatroom fetches call handleStreamStatus directly and never announce.
 const applyLiveEvent = (get, chatroomId, event) => {
-  const previousRoom = get().chatrooms.find((room) => String(room.id) === String(chatroomId));
+  const state = get();
+  const previousRoom = state.chatrooms.find((room) => String(room.id) === String(chatroomId));
+  const partnerLive = isPartnerLive(state, chatroomId);
   get().handleStreamStatus(chatroomId, event, true);
   announceWentLive({
     previousRoom,
     livestream: event?.livestream,
     announced: announcedLivestreams,
-    playSound: playNotificationAudio,
+    partnerLive,
   }).catch((error) => console.error("[LiveNotification]: Failed to announce live stream:", error));
 };
 
@@ -477,7 +537,9 @@ export const createRendererTelemetryReporter = () => {
 };
 
 // Migration constants
-const STORAGE_VERSION = 2;
+const STORAGE_VERSION = 3;
+// v2 repaired corrupted Kick data; v3 adds platform and namespaced keys to every room.
+const CORRUPTION_MIGRATION_VERSION = 2;
 
 // Detect corrupted chatroom data
 const detectCorruptedChatroomData = (chatroom) => {
@@ -614,7 +676,7 @@ const getInitialState = () => {
   console.log(`[Migration] Loaded ${savedChatrooms.length} chatrooms from localStorage`);
   
   // Run migration if needed
-  if (currentVersion < STORAGE_VERSION) {
+  if (currentVersion < CORRUPTION_MIGRATION_VERSION) {
     console.log(`[Migration] Running migration from version ${currentVersion} to ${STORAGE_VERSION}`);
     
     let migrationStats = {
@@ -628,6 +690,10 @@ const getInitialState = () => {
     const migratedChatrooms = [];
     
     for (const chatroom of savedChatrooms) {
+      if (!isKickRoom(chatroom)) {
+        migratedChatrooms.push(chatroom);
+        continue;
+      }
       console.log(`[Migration] Checking chatroom ${chatroom.id} (${chatroom.username}):`, {
         hasChannel7TVEmotes: !!chatroom.channel7TVEmotes,
         isArray: Array.isArray(chatroom.channel7TVEmotes),
@@ -663,10 +729,7 @@ const getInitialState = () => {
       }
     }
     
-    // Save migrated data
     savedChatrooms = migratedChatrooms;
-    localStorage.setItem("chatrooms", JSON.stringify(savedChatrooms));
-    localStorage.setItem("chatrooms_version", STORAGE_VERSION.toString());
     
     console.log(`[Migration] Migration completed:`, migrationStats);
     
@@ -676,11 +739,11 @@ const getInitialState = () => {
   }
   
   const savedPersonalEmoteSets = JSON.parse(localStorage.getItem("stvPersonalEmoteSets")) || [];
-
-  const chatrooms = savedChatrooms.map((room) => {
-    const { pinDetails = null, pollDetails = null, predictionDetails = null, chatters = [], ...rest } = room;
-    return rest;
-  });
+  const chatrooms = savedChatrooms.map((room) => roomWithKey(persistableRoom(room)));
+  if (currentVersion < STORAGE_VERSION) {
+    saveChatrooms(chatrooms);
+    console.log(`[Migration] Rooms migrated to version ${STORAGE_VERSION}`);
+  }
 
   return {
     chatrooms,
@@ -711,7 +774,7 @@ function readSavedSplitPanes(chatrooms) {
     const saved = JSON.parse(localStorage.getItem(SPLIT_PANES_STORAGE_KEY));
     if (!Array.isArray(saved)) return [];
     const roomIds = new Set(chatrooms.map((room) => room.id));
-    return [...new Set(saved)].filter((id) => roomIds.has(id));
+    return [...new Set(saved.map(normalizeChatroomIdForSplitPane))].filter((id) => roomIds.has(id));
   } catch {
     return [];
   }
@@ -726,33 +789,35 @@ const normalizeChatroomIdForSplitPane = (rawId) => {
     return Number.isFinite(rawId) ? rawId : null;
   }
 
-  const parsed = parseInt(String(rawId), 10);
-  return Number.isNaN(parsed) ? null : parsed;
+  // A Twitch split reference is its prefixed room id, never parsed as a number.
+  if (isTwitchRoomId(rawId)) {
+    return rawId;
+  }
+
+  return typeof rawId === "string" && /^\d+$/.test(rawId) ? Number(rawId) : null;
 };
 
 // Cached mention regex to avoid rebuilding on every message
 let cachedMentionRegex = null;
 let cachedUsername = null;
 
+const initialState = getInitialState();
 const useChatStore = create((set, get) => ({
-  ...getInitialState(),
+  ...initialState,
+  ...createRoomViews(set, get, initialState.chatrooms),
+  ...createTwitchSlice(set, get),
 
-  // Clean up all batching
-  cleanupBatching: () => {
-    if (window.__chatMessageBatch) {
-      Object.keys(window.__chatMessageBatch).forEach((chatroomId) => {
-        if (window.__chatMessageBatch[chatroomId].timer) {
-          clearTimeout(window.__chatMessageBatch[chatroomId].timer);
-        }
-        // Flush remaining messages
-        const batch = window.__chatMessageBatch[chatroomId].queue;
-        if (batch?.length > 0) {
-          batch.forEach((msg) => get().addMessage(chatroomId, msg));
-        }
-      });
-      window.__chatMessageBatch = {};
+  // Starts a freshly added Kick room on the shared manager, creating the first manager when none exists.
+  // Twitch rooms never reach the Kick manager, and a room the manager already runs is not restarted.
+  registerKickRoom: (room) => {
+    if (!isKickRoom(room)) return;
+    if (connectionManager) {
+      if (connectionManager.chatrooms.get(String(room.id)) === room) return;
+      void connectionManager.addChatroom(room);
+      void connectionManager.fetchChatroomEmotes(room);
+    } else {
+      void get().initializeConnections();
     }
-    Object.values(get().messages).forEach(messages => messages.forEach(cancelConfirmationTimeout));
   },
 
   // Clean up connection manager
@@ -762,8 +827,7 @@ const useChatStore = create((set, get) => ({
     // Reset initialization flag
     initializationInProgress = false;
 
-    // Clean up batching
-    get().cleanupBatching();
+    cancelConfirmationTimeouts(get().messages);
 
     // Clean up connection manager
     if (connectionManager) {
@@ -836,6 +900,8 @@ const useChatStore = create((set, get) => ({
   },
 
   sendMessage: async (chatroomId, content, sendContext = {}) => {
+    // Twitch sends go through sendTwitch; a Twitch id must never reach the Kick API.
+    if (isTwitchRoomId(chatroomId)) return false;
     const lifecycle = beginSend(chatroomId, content, 'send', sendContext);
     const { opSpan } = lifecycle;
     const chatroom = get().chatrooms.find(room => room.id === chatroomId);
@@ -913,6 +979,7 @@ const useChatStore = create((set, get) => ({
   },
 
   sendReply: async (chatroomId, content, metadata = {}, sendContext = {}) => {
+    if (isTwitchRoomId(chatroomId)) return false;
     const lifecycle = beginSend(chatroomId, content, 'reply', sendContext);
     const { opSpan } = lifecycle;
     const chatroom = get().chatrooms.find(room => room.id === chatroomId);
@@ -1031,8 +1098,8 @@ const useChatStore = create((set, get) => ({
       // Fetch donators list once on initialization
       get().fetchDonators();
 
-      const chatrooms = get().chatrooms;
-      if (!chatrooms?.length) {
+      const chatrooms = get().chatrooms.filter(isKickRoom);
+      if (!chatrooms.length) {
         console.log("[ChatProvider] No chatrooms to initialize");
         return;
       }
@@ -1095,7 +1162,7 @@ const useChatStore = create((set, get) => ({
             } else {
               // Broadcast to all chatrooms if no specific chatroom (for non-cosmetic events)
               // Track which event types arrive without chatroomId for monitoring
-              const chatrooms = get().chatrooms;
+              const chatrooms = get().chatrooms.filter(isKickRoom);
               const span = window.app?.telemetry?.startSpan?.('seventv.broadcast_event_without_chatroomid');
               span?.setAttributes?.({
                 'event.type': type,
@@ -1150,7 +1217,7 @@ const useChatStore = create((set, get) => ({
           setKickEmotes: (roomId, emotes) => {
             set((state) => ({
               chatrooms: state.chatrooms.map((room) => {
-                if (String(room.id) !== String(roomId)) return room;
+                if (!isKickRoom(room) || String(room.id) !== String(roomId)) return room;
                 const names = new Set((room.channel7TVEmotes || [])
                   .flatMap((set) => set.emotes || []).map((emote) => emote.name));
                 const filtered = Array.isArray(emotes) ? emotes.map((set) => ({
@@ -1160,10 +1227,10 @@ const useChatStore = create((set, get) => ({
                 return { ...room, emotes: filtered };
               }),
             }));
-            localStorage.setItem("chatrooms", JSON.stringify(get().chatrooms));
+            saveChatrooms(get().chatrooms);
           },
           setUserChatroomInfo: (roomId, userChatroomInfo) => set((state) => ({
-            chatrooms: state.chatrooms.map((room) => String(room.id) === String(roomId)
+            chatrooms: state.chatrooms.map((room) => isKickRoom(room) && String(room.id) === String(roomId)
               ? { ...room, userChatroomInfo }
               : room),
           })),
@@ -1182,6 +1249,7 @@ const useChatStore = create((set, get) => ({
           const refreshedChatrooms = get().chatrooms;
           const summary = refreshedChatrooms.reduce(
             (acc, room) => {
+              if (!isKickRoom(room)) return acc;
               const info = room.chatroomInfo || room.initialChatroomInfo?.chatroom;
               if (!info) return acc;
               const accountAgeEnabled = typeof info.account_age === 'object' ? info.account_age?.enabled : info.account_age;
@@ -1214,7 +1282,7 @@ const useChatStore = create((set, get) => ({
 
   // Shared connection event handlers
   handleKickMessage: async (chatroomId, eventDetail) => {
-    if (!get().chatrooms.some((room) => String(room.id) === String(chatroomId))) return;
+    if (!get().chatrooms.some((room) => isKickRoom(room) && String(room.id) === String(chatroomId))) return;
     const eventName = eventDetail.event.split("\\").pop();
     let parsedEvent;
     try {
@@ -1277,64 +1345,10 @@ const useChatStore = create((set, get) => ({
       const messageId = parsedEvent?.id;
       const trackPending = !get().messages[chatroomId]?.some((row) => row.id === messageId);
       if (trackPending) chatPipeline.dispatched(chatroomId);
-      // Add user to chatters list if they're not already in there
-      get().addChatter(chatroomId, parsedEvent?.sender);
-
-      // Get batching settings
-      const settings = await window.app.store.get("chatrooms");
-      if (!get().chatrooms.some((room) => String(room.id) === String(chatroomId))) return;
-      const batchingSettings = {
-        enabled: settings?.batching ?? false,
-        interval: settings?.batchingInterval ?? 0,
-      };
-
-      if (!batchingSettings.enabled || batchingSettings.interval === 0) {
-        // No batching - add message immediately
-        const messageWithTimestamp = {
-          ...parsedEvent,
-          timestamp: new Date().toISOString(),
-        };
-        applyRealtimeMessage(get, chatroomId, messageWithTimestamp, trackPending);
-        logChatMessage(chatroomId, messageWithTimestamp);
-      } else {
-        // Use batching system (existing logic)
-        if (!window.__chatMessageBatch) {
-          window.__chatMessageBatch = {};
-        }
-
-        if (!window.__chatMessageBatch[chatroomId]) {
-          window.__chatMessageBatch[chatroomId] = {
-            queue: [],
-            timer: null,
-          };
-        }
-
-        const queuedMessage = { ...parsedEvent, timestamp: new Date().toISOString() };
-        if (!trackPending) (untrackedBatchMessages ??= new WeakSet()).add(queuedMessage);
-        window.__chatMessageBatch[chatroomId].queue.push(queuedMessage);
-
-        const flushBatch = () => {
-          try {
-            const batch = window.__chatMessageBatch[chatroomId]?.queue;
-            if (batch && batch.length > 0) {
-              batch.forEach((msg) => {
-                applyRealtimeMessage(get, chatroomId, msg, !untrackedBatchMessages?.has(msg));
-                logChatMessage(chatroomId, msg);
-              });
-              window.__chatMessageBatch[chatroomId].queue = [];
-            }
-          } catch (error) {
-            console.error("[Batching] Error flushing batch:", error);
-          }
-        };
-
-        if (!window.__chatMessageBatch[chatroomId].timer) {
-          window.__chatMessageBatch[chatroomId].timer = setTimeout(() => {
-            flushBatch();
-            window.__chatMessageBatch[chatroomId].timer = null;
-          }, batchingSettings.interval);
-        }
-      }
+      const message = { ...parsedEvent, timestamp: new Date().toISOString(), arrival: nextArrival() };
+      get().addChatter(chatroomId, message.sender);
+      applyRealtimeMessage(get, chatroomId, message, trackPending);
+      logChatMessage(chatroomId, message);
     } else if (eventName === "MessageDeletedEvent") {
       get().handleMessageDelete(chatroomId, parsedEvent.message.id);
     } else if (eventName === "UserBannedEvent") {
@@ -1365,8 +1379,8 @@ const useChatStore = create((set, get) => ({
   },
 
   handleKickChannel: async (chatroomId, eventDetail) => {
+    if (!get().chatrooms.some((room) => isKickRoom(room) && String(room.id) === String(chatroomId))) return;
     const parsedEvent = JSON.parse(eventDetail.data);
-    if (!get().chatrooms.some((room) => String(room.id) === String(chatroomId))) return;
 
     switch (eventDetail.event.split("\\").pop()) {
       case "LivestreamUpdated":
@@ -1447,8 +1461,7 @@ const useChatStore = create((set, get) => ({
   handleKickConnection: (eventDetail) => {
     const { chatroomId, state, attempt, reason, code } = eventDetail;
     const key = String(chatroomId);
-    const chatroom = get().chatrooms.find((room) => String(room.id) === key);
-    if (!chatroom) return;
+    if (!get().chatrooms.some((room) => isKickRoom(room) && String(room.id) === key)) return;
     const previous = get().kickConnectionStates[key];
     set((store) => ({
       kickConnectionStates: {
@@ -1465,6 +1478,7 @@ const useChatStore = create((set, get) => ({
   },
 
   retryKickConnection: async (roomId) => {
+    if (isTwitchRoomId(roomId)) return;
     try {
       if (!connectionManager) await get().initializeConnections();
       await connectionManager?.kickRealtime.retry(roomId);
@@ -1479,6 +1493,7 @@ const useChatStore = create((set, get) => ({
   },
 
   handleStvMessage: (chatroomId, eventDetail) => {
+    if (isTwitchRoomId(chatroomId)) return;
     const { type, body, isPersonalEmoteSet } = eventDetail;
 
     // Deduplicate cosmetic events (they spam from WebSocket)
@@ -1611,6 +1626,8 @@ const useChatStore = create((set, get) => ({
 
   // [Notification Sounds & Mentions]
   handleNotification: async (chatroomId, message) => {
+    // Kick account mentions and phrases do not apply to Twitch rows.
+    if (isTwitchRoomId(chatroomId)) return;
     try {
       if (message.is_old && message.type !== "message") return;
       if (message.soundPlayed) return;
@@ -1690,14 +1707,14 @@ const useChatStore = create((set, get) => ({
   },
 
   addMessage: (chatroomId, message) => {
+    // Twitch rows are owned by the Twitch slice, including their moderation and echo handling.
+    if (isTwitchRoomId(chatroomId) || message?.platform === "twitch") return;
     set((state) => {
       const messages = state.messages[chatroomId] || [];
 
-      // Rooms on screen, in the main panel or a split pane, receive messages already read.
-      const isRead =
-        message?.is_old ||
-        chatroomId === state.currentChatroomId ||
-        (state.splitPaneChatrooms || []).some((id) => String(id) === String(chatroomId));
+      // Rooms on screen, in the main panel or a split pane (or a combined pair's Twitch half beside its
+      // on-screen Kick anchor), receive messages already read.
+      const isRead = message?.is_old || isRoomOnScreen(state, chatroomId);
 
       const newMessage = {
         ...message,
@@ -1710,6 +1727,9 @@ const useChatStore = create((set, get) => ({
         console.log(`[addMessage] Duplicate message ${newMessage.id}, skipping`);
         return state;
       }
+
+      // Rows that did not get an arrival when received (optimistic, system, history) get one on insertion.
+      newMessage.arrival = message?.arrival ?? nextArrival();
 
       // CheckIcon if this is a confirmation of an optimistic message (regular or reply)
       if (!newMessage.isOptimistic && (newMessage.type === "message" || newMessage.type === "reply")) {
@@ -1734,6 +1754,7 @@ const useChatStore = create((set, get) => ({
           const updatedMessages = [...messages];
           updatedMessages[optimisticIndex] = {
             ...newMessage,
+            arrival: messages[optimisticIndex].arrival ?? newMessage.arrival,
             state: MESSAGE_STATES.CONFIRMED,
             isOptimistic: false
           };
@@ -1817,52 +1838,35 @@ const useChatStore = create((set, get) => ({
 
   addChatroom: async (username) => {
     try {
-      const savedChatrooms = JSON.parse(localStorage.getItem("chatrooms")) || [];
+      const { chatrooms } = get();
 
-      // CheckIcon for duplicate chatroom
-      const isDuplicate = savedChatrooms.some(
+      // Check for duplicates on Kick only.
+      const isDuplicate = chatrooms.some(
         (chatroom) =>
-          chatroom.username.toLowerCase() === username.toLowerCase() ||
-          chatroom.username.toLowerCase() === username.replaceAll("-", "_")
+          isKickRoom(chatroom) &&
+          (chatroom.username.toLowerCase() === username.toLowerCase() ||
+            chatroom.username.toLowerCase() === username.replaceAll("-", "_"))
       );
 
       if (isDuplicate) {
         return { error: "DUPLICATE", message: `Chatroom "${username}" is already added` };
       }
 
-      if (savedChatrooms.length >= 20) {
-        return { error: "LIMIT_REACHED", message: "Maximum of 20 chatrooms allowed" };
-      }
+      const full = roomLimitError(get(), "kick");
+      if (full) return full;
 
       const response = await queueChannelFetch(username);
       if (!response?.user) return response;
 
-      const newChatroom = {
-        id: response.chatroom.id,
-        username: response.user.username,
-        displayName: response.user.username, // Custom display name for renaming
-        slug: response?.slug,
-        streamerData: response,
-        channel7TVEmotes: [],
-        order: savedChatrooms.length,
-      };
-
-      set((state) => ({
-        chatrooms: [...state.chatrooms, newChatroom],
-      }));
-
-      // Every new tab joins the same main-owned desired subscription set.
-      if (connectionManager) {
-        void connectionManager.addChatroom(newChatroom);
-        void connectionManager.fetchChatroomEmotes(newChatroom);
-      } else {
-        void get().initializeConnections();
+      // The room list can change while the lookup is in flight. Add through the same limit
+      // and validation path as the multi-platform dialog.
+      const id = Number(response.chatroom?.id);
+      if (get().chatrooms.some((room) => room.id === id)) {
+        return { error: "DUPLICATE", message: `Chatroom "${username}" is already added` };
       }
-
-      // Save to local storage
-      localStorage.setItem("chatrooms", JSON.stringify([...savedChatrooms, newChatroom]));
-
-      return newChatroom;
+      const result = get().addRooms({ kick: response });
+      if (result.error) return { error: result.error, message: result.message };
+      return get().chatrooms.find((room) => room.id === result.id);
     } catch (error) {
       console.error("[Chatroom Store]: Error adding chatroom:", error);
     }
@@ -1900,7 +1904,12 @@ const useChatStore = create((set, get) => ({
       const updatedMessages = messages.map(msg => {
         if (msg.tempId !== tempId) return msg;
         confirmSend(msg);
-        const confirmed = { ...confirmedMessage, state: MESSAGE_STATES.CONFIRMED, isOptimistic: false };
+        const confirmed = {
+          ...confirmedMessage,
+          arrival: msg.arrival ?? confirmedMessage.arrival ?? nextArrival(),
+          state: MESSAGE_STATES.CONFIRMED,
+          isOptimistic: false,
+        };
         delete confirmed.failureReason;
         delete confirmed.failureCode;
         delete confirmed[SEND_LIFECYCLE];
@@ -1953,49 +1962,56 @@ const useChatStore = create((set, get) => ({
   },
 
   removeChatroom: (chatroomId) => {
-    console.log(`[ChatProvider]: Removing chatroom ${chatroomId}`);
+    const twitchRoom = isTwitchRoomId(chatroomId);
     (get().messages[chatroomId] || []).forEach(cancelConfirmationTimeout);
-    chatPipeline.removed(chatroomId);
-
-    // Use connection manager for shared connections
-    if (connectionManager) {
-      connectionManager.removeChatroom(chatroomId);
-    }
-    
-
-    // Clean up batching system
-    if (window.__chatMessageBatch?.[chatroomId]) {
-      if (window.__chatMessageBatch[chatroomId].timer) {
-        clearTimeout(window.__chatMessageBatch[chatroomId].timer);
-      }
-      // Flush any remaining messages
-      const batch = window.__chatMessageBatch[chatroomId].queue;
-      if (batch?.length > 0) {
-        batch.forEach((msg) => get().addMessage(chatroomId, msg));
-      }
-      // Remove from global state
-      delete window.__chatMessageBatch[chatroomId];
+    // Only Kick rooms exist in the realtime pipeline and the shared connection manager.
+    if (!twitchRoom) {
+      console.log(`[ChatProvider]: Removing chatroom ${chatroomId}`);
+      chatPipeline.removed(chatroomId);
+      clearPredictionExpiry(chatroomId);
+      clearPollExpiry(chatroomId);
+      connectionManager?.removeChatroom(chatroomId);
     }
 
+    const pairsBefore = get().pairs;
     set((state) => {
       const { [chatroomId]: _, ...messages } = state.messages;
       const { [String(chatroomId)]: __, ...kickConnectionStates } = state.kickConnectionStates;
       const { [chatroomId]: ___, ...mentions } = state.mentions;
+      const { [chatroomId]: _chatters, ...chatters } = state.chatters;
+      const { [chatroomId]: _paused, ...isChatroomPaused } = state.isChatroomPaused;
 
-      return {
+      const next = {
         chatrooms: state.chatrooms.filter((room) => room.id !== chatroomId),
         messages,
         kickConnectionStates,
         mentions,
+        chatters,
+        isChatroomPaused,
         splitPaneChatrooms: (state.splitPaneChatrooms || []).filter(
           (id) => !safeChatroomIdMatch(id, chatroomId, 'removeChatroom'),
         ),
       };
-    });
 
-    // Remove chatroom from local storage
-    const savedChatrooms = JSON.parse(localStorage.getItem("chatrooms")) || [];
-    localStorage.setItem("chatrooms", JSON.stringify(savedChatrooms.filter((room) => room.id !== chatroomId)));
+      if (twitchRoom) {
+        const { [chatroomId]: ____, ...twitchStates } = state.twitchStates || {};
+        const { [chatroomId]: _____, ...twitchBadges } = state.twitchBadges || {};
+        next.twitchStates = twitchStates;
+        next.twitchBadges = twitchBadges;
+      }
+
+      if (state.draftMessages?.has(chatroomId)) {
+        next.draftMessages = new Map(state.draftMessages);
+        next.draftMessages.delete(chatroomId);
+      }
+
+      // Closing either half of a pair ends the pair; the other room stays as an ordinary tab.
+      const pairs = (state.pairs || []).filter((pair) => pair.kickId !== chatroomId && pair.twitchId !== chatroomId);
+      if (pairs.length !== (state.pairs || []).length) next.pairs = pairs;
+
+      return next;
+    });
+    if (get().pairs !== pairsBefore) saveRoomPairs(get());
   },
 
   updateChatroomOrder: (chatroomId, newOrder) => {
@@ -2003,29 +2019,29 @@ const useChatStore = create((set, get) => ({
       chatrooms: state.chatrooms.map((room) => (room.id === chatroomId ? { ...room, order: newOrder } : room)),
     }));
 
-    const updatedChatrooms = get().chatrooms;
-
-    // Update local storage
-    localStorage.setItem("chatrooms", JSON.stringify(updatedChatrooms));
+    saveChatrooms(get().chatrooms);
   },
 
   reorderChatrooms: (reorderedChatrooms) => {
-    const chatroomsWithNewOrder = reorderedChatrooms.map((chatroom, index) => ({
+    // A room the caller does not list (the hidden Twitch half of a combined pair) stays, after the listed rooms.
+    const listed = new Set(reorderedChatrooms.map((chatroom) => chatroom.id));
+    const chatroomsWithNewOrder = [
+      ...reorderedChatrooms,
+      ...get().chatrooms.filter((chatroom) => !listed.has(chatroom.id)),
+    ].map((chatroom, index) => ({
       ...chatroom,
       order: index,
     }));
 
     set({ chatrooms: chatroomsWithNewOrder });
-
-    // Update local storage
-    localStorage.setItem("chatrooms", JSON.stringify(chatroomsWithNewOrder));
+    saveChatrooms(chatroomsWithNewOrder);
   },
 
   // Split pane management methods
   addToSplitPane: (chatroomId) => {
     const normalizedId = normalizeChatroomIdForSplitPane(chatroomId);
     if (normalizedId == null) {
-      console.warn('[SplitPane] Ignoring invalid chatroom id for split pane:', chatroomId);
+      console.warn('[SplitPane] Ignoring invalid chatroom id for split pane');
       return;
     }
 
@@ -2035,7 +2051,7 @@ const useChatStore = create((set, get) => ({
         safeChatroomIdMatch(room.id, normalizedId, 'addToSplitPane:lookup'),
       );
       if (!targetRoom) {
-        console.warn('[SplitPane] Tried to add unknown chatroom to split pane:', chatroomId);
+        console.warn('[SplitPane] Tried to add unknown chatroom to split pane');
         return state;
       }
 
@@ -2253,6 +2269,7 @@ const useChatStore = create((set, get) => ({
   // },
 
   handleMessageDelete: (chatroomId, messageId) => {
+    if (isTwitchRoomId(chatroomId)) return;
     set((state) => {
       const messages = state.messages[chatroomId];
       if (!messages) return state;
@@ -2279,6 +2296,7 @@ const useChatStore = create((set, get) => ({
   },
 
   getDeleteMessage: async (chatroomId, messageId) => {
+    if (isTwitchRoomId(chatroomId)) return false;
     try {
       await window.app.modActions.getDeleteMessage(chatroomId, messageId);
       return true;
@@ -2300,6 +2318,7 @@ const useChatStore = create((set, get) => ({
   },
 
   getPinMessage: async (chatroomId, messageData) => {
+    if (isTwitchRoomId(chatroomId)) return false;
     try {
       await window.app.kick.getPinMessage(messageData);
       return true;
@@ -2371,6 +2390,7 @@ const useChatStore = create((set, get) => ({
   // Re-reads the room's poll so the counts and the account's own vote stay current. Only updates the poll already
   // shown: a response that arrives after the poll was deleted does not bring it back.
   refreshPoll: async (chatroomId, slug) => {
+    if (isTwitchRoomId(chatroomId)) return;
     let response;
     try {
       response = await window.app.kick.getInitialPollInfo(slug);
@@ -2458,6 +2478,7 @@ const useChatStore = create((set, get) => ({
   // Loads the room's latest prediction with the account's bet. A realtime update that arrived while the request was
   // in flight is newer, so the response is then dropped. Resolves without change when signed out.
   refreshPrediction: async (chatroomId, slug) => {
+    if (isTwitchRoomId(chatroomId)) return;
     const startedAt = Date.now();
     let body;
     try {
@@ -2493,7 +2514,7 @@ const useChatStore = create((set, get) => ({
 
   handleStreamStatus: (chatroomId, event, isLive) => {
     const currentChatroom = get().chatrooms.find((room) => String(room.id) === String(chatroomId));
-    if (!currentChatroom) return;
+    if (!isKickRoom(currentChatroom)) return;
     const updatedChatroom = {
       ...currentChatroom,
       isStreamerLive: isLive,
@@ -2524,7 +2545,7 @@ const useChatStore = create((set, get) => ({
   },
 
   setInitialChatroomInfo: (chatroomId, chatroomData) => {
-    if (!chatroomData) return;
+    if (!chatroomData || isTwitchRoomId(chatroomId)) return;
 
     const hydrateSpan = startSpan('chat.mode.hydrate', {
       'chat.id': chatroomId,
@@ -2594,6 +2615,7 @@ const useChatStore = create((set, get) => ({
   },
 
   handleChatroomUpdated: (chatroomId, event) => {
+    if (isTwitchRoomId(chatroomId)) return;
     let driftEvents = [];
     let modeChanges = [];
     let latestFlags = null;
@@ -2651,9 +2673,10 @@ const useChatStore = create((set, get) => ({
       // Report unmatched chatroom events to telemetry - this is critical!
       if (!foundMatch) {
         const error = new Error('ChatroomUpdatedEvent received for unknown chatroom');
+        const kickRooms = state.chatrooms.filter(isKickRoom);
         console.error('[ChatProvider] CRITICAL: Unmatched ChatroomUpdatedEvent', {
           chatroomId,
-          availableChatrooms: state.chatrooms.map(r => ({ id: r.id, username: r.username })),
+          availableChatrooms: kickRooms.map(r => ({ id: r.id, username: r.username })),
           event
         });
 
@@ -2661,8 +2684,8 @@ const useChatStore = create((set, get) => ({
           operation: 'handleChatroomUpdated',
           chatroomId: String(chatroomId),
           chatroomIdType: typeof chatroomId,
-          availableChatroomCount: state.chatrooms.length,
-          availableChatroomIds: state.chatrooms.map(r => r.id).join(','),
+          availableChatroomCount: kickRooms.length,
+          availableChatroomIds: kickRooms.map(r => r.id).join(','),
           severity: 'critical',
           category: 'unmatched_chatroom_event'
         });
@@ -2720,7 +2743,11 @@ const useChatStore = create((set, get) => ({
 
   // Add initial chatroom messages, reverse the order of the messages
   addInitialChatroomMessages: (chatroomId, data) => {
-    [...data].reverse().forEach((message) => {
+    if (isTwitchRoomId(chatroomId)) return;
+    // The manager supplies oldest first. Stamp in that order, then prepend newest first.
+    for (const message of data) message.arrival = nextArrival();
+    for (let index = data.length - 1; index >= 0; index--) {
+      const message = data[index];
       message.is_old = true;
       message.metadata = JSON.parse(message.metadata);
 
@@ -2732,7 +2759,7 @@ const useChatStore = create((set, get) => ({
       });
 
       get().addMessage(chatroomId, message);
-    });
+    }
   },
 
   handleChatroomPause: (chatroomId, isPaused) => {
@@ -2748,6 +2775,7 @@ const useChatStore = create((set, get) => ({
   },
 
   handleEmoteSetUpdate: (chatroomId, body, isPersonalEmoteSet) => {
+    if (isTwitchRoomId(chatroomId)) return;
     const updateSpan = startSpan('seventv.emote_set_update', chatroomId == null ? {} : { 'chatroom.id': chatroomId });
 
     const startTime = performance.now();
@@ -3273,7 +3301,7 @@ const useChatStore = create((set, get) => ({
   refresh7TVEmotes: async (chatroomId) => {
     try {
       const chatroom = get().chatrooms.find((room) => room.id === chatroomId);
-      if (!chatroom || chatroom?.last7TVSetUpdated > dayjs().subtract(30, "second").toISOString()) return;
+      if (!isKickRoom(chatroom) || chatroom?.last7TVSetUpdated > dayjs().subtract(30, "second").toISOString()) return;
 
       // System message starting refresh
       get().addMessage(chatroomId, {
@@ -3329,7 +3357,7 @@ const useChatStore = create((set, get) => ({
   refreshKickEmotes: async (chatroomId) => {
     try {
       const chatroom = get().chatrooms.find((room) => room.id === chatroomId);
-      if (!chatroom || chatroom?.lastKickEmoteRefresh > dayjs().subtract(30, "second").toISOString()) return;
+      if (!isKickRoom(chatroom) || chatroom?.lastKickEmoteRefresh > dayjs().subtract(30, "second").toISOString()) return;
 
       // System message starting Refresh
       get().addMessage(chatroomId, {
@@ -3374,6 +3402,18 @@ const useChatStore = create((set, get) => ({
   },
 
   renameChatroom: (chatroomId, newDisplayName) => {
+    if (isTwitchRoomId(chatroomId)) {
+      const room = get().chatrooms.find(({ id }) => id === chatroomId);
+      if (!room || room.displayName === newDisplayName) return;
+      // Persist through the room subscription, just like Twitch metadata hydration.
+      set((state) => ({
+        chatrooms: state.chatrooms.map((item) => item === room
+          ? { ...item, displayName: newDisplayName, customDisplayName: true }
+          : item),
+      }));
+      return;
+    }
+
     // Update localStorage
     const savedChatrooms = JSON.parse(localStorage.getItem("chatrooms")) || [];
     localStorage.setItem(
@@ -3538,15 +3578,22 @@ const useChatStore = create((set, get) => ({
 
   // Mark all messages in a chatroom as read
   markChatroomMessagesAsRead: (chatroomId) => {
-    set((state) => ({
-      messages: {
+    set((state) => {
+      const messages = {
         ...state.messages,
         [chatroomId]: (state.messages[chatroomId] || []).map((message) => ({
           ...message,
           isRead: true,
         })),
-      },
-    }));
+      };
+      // A combined pair shows its Twitch rows in the Kick anchor's pane, so reading one reads both.
+      for (const pair of state.pairs || []) {
+        if (pair.combined && String(pair.kickId) === String(chatroomId) && state.messages[pair.twitchId]) {
+          messages[pair.twitchId] = state.messages[pair.twitchId].map((message) => ({ ...message, isRead: true }));
+        }
+      }
+      return { messages };
+    });
   },
 
   // Get unread message count for a chatroom
@@ -3964,7 +4011,7 @@ const useChatStore = create((set, get) => ({
   },
 
   setChatroomChannel7TVEmotes: (chatroomId, channel7TVEmotes = []) => {
-    if (!chatroomId || !Array.isArray(channel7TVEmotes)) {
+    if (!chatroomId || isTwitchRoomId(chatroomId) || !Array.isArray(channel7TVEmotes)) {
       return;
     }
 
@@ -4019,11 +4066,26 @@ useChatStore.subscribe((state, previous) => {
   if (state.splitPaneChatrooms !== previous.splitPaneChatrooms) {
     localStorage.setItem(SPLIT_PANES_STORAGE_KEY, JSON.stringify(state.splitPaneChatrooms));
   }
+  // Rooms added through addRooms (or Twitch metadata resolved after launch) persist here.
+  if (state.chatrooms !== previous.chatrooms && chatroomsChanged(state.chatrooms, previous.chatrooms)) {
+    saveChatrooms(state.chatrooms);
+  }
+  if (
+    state.pairs !== previous.pairs ||
+    state.currentChatroomId !== previous.currentChatroomId ||
+    state.splitPaneChatrooms !== previous.splitPaneChatrooms
+  ) {
+    markVisiblePairsRead(useChatStore);
+  }
 });
 
-if (window.location.pathname === "/" || window.location.pathname.endsWith("index.html")) {
+const isChatWindow = window.location.pathname === "/" || window.location.pathname.endsWith("index.html");
+export const roomRates = isChatWindow ? createRoomRates(useChatStore) : null;
+
+if (isChatWindow) {
   // Initialize connections when the store is created
   useChatStore.getState().initializeConnections();
+  const stopTwitch = startTwitch(useChatStore);
 
   const pageLifecycle = startPageLifecycleTelemetry({ hot: import.meta.hot });
 
@@ -4079,8 +4141,8 @@ if (window.location.pathname === "/" || window.location.pathname.endsWith("index
     presenceUpdatesInterval = setInterval(
       () => {
         const store = useChatStore.getState();
-        const chatrooms = store?.chatrooms;
-        if (chatrooms?.length === 0) return;
+        const chatrooms = store?.chatrooms?.filter(isKickRoom) ?? [];
+        if (chatrooms.length === 0) return;
 
         // Process updates in small batches to avoid blocking
         const processBatch = (startIndex = 0) => {
@@ -4137,7 +4199,9 @@ if (window.location.pathname === "/" || window.location.pathname.endsWith("index
 
   // Cleanup when window is about to unload
   window.addEventListener("beforeunload", () => {
-    useChatStore.getState().cleanupBatching();
+    cancelConfirmationTimeouts(useChatStore.getState().messages);
+    roomRates.stop();
+    stopTwitch();
     pageLifecycle.stop();
 
     if (presenceUpdatesInterval) {
@@ -4173,7 +4237,7 @@ if (process.env.NODE_ENV === 'development') {
 // Cleanup component to handle unmounting
 export const ChatProviderCleanup = () => {
   useEffect(() => {
-    return () => useChatStore.getState().cleanupBatching();
+    return () => cancelConfirmationTimeouts(useChatStore.getState().messages);
   }, []);
 
   return null;

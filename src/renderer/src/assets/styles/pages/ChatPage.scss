@@ -700,6 +700,22 @@
   flex-direction: column;
 }
 
+.chatBody > .chatContainer {
+  --chat-header-height: inherit;
+}
+
+.chatPerformance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-04);
+  padding: var(--space-01) var(--space-03);
+  border-top: 1px solid var(--cds-border-subtle);
+  color: var(--cds-text-secondary);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
 /** [Scroll to Bottom Component] **/
 .chatContainer > .scrollToBottomBtn {
   position: absolute;
@@ -783,5 +799,16 @@
     top: 0;
     bottom: 0;
     z-index: 1;
+  }
+}
+
+.navbarContainer.compactChatroomList {
+  .chatroomStreamer .kickConnectionControls[data-platform="twitch"] {
+    right: 0;
+    left: auto;
+  }
+
+  .chatroomStreamer:has(.retryKickConnection, .chatroomRenameInput) .kickConnectionControls[data-platform="twitch"] {
+    right: auto;
   }
 }

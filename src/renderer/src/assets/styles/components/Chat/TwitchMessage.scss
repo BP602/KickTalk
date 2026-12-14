@@ -1,0 +1,118 @@
+// Twitch rows reuse the shared chat row styles (Message.scss); only Twitch-specific parts live here.
+
+// Combined view: every row, Kick or Twitch, carries a thin platform-colored left edge. It is drawn over the row so
+// highlighted rows keep it and the row layout stays exactly the native one.
+.pairedRow {
+  position: relative;
+  min-width: 0;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 4px auto 4px 0;
+    z-index: 1;
+    width: 2px;
+    border-radius: 0 2px 2px 0;
+    background: var(--source-color);
+    opacity: 0.48;
+    pointer-events: none;
+  }
+
+  &.pairedRowKick {
+    --source-color: #53fc18;
+  }
+
+  &.pairedRowTwitch {
+    --source-color: #9146ff;
+  }
+}
+
+.twitchMessageItem {
+  .twitchUsername {
+    text-decoration: none;
+    color: var(--text-primary);
+  }
+
+  // Event rows (subs, raids, announcements, stream status) use the shared support-event row; a message the
+  // user attached goes on its own line under Twitch's text.
+  .twitchEventMessage {
+    .supportEventContent {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .twitchEventBody {
+      overflow-wrap: anywhere;
+    }
+  }
+
+  a.twitchUsername:hover {
+    text-decoration: underline;
+  }
+
+  .twitchSharedSource {
+    margin-right: var(--space-02);
+    padding: 0 var(--space-02);
+    color: var(--cds-text-secondary);
+    font-size: var(--type-label);
+    border: 1px solid var(--cds-border-subtle);
+    white-space: nowrap;
+  }
+
+  .twitchReplyUser {
+    cursor: default;
+  }
+
+  .twitchMention {
+    font-weight: 700;
+  }
+
+  .twitchCheermote {
+    font-weight: 700;
+    color: var(--text-accent);
+  }
+
+  .twitchPending {
+    margin-left: var(--space-02);
+    color: var(--cds-text-secondary);
+    font-size: 0.875em;
+  }
+
+  &.uncertain {
+    border-left: 3px solid var(--cds-support-warning, #f1c21b);
+  }
+
+  &.chatMessageItem:not(.old, .deleted) .twitchEmoteWrapper {
+    opacity: var(--chat-emote-opacity, 1);
+  }
+}
+
+// One chat line tall like Kick emotes; the inline size follows the image's own aspect ratio.
+.twitchEmoteWrapper {
+  display: inline-block;
+  block-size: var(--chat-emote-size, 28px);
+  vertical-align: top;
+  margin-inline: 1px;
+
+  > .twitchEmote {
+    display: block;
+    block-size: 100%;
+    inline-size: auto;
+    max-inline-size: 124px;
+    object-fit: contain;
+  }
+}
+
+.mentionItem .twitchEmoteWrapper {
+  block-size: 20px;
+}
+
+.mentionsTwitchLink {
+  color: inherit;
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}

@@ -324,7 +324,7 @@ const ChatterSuggestions = memo(
   },
 );
 
-const KeyHandler = ({ chatroomId, onSendMessage, isReplyThread, allStvEmotes, replyDataRef, clearReplyData }) => {
+const KeyHandler = ({ chatroomId, onSendMessage, isReplyThread, allStvEmotes, getReplyData, clearReplyData }) => {
   const [editor] = useLexicalComposerContext();
   const [emoteSuggestions, setEmoteSuggestions] = useState([]);
   const [chatterSuggestions, setChatterSuggestions] = useState([]);
@@ -681,7 +681,7 @@ const KeyHandler = ({ chatroomId, onSendMessage, isReplyThread, allStvEmotes, re
           });
 
           // Close reply input if open after entering message
-          if (replyDataRef.current) {
+          if (getReplyData()) {
             clearReplyData();
           }
 
@@ -914,6 +914,9 @@ const KeyHandler = ({ chatroomId, onSendMessage, isReplyThread, allStvEmotes, re
     insertEmote,
     insertChatterMention,
     isReplyThread,
+    onSendMessage,
+    getReplyData,
+    clearReplyData,
   ]);
 
   useEffect(() => {
@@ -1237,11 +1240,21 @@ const ReplyHandler = ({ chatroomId, getReplyData, clearReplyData, allStvEmotes, 
 };
 
 const ChatInput = memo(
-  ({ chatroomId, composerId, isReplyThread = false, replyMessage = {}, settings, autoFocus = true }) => {
+  ({
+    chatroomId,
+    composerId,
+    isReplyThread = false,
+    replyMessage,
+    settings,
+    autoFocus = true,
+    managedReply,
+    onReplyChange,
+    leading,
+    placeholder = "Send a message...",
+  }) => {
     const { updateSettings: updateAppSettings } = useSettings();
     const sendMessage = useChatStore((state) => state.sendMessage);
     const sendReply = useChatStore((state) => state.sendReply);
-    const clearDraftMessage = useChatStore((state) => state.clearDraftMessage);
     const chatroom = useChatStore(useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)));
     const replyDataRef = useRef(null);
     const [, setReplyUIUpdate] = useState(0); // Force re-renders when reply data changes
@@ -1273,19 +1286,28 @@ const ChatInput = memo(
     // Helper functions for managing reply data. Each reply is stored with the room it was raised in,
     // so this composer never reads or sends a reply that belongs to another room.
     const setReplyData = useCallback((targetChatroomId, message) => {
-      replyDataRef.current = { chatroomId: targetChatroomId, message };
-      setReplyUIUpdate(prev => prev + 1); // Trigger re-render
-    }, []);
+      if (onReplyChange) {
+        onReplyChange(message);
+      } else {
+        replyDataRef.current = { chatroomId: targetChatroomId, message };
+        setReplyUIUpdate(prev => prev + 1);
+      }
+    }, [onReplyChange]);
 
     const clearReplyData = useCallback(() => {
-      replyDataRef.current = null;
-      setReplyUIUpdate(prev => prev + 1); // Trigger re-render
-    }, []);
+      if (onReplyChange) {
+        onReplyChange(null);
+      } else {
+        replyDataRef.current = null;
+        setReplyUIUpdate(prev => prev + 1);
+      }
+    }, [onReplyChange]);
 
     const getReplyData = useCallback(() => {
+      if (onReplyChange) return managedReply;
       const target = replyDataRef.current;
       return target && String(target.chatroomId) === String(chatroomId) ? target.message : null;
-    }, [chatroomId]);
+    }, [chatroomId, managedReply, onReplyChange]);
 
     const allStvEmotes = useAllStvEmotes(chatroomId);
 
@@ -1343,7 +1365,7 @@ const ChatInput = memo(
     // Reset selected index when changing chatrooms
     useEffect(() => {
       const history = messageHistory.get(chatroomId);
-      clearReplyData();
+      if (!onReplyChange) clearReplyData();
       lastSentAtRef.current = 0;
       setSendBlock(null);
       if (history) {
@@ -1352,7 +1374,7 @@ const ChatInput = memo(
           selectedIndex: undefined,
         });
       }
-    }, [chatroomId, clearReplyData]);
+    }, [chatroomId, clearReplyData, onReplyChange]);
 
 
     const handleSendMessage = useCallback(
@@ -1458,9 +1480,7 @@ const ChatInput = memo(
             sentMessages: [...(history?.sentMessages || []), content],
             selectedIndex: undefined,
           });
-          // Clear draft message when message is sent successfully
-          clearDraftMessage(chatroomId);
-          
+          // DraftManager follows editor changes, not send completions: a newer draft may already exist.
           messageSpan?.addEvent?.('message_sent_success');
           endSpanOk(messageSpan);
         } else {
@@ -1482,7 +1502,7 @@ const ChatInput = memo(
         throw error;
       }
     },
-      [chatroomId, chatroom, sendMessage, sendReply, getReplyData, replyMessage, isReplyThread, clearDraftMessage, noteSendBlock],
+      [chatroomId, chatroom, sendMessage, sendReply, getReplyData, replyMessage, isReplyThread, noteSendBlock],
     );
 
     return (
@@ -1531,6 +1551,7 @@ const ChatInput = memo(
           />
         </div>
         <div className="chatInputContainer">
+          {leading}
           <LexicalComposer key={`composer-${chatroomId}`} initialConfig={initialConfig}>
             <div className="chatInputBox">
               <PlainTextPlugin
@@ -1541,7 +1562,7 @@ const ChatInput = memo(
                       className="chatInput"
                       enterKeyHint="send"
                       aria-placeholder={"Enter message..."}
-                      placeholder={<div className="chatInputPlaceholder">Send a message...</div>}
+                      placeholder={<div className="chatInputPlaceholder">{placeholder}</div>}
                       spellCheck={false}
                     />
                   </div>
@@ -1558,10 +1579,8 @@ const ChatInput = memo(
               isReplyThread={isReplyThread}
               chatroomId={chatroomId}
               allStvEmotes={allStvEmotes}
-              onSendMessage={(content) => {
-                handleSendMessage(content);
-              }}
-              replyDataRef={replyDataRef}
+              onSendMessage={handleSendMessage}
+              getReplyData={getReplyData}
               clearReplyData={clearReplyData}
             />
             <EmoteTransformer chatroomId={chatroomId} />
@@ -1583,6 +1602,11 @@ const ChatInput = memo(
     prev.chatroomId === next.chatroomId &&
     prev.composerId === next.composerId &&
     prev.replyMessage === next.replyMessage &&
+    prev.managedReply === next.managedReply &&
+    prev.onReplyChange === next.onReplyChange &&
+    prev.leading === next.leading &&
+    prev.placeholder === next.placeholder &&
+    prev.autoFocus === next.autoFocus &&
     prev.settings?.chatrooms?.showInfoBar === next.settings?.chatrooms?.showInfoBar &&
     prev.settings?.telemetry?.enabled === next.settings?.telemetry?.enabled,
 );

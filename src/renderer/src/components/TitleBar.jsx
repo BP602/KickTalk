@@ -11,6 +11,7 @@ import { getLiveNotificationRoster } from "../utils/liveNotifications";
 const TitleBar = ({ mentionsOpen = false, onToggleMentions, onToggleAddChatroom }) => {
   const [appInfo, setAppInfo] = useState({});
   const currentUser = useChatStore((state) => state.currentUser);
+  const twitchAccountId = useChatStore((state) => state.twitchStatus?.account?.id);
   const cacheCurrentUser = useChatStore((state) => state.cacheCurrentUser);
 
   useEffect(() => {
@@ -27,14 +28,13 @@ const TitleBar = ({ mentionsOpen = false, onToggleMentions, onToggleAddChatroom 
     }
   }, [currentUser, cacheCurrentUser]);
 
-  const openSettings = useCallback(
-    () =>
-      window.app.settingsDialog.open({
-        userData: currentUser,
-        rooms: getLiveNotificationRoster(useChatStore.getState().chatrooms),
-      }),
-    [currentUser],
-  );
+  const openSettings = useCallback(() => {
+    const { chatrooms, pairs } = useChatStore.getState();
+    return window.app.settingsDialog.open({
+      userData: currentUser,
+      rooms: getLiveNotificationRoster(chatrooms, pairs),
+    });
+  }, [currentUser]);
 
   useEffect(() => window.app?.settingsDialog?.onOpenRequest?.(openSettings), [openSettings]);
 
@@ -72,13 +72,13 @@ const TitleBar = ({ mentionsOpen = false, onToggleMentions, onToggleAddChatroom 
               wrapperClasses="titleBarIconSlot"
               kind="ghost"
               size="sm"
-              label="Sign In"
+              label="Sign in to Kick"
               align="bottom-end"
               onClick={handleAuthBtn}>
               <SignInIcon weight="bold" size={14} aria-hidden="true" />
             </IconButton>
           )}
-          {currentUser?.id && (
+          {(currentUser?.id || twitchAccountId) && (
             <IconButton
               className="titleBarMentionsBtn"
               wrapperClasses="titleBarIconSlot"

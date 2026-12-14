@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useSettings } from "../../../providers/SettingsProvider";
 
 import { GeneralSection } from "./Sections/General";
+import { AccountsSection } from "./Sections/Accounts";
 import { TabsSection } from "./Sections/Tabs";
 import { ExternalPlayersSection } from "./Sections/ExternalPlayers";
 import { AppearanceSection } from "./Sections/Appearance";
@@ -12,6 +13,7 @@ import { MentionsSection } from "./Sections/Mentions";
 import { TelemetrySection } from "./Sections/Telemetry";
 import { ChatEventsSection } from "./Sections/ChatEvents";
 import { LiveNotificationsSection } from "./Sections/LiveNotifications";
+import { LIVE_ROOM_ID } from "../../../utils/liveNotifications";
 import SettingsHeader from "./SettingsHeader";
 import SettingsMenu from "./SettingsMenu";
 import AboutSection from "./Sections/About";
@@ -22,7 +24,8 @@ const Settings = () => {
   const { updateSettings, settings } = useSettings();
   const [activeSection, setActiveSection] = useState("general");
   const [settingsData, setSettingsData] = useState(null);
-  const [rooms, setRooms] = useState([]);
+  const [liveRooms, setLiveRooms] = useState([]);
+  const [kickAccount, setKickAccount] = useState(null);
   const [appInfo, setAppInfo] = useState(null);
 
   useEffect(() => {
@@ -35,7 +38,16 @@ const Settings = () => {
 
   useEffect(() => {
     const handleDialogData = (data) => {
-      if (Array.isArray(data?.rooms)) setRooms(data.rooms);
+      // The live-notification roster uses string IDs, including for Kick; a combined tab lists both rooms.
+      if (Array.isArray(data?.rooms)) {
+        setLiveRooms(
+          data.rooms.filter(
+            ({ id, ids }) =>
+              LIVE_ROOM_ID.test(id) && Array.isArray(ids) && ids.length > 0 && ids.every((roomId) => LIVE_ROOM_ID.test(roomId)),
+          ),
+        );
+      }
+      if (Object.hasOwn(data ?? {}, "userData")) setKickAccount(data.userData);
       if (JSON.stringify(data?.settings) !== JSON.stringify(settingsData)) {
         setSettingsData(data?.settings);
       }
@@ -61,12 +73,9 @@ const Settings = () => {
     }
   };
 
-  const handleLogout = () => {
-    window.app.logout();
-  };
-
   const pages = {
     general: <GeneralSection settingsData={settingsData} onChange={changeSetting} />,
+    accounts: <AccountsSection kickAccount={kickAccount} settingsData={settingsData} onChange={changeSetting} />,
     tabs: <TabsSection settingsData={settingsData} onChange={changeSetting} />,
     externalPlayers: <ExternalPlayersSection settingsData={settingsData} onChange={changeSetting} />,
     appearance: <AppearanceSection settingsData={settingsData} onChange={changeSetting} />,
@@ -75,7 +84,7 @@ const Settings = () => {
     moderation: <ModerationSection settingsData={settingsData} onChange={changeSetting} />,
     performance: <PerformanceSection settingsData={settingsData} onChange={changeSetting} />,
     mentions: <MentionsSection settingsData={settingsData} onChange={changeSetting} />,
-    liveNotifications: <LiveNotificationsSection settingsData={settingsData} rooms={rooms} />,
+    liveNotifications: <LiveNotificationsSection settingsData={settingsData} rooms={liveRooms} />,
     telemetry: <TelemetrySection settingsData={settingsData} onChange={changeSetting} />,
     info: <AboutSection appInfo={appInfo} />,
   };
@@ -85,7 +94,7 @@ const Settings = () => {
       <SettingsHeader onClose={() => window.app.settingsDialog.close()} appInfo={appInfo} />
 
       <div className="settingsDialogContainer">
-        <SettingsMenu activeSection={activeSection} setActiveSection={setActiveSection} onLogout={handleLogout} />
+        <SettingsMenu activeSection={activeSection} setActiveSection={setActiveSection} />
 
         <div className="settingsContent">{pages[activeSection]}</div>
       </div>

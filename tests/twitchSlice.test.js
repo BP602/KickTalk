@@ -1,0 +1,708 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createStore } from "zustand/vanilla";
+import { mergeMessages, nextArrival } from "../src/renderer/src/providers/roomViews.js";
+import { createTwitchSlice, startTwitch } from "../src/renderer/src/providers/twitchSlice.js";
+
+const KICK = { id: 42, key: "kick:42", platform: "kick" };
+const ORIGIN = room("42");
+const DESTINATION = room("99");
+const ACCOUNT = { id: "7", login: "viewer" };
+const OTHER_ACCOUNT = { id: "8", login: "other" };
+const ALICE = { chatter_user_id: "13", chatter_user_login: "alice", chatter_user_name: "Alice" };
+const BOB = { chatter_user_id: "14", chatter_user_login: "bob", chatter_user_name: "Bob" };
+const SELF = { chatter_user_id: ACCOUNT.id, chatter_user_login: ACCOUNT.login, chatter_user_name: "Viewer" };
+const T1 = "2026-01-01T00:00:01.000Z";
+const T2 = "2026-01-01T00:00:02.000Z";
+const T3 = "2026-01-01T00:00:03.000Z";
+const status = (account) => ({ configured: true, account, pending: false, sessionOnly: !!account });
+
+function room(broadcasterId) {
+  const id = `twitch:${broadcasterId}`;
+  return { id, key: id, platform: "twitch", broadcasterId, username: "old", displayName: "Old", slug: "old" };
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+const cleanups = [];
+afterEach(() => {
+  for (const stop of cleanups.splice(0)) stop();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const settle = () => new Promise((done) => setTimeout(done));
+const historyEvent = (id, text, timestamp, author = ALICE) => ({
+  type: "channel.chat.message",
+  event: { message_id: id, ...author, message: { text, fragments: [] } },
+  timestamp,
+});
+const page = (events, extra = {}) => ({ ok: true, events, incomplete: false, truncated: false, ...extra });
+
+async function boot({ rooms = [KICK, ORIGIN], account = null, snapshot, limit = 400, stv = null } = {}) {
+  const statuses = new Set();
+  const events = new Set();
+  const bridge = {
+    status: vi.fn(() => snapshot ?? Promise.resolve(status(account))),
+    onStatus(callback) {
+      statuses.add(callback);
+      return () => statuses.delete(callback);
+    },
+    onEvent(callback) {
+      events.add(callback);
+      return () => events.delete(callback);
+    },
+    setRooms: vi.fn(async () => true),
+    resolve: vi.fn(async () => null),
+    badges: vi.fn(async () => ({})),
+    retry: vi.fn(async () => true),
+    send: vi.fn(async () => ({ ok: false, reason: "forbidden" })),
+    history: vi.fn(async () => ({ ok: false, reason: "disabled" })),
+  };
+  vi.stubGlobal("window", { app: { twitch: bridge, ...(stv && { stv }) } });
+  const store = createStore((set, get) => ({
+    chatrooms: rooms,
+    pairs: [],
+    messages: {},
+    mentions: {},
+    draftMessages: new Map(),
+    chatHistorySettings: { chatHistoryLength: limit },
+    currentChatroomId: null,
+    splitPaneChatrooms: [],
+    ...createTwitchSlice(set, get),
+  }));
+  const stop = startTwitch(store);
+  cleanups.push(stop);
+  await Promise.resolve();
+  const publish = (payload) => {
+    for (const callback of events) callback(payload);
+  };
+  const notification = (room, type, event, timestamp = T1) =>
+    publish({
+      kind: "notification",
+      broadcasterId: room.broadcasterId,
+      type: `channel.chat.${type}`,
+      event,
+      timestamp,
+    });
+  const message = (room, id, text, { author = ALICE, timestamp = T1, fragments = [], ...extra } = {}) =>
+    notification(room, "message", { message_id: id, ...author, message: { text, fragments }, ...extra }, timestamp);
+  const connection = (room, state, extra = {}) =>
+    publish({ kind: "state", broadcasterId: room.broadcasterId, state, ...extra });
+  const login = (account) => {
+    for (const callback of statuses) callback(status(account));
+  };
+  return {
+    store,
+    bridge,
+    stop,
+    login,
+    publish,
+    message,
+    notification,
+    connection,
+    get: store.getState,
+    set: store.setState,
+    rows: (room = ORIGIN) => store.getState().messages[room.id] || [],
+    mentions: (room = ORIGIN) => store.getState().mentions[room.id] || [],
+  };
+}
+
+describe("Twitch store transport", () => {
+  it("syncs only native Twitch membership, then hydrates restored rooms after sign-in", async () => {
+    const h = await boot();
+    expect(h.bridge.setRooms.mock.calls).toEqual([[["42"]]]);
+    expect(h.bridge.resolve).not.toHaveBeenCalled();
+    expect(h.bridge.badges).not.toHaveBeenCalled();
+    h.message(ORIGIN, "signed-out", "ignored");
+    expect(h.rows()).toEqual([]);
+
+    h.bridge.resolve.mockResolvedValue({
+      id: "42",
+      login: "renamed",
+      displayName: "Renamed",
+      avatar: "https://example.test/a",
+      live: false,
+    });
+    h.bridge.badges.mockResolvedValue({ "vip/1": "https://example.test/b" });
+    startTwitch(h.store);
+    h.login(ACCOUNT);
+    await Promise.resolve();
+    expect(h.get().chatrooms[1]).toMatchObject({
+      id: ORIGIN.id,
+      username: "renamed",
+      slug: "renamed",
+      displayName: "Renamed",
+      live: false,
+    });
+    expect(h.get().twitchBadges[ORIGIN.id]).toEqual({ "vip/1": "https://example.test/b" });
+    expect(h.bridge.resolve.mock.calls).toEqual([[{ id: "42" }]]);
+    // Sign-in resends the rooms so main re-announces states dropped while signed out.
+    expect(h.bridge.setRooms.mock.calls).toEqual([[["42"]], [["42"]]]);
+    h.connection(ORIGIN, "connected");
+    expect(h.get().twitchStates[ORIGIN.id]).toMatchObject({ state: "connected" });
+
+    h.set({ chatrooms: [DESTINATION, ...h.get().chatrooms] });
+    h.set({ chatrooms: [KICK, h.get().chatrooms[2], DESTINATION] });
+    h.set({ pairs: [{ kickId: 42, twitchId: ORIGIN.id, combined: true, target: "kick" }] });
+    expect(h.bridge.setRooms.mock.calls).toEqual([[["42"]], [["42"]], [["99", "42"]]]);
+    h.set({ chatrooms: [KICK, DESTINATION] });
+    expect(h.bridge.setRooms.mock.lastCall).toEqual([["99"]]);
+    expect(h.get().twitchBadges[ORIGIN.id]).toBeUndefined();
+    h.stop();
+    h.login(ACCOUNT);
+    h.message(DESTINATION, "after-stop", "ignored");
+    expect(h.get().twitchStatus.account).toBeNull();
+    expect(h.rows(DESTINATION)).toEqual([]);
+  });
+
+  it("does not apply an older status snapshot or metadata from a removed room lease", async () => {
+    const snapshot = deferred();
+    const oldRoom = deferred();
+    const oldBadges = deferred();
+    const h = await boot({ snapshot: snapshot.promise });
+    h.bridge.resolve.mockReturnValueOnce(oldRoom.promise).mockResolvedValue(null);
+    h.bridge.badges.mockReturnValueOnce(oldBadges.promise).mockResolvedValue({ "new/1": "https://example.test/new" });
+    h.login(ACCOUNT);
+    snapshot.resolve(status(null));
+    h.set({ chatrooms: [KICK] });
+    h.message(ORIGIN, "removed", "discarded");
+    h.set({ chatrooms: [KICK, ORIGIN] });
+    oldRoom.resolve({ id: "42", login: "stale", displayName: "Stale" });
+    oldBadges.resolve({ "stale/1": "https://example.test/stale" });
+    await Promise.resolve();
+    expect(h.get().twitchStatus.account).toEqual(ACCOUNT);
+    expect(h.get().chatrooms[1].username).toBe("old");
+    expect(h.get().twitchBadges[ORIGIN.id]).toEqual({ "new/1": "https://example.test/new" });
+    expect(h.rows()).toEqual([]);
+  });
+
+  it("loads 7TV sets by Twitch account for signed-in rooms and drops them with the room", async () => {
+    const stale = deferred();
+    const sets = [{ setInfo: { id: "global" }, emotes: [{ id: "e1", name: "Clap" }], type: "global" }];
+    const stv = { getChannelEmotes: vi.fn().mockReturnValueOnce(stale.promise).mockResolvedValue(sets) };
+    const h = await boot({ stv });
+    expect(stv.getChannelEmotes).not.toHaveBeenCalled();
+
+    h.login(ACCOUNT);
+    h.set({ chatrooms: [KICK] });
+    h.set({ chatrooms: [KICK, ORIGIN] });
+    stale.resolve([{ setInfo: { id: "stale" }, emotes: [], type: "channel" }]);
+    await settle();
+    expect(stv.getChannelEmotes.mock.calls).toEqual([
+      ["42", "twitch"],
+      ["42", "twitch"],
+    ]);
+    expect(h.get().twitchStvEmotes[ORIGIN.id]).toBe(sets);
+
+    h.set({ chatrooms: [KICK] });
+    expect(h.get().twitchStvEmotes[ORIGIN.id]).toBeUndefined();
+  });
+
+  it("keeps deliberate Twitch aliases across re-authentication while provider defaults follow the login", async () => {
+    const alias = { ...room("42"), displayName: "My Pal", customDisplayName: true };
+    const coincidence = { ...room("55"), displayName: "Provider 55", customDisplayName: true };
+    const fresh = { ...room("99"), customDisplayName: false };
+    const legacyAlias = { ...room("7"), displayName: "Legacy Alias" };
+    const legacyDefault = { ...room("8"), displayName: "OLD" };
+    const h = await boot({ rooms: [KICK, alias, coincidence, fresh, legacyAlias, legacyDefault] });
+    const names = () =>
+      Object.fromEntries(
+        h
+          .get()
+          .chatrooms.slice(1)
+          .map((entry) => [entry.broadcasterId, [entry.displayName, entry.customDisplayName, entry.slug]]),
+      );
+    const provide = (prefix) =>
+      h.bridge.resolve.mockImplementation(async ({ id }) => ({
+        id,
+        login: `${prefix}${id}`,
+        displayName: id === "55" && prefix === "first" ? "Provider 55" : `${prefix} ${id}`,
+      }));
+    const settle = () => new Promise((done) => setTimeout(done));
+
+    provide("first");
+    h.login(ACCOUNT);
+    await settle();
+    expect(names()).toEqual({
+      42: ["My Pal", true, "first42"],
+      55: ["Provider 55", true, "first55"],
+      99: ["first 99", false, "first99"],
+      7: ["Legacy Alias", true, "first7"],
+      8: ["first 8", false, "first8"],
+    });
+
+    provide("second");
+    h.login(null);
+    h.login(ACCOUNT);
+    await settle();
+    expect(names()).toEqual({
+      42: ["My Pal", true, "second42"],
+      55: ["Provider 55", true, "second55"],
+      99: ["second 99", false, "second99"],
+      7: ["Legacy Alias", true, "second7"],
+      8: ["second 8", false, "second8"],
+    });
+  });
+
+  it("records one gap row without erasing history on reconnect, then clears on disconnect", async () => {
+    const h = await boot({ account: ACCOUNT });
+    h.connection(ORIGIN, "connected");
+    h.message(ORIGIN, "before", "@viewer");
+    h.connection(ORIGIN, "reconnecting");
+    h.connection(ORIGIN, "connected");
+    expect(h.rows().map(({ id }) => id)).toEqual(["before"]);
+    h.connection(ORIGIN, "reconnecting", { gap: true });
+    expect(h.rows()[1]).toMatchObject({ type: "system", isRead: true, content: expect.stringContaining("missed") });
+    h.connection(ORIGIN, "disconnected");
+    h.message(ORIGIN, "in-flight", "ignore");
+    expect(h.rows()).toEqual([]);
+    expect(h.mentions()).toEqual([]);
+    h.connection(ORIGIN, "connecting");
+    h.message(ORIGIN, "new", "hello");
+    expect(h.rows().map(({ id }) => id)).toEqual(["new"]);
+  });
+});
+
+describe("Twitch chat history", () => {
+  it("merges opted-in history before live rows, without duplicates, mentions or unread rows", async () => {
+    const h = await boot();
+    const history = deferred();
+    h.bridge.history.mockReturnValueOnce(history.promise);
+    h.login(ACCOUNT);
+    await settle();
+    expect(h.bridge.history.mock.calls).toEqual([[{ broadcasterId: "42", login: "old", limit: 100 }]]);
+    h.connection(ORIGIN, "connected");
+    h.message(ORIGIN, "live", "now", { timestamp: T3 });
+    history.resolve(
+      page([historyEvent("old-1", "hi @viewer", T1), historyEvent("live", "now", T3), historyEvent("old-2", "yo", T2)]),
+    );
+    await settle();
+    expect(h.rows().map(({ id }) => id)).toEqual(["old-1", "old-2", "live"]);
+    expect(h.rows()[0]).toMatchObject({ is_old: true, isRead: true });
+    expect(h.rows()[0].isMention).toBeUndefined();
+    expect(h.mentions()).toEqual([]);
+    const arrivals = h.rows().map(({ arrival }) => arrival);
+    expect(arrivals).toEqual([...arrivals].sort((a, b) => a - b));
+  });
+
+  it("places history between combined Kick rows by time", async () => {
+    const h = await boot({ account: ACCOUNT });
+    await settle();
+    const kick = [
+      { id: "k1", created_at: T1, arrival: nextArrival() },
+      { id: "k3", created_at: T3, arrival: nextArrival() },
+    ];
+    h.set({ pairs: [{ kickId: KICK.id, twitchId: ORIGIN.id, combined: true }], messages: { [KICK.id]: kick } });
+    h.bridge.history.mockResolvedValueOnce(
+      page([
+        historyEvent("t0", "a", "2026-01-01T00:00:00.000Z"),
+        historyEvent("t2", "b", T2),
+        historyEvent("t4", "c", "2026-01-01T00:00:04.000Z"),
+      ]),
+    );
+    h.publish({ kind: "history" });
+    await settle();
+    const merged = mergeMessages(h.get().messages[KICK.id], h.rows());
+    expect(merged.map(({ id }) => id)).toEqual(["t0", "k1", "t2", "k3", "t4"]);
+  });
+
+  it("backfills a reconnect gap and reports whether it was covered", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const at = (seconds) => vi.setSystemTime(Date.parse(T1) + seconds * 1000);
+    const h = await boot({ account: ACCOUNT });
+    await settle();
+    at(0);
+    h.connection(ORIGIN, "connected");
+    h.message(ORIGIN, "before", "x", { timestamp: T1 });
+    at(5);
+    h.connection(ORIGIN, "reconnecting", { gap: true });
+    at(8);
+    const missed = deferred();
+    h.bridge.history.mockReturnValueOnce(missed.promise);
+    h.connection(ORIGIN, "connected");
+    expect(h.bridge.history.mock.lastCall[0]).toEqual({
+      broadcasterId: "42",
+      login: "old",
+      limit: 90,
+      after: Date.parse(T1),
+      before: Date.parse(T1) + 8000,
+    });
+    h.message(ORIGIN, "after", "y", { timestamp: "2026-01-01T00:00:09.000Z" });
+    missed.resolve(page([historyEvent("before", "x", T1), historyEvent("missed", "z", T2)]));
+    await settle();
+    expect(h.rows().map((row) => row.content)).toEqual([
+      "x",
+      "z",
+      "Twitch chat was interrupted. Restored 1 missed message from chat history.",
+      "y",
+    ]);
+
+    // A service that may have gaps leaves the original notice; a failed backfill adds nothing.
+    at(20);
+    h.connection(ORIGIN, "reconnecting", { gap: true });
+    h.bridge.history.mockResolvedValueOnce(page([], { incomplete: true }));
+    h.connection(ORIGIN, "connected");
+    at(30);
+    h.connection(ORIGIN, "reconnecting", { gap: true });
+    h.bridge.history.mockResolvedValueOnce({ ok: false, reason: "timeout" });
+    h.connection(ORIGIN, "connected");
+    await settle();
+    expect(h.rows().slice(4).map((row) => row.content)).toEqual([
+      "Twitch chat was interrupted. Some messages may have been missed.",
+      "Twitch chat was interrupted. Some messages may have been missed.",
+    ]);
+  });
+
+  it("drops history for a cleared room and notes failures only when history is on", async () => {
+    const h = await boot({ account: ACCOUNT });
+    await settle();
+    expect(h.rows()).toEqual([]);
+
+    const late = deferred();
+    h.bridge.history.mockReturnValueOnce(late.promise);
+    h.publish({ kind: "history" });
+    h.connection(ORIGIN, "disconnected");
+    late.resolve(page([historyEvent("stale", "x", T1)]));
+    await settle();
+    expect(h.rows()).toEqual([]);
+
+    h.connection(ORIGIN, "connecting");
+    h.bridge.history.mockResolvedValueOnce({ ok: false, reason: "unavailable" });
+    h.publish({ kind: "history" });
+    await settle();
+    expect(h.rows().map((row) => row.content)).toEqual(["Twitch chat history is unavailable."]);
+  });
+});
+
+describe("Twitch chat rows", () => {
+  it("uses native identities and source data, detects mentions/replies, and bounds both histories", async () => {
+    const h = await boot({ account: ACCOUNT, limit: 3 });
+    h.set({ currentChatroomId: KICK.id, pairs: [{ kickId: KICK.id, twitchId: ORIGIN.id, combined: true }] });
+    const fragments = [
+      { type: "mention", text: "@Viewer", mention: { user_id: ACCOUNT.id, user_login: ACCOUNT.login } },
+    ];
+    const badges = [{ set_id: "vip", id: "1", info: "" }];
+    h.message(ORIGIN, "one", "hi @Viewer", {
+      fragments,
+      badges,
+      color: "#123456",
+      source_broadcaster_user_login: "shared",
+    });
+    expect(h.rows()[0]).toMatchObject({
+      chatroom_id: ORIGIN.id,
+      platform: "twitch",
+      id: "one",
+      created_at: T1,
+      isRead: true,
+      isMention: true,
+      sourceLogin: "shared",
+      fragments,
+      badges,
+      sender: { id: "twitch:13", username: "alice", displayName: "Alice", identity: { color: "#123456" } },
+    });
+    expect(h.mentions()[0]).toMatchObject({ chatroomId: ORIGIN.id, type: "mention", isRead: true });
+
+    h.set({ currentChatroomId: null, splitPaneChatrooms: [KICK.id] });
+    h.message(ORIGIN, "two", "not a mention: @viewer_more");
+    h.set({ splitPaneChatrooms: [] });
+    const reply = { parent_user_id: ACCOUNT.id, parent_message_id: "older", parent_message_body: "hello" };
+    h.message(ORIGIN, "three", "agreed", { author: BOB, reply });
+    expect(h.rows()[1]).toMatchObject({ id: "two", isRead: true });
+    expect(h.rows()[1].isMention).toBeUndefined();
+    expect(h.rows()[2]).toMatchObject({ type: "reply", reply, isRead: false });
+    expect(h.mentions()[1]).toMatchObject({ type: "reply", isRead: false });
+    h.message(ORIGIN, "four", "@VIEWER!");
+    h.message(ORIGIN, "five", "@viewer");
+    h.message(ORIGIN, "five", "@viewer");
+    expect(h.rows().map(({ id }) => id)).toEqual(["three", "four", "five"]);
+    expect(h.mentions().map(({ message }) => message.id)).toEqual(["three", "four", "five"]);
+    expect(h.rows()[2].arrival).toBeGreaterThan(h.rows()[1].arrival);
+  });
+
+  it("lists a community gift's recipients on its row and keeps typed details of other notices", async () => {
+    const h = await boot({ account: ACCOUNT });
+    const notice = (id, type, extra = {}) =>
+      h.notification(ORIGIN, "notification", {
+        message_id: id,
+        ...ALICE,
+        notice_type: type,
+        system_message: `${type} text`,
+        ...extra,
+      });
+    notice("gift", "community_sub_gift", { community_sub_gift: { id: "cg-1", total: 2 } });
+    notice("g1", "sub_gift", { sub_gift: { community_gift_id: "cg-1", recipient_user_name: "Bob" } });
+    notice("g2", "sub_gift", { sub_gift: { community_gift_id: "cg-1", recipient_user_login: "carol" } });
+    notice("solo", "sub_gift", { sub_gift: { community_gift_id: null, recipient_user_name: "Dave" } });
+    notice("shared", "shared_chat_resub", { message: { text: "hi", fragments: [] }, shared_chat_resub: {} });
+    notice("plain", "");
+    expect(h.rows().map(({ id, type, notice }) => [id, type, notice])).toEqual([
+      [
+        "gift",
+        "system",
+        {
+          type: "community_sub_gift",
+          shared: false,
+          system: "community_sub_gift text",
+          text: "",
+          giftId: "cg-1",
+          recipients: ["Bob", "carol"],
+        },
+      ],
+      ["solo", "system", { type: "sub_gift", shared: false, system: "sub_gift text", text: "" }],
+      ["shared", "system", { type: "resub", shared: true, system: "shared_chat_resub text", text: "hi" }],
+      ["plain", "system", undefined],
+    ]);
+    expect(h.mentions()).toEqual([]);
+  });
+
+  it("deletes shared copies and redacts replies even inside retained mentions", async () => {
+    const h = await boot({ rooms: [KICK, DESTINATION, ORIGIN], account: ACCOUNT, limit: 2 });
+    const kickRows = [{ id: "source", sender: { id: 13 }, content: "Keep Kick history" }];
+    h.set({ messages: { [KICK.id]: kickRows } });
+    h.message(ORIGIN, "source", "@viewer sensitive");
+    const shared = { source_broadcaster_user_id: "42", source_message_id: "source" };
+    h.message(DESTINATION, "local", "@viewer sensitive", shared);
+    h.message(DESTINATION, "reply", "@viewer reminder", {
+      author: BOB,
+      timestamp: T2,
+      reply: {
+        parent_user_id: ALICE.chatter_user_id,
+        parent_message_id: "local",
+        parent_message_body: "@viewer sensitive",
+      },
+    });
+    h.message(DESTINATION, "chatter", "hello", { timestamp: T2 });
+    h.message(DESTINATION, "later", "hello", { timestamp: T2 });
+    expect(h.rows(DESTINATION).map(({ id }) => id)).toEqual(["chatter", "later"]);
+    h.notification(DESTINATION, "message_delete", { message_id: "local" }, T3);
+    expect(h.rows()).toEqual([]);
+    expect(h.mentions()).toEqual([]);
+    expect(h.mentions(DESTINATION).map(({ message }) => message)).toEqual([
+      expect.objectContaining({
+        id: "reply",
+        reply: expect.objectContaining({ parent_message_body: "", parent_message_deleted: true }),
+      }),
+    ]);
+    h.message(DESTINATION, "new-copy", "@viewer sensitive", shared);
+    expect(h.rows(DESTINATION).map(({ id }) => id)).toEqual(["chatter", "later"]);
+    expect(h.get().messages[KICK.id]).toBe(kickRows);
+  });
+
+  it("honors scoped user and room clears, and resets local mutes on logout", async () => {
+    const h = await boot({ rooms: [KICK, ORIGIN, DESTINATION], account: ACCOUNT });
+    h.message(ORIGIN, "alice", "@viewer first");
+    h.message(ORIGIN, "bob", "@viewer second", { author: BOB });
+    h.message(DESTINATION, "unrelated", "@viewer elsewhere");
+    h.notification(ORIGIN, "clear_user_messages", { target_user_id: ALICE.chatter_user_id }, T2);
+    h.message(ORIGIN, "late", "@viewer missed");
+    h.message(ORIGIN, "after-clear", "new", { timestamp: T3 });
+    expect(h.rows().map(({ id }) => id)).toEqual(["bob", "after-clear"]);
+    expect(h.mentions().map(({ message }) => message.id)).toEqual(["bob"]);
+    expect(h.rows(DESTINATION).map(({ id }) => id)).toEqual(["unrelated"]);
+    h.notification(ORIGIN, "clear", {}, T3);
+    expect(h.rows()).toEqual([]);
+    expect(h.mentions()).toEqual([]);
+
+    h.get().muteTwitchUser("twitch:13");
+    h.message(DESTINATION, "muted", "@viewer muted", { timestamp: T3 });
+    expect(h.rows(DESTINATION)).toEqual([]);
+    expect(h.mentions(DESTINATION)).toEqual([]);
+    h.login(null);
+    h.login(ACCOUNT);
+    h.message(DESTINATION, "unmuted", "hello", { timestamp: T3 });
+    expect(h.rows(DESTINATION).map(({ id }) => id)).toEqual(["unmuted"]);
+  });
+});
+
+describe("Twitch stream status", () => {
+  it("fills in room status from stream reports and adds a row only for a change from a known status", async () => {
+    const h = await boot({ rooms: [KICK, ORIGIN, DESTINATION], account: ACCOUNT });
+    h.bridge.setRooms.mockClear();
+    const stream = (extra, target = ORIGIN) =>
+      h.publish({ kind: "stream", broadcasterId: target.broadcasterId, ...extra });
+    const origin = () => h.get().chatrooms.find(({ id }) => id === ORIGIN.id);
+
+    stream({ live: true, title: "First", viewers: 5 });
+    expect(origin()).toMatchObject({ live: true, title: "First", viewers: 5 });
+    stream({ live: true, title: "First", viewers: 9 });
+    expect(origin().viewers).toBe(9);
+    expect(h.rows()).toEqual([]);
+
+    stream({ live: false });
+    expect(origin()).toMatchObject({ live: false, title: "First" });
+    expect("viewers" in origin()).toBe(false);
+    stream({ live: false });
+    stream({ live: "yes" });
+    stream({ live: true, title: "Back", viewers: 1 });
+    stream({ live: false }, { broadcasterId: "555" });
+    expect(h.rows().map(({ type, notice }) => ({ type, notice }))).toEqual([
+      { type: "system", notice: { type: "stream_end", shared: false, system: "", text: "" } },
+      { type: "system", notice: { type: "stream_live", shared: false, system: "", text: "", title: "Back" } },
+    ]);
+    expect(h.rows(DESTINATION)).toEqual([]);
+    expect(h.bridge.setRooms).not.toHaveBeenCalled();
+  });
+
+  it("notifies once per fresh broadcast of an opted-in room, and not while its combined Kick room is live", async () => {
+    const h = await boot({ rooms: [KICK, ORIGIN, DESTINATION], account: ACCOUNT });
+    const show = vi.fn(async () => true);
+    const values = { liveNotifications: { streamers: [ORIGIN.id, String(KICK.id)] }, notifications: { enabled: false } };
+    Object.assign(window.app, { store: { get: vi.fn(async (key) => values[key]) }, liveNotification: { show } });
+    const now = new Date().toISOString();
+    const stream = (target, live, streamId, startedAt = now) =>
+      h.publish({
+        kind: "stream",
+        broadcasterId: target.broadcasterId,
+        ...(live ? { live, title: `title ${streamId}`, viewers: 1, streamId, startedAt } : { live }),
+      });
+    const shown = async () => {
+      await settle();
+      return show.mock.calls.map(([payload]) => payload);
+    };
+
+    // The first report only fills in the status, even when live.
+    stream(ORIGIN, true, "100");
+    expect(await shown()).toEqual([]);
+    stream(ORIGIN, false);
+    stream(ORIGIN, true, "101");
+    expect(await shown()).toEqual([{ chatroomId: ORIGIN.id, streamerName: "Old", streamTitle: "title 101" }]);
+    // The same broadcast reported again, a stale one, and a room that is not switched on stay silent.
+    stream(ORIGIN, false);
+    stream(ORIGIN, true, "101");
+    stream(ORIGIN, false);
+    stream(ORIGIN, true, "102", "2020-01-01T00:00:00Z");
+    stream(DESTINATION, false);
+    stream(DESTINATION, true, "200");
+    expect(await shown()).toHaveLength(1);
+
+    // Combined with a live Kick room, the tab is already live.
+    h.set((state) => ({
+      pairs: [{ kickId: KICK.id, twitchId: ORIGIN.id, combined: true }],
+      chatrooms: state.chatrooms.map((room) => (room.id === KICK.id ? { ...room, isStreamerLive: true } : room)),
+    }));
+    stream(ORIGIN, false);
+    stream(ORIGIN, true, "103");
+    expect(await shown()).toHaveLength(1);
+    h.set((state) => ({
+      chatrooms: state.chatrooms.map((room) => (room.id === KICK.id ? { ...room, isStreamerLive: false } : room)),
+    }));
+    stream(ORIGIN, false);
+    stream(ORIGIN, true, "104");
+    expect((await shown()).map(({ streamTitle }) => streamTitle)).toEqual(["title 101", "title 104"]);
+  });
+});
+
+describe("Twitch sends", () => {
+  it("matches identical sends by server IDs, whether the notification or HTTP response arrives first", async () => {
+    const h = await boot({ account: ACCOUNT });
+    const first = deferred();
+    const second = deferred();
+    h.bridge.send.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const sendingFirst = h.get().sendTwitch(ORIGIN.id, "same");
+    const sendingSecond = h.get().sendTwitch(ORIGIN.id, "same");
+    expect(h.rows().map(({ state }) => state)).toEqual(["pending", "pending"]);
+    const arrivals = h.rows().map(({ arrival }) => arrival);
+    h.message(ORIGIN, "server-second", "same", { author: SELF, color: "#223344" });
+    second.resolve({ ok: true, messageId: "server-second" });
+    await sendingSecond;
+    first.resolve({ ok: true, messageId: "server-first" });
+    await sendingFirst;
+    h.message(ORIGIN, "server-first", "same", { author: SELF, color: "#112233" });
+    h.message(ORIGIN, "server-first", "same", { author: SELF, color: "#112233" });
+    expect(h.rows().map(({ id, state, arrival, sender }) => [id, state, arrival, sender.identity.color])).toEqual([
+      ["server-first", "sent", arrivals[0], "#112233"],
+      ["server-second", "sent", arrivals[1], "#223344"],
+    ]);
+  });
+
+  it("preserves uncertainty without retrying or guessing an echo, and binds replies to their native room", async () => {
+    const h = await boot({ rooms: [KICK, ORIGIN, DESTINATION], account: ACCOUNT });
+    h.message(ORIGIN, "parent", "reply to this");
+    const parent = h.rows()[0];
+    expect(await h.get().sendTwitch(DESTINATION.id, "crosspost", parent)).toEqual({
+      ok: false,
+      reason: "reply_unavailable",
+    });
+    h.bridge.send.mockResolvedValueOnce({ ok: false, reason: "timeout", uncertain: true });
+    const uncertain = await h.get().sendTwitch(ORIGIN.id, "reply", parent);
+    expect(uncertain).toMatchObject({ ok: false, reason: "timeout", uncertain: true });
+    expect(h.bridge.send.mock.calls).toEqual([
+      [{ broadcasterId: "42", accountId: "7", text: "reply", replyId: "parent" }],
+    ]);
+    h.message(ORIGIN, "unassociated", "reply", { author: SELF });
+    expect(h.rows()[1]).toMatchObject({ type: "reply", state: "uncertain", failureReason: "timeout" });
+    expect(h.rows()[2].id).toBe("unassociated");
+    h.notification(ORIGIN, "message_delete", { message_id: "parent" });
+    expect(h.rows()[0].reply.parent_message_body).toBe("");
+    expect(await h.get().sendTwitch(ORIGIN.id, "stale reply", parent)).toEqual({
+      ok: false,
+      reason: "reply_unavailable",
+    });
+    await h.get().sendTwitch(ORIGIN.id, "denied");
+    expect(h.rows().at(-1)).toMatchObject({ state: "failed", failureReason: "forbidden" });
+  });
+
+  it("redacts a pending reply quote when its evicted shared parent is deleted or its author is muted", async () => {
+    const h = await boot({ rooms: [KICK, ORIGIN, DESTINATION], account: ACCOUNT, limit: 1 });
+    h.message(DESTINATION, "local", "@viewer sensitive", {
+      source_broadcaster_user_id: "42",
+      source_message_id: "source",
+    });
+    const sending = deferred();
+    h.bridge.send.mockReturnValueOnce(sending.promise);
+    const first = h.get().sendTwitch(DESTINATION.id, "quoting", h.rows(DESTINATION)[0]);
+    expect(h.rows(DESTINATION).map(({ state }) => state)).toEqual(["pending"]);
+    expect(h.rows(DESTINATION)[0].reply.parent_message_body).toBe("@viewer sensitive");
+
+    h.notification(ORIGIN, "message_delete", { message_id: "source" }, T2);
+    expect(h.rows(DESTINATION)[0].reply).toMatchObject({ parent_message_body: "", parent_message_deleted: true });
+    sending.resolve({ ok: true, messageId: "ack-1" });
+    await first;
+    expect(h.rows(DESTINATION)[0]).toMatchObject({ id: "ack-1", state: "sent" });
+    expect(h.rows(DESTINATION)[0].reply).toMatchObject({ parent_message_body: "", parent_message_deleted: true });
+
+    h.message(DESTINATION, "second-parent", "also sensitive", { timestamp: T3 });
+    h.bridge.send.mockReturnValueOnce(deferred().promise);
+    void h.get().sendTwitch(DESTINATION.id, "quoting again", h.rows(DESTINATION)[0]);
+    expect(h.rows(DESTINATION)[0].reply.parent_message_body).toBe("also sensitive");
+    h.get().muteTwitchUser("twitch:13");
+    expect(h.rows(DESTINATION)[0]).toMatchObject({ state: "pending" });
+    expect(h.rows(DESTINATION)[0].reply).toMatchObject({ parent_message_body: "", parent_message_deleted: true });
+  });
+
+  it("drops pending work on account replacement and never resurrects a deleted send", async () => {
+    const h = await boot({ account: ACCOUNT });
+    const stale = deferred();
+    h.bridge.send.mockReturnValueOnce(stale.promise);
+    h.set({
+      draftMessages: new Map([
+        [KICK.id, "Kick draft"],
+        [ORIGIN.id, "Twitch draft"],
+      ]),
+    });
+    h.message(ORIGIN, "mention", "@viewer");
+    const sending = h.get().sendTwitch(ORIGIN.id, "old account");
+    h.login(OTHER_ACCOUNT);
+    stale.resolve({ ok: true, messageId: "stale-id" });
+    expect(await sending).toEqual({ ok: false, reason: "account_changed" });
+    expect(h.rows()).toEqual([]);
+    expect(h.mentions()).toEqual([]);
+    expect([...h.get().draftMessages]).toEqual([[KICK.id, "Kick draft"]]);
+
+    const pending = deferred();
+    h.bridge.send.mockReturnValueOnce(pending.promise);
+    const next = h.get().sendTwitch(ORIGIN.id, "deleted quickly");
+    h.notification(ORIGIN, "message_delete", { message_id: "deleted-id" });
+    pending.resolve({ ok: true, messageId: "deleted-id" });
+    await next;
+    h.message(ORIGIN, "deleted-id", "deleted quickly", { author: { ...SELF, chatter_user_id: OTHER_ACCOUNT.id } });
+    expect(h.rows()).toEqual([]);
+    expect(h.bridge.send.mock.lastCall[0].accountId).toBe(OTHER_ACCOUNT.id);
+  });
+});

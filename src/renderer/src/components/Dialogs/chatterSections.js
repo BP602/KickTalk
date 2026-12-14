@@ -3,8 +3,7 @@
 // who also chatted is in both, and their chatted row carries their 7TV entry as `stv` (null for chatters 7TV has not
 // seen). `query` filters both lists case-insensitively by username (and 7TV display name).
 export function chatterSections(chatters, stvUsers, query = "") {
-  const needle = query.trim().toLowerCase();
-  const matches = (...names) => !needle || names.some((name) => name?.toLowerCase().includes(needle));
+  const matches = chatterSearch(query);
   const stvById = new Map(stvUsers.map((user) => [user.kickId, user]));
 
   return {
@@ -15,4 +14,21 @@ export function chatterSections(chatters, stvUsers, query = "") {
     watching: stvUsers.filter((user) => matches(user.username, user.displayName)),
     watchingTotal: stvUsers.length,
   };
+}
+
+export function chatterSearch(query) {
+  const needle = query.trim().toLowerCase();
+  return (...names) => !needle || names.some((name) => name?.toLowerCase().includes(needle));
+}
+
+// The timeline is already memory-only and bounded. Use the latest identity for each sender still in it.
+export function observedTwitchChatters(rows) {
+  const senders = new Map();
+  for (const { platform, type, state, sender } of rows) {
+    if (platform !== "twitch" || (type !== "message" && type !== "reply") || (state && state !== "sent")) continue;
+    if (sender?.id && sender.username) senders.set(sender.id, sender);
+  }
+  return Array.from(senders.values(), ({ id, username, displayName }) => ({
+    id, username, displayName: displayName || username,
+  }));
 }

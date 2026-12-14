@@ -9,6 +9,8 @@ const path = require('node:path');
 const { app, BrowserWindow, ipcMain, session } = require('electron');
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const loopbackRedirects = new Map();
+globalThis.__ktE2eLoopbackRedirects = loopbackRedirects;
 const windowCalls = { show: 0, showInactive: 0, focus: 0 };
 globalThis.__ktE2eWindowCalls = windowCalls;
 
@@ -37,7 +39,13 @@ app.commandLine.appendSwitch('proxy-server', 'http://127.0.0.1:9');
 
 const isolate = () => session.defaultSession.webRequest.onBeforeRequest(
   { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
-  (details, callback) => callback({ cancel: !LOOPBACK_HOSTS.has(new URL(details.url).hostname) }),
+  (details, callback) => {
+    const redirectURL = loopbackRedirects.get(details.url);
+    if (redirectURL && LOOPBACK_HOSTS.has(new URL(redirectURL).hostname)) {
+      return callback({ redirectURL });
+    }
+    callback({ cancel: !LOOPBACK_HOSTS.has(new URL(details.url).hostname) });
+  },
 );
 app.whenReady().then(isolate);
 

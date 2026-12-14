@@ -1,0 +1,91 @@
+.platformLogo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  color: var(--cds-icon-secondary);
+  opacity: 0.55;
+  transition: color 0.15s ease, opacity 0.15s ease;
+
+  &.platformLogo-kick {
+    --platform-logo-color: #53fc18;
+  }
+
+  &.platformLogo-twitch {
+    --platform-logo-color: #9146ff;
+  }
+}
+
+:is(.platformStatus, .platformComposerToggle):not(:disabled):is(:hover, :focus-visible) .platformLogo {
+  color: var(--platform-logo-color);
+  opacity: 1;
+}
+
+// The header's connection icons, beside the streamer name (StreamerInfo or TwitchHeader).
+.platformStatuses {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+}
+
+// Two-class prefix to outrank Carbon's ghost button sizing and svg fill.
+.platformStatuses .platformStatus.cds--btn--ghost {
+  position: relative;
+  inline-size: 1.5rem;
+  min-inline-size: 1.5rem;
+  block-size: 1.5rem;
+  min-block-size: 1.5rem;
+  padding: 0;
+  justify-content: center;
+
+  svg {
+    fill: currentColor;
+  }
+
+  .platformStatusDot {
+    position: absolute;
+    right: 3px;
+    bottom: 3px;
+    display: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1.5px var(--cds-layer);
+  }
+
+  &:not([data-connection-state="connected"]) .platformStatusDot,
+  &[data-gap] .platformStatusDot {
+    display: block;
+    background: var(--cds-icon-secondary);
+  }
+
+  &[data-connection-state="connecting"],
+  &[data-connection-state="reconnecting"],
+  &[data-gap] {
+    .platformStatusDot {
+      background: var(--cds-support-warning);
+    }
+  }
+
+  &[data-connection-state="failed"] .platformStatusDot {
+    background: var(--cds-support-error);
+  }
+}
+
+// Twitch-only header: same frame as the Kick header; the name links to the channel.
+.twitchStreamerInfo {
+  .chatStreamerInfoContent a.streamerName {
+    text-decoration: none;
+
+    &:hover {
+      text-decoration: underline;
+      color: var(--cds-text-primary);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--cds-focus);
+      outline-offset: 1px;
+    }
+  }
+}

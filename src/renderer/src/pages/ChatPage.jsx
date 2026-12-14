@@ -16,25 +16,33 @@ import { useStvPresenceTracking } from "../utils/stvChannelPresence";
 import {
   MAIN_PANE_KEY,
   MIN_PANE_WIDTH_PX,
+  anchorFor,
   minPaneSizePercent,
   nextPaneSizes,
   paneKey,
   evenNeighbourSizes,
   readSavedLayout,
+  roomIdForKey,
   saveLayout,
   swapPaneKeys,
+  telemetryRoomId,
 } from "../utils/splitPaneLayout";
+
+const NO_PAIRS = [];
 
 // Matches `.resize-handle { width: var(--space-02) }`.
 const RESIZE_HANDLE_WIDTH_PX = 4;
 const LAYOUT_SAVE_DELAY_MS = 150;
 
 // The main room saved with the split layout, if it can be shown next to the restored splits.
+// A room paired in a combined view is restored as its Kick anchor.
 const restoredMainChatroom = (saved) => {
-  const { chatrooms, splitPaneChatrooms } = useChatStore.getState();
-  const id = saved?.mainChatroomId;
-  if (id == null || splitPaneChatrooms.length === 0 || splitPaneChatrooms.includes(id)) return null;
-  return chatrooms.some((room) => room.id === id) ? id : null;
+  const { chatrooms, splitPaneChatrooms, pairs } = useChatStore.getState();
+  const roomId = roomIdForKey(chatrooms, saved?.mainChatroomKey);
+  if (roomId == null) return null;
+  const id = anchorFor(pairs, roomId);
+  if (splitPaneChatrooms.length === 0 || splitPaneChatrooms.includes(id)) return null;
+  return id;
 };
 
 // Telemetry helpers
@@ -75,6 +83,7 @@ const ChatPage = () => {
   const splitPaneChatrooms = useChatStore((state) => state.splitPaneChatrooms);
   const removeFromSplitPane = useChatStore((state) => state.removeFromSplitPane);
   const replaceInSplitPane = useChatStore((state) => state.replaceInSplitPane);
+  const pairs = useChatStore((state) => state.pairs ?? NO_PAIRS);
   // Collect who 7TV reports in every open channel from the start, for the chatters dialog.
   const stvChannelIds = useChatStore(
     useShallow((state) => state.chatrooms.map((room) => room.streamerData?.user_id).filter(Boolean)),
@@ -82,7 +91,9 @@ const ChatPage = () => {
   useStvPresenceTracking(stvChannelIds);
 
   const [savedLayout] = useState(readSavedLayout);
-  const [activeChatroomId, setActiveChatroomId] = useState(() => restoredMainChatroom(savedLayout));
+  const [shownChatroomId, setActiveChatroomId] = useState(() => restoredMainChatroom(savedLayout));
+  // A Twitch room in a combined view is shown by its Kick room, so the panel never names the hidden one.
+  const activeChatroomId = anchorFor(pairs, shownChatroomId);
   const [addChatroomOpen, setAddChatroomOpen] = useState(false);
   const kickUsername = localStorage.getItem("kickUsername");
   const kickId = localStorage.getItem("kickId");
@@ -173,10 +184,32 @@ const ChatPage = () => {
     }
   };
 
-  const handleChatroomSwitch = (newChatroomId) => {
+  // Combining pairs rooms while one may already be on screen: the main panel and the splits follow the
+  // anchor without swapping places or changing to another room.
+  useLayoutEffect(() => {
+    if (shownChatroomId !== activeChatroomId) {
+      setActiveChatroomId(activeChatroomId);
+      if (useChatStore.getState().splitPaneChatrooms.includes(activeChatroomId)) removeFromSplitPane(activeChatroomId);
+    }
+    splitPaneChatrooms.forEach((id) => {
+      const anchor = anchorFor(pairs, id);
+      if (anchor === id) return;
+      const splits = useChatStore.getState().splitPaneChatrooms;
+      if (anchor === activeChatroomId || splits.includes(anchor)) {
+        removeFromSplitPane(id);
+      } else {
+        layoutRef.current = swapPaneKeys(layoutRef.current, paneKey(id), paneKey(anchor));
+        replaceInSplitPane(id, anchor);
+        scheduleLayoutSave();
+      }
+    });
+  }, [pairs, shownChatroomId, activeChatroomId, splitPaneChatrooms]);
+
+  const handleChatroomSwitch = (requestedChatroomId) => {
+    const newChatroomId = anchorFor(useChatStore.getState().pairs, requestedChatroomId);
     const switchSpan = startSpan('chatroom.switch', {
-      'chatroom.from': activeChatroomId || 'none',
-      'chatroom.to': newChatroomId || 'none',
+      'chatroom.from': telemetryRoomId(activeChatroomId) || 'none',
+      'chatroom.to': telemetryRoomId(newChatroomId) || 'none',
       'switch.type': newChatroomId === 'mentions' ? 'mentions' : 'chatroom'
     });
     
@@ -213,8 +246,8 @@ const ChatPage = () => {
       
       // Record metrics via IPC
       window.app?.telemetry?.recordChatroomSwitch?.(
-        activeChatroomId,
-        newChatroomId,
+        telemetryRoomId(activeChatroomId),
+        telemetryRoomId(newChatroomId),
         switchDuration
       );
       
@@ -233,7 +266,8 @@ const ChatPage = () => {
 
   // Puts another room in a split pane. The main room, or a room in another split, trades places with
   // the pane's room; each pane keeps its size.
-  const handleChangeSplitRoom = (chatroomId, newChatroomId) => {
+  const handleChangeSplitRoom = (chatroomId, requestedChatroomId) => {
+    const newChatroomId = anchorFor(useChatStore.getState().pairs, requestedChatroomId);
     if (newChatroomId === chatroomId) return;
     if (newChatroomId === activeChatroomId) {
       handleChatroomSwitch(chatroomId);
@@ -259,7 +293,7 @@ const ChatPage = () => {
       return;
     }
     handleChangeSplitRoom(targetSplitId, newChatroomId);
-    setFocusedSplitId(newChatroomId);
+    setFocusedSplitId(anchorFor(useChatStore.getState().pairs, newChatroomId));
   };
 
   // Double-clicking a divider evens out the two panes beside it. The library's hit area is wider than the

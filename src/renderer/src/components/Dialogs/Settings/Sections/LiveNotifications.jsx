@@ -2,19 +2,22 @@ import clsx from "clsx";
 import { Toggle } from "@carbon/react";
 import { isLiveNotificationEnabled, setLiveNotification } from "../../../../utils/liveNotifications";
 
-// `rooms` is the `{ id, name }` roster the main window passes when it opens this dialog.
+// `rooms` is the `{ id, ids, name }` tab roster the main window passes when it opens this dialog.
 const LiveNotificationsSection = ({ settingsData, rooms = [] }) => {
   return (
     <div className="settingsContentSection">
       <div className="settingsSectionHeader">
         <h4>Live Notifications</h4>
-        <p>Get a desktop notification when a streamer goes live. You can also right-click a tab to change this.</p>
+        <p>
+          Get a desktop notification when a streamer goes live. Twitch channels are checked once a minute. You can also
+          right-click a tab to change this.
+        </p>
       </div>
 
       <div className="settingsItems">
         {rooms.length === 0 && <p>No chatrooms added.</p>}
         {rooms.map((room) => {
-          const enabled = isLiveNotificationEnabled(settingsData?.liveNotifications, room.id);
+          const enabled = isLiveNotificationEnabled(settingsData?.liveNotifications, room.ids);
           const toggleId = `settings-live-${String(room.id).replace(/[^A-Za-z0-9_-]/g, "_")}`;
           return (
             <div className="settingsItem" key={room.id}>
@@ -30,7 +33,7 @@ const LiveNotificationsSection = ({ settingsData, rooms = [] }) => {
                   hideLabel
                   toggled={enabled}
                   onToggle={(checked) =>
-                    setLiveNotification(room.id, checked).catch((error) =>
+                    setLiveNotification(room.ids, checked).catch((error) =>
                       console.error("Failed to update live notification setting:", error),
                     )
                   }

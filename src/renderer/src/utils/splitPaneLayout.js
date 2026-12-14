@@ -2,7 +2,32 @@
 // panel group. A layout is { keys, sizes }: keys[0] is MAIN_PANE_KEY and the rest are paneKey(roomId).
 
 export const MAIN_PANE_KEY = "main";
-export const paneKey = (chatroomId) => `split-${chatroomId}`;
+
+// Rooms are identified by id in the store (a number for Kick, 'twitch:<id>' for Twitch) and by a
+// namespaced key wherever a view is persisted, so a Kick channel and a Twitch channel never collide.
+export const isTwitchRoomId = (id) => typeof id === "string" && id.startsWith("twitch:");
+
+// 'kick:<id>' or 'twitch:<id>'; null for anything that is not a room, such as the mentions view.
+export const roomKey = (id) => {
+  if (isTwitchRoomId(id)) return id;
+  return typeof id === "number" || (typeof id === "string" && /^\d+$/.test(id)) ? `kick:${id}` : null;
+};
+
+export const paneKey = (chatroomId) => `split-${roomKey(chatroomId)}`;
+
+// The id of the room stored under a persisted `key`, if it still exists.
+export const roomIdForKey = (chatrooms, key) =>
+  key == null ? undefined : (chatrooms || []).find((room) => roomKey(room.id) === key)?.id;
+
+// A Twitch room paired with a Kick room in a combined view has no tab or pane of its own: the Kick room
+// ("anchor") shows both. Resolves an id to the one that is shown.
+export const anchorFor = (pairs, id) => {
+  if (!isTwitchRoomId(id)) return id;
+  return (pairs || []).find((pair) => pair.combined && pair.twitchId === id)?.kickId ?? id;
+};
+
+// Telemetry only ever names Kick rooms; a Twitch room reports as a bare platform.
+export const telemetryRoomId = (id) => (isTwitchRoomId(id) ? "twitch" : id);
 
 // Narrowest a pane may get before the pane area scrolls sideways instead.
 export const MIN_PANE_WIDTH_PX = 200;
@@ -87,19 +112,23 @@ export const minPaneSizePercent = (groupWidth, count, handleWidth) => {
 
 const LAYOUT_STORAGE_KEY = "splitPaneLayout";
 
-// { mainChatroomId, keys, sizes } saved by the chat page, or null.
+// { mainChatroomKey, keys, sizes } saved by the chat page, or null. Layouts saved before Twitch rooms
+// existed name Kick rooms by bare number ('split-12', mainChatroomId); they read back as 'kick:12'.
 export const readSavedLayout = () => {
   try {
     const saved = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY));
     if (!Array.isArray(saved?.keys) || !Array.isArray(saved?.sizes) || saved.keys.length !== saved.sizes.length) {
       return null;
     }
-    return saved;
+    const keys = saved.keys.map((key) => (typeof key === "string" ? key.replace(/^split-(\d+)$/, "split-kick:$1") : key));
+    const mainChatroomKey = typeof saved.mainChatroomKey === "string" ? saved.mainChatroomKey : roomKey(saved.mainChatroomId);
+    return { mainChatroomKey, keys, sizes: saved.sizes };
   } catch {
     return null;
   }
 };
 
+// `mainChatroomId` is the main panel's room id, or null/'mentions' when it shows no room.
 export const saveLayout = (mainChatroomId, layout) => {
-  localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify({ mainChatroomId, ...layout }));
+  localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify({ mainChatroomKey: roomKey(mainChatroomId), ...layout }));
 };

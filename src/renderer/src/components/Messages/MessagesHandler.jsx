@@ -1,12 +1,16 @@
-import { memo, useMemo, useEffect, useState, useRef, useCallback } from "react";
+import { memo, useMemo, useEffect, useLayoutEffect, useState, useRef, useCallback } from "react";
 import { Button } from "@carbon/react";
 import { Virtuoso } from "react-virtuoso";
 import useChatStore from "../../providers/ChatProvider";
+import clsx from "clsx";
 import Message from "./Message";
+import TwitchMessage, { isTwitchHighlighted, isTwitchRow } from "./TwitchMessage";
+import { isTwitchId, twitchId as toTwitchId } from "../../providers/twitchMessages";
 import { ArrowDownIcon } from "@phosphor-icons/react";
 import { DEFAULT_SCROLL_SEEK_VELOCITY } from "@utils/constants";
 import { isHighlightedMessage, isOwnMessage } from "../../utils/messageIdentity";
 import { computeMarkerBuckets, markerTrackStyle } from "../../utils/messageMarkers";
+import { readSilencedUserIds } from "../../utils/chatRates";
 import { createKickTalkBadgeMap, getKickTalkBadgesForUsername } from "@utils/kickTalkBadges";
 
 const DONATOR_BADGE = Object.freeze([
@@ -16,6 +20,23 @@ const DONATOR_BADGE = Object.freeze([
   },
 ]);
 
+// Settings > Chat Events keys for Twitch notice types; other notices (announcements, bits badges...) always show.
+const TWITCH_SUB_NOTICES = new Set([
+  "sub",
+  "resub",
+  "sub_gift",
+  "community_sub_gift",
+  "gift_paid_upgrade",
+  "prime_paid_upgrade",
+  "pay_it_forward",
+]);
+const twitchVisibilityKey = (type) => {
+  if (TWITCH_SUB_NOTICES.has(type)) return "subscriptions";
+  if (type === "raid" || type === "unraid") return "raids";
+  if (type === "stream_live" || type === "stream_end") return "streamStatus";
+  return null;
+};
+
 // Carbon passes the icon class and aria-hidden; the button's text names it.
 const ScrollToBottomIcon = (props) => <ArrowDownIcon size={16} weight="bold" {...props} />;
 
@@ -24,6 +45,15 @@ const ChatHeaderSpacer = () => <div className="chatHeaderSpacer" aria-hidden="tr
 
 // The composer overlays the bottom of the list; this keeps the newest message reachable above it.
 const ChatComposerSpacer = () => <div className="chatComposerSpacer" aria-hidden="true" />;
+
+// Combined view: a platform-colored left edge marks every row; screen readers get the platform name.
+// Outside the combined view rows render unwrapped.
+const SourceRow = ({ source, children }) => (
+  <div className={clsx("pairedRow", source === "twitch" ? "pairedRowTwitch" : "pairedRowKick")} data-source={source}>
+    <span className="cds--visually-hidden">{source === "twitch" ? "Twitch: " : "Kick: "}</span>
+    {children}
+  </div>
+);
 
 const ScrollSeekPlaceholder = ({ height = 48 }) => (
   <div
@@ -63,9 +93,18 @@ const ScrollSeekPlaceholder = ({ height = 48 }) => (
   </div>
 );
 
+// Count only committed virtual rows, not items handed to Virtuoso or placeholder renders.
+const MeasuredRow = ({ meter, arrival, children }) => {
+  useLayoutEffect(() => meter.mount(arrival), [meter, arrival]);
+  return children;
+};
+
+const followLatest = () => "auto";
+
 const MessagesHandler = memo(
   ({
     messages,
+    meter,
     chatroomId,
     slug,
     allStvEmotes,
@@ -76,22 +115,58 @@ const MessagesHandler = memo(
     username,
     userId,
     donators,
+    twitchRoom,
+    paired = false,
   }) => {
     const virtuosoRef = useRef(null);
     const chatContainerRef = useRef(null);
-    const [silencedUserIds, setSilencedUserIds] = useState(new Set());
-    const [atBottom, setAtBottom] = useState(true);
+    const [silencedUserIds, setSilencedUserIds] = useState(readSilencedUserIds);
     const [isPaused, setIsPaused] = useState(false);
     const [railHeight, setRailHeight] = useState(0);
     const currentUser = useChatStore((state) => state.currentUser);
 
+    // Kick ids are numbers, Twitch ids are 'twitch:<broadcasterId>' strings. A list shows the Kick room named by
+    // chatroomId and/or one Twitch room (a paired one, or a Twitch-only list whose chatroomId is the Twitch id);
+    // the two id spaces never compare against each other.
+    const twitchOnly = isTwitchId(chatroomId);
+    const twitchId = twitchOnly ? chatroomId : twitchRoom?.id;
+    const kickId = twitchOnly ? null : chatroomId;
+    const twitchBadges = useChatStore((state) => (twitchId ? state.twitchBadges?.[twitchId] : undefined));
+    const twitchAccountId = useChatStore((state) => state.twitchStatus?.account?.id ?? null);
+    const twitchOwnId = twitchAccountId ? toTwitchId(twitchAccountId) : null;
+
     const eventVisibility = settings?.chatrooms?.eventVisibility;
+
+    useLayoutEffect(() => {
+      if (!meter) return;
+      const sync = () => meter.setPaused(isPaused || document.hidden);
+      sync();
+      document.addEventListener("visibilitychange", sync);
+      return () => document.removeEventListener("visibilitychange", sync);
+    }, [meter, isPaused]);
+
+    useLayoutEffect(() => meter?.watch(useChatStore, chatroomId, paired ? twitchId : null, silencedUserIds),
+      [meter, chatroomId, paired, twitchId, silencedUserIds]);
+
+    useEffect(() => () => {
+      if (useChatStore.getState().isChatroomPaused?.[chatroomId]) {
+        useChatStore.getState().handleChatroomPause(chatroomId, false);
+      }
+    }, [chatroomId]);
 
     const filteredMessages = useMemo(() => {
       if (!messages?.length) return [];
 
       return messages.filter((message) => {
-        if (message?.chatroom_id != chatroomId) return false;
+        // Twitch rows carry no Kick metadata or Kick silencing; the store already drops muted senders. Their event
+        // rows follow the same Chat Events settings as Kick's.
+        if (isTwitchRow(message)) {
+          if (twitchId == null || message?.chatroom_id !== twitchId) return false;
+          const key = twitchVisibilityKey(message.notice?.type);
+          return !key || eventVisibility?.[key] !== false;
+        }
+
+        if (kickId == null || message?.chatroom_id != kickId) return false;
 
         let metadata = {};
         if (typeof message?.metadata === "string") {
@@ -150,7 +225,7 @@ const MessagesHandler = memo(
 
         return message?.sender?.id && !silencedUserIds.has(message?.sender?.id);
       });
-    }, [messages, chatroomId, silencedUserIds, eventVisibility]);
+    }, [messages, kickId, twitchId, silencedUserIds, eventVisibility]);
 
     const kickTalkBadgeMap = useMemo(() => createKickTalkBadgeMap(kickTalkBadges), [kickTalkBadges]);
 
@@ -184,10 +259,10 @@ const MessagesHandler = memo(
       const exitThreshold = Math.max(Math.floor(resolvedScrollSeekVelocity * 0.6), 60);
 
       return {
-        enter: (velocity) => Math.abs(velocity) > resolvedScrollSeekVelocity,
-        exit: (velocity) => Math.abs(velocity) < exitThreshold,
+        enter: (velocity) => isPaused && Math.abs(velocity) > resolvedScrollSeekVelocity,
+        exit: (velocity) => !isPaused || Math.abs(velocity) < exitThreshold,
       };
-    }, [resolvedScrollSeekVelocity]);
+    }, [resolvedScrollSeekVelocity, isPaused]);
 
     const virtuosoComponents = useMemo(
       () =>
@@ -201,21 +276,38 @@ const MessagesHandler = memo(
     // and the store identity (own ticks), recomputed only when the visible
     // list or identity inputs change — no scroll subscriptions. Positions
     // are index-based; see utils/messageMarkers for the approximation note.
+    // Rows are immutable. Recheck phrases and identities only for new/edited rows
+    // or when the highlighting rules change, not for the whole history on each frame.
+    const markersFor = useMemo(() => {
+      const cache = new WeakMap();
+      const identity = { username, userId, notifications: settings?.notifications };
+      return (message) => {
+        let flags = cache.get(message);
+        if (flags === undefined) {
+          const twitch = isTwitchRow(message);
+          const mention = twitch
+            ? isTwitchHighlighted(message, identity.notifications, twitchOwnId)
+            : isHighlightedMessage(message, identity);
+          const own = twitch
+            ? twitchOwnId && message.type !== "system" && message.sender?.id === twitchOwnId
+            : isOwnMessage(message, currentUser);
+          flags = (mention ? 1 : 0) | (own ? 2 : 0);
+          cache.set(message, flags);
+        }
+        return flags;
+      };
+    }, [username, userId, settings?.notifications, currentUser, twitchOwnId]);
+
     const markerBuckets = useMemo(() => {
       if (!filteredMessages.length) return [];
-
       const entries = [];
       filteredMessages.forEach((message, index) => {
-        if (isHighlightedMessage(message, { username, userId, notifications: settings?.notifications })) {
-          entries.push({ index, kind: "mention" });
-        }
-        if (isOwnMessage(message, currentUser)) {
-          entries.push({ index, kind: "own" });
-        }
+        const flags = markersFor(message);
+        if (flags & 1) entries.push({ index, kind: "mention" });
+        if (flags & 2) entries.push({ index, kind: "own" });
       });
-
       return computeMarkerBuckets(entries, filteredMessages.length, railHeight);
-    }, [filteredMessages, username, userId, settings?.notifications, currentUser, railHeight]);
+    }, [filteredMessages, markersFor, railHeight]);
 
     const mentionColor = settings?.notifications?.backgroundRgba;
     const scrollbarMarkerStyle = useMemo(
@@ -236,66 +328,55 @@ const MessagesHandler = memo(
       return () => observer.disconnect();
     }, []);
 
-    useEffect(() => {
-      if (filteredMessages.length > 0 && !isPaused) {
-        virtuosoRef.current?.scrollToIndex({
-          index: filteredMessages.length - 1,
-          behavior: "instant",
-          align: "end",
-        });
-      }
-    }, [chatroomId]);
-
-    useEffect(() => {
-      if (virtuosoRef.current && atBottom) {
-        setTimeout(() => {
-          virtuosoRef.current?.scrollToIndex({
-            index: filteredMessages.length - 1,
-            align: "start",
-            behavior: "instant",
-          });
-        }, 0);
-      }
-    }, [filteredMessages, atBottom]);
-
+    const lastScrollTop = useRef(0);
     const handleScroll = useCallback(
       (e) => {
-        if (!e?.target) return;
-        const { scrollHeight, scrollTop, clientHeight } = e.target;
-        const isNearBottom = scrollHeight - scrollTop - clientHeight < 250;
-
-        setAtBottom(isNearBottom);
-
-        if (isNearBottom !== !isPaused) {
-          setIsPaused(!isNearBottom);
-          useChatStore.getState().handleChatroomPause(chatroomId, !isNearBottom);
+        const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
+        const movedUp = scrollTop < lastScrollTop.current;
+        lastScrollTop.current = scrollTop;
+        // A whole batch can land between a follow scroll and its scroll event.
+        // Distance alone would mistake the growing list for a reader scrolling up.
+        if (!isPaused && !movedUp) return;
+        const pause = scrollHeight - scrollTop - clientHeight >= 250;
+        if (pause !== isPaused) {
+          setIsPaused(pause);
+          useChatStore.getState().handleChatroomPause(chatroomId, pause);
         }
       },
       [chatroomId, isPaused],
     );
 
-    const togglePause = () => {
-      const newPausedState = !isPaused;
-      setIsPaused(newPausedState);
-      useChatStore.getState().handleChatroomPause(chatroomId, newPausedState);
-
-      if (!newPausedState && filteredMessages?.length) {
-        virtuosoRef.current?.scrollToIndex({
-          index: filteredMessages.length - 1,
-          behavior: "instant",
-          align: "end",
-        });
-        setAtBottom(true);
-      }
+    const resume = () => {
+      setIsPaused(false);
+      useChatStore.getState().handleChatroomPause(chatroomId, false);
+      if (filteredMessages.length) virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end" });
     };
+
+    const wrapRow = useCallback((row, source, arrival) => {
+      const content = paired ? <SourceRow source={source}>{row}</SourceRow> : row;
+      return meter ? <MeasuredRow meter={meter} arrival={arrival}>{content}</MeasuredRow> : content;
+    }, [meter, paired]);
 
     const itemContent = useCallback(
       (index, message) => {
+        if (isTwitchRow(message)) {
+          const twitchRow = (
+            <TwitchMessage
+              key={message?.id}
+              message={message}
+              room={twitchRoom}
+              badges={twitchBadges}
+              settings={settings}
+            />
+          );
+          return wrapRow(twitchRow, "twitch", message.arrival);
+        }
+
         const usernameKey = message?.sender?.username?.toLowerCase();
         const messageKickTalkBadges = getKickTalkBadgesForUsername(kickTalkBadgeMap, message?.sender?.username);
         const messageDonatorBadges = usernameKey ? donatorBadgeMap.get(usernameKey) : undefined;
 
-        return (
+        const kickRow = (
           <Message
             key={message?.id}
             data-message-id={message.id}
@@ -312,8 +393,12 @@ const MessagesHandler = memo(
             userId={userId}
           />
         );
+        return wrapRow(kickRow, "kick", message.arrival);
       },
       [
+        wrapRow,
+        twitchRoom,
+        twitchBadges,
         chatroomId,
         slug,
         subscriberBadges,
@@ -328,24 +413,9 @@ const MessagesHandler = memo(
     );
 
     useEffect(() => {
-      const loadSilencedUsers = () => {
-        try {
-          const storedUsers = JSON.parse(localStorage.getItem("silencedUsers") || "{}");
-          const userIds = storedUsers?.data?.map((user) => user.id) || [];
-          setSilencedUserIds(new Set(userIds));
-        } catch (error) {
-          console.error("[MessagesHandler]: Error loading silenced users:", error);
-          setSilencedUserIds(new Set());
-        }
+      const handleStorageChange = ({ key }) => {
+        if (key === "silencedUsers" || key === null) setSilencedUserIds(readSilencedUserIds());
       };
-
-      const handleStorageChange = (e) => {
-        if (e.key === "silencedUsers") {
-          loadSilencedUsers();
-        }
-      };
-
-      loadSilencedUsers();
       window.addEventListener("storage", handleStorageChange);
 
       return () => {
@@ -355,13 +425,20 @@ const MessagesHandler = memo(
 
     const computeItemKey = useCallback(
       (index, message) => {
+        // Platform-scoped, so a Kick id and a Twitch id can never share a key.
+        if (isTwitchRow(message)) return `twitch-${message?.chatroom_id}-${message?.id ?? index}`;
         return `${message?.id || index}-${chatroomId}`;
       },
       [chatroomId],
     );
 
     return (
-      <div className="chatContainer" style={{ height: "100%", flex: 1 }} ref={chatContainerRef} data-chatroom-id={chatroomId}>
+      <div
+        className="chatContainer"
+        style={{ height: "100%", flex: 1 }}
+        ref={chatContainerRef}
+        data-chatroom-id={chatroomId}
+        data-twitch-room-id={twitchId && twitchId !== chatroomId ? twitchId : undefined}>
         <Virtuoso
           ref={virtuosoRef}
           className="chatMessageScroller"
@@ -369,9 +446,8 @@ const MessagesHandler = memo(
           itemContent={itemContent}
           computeItemKey={computeItemKey}
           onScroll={handleScroll}
-          followOutput={isPaused ? false : "smooth"}
-          initialTopMostItemIndex={filteredMessages?.length - 1}
-          atBottomThreshold={100}
+          followOutput={isPaused ? false : followLatest}
+          initialTopMostItemIndex={{ index: "LAST", align: "end" }}
           overscan={8}
           increaseViewportBy={{ top: 0, bottom: 120 }}
           scrollSeekConfiguration={scrollSeekConfiguration || undefined}
@@ -385,13 +461,13 @@ const MessagesHandler = memo(
           }}
         />
 
-        {!atBottom && (
+        {isPaused && (
           <Button
             className="scrollToBottomBtn"
             kind="secondary"
             size="sm"
             renderIcon={ScrollToBottomIcon}
-            onClick={togglePause}>
+            onClick={resume}>
             Scroll to bottom
           </Button>
         )}

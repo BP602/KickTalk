@@ -118,6 +118,17 @@
     @include theme.slider-track;
   }
 
+  // Keep the track still while dragging between names of different lengths.
+  &.namedValues {
+    .cds--slider__range-label {
+      display: none;
+    }
+
+    .settingsCarbonSliderValue {
+      min-inline-size: 9ch;
+    }
+  }
+
   // Re-enable Carbon's track tick at the setting's default instead of the midpoint.
   &.hasDefault .cds--slider .cds--slider__track::before {
     content: "";
@@ -131,4 +142,50 @@
   text-align: end;
   font-size: var(--type-caption);
   opacity: 0.7;
+}
+
+.settingsAccount {
+  padding: var(--space-03);
+  border: 1px solid var(--settings-hairline);
+  border-radius: var(--radius-02);
+  display: grid;
+  gap: var(--space-02);
+  font-size: var(--type-body);
+
+  p {
+    color: var(--cds-text-secondary);
+    overflow-wrap: anywhere;
+  }
+
+  p.settingsAccountError {
+    color: var(--cds-text-error);
+  }
+
+  a {
+    color: var(--text-accent);
+
+    &:hover {
+      color: var(--text-primary);
+    }
+  }
+}
+
+.settingsAccountRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-02) var(--space-03);
+
+  h5 {
+    margin-bottom: var(--space-01);
+    font-size: var(--type-body);
+    font-weight: 600;
+  }
+}
+
+.settingsAccountSetup {
+  display: grid;
+  gap: var(--space-02);
+  justify-items: start;
 }

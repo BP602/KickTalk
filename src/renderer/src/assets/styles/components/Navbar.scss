@@ -76,12 +76,15 @@
       position: relative;
 
       .streamerInfo {
-        > span:first-of-type {
+        .tabName {
           display: none;
         }
 
+        .tabIdentity {
+          margin-inline-end: 0;
+        }
+
         .profileImage {
-          margin-right: 0;
           width: 24px;
           height: 24px;
         }
@@ -230,13 +233,56 @@
       }
     }
 
+    .tabIdentity {
+      position: relative;
+      display: flex;
+      flex: none;
+      margin-inline-end: var(--space-02);
+
+      &:empty {
+        display: none;
+      }
+
+      &:has(> .profileImage) .tabPlatformLogos {
+        position: absolute;
+        inset: auto 0 0;
+        min-inline-size: 0;
+        border-radius: 2px;
+        background: rgb(0 0 0 / 0.55);
+      }
+    }
+
+    .tabPlatformLogos {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-inline-size: 20px;
+      gap: 1px;
+      visibility: hidden;
+      pointer-events: none;
+      z-index: 1;
+    }
+
     .profileImage {
+      display: block;
+      inline-size: 20px;
+      block-size: 20px;
+      object-fit: cover;
       transition: filter 0.2s ease-in-out, opacity 0.2s ease-in-out;
     }
 
-    > span:first-of-type {
+    .tabName {
       color: var(--cds-text-primary);
       transition: color 0.2s ease-in-out;
+    }
+  }
+
+  &:is(:hover, :focus-visible) .tabPlatformLogos {
+    visibility: visible;
+
+    .platformLogo {
+      color: var(--platform-logo-color);
+      opacity: 0.72;
     }
   }
 
@@ -246,17 +292,10 @@
       opacity: 0.45;
     }
 
-    &:not(:hover, :focus-within) .streamerInfo > span:first-of-type {
+    &:not(:hover, :focus-within) .tabName {
       color: var(--cds-text-secondary);
     }
   }
-}
-
-.profileImage {
-  margin-right: var(--space-02);
-  width: 20px;
-  height: 20px;
-  object-fit: cover;
 }
 
 .navbarDialog {
@@ -309,6 +348,116 @@
   .navbarDialogBtn {
     width: 100%;
     max-width: none;
+  }
+
+  .navbarMatchStatus,
+  .navbarPairChoice,
+  .navbarPairLayout {
+    color: var(--cds-text-secondary);
+    font-size: var(--type-body);
+  }
+
+  .navbarMatchStatus {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-02);
+
+    strong {
+      flex: none;
+      color: var(--cds-text-primary);
+    }
+
+    .navbarMatchDot {
+      flex: none;
+      align-self: center;
+      inline-size: 6px;
+      block-size: 6px;
+      border-radius: 50%;
+      background: var(--cds-icon-secondary);
+    }
+
+    &[data-state="checking"] .navbarMatchDot,
+    &[data-state="available"] .navbarMatchDot {
+      background: var(--cds-support-success);
+    }
+
+    &[data-state="unavailable"] .navbarMatchDot {
+      background: var(--cds-support-warning);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      &[data-state="checking"] .navbarMatchDot {
+        animation: navbarMatchPulse 1s ease-in-out infinite alternate;
+      }
+    }
+  }
+
+  .navbarPairChoice {
+    display: grid;
+    gap: var(--space-02);
+
+    select {
+      width: 100%;
+      padding: var(--space-02);
+      background-color: var(--cds-field);
+      color: var(--cds-text-primary);
+      border: 0;
+      border-bottom: 1px solid var(--cds-border-strong);
+    }
+  }
+
+  .navbarPairLayout {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    min-inline-size: 0;
+    gap: var(--space-02);
+
+    legend {
+      margin-bottom: var(--space-02);
+    }
+
+    label {
+      display: flex;
+      align-items: center;
+      gap: var(--space-03);
+      padding: var(--space-02) var(--space-03);
+      border: 1px solid var(--cds-border-subtle);
+      cursor: pointer;
+
+      &:has(:checked) {
+        background: var(--cds-layer-selected);
+        border-color: var(--cds-border-interactive);
+      }
+
+      &:has(:focus-visible) {
+        outline: 2px solid var(--cds-focus);
+        outline-offset: -2px;
+      }
+
+      > svg {
+        flex: none;
+        color: var(--cds-icon-primary);
+      }
+
+      > span {
+        display: grid;
+        gap: 2px;
+      }
+
+      strong {
+        color: var(--cds-text-primary);
+      }
+    }
+
+    &:disabled label {
+      cursor: default;
+    }
+  }
+}
+
+@keyframes navbarMatchPulse {
+  to {
+    opacity: 0.35;
   }
 }
 

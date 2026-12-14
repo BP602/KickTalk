@@ -1,0 +1,490 @@
+import {
+  appendTwitchMessage,
+  createTwitchModeration,
+  isTwitchId,
+  mergeTwitchHistory,
+  normalizeTwitchNotification,
+  stageTwitchMessage,
+  twitchId,
+  twitchMentionType,
+  twitchNotice,
+} from "./twitchMessages.js";
+import { announceWentLive, isPartnerLive } from "../utils/liveNotifications";
+
+const initialStatus = { configured: false, account: null, pending: false, sessionOnly: false };
+const changedAccount = () => ({ ok: false, reason: "account_changed" });
+const LOGIN = /^[a-z0-9_]{1,25}$/;
+const HISTORY_LIMIT = 100;
+// Expected outcomes that are not failures: the user has not opted in, or the room or account went away.
+const QUIET_HISTORY = new Set(["disabled", "unauthenticated", "room_closed", "account_changed"]);
+const GAP_NOTICE = "Twitch chat was interrupted. Some messages may have been missed.";
+
+function omitTwitchRoomData(state, ids, { keepConnection = false, keepDrafts = false } = {}) {
+  const patch = {};
+  const matches = ids ? (id) => ids.has(id) : isTwitchId;
+  const fields = keepConnection
+    ? ["messages", "mentions"]
+    : ["messages", "mentions", "twitchStates", "twitchBadges", "twitchStvEmotes"];
+  for (const field of fields) {
+    const entries = state[field];
+    let next = entries;
+    for (const id of Object.keys(entries)) {
+      if (!matches(id)) continue;
+      if (next === entries) next = { ...entries };
+      delete next[id];
+    }
+    if (next !== entries) patch[field] = next;
+  }
+  if (!keepDrafts) {
+    let drafts = state.draftMessages;
+    for (const id of drafts.keys()) {
+      if (!matches(id)) continue;
+      if (drafts === state.draftMessages) drafts = new Map(drafts);
+      drafts.delete(id);
+    }
+    if (drafts !== state.draftMessages) patch.draftMessages = drafts;
+  }
+  return patch;
+}
+
+function patchRoomMetadata(state, roomId, resolved) {
+  const index = state.chatrooms.findIndex((room) => room.id === roomId);
+  if (index === -1) return state;
+  const room = state.chatrooms[index];
+  const { login, displayName, avatar, title, viewers, live } = resolved;
+  // `customDisplayName` marks a deliberate rename; rooms saved before the marker are
+  // inferred once: a name that is not the old login (any case) was chosen by the user.
+  const custom =
+    room.customDisplayName ?? (!!room.displayName && room.displayName.toLowerCase() !== room.username?.toLowerCase());
+  const next = {
+    username: login,
+    slug: login,
+    avatar,
+    title,
+    viewers,
+    live,
+    customDisplayName: custom,
+    displayName: custom ? room.displayName : displayName || login,
+  };
+  if (Object.entries(next).every(([key, value]) => room[key] === value)) return state;
+  const chatrooms = state.chatrooms.slice();
+  chatrooms[index] = { ...room, ...next };
+  return { chatrooms };
+}
+
+function replaceRows(state, roomId, rows) {
+  return { messages: { ...state.messages, [roomId]: rows } };
+}
+
+function editNotices(state, roomId, noticeIds, content) {
+  const rows = state.messages[roomId];
+  if (!rows) return state;
+  let next = rows;
+  rows.forEach((row, index) => {
+    if (!noticeIds.includes(row.id) || row.content === content) return;
+    if (next === rows) next = rows.slice();
+    next[index] = { ...row, content };
+  });
+  return next === rows ? state : replaceRows(state, roomId, next);
+}
+
+const restoredNotice = (count) =>
+  count
+    ? `Twitch chat was interrupted. Restored ${count} missed ${count === 1 ? "message" : "messages"} from chat history.`
+    : "Twitch chat was interrupted. Chat history found no missed messages.";
+
+export function createTwitchSlice(set, get) {
+  let active;
+  // Twitch room id -> last broadcast announced as "went live", so repeated reports stay silent.
+  const announcedStreams = new Map();
+
+  const isCurrent = (transport, lease, account) =>
+    active === transport && transport.account === account && transport.rooms.get(lease.room.id) === lease;
+
+  // Loads recent history (main only answers when the user opted in) and merges it in time order. `gap` is a
+  // reconnect window: only the missed span is fetched and its notice reports whether history covered it.
+  function loadHistory(transport, lease, gap = null) {
+    const account = transport.account;
+    const epoch = lease.sendEpoch;
+    const { id, broadcasterId } = lease.room;
+    const login = String(lease.room.username || lease.room.slug || "").toLowerCase();
+    if (!LOGIN.test(login)) return;
+    const now = Math.max(Date.now(), (gap?.from ?? 0) + 1);
+    const limit = gap ? Math.min(HISTORY_LIMIT, (Math.ceil((now - gap.from) / 1000) + 1) * 10) : HISTORY_LIMIT;
+    const query = { broadcasterId, login, limit, ...(gap && { after: gap.from, before: now }) };
+    void transport.bridge.history(query).then(
+      (result) => {
+        if (!isCurrent(transport, lease, account) || lease.sendEpoch !== epoch) return;
+        set((state) => {
+          if (state.twitchStates[id]?.state === "disconnected") return state;
+          if (!result?.ok) {
+            if (gap || QUIET_HISTORY.has(result?.reason)) return state;
+            return appendTwitchMessage(state, lease.room, twitchNotice(id, "Twitch chat history is unavailable."));
+          }
+          const rows = [];
+          for (const event of result.events) {
+            const normalized = normalizeTwitchNotification(event, id, state);
+            const row = normalized && transport.moderation.accept(state, normalized);
+            if (row) rows.push({ ...row, isRead: true, is_old: true });
+          }
+          let next = state;
+          const apply = (change) => {
+            if (change && change !== next) next = { ...next, ...change };
+          };
+          const { patch, added } = mergeTwitchHistory(next, lease.room, rows);
+          apply(patch);
+          if (gap) {
+            // A full page may have cut off older missed messages; then the original notice stays.
+            if (!result.incomplete && !result.truncated)
+              apply(editNotices(next, id, gap.notices, restoredNotice(added)));
+          } else if (result.incomplete) {
+            apply(appendTwitchMessage(next, lease.room, twitchNotice(id, "Twitch chat history may be incomplete.")));
+          }
+          return next.messages === state.messages ? state : { messages: next.messages };
+        });
+      },
+      () => {
+        if (gap || !isCurrent(transport, lease, account) || lease.sendEpoch !== epoch) return;
+        set((state) =>
+          state.twitchStates[id]?.state === "disconnected"
+            ? state
+            : appendTwitchMessage(state, lease.room, twitchNotice(id, "Twitch chat history is unavailable.")),
+        );
+      },
+    );
+  }
+
+  function hydrate(transport, lease) {
+    const account = transport.account;
+    const revision = ++lease.hydration;
+    const { broadcasterId, id } = lease.room;
+    const current = () => isCurrent(transport, lease, account) && lease.hydration === revision;
+    // History waits for the lookup so a renamed channel is requested by its current login.
+    void transport.bridge
+      .resolve({ id: broadcasterId })
+      .then(
+        (resolved) => {
+          if (current() && resolved?.id === broadcasterId) set((state) => patchRoomMetadata(state, id, resolved));
+        },
+        () => {},
+      )
+      .then(() => {
+        if (current()) loadHistory(transport, lease);
+      });
+    void transport.bridge.badges(broadcasterId).then(
+      (badges) => {
+        if (current()) set((state) => ({ twitchBadges: { ...state.twitchBadges, [id]: badges } }));
+      },
+      () => {},
+    );
+    // 7TV global and channel sets for the Twitch account, as Kick rooms keep theirs in `channel7TVEmotes`.
+    if (transport.stv)
+      void transport.stv.getChannelEmotes(broadcasterId, "twitch").then(
+        (sets) => {
+          if (current() && Array.isArray(sets))
+            set((state) => ({ twitchStvEmotes: { ...state.twitchStvEmotes, [id]: sets } }));
+        },
+        () => {},
+      );
+  }
+
+  function onEvent(transport, message) {
+    if (active !== transport || !transport.account) return;
+    if (message.kind === "history") {
+      for (const lease of transport.rooms.values()) loadHistory(transport, lease);
+      return;
+    }
+    const roomId = twitchId(message.broadcasterId);
+    const lease = transport.rooms.get(roomId);
+    if (!lease) return;
+
+    if (message.kind === "state") {
+      let notice;
+      if (message.state === "disconnected") {
+        lease.sendEpoch++;
+        lease.gap = null;
+      } else if (message.gap) {
+        notice = twitchNotice(roomId, GAP_NOTICE);
+        // Several drops before a reconnect form one window, from the last moment the room was known live.
+        lease.gap = {
+          from: lease.gap?.from ?? lease.liveAt ?? Date.now(),
+          notices: [...(lease.gap?.notices ?? []), notice.id],
+        };
+      } else if (message.state === "connected") {
+        lease.liveAt = Date.now();
+        if (lease.gap) {
+          const gap = lease.gap;
+          lease.gap = null;
+          loadHistory(transport, lease, gap);
+        }
+      }
+      set((state) => {
+        const patch = {
+          twitchStates: { ...state.twitchStates, [roomId]: message },
+          ...(message.state === "disconnected" &&
+            omitTwitchRoomData(state, new Set([roomId]), {
+              keepConnection: true,
+              keepDrafts: true,
+            })),
+        };
+        if (notice) Object.assign(patch, appendTwitchMessage(state, lease.room, notice));
+        return patch;
+      });
+      return;
+    }
+
+    if (message.kind === "stream") {
+      if (typeof message.live !== "boolean") return;
+      const before = get();
+      const previousRoom = before.chatrooms.find((entry) => entry.id === roomId);
+      set((state) => {
+        const room = state.chatrooms.find((entry) => entry.id === roomId);
+        if (!room) return state;
+        const live = message.live;
+        // Offline rooms keep their last title and show no viewer count, as on resolve.
+        const next = live ? { live, title: message.title ?? room.title, viewers: message.viewers } : { live };
+        if (Object.entries(next).every(([key, value]) => room[key] === value) && (live || room.viewers === undefined)) {
+          return state;
+        }
+        const chatrooms = state.chatrooms.map((entry) => {
+          if (entry !== room) return entry;
+          const patched = { ...entry, ...next };
+          if (!live) delete patched.viewers;
+          return patched;
+        });
+        // Only a change from a known status is an event; the first report just fills in the room.
+        if (typeof room.live !== "boolean" || room.live === live) return { chatrooms };
+        const row = twitchNotice(roomId, live ? "Stream started" : "Stream ended");
+        row.notice = { type: live ? "stream_live" : "stream_end", shared: false, system: "", text: "" };
+        if (live && next.title) row.notice.title = next.title;
+        return { chatrooms, ...appendTwitchMessage({ ...state, chatrooms }, lease.room, row) };
+      });
+      if (message.live && previousRoom) {
+        announceWentLive({
+          previousRoom,
+          livestream: { id: message.streamId, created_at: message.startedAt, session_title: message.title },
+          announced: announcedStreams,
+          partnerLive: isPartnerLive(before, roomId),
+        }).catch((error) => console.error("[LiveNotification]: Failed to announce Twitch stream:", error));
+      }
+      return;
+    }
+
+    if (message.kind !== "notification") return;
+    lease.liveAt = Date.now();
+    set((state) => {
+      if (state.twitchStates[roomId]?.state === "disconnected") return state;
+      if (message.type !== "channel.chat.message" && message.type !== "channel.chat.notification") {
+        return transport.moderation.event(state, roomId, message);
+      }
+      const rows = state.messages[roomId];
+      const index = rows?.findIndex((row) => row.id === message.event?.message_id) ?? -1;
+      const existing = index === -1 ? null : rows[index];
+      if (existing && !existing.awaitingEcho) return state;
+      const normalized = normalizeTwitchNotification(message, roomId, state);
+      if (!normalized) return state;
+      const row = transport.moderation.accept(state, normalized);
+      if (!row) return state;
+      if (existing) {
+        const next = rows.slice();
+        next[index] = { ...row, arrival: existing.arrival, isRead: existing.isRead, state: "sent" };
+        return replaceRows(state, roomId, next);
+      }
+      // Twitch sends one sub_gift per recipient after a community gift; list them on that gift's row instead.
+      const giftId = row.notice?.communityGiftId;
+      const giftIndex = giftId ? (rows?.findLastIndex((entry) => entry.notice?.giftId === giftId) ?? -1) : -1;
+      if (giftIndex !== -1) {
+        const gift = rows[giftIndex];
+        const next = rows.slice();
+        next[giftIndex] = {
+          ...gift,
+          notice: { ...gift.notice, recipients: [...gift.notice.recipients, row.notice.recipient].filter(Boolean) },
+        };
+        return replaceRows(state, roomId, next);
+      }
+      const mentionType = twitchMentionType(row, state.twitchStatus.account);
+      if (mentionType) row.isMention = true;
+      return appendTwitchMessage(state, lease.room, row, mentionType);
+    });
+  }
+
+  return {
+    twitchStatus: initialStatus,
+    twitchStates: {},
+    twitchBadges: {},
+    twitchStvEmotes: {},
+
+    // `stv` is the optional 7TV bridge (`window.app.stv`); without it Twitch rooms load no 7TV emotes.
+    _startTwitch(subscribe, bridge, stv = null) {
+      if (active) return active.stop;
+      const transport = {
+        bridge,
+        stv,
+        rooms: new Map(),
+        account: null,
+        moderation: createTwitchModeration(),
+      };
+      active = transport;
+
+      let version = 0;
+      const onStatus = (status) => {
+        if (active !== transport) return;
+        version++;
+        const accountId = status.account?.id ?? null;
+        if ((transport.account?.id ?? null) === accountId) {
+          set({ twitchStatus: status });
+          return;
+        }
+        transport.account = accountId === null ? null : { id: accountId };
+        transport.moderation = createTwitchModeration();
+        set((state) => ({ ...omitTwitchRoomData(state), twitchStatus: status }));
+        if (!transport.account) return;
+        for (const lease of transport.rooms.values()) hydrate(transport, lease);
+        // Connection states that arrived before the account was known were dropped; resending the rooms makes
+        // main re-announce each room's current state.
+        if (transport.rooms.size)
+          void bridge.setRooms([...transport.rooms.values()].map((lease) => lease.room.broadcasterId)).catch(() => {});
+      };
+
+      const offStatus = bridge.onStatus(onStatus);
+      const offEvent = bridge.onEvent((event) => onEvent(transport, event));
+      const statusVersion = version;
+      void bridge.status().then(
+        (status) => {
+          if (version === statusVersion) onStatus(status);
+        },
+        () => {},
+      );
+
+      let lastRooms;
+      const syncRooms = ({ chatrooms }) => {
+        if (chatrooms === lastRooms) return;
+        const initial = lastRooms === undefined;
+        lastRooms = chatrooms;
+        const desired = new Map();
+        for (const room of chatrooms) if (room.platform === "twitch") desired.set(room.id, room);
+        const removed = new Set();
+        for (const id of transport.rooms.keys()) {
+          if (desired.has(id)) continue;
+          transport.rooms.delete(id);
+          removed.add(id);
+        }
+        const added = [];
+        for (const [id, room] of desired) {
+          const lease = transport.rooms.get(id);
+          if (lease) {
+            lease.room = room;
+          } else {
+            const next = { room, hydration: 0, sendEpoch: 0 };
+            transport.rooms.set(id, next);
+            added.push(next);
+          }
+        }
+        if (removed.size)
+          set((state) => {
+            const patch = omitTwitchRoomData(state, removed);
+            return Object.keys(patch).length ? patch : state;
+          });
+        if (initial || removed.size || added.length) {
+          void bridge.setRooms([...desired.values()].map((room) => room.broadcasterId)).catch(() => {});
+        }
+        if (transport.account) for (const lease of added) hydrate(transport, lease);
+      };
+      const offStore = subscribe(syncRooms);
+      syncRooms(get());
+      transport.stop = () => {
+        if (active !== transport) return;
+        active = undefined;
+        offStatus();
+        offEvent();
+        offStore();
+        set((state) => ({ ...omitTwitchRoomData(state), twitchStatus: initialStatus }));
+      };
+      return transport.stop;
+    },
+
+    retryTwitchConnection(roomId) {
+      const transport = active;
+      const lease = transport?.rooms.get(roomId);
+      if (!lease || !transport.account) return;
+      hydrate(transport, lease);
+      return transport.bridge.retry(lease.room.broadcasterId).catch(() => {});
+    },
+
+    muteTwitchUser(userId) {
+      const transport = active;
+      if (transport?.account && isTwitchId(userId)) {
+        set((state) => transport.moderation.mute(state, userId));
+      }
+    },
+
+    async sendTwitch(roomId, text, replyMessage = null) {
+      const transport = active;
+      const lease = transport?.rooms.get(roomId);
+      const account = transport?.account;
+      if (!lease || !account) return { ok: false, reason: "unauthenticated" };
+      if (typeof text !== "string" || !text.trim()) return { ok: false, reason: "empty" };
+      if (text.length > 500) {
+        let count = 0;
+        for (let offset = 0; offset < text.length; offset++) {
+          if (++count > 500) return { ok: false, reason: "too_long" };
+          if (text.codePointAt(offset) > 0xffff) offset++;
+        }
+      }
+      const state = get();
+      const parent =
+        replyMessage?.platform === "twitch" && replyMessage.chatroom_id === roomId
+          ? state.messages[roomId]?.find(
+              (row) => row.id === replyMessage.id && row.type !== "system" && (!row.state || row.state === "sent"),
+            )
+          : null;
+      if (replyMessage && !parent) return { ok: false, reason: "reply_unavailable" };
+
+      const pending = stageTwitchMessage(roomId, state.twitchStatus.account, text, parent);
+      const epoch = lease.sendEpoch;
+      set((state) => appendTwitchMessage(state, lease.room, pending));
+      let result;
+      try {
+        result = await transport.bridge.send({
+          broadcasterId: lease.room.broadcasterId,
+          accountId: account.id,
+          text,
+          ...(parent && { replyId: parent.id }),
+        });
+      } catch {
+        result = { ok: false, reason: "network", uncertain: true };
+      }
+      if (!isCurrent(transport, lease, account)) return changedAccount();
+      if (lease.sendEpoch !== epoch) return result;
+      set((state) => {
+        const rows = state.messages[roomId];
+        const index = rows?.findIndex((row) => row.id === pending.id) ?? -1;
+        if (index === -1) return state;
+        const next = rows.slice();
+        if (result.ok) {
+          const otherIndex = rows.findIndex((row) => row.id === result.messageId);
+          const row =
+            otherIndex === -1 ? { ...rows[index], id: result.messageId, awaitingEcho: true } : rows[otherIndex];
+          const confirmed = transport.moderation.accept(state, row);
+          if (confirmed) next[index] = { ...confirmed, arrival: pending.arrival, isRead: true, state: "sent" };
+          else next.splice(index, 1);
+          if (otherIndex !== -1) next.splice(otherIndex - (!confirmed && index < otherIndex ? 1 : 0), 1);
+        } else {
+          next[index] = {
+            ...rows[index],
+            state: result.uncertain ? "uncertain" : "failed",
+            failureReason: result.reason,
+          };
+        }
+        return replaceRows(state, roomId, next);
+      });
+      return result;
+    },
+  };
+}
+
+export function startTwitch(useChatStore) {
+  const bridge = globalThis.window?.app?.twitch;
+  if (!bridge) return () => {};
+  return useChatStore.getState()._startTwitch(useChatStore.subscribe, bridge, globalThis.window.app.stv ?? null);
+}

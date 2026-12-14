@@ -1,0 +1,169 @@
+import path from "node:path";
+import { exposeChatStore, REPO } from "../scripts/lib/isolated-gui-smoke.mjs";
+import { expect, readStore, test, windowMatching } from "./support/fixtures.mjs";
+
+test("paired chat follows bursts through history rollover and respects paused reading", async ({ app }) => {
+  const { page, electronApp, profile } = app;
+  await expect(page.locator(".chatPageContainer")).toBeVisible();
+  await exposeChatStore(page, path.join(REPO, "out"));
+  await electronApp.evaluate(({ ipcMain, BrowserWindow }) => {
+    for (const method of ["resolve", "setRooms", "badges"]) {
+      ipcMain.removeHandler(`twitch:${method}`);
+      ipcMain.handle(`twitch:${method}`, () => ({}));
+    }
+    BrowserWindow.getAllWindows()[0].webContents.send("twitch:statusChanged", {
+      configured: true, account: { id: "77", login: "viewer" },
+    });
+  });
+  await page.evaluate(() => {
+    const store = window.__fixtureStore;
+    store.setState({ registerKickRoom: async () => {}, chatHistorySettings: { chatHistoryLength: 80 } });
+    store.getState().addRooms({
+      kick: { id: 42, user_id: 42, slug: "fixture", chatroom: { id: 42 }, user: { id: 42, username: "fixture" } },
+      twitch: { id: "43", login: "other" },
+    });
+  });
+  await page.locator(".chatroomStreamer").first().click();
+  const scroller = page.locator('.chatContainer[data-twitch-room-id="twitch:43"] .chatMessageScroller');
+  await expect(scroller).toBeVisible();
+  const burst = async (prefix, count) => {
+    await Promise.all([
+      page.evaluate(async ({ prefix, count }) => {
+        const store = window.__fixtureStore;
+        const start = performance.now();
+        for (let i = 0; i < count; i++) {
+          const id = `${prefix}-kick-${i}`;
+          void store.getState().handleKickMessage(42, {
+            event: "ChatMessageEvent",
+            data: JSON.stringify({ id, type: "message", content: id, created_at: new Date().toISOString(),
+              sender: { id: 55, username: "listener", identity: { badges: [] } } }),
+          });
+          if (i % 4 === 3) await new Promise(resolve => setTimeout(resolve, Math.max(0, start + (i + 1) * 5 - performance.now())));
+        }
+      }, { prefix, count }),
+      electronApp.evaluate(async ({ BrowserWindow }, { prefix, count }) => {
+        const target = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().includes("index.html"));
+        const start = performance.now();
+        for (let i = 0; i < count; i++) {
+          const text = `${prefix}-twitch-${i}`;
+          target.webContents.send("twitch:event", { kind: "notification", broadcasterId: "43", type: "channel.chat.message",
+            event: { message_id: text, chatter_user_id: "88", chatter_user_login: "reader", message: { text, fragments: [{ type: "text", text }] } },
+          });
+          if (i % 4 === 3) await new Promise(resolve => setTimeout(resolve, Math.max(0, start + (i + 1) * 5 - performance.now())));
+        }
+      }, { prefix, count }),
+    ]);
+  };
+  const performancePanel = async () => {
+    await page.locator(".titleBarSettingsBtn").click();
+    const settings = await windowMatching(electronApp, "settings.html");
+    await settings.getByRole("button", { name: "Performance", exact: true }).click();
+    return settings;
+  };
+  const refresh = settings => settings.getByRole("slider", { name: "Chat FPS limit" });
+  const choose = async (settings, key, mode, label = `${mode} FPS`) => {
+    await refresh(settings).press(key);
+    await expect(refresh(settings)).toHaveAttribute("aria-valuetext", label);
+    await expect.poll(() => readStore(profile).chatrooms?.refreshMode).toBe(mode);
+  };
+  const close = async settings => {
+    await settings.locator(".settingsDialogCloseBtn").click();
+    await expect.poll(() => settings.isClosed()).toBe(true);
+  };
+  const settings = await performancePanel();
+  await expect(refresh(settings)).toHaveAttribute("aria-valuetext", "60 FPS");
+  await choose(settings, "Home", "custom", "Custom");
+  await expect(settings.getByText("Batching Interval", { exact: true }).first()).toBeVisible();
+  await choose(settings, "ArrowRight", 15);
+  await choose(settings, "ArrowRight", 20);
+  await settings.locator("#settings-show-chat-performance-label").click();
+  await expect(settings.getByRole("switch", { name: "Show chat performance" })).toHaveAttribute("aria-checked", "true");
+  await expect.poll(() => readStore(profile).chatrooms.showChatPerformance).toBe(true);
+  await settings.screenshot({ path: path.join(profile, "..", "settings.png") });
+  const kickLimit = settings.getByRole("spinbutton", { name: "Kick chatroom limit" });
+  await expect(kickLimit).toHaveValue("20");
+  await expect(settings.getByRole("spinbutton", { name: "Twitch chatroom limit" })).toHaveValue("20");
+  await kickLimit.fill("30");
+  await expect.poll(() => readStore(profile).chatrooms.maxKickRooms).toBe(30);
+  await expect.poll(() => page.evaluate(() => window.__fixtureStore.getState().roomLimits)).toEqual({ kick: 30, twitch: 20 });
+  const limits = settings.locator(".settingsItem").filter({ has: settings.locator("#settings-kick-room-limit, #settings-twitch-room-limit") });
+  await limits.last().scrollIntoViewIfNeeded();
+  await settings.screenshot({ path: path.join(profile, "..", "room-limits.png") });
+  await close(settings);
+  const meter = page.locator(".chatPerformance");
+  const activeRates = /In [1-9]\d*(?:\.\d+)? msg\/s.*Mounted [1-9]\d*(?:\.\d+)?\/s.*p95 \d+ ms/;
+  await expect(meter).toBeVisible();
+  await burst("economy", 32);
+  await expect(meter).toHaveText(activeRates);
+  await expect(scroller.locator('[data-message-id="economy-twitch-31"]')).toBeVisible();
+  const reopened = await performancePanel();
+  await expect(refresh(reopened)).toHaveAttribute("aria-valuetext", "20 FPS");
+  await choose(reopened, "End", "display", "Uncapped");
+  await choose(reopened, "ArrowLeft", 360);
+  await close(reopened);
+
+  // Independent check: count each live ID once on its first insertion into the real virtualized DOM.
+  await page.evaluate(() => {
+    const arrivals = new Map();
+    const delays = [];
+    const start = performance.now();
+    const off = window.__fixtureStore.subscribe(({ messages }) => {
+      for (const id of [42, "twitch:43"]) {
+        const row = messages[id]?.at(-1);
+        if (row?.id.startsWith("live-") && !arrivals.has(row.id)) arrivals.set(row.id, performance.now());
+      }
+    });
+    const seen = new Set();
+    const observer = new MutationObserver(() => {
+      for (const { dataset: { messageId } } of document.querySelectorAll(".chatBody [data-message-id]")) {
+        if (arrivals.has(messageId) && !seen.has(messageId)) {
+          seen.add(messageId);
+          delays.push(performance.now() - arrivals.get(messageId));
+        }
+      }
+    });
+    observer.observe(document.querySelector(".chatBody"), { childList: true, subtree: true });
+    window.stopSample = () => {
+      off();
+      observer.disconnect();
+      delays.sort((a, b) => a - b);
+      return { elapsed: Math.round(performance.now() - start), received: arrivals.size, mounted: seen.size,
+        p95ms: Math.round(delays[Math.floor(delays.length * 0.95)]), paused: !!document.querySelector(".scrollToBottomBtn") };
+    };
+  });
+  await burst("live", 160);
+  await expect.poll(() => page.evaluate(() => [42, "twitch:43"].map(id => window.__fixtureStore.getState().messages[id]?.at(-1)?.id))).toEqual(["live-kick-159", "live-twitch-159"]);
+  const retained = await page.evaluate(() => [42, "twitch:43"].map(id => window.__fixtureStore.getState().messages[id].length));
+  expect(retained).toEqual([80, 80]);
+  const atTail = () => scroller.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await expect.poll(atTail).toBeLessThan(2);
+  const latest = await page.evaluate(() => [42, "twitch:43"].map(id => window.__fixtureStore.getState().messages[id].at(-1))
+    .sort((a, b) => b.arrival - a.arrival)[0].id);
+  await expect.poll(() => page.evaluate(id => {
+    const row = document.querySelector(`[data-message-id="${id}"]`);
+    const composer = document.querySelector(".chatBoxContainer");
+    return row && row.getBoundingClientRect().bottom <= composer.getBoundingClientRect().top + 1;
+  }, latest)).toBe(true);
+  const sample = await page.evaluate(() => window.stopSample());
+  console.log("Paired replay", sample);
+  expect(sample).toMatchObject({ received: 320, paused: false });
+  await expect(meter).toHaveText(activeRates);
+  await page.screenshot({ path: path.join(profile, "..", "meter.png") });
+  await scroller.evaluate(el => { el.scrollTop = 100; });
+  const resume = page.getByRole("button", { name: "Scroll to bottom" });
+  await expect(resume).toBeVisible();
+  await burst("later", 4);
+  await expect(meter).toHaveText("Chat performance paused");
+  await expect(resume).toBeVisible();
+  await resume.click();
+  await expect.poll(atTail).toBeLessThan(2);
+  await expect(scroller.locator('[data-message-id^="later-"][data-message-id$="-3"]')).toHaveCount(2);
+  // After resume the earlier burst must not drown out a single quiet chat line.
+  await page.evaluate(() => window.__fixtureStore.getState().handleKickMessage(42, {
+    event: "ChatMessageEvent",
+    data: JSON.stringify({ id: "quiet", type: "message", content: "quiet", created_at: new Date().toISOString(),
+      sender: { id: 55, username: "listener", identity: { badges: [] } } }),
+  }));
+  await expect(meter).toHaveText(/In 0\.\d+ msg\/s.*Mounted 0\.\d+\/s/);
+  await page.screenshot({ path: path.join(profile, "..", "quiet.png") });
+});
