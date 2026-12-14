@@ -5,6 +5,10 @@ import { context as otelContext, trace as otelTrace } from '@opentelemetry/api';
 
 const tracer = otelTrace.getTracer('kicktalk-connection-manager', '1.0.0');
 
+// Legacy Kick rooms did not carry a platform. Native Kick room ids are numeric;
+// a prefixed Twitch room must not reach realtime, optional stages or telemetry.
+const isKickRoom = (room) => room != null && room.platform !== 'twitch' && Number.isSafeInteger(room.id);
+
 function stageHttpStatus(error) {
   const candidate = error?.response?.status ?? error?.status ?? error?.data?.status?.code;
   return Number.isInteger(candidate) && candidate >= 100 && candidate <= 599 ? candidate : undefined;
@@ -87,7 +91,8 @@ class ConnectionManager {
     };
   }
 
-  async initializeConnections(chatrooms, eventHandlers = {}, storeCallbacks = {}) {
+  async initializeConnections(rooms, eventHandlers = {}, storeCallbacks = {}) {
+    const chatrooms = rooms.filter(isKickRoom);
     const startedAt = Date.now();
     const events = [];
     let span;
@@ -312,7 +317,7 @@ class ConnectionManager {
   }
 
   async addChatroom(chatroom, parentContext) {
-    if (this.closed) return;
+    if (this.closed || !isKickRoom(chatroom)) return;
     const previousRoom = this.chatrooms.get(String(chatroom.id));
     if (previousRoom && previousRoom !== chatroom) {
       this.activeRoomLoads.get(previousRoom)?.finishCancelled();
@@ -470,6 +475,7 @@ class ConnectionManager {
   }
 
   async removeChatroom(chatroomId) {
+    if (typeof chatroomId === 'string' && chatroomId.startsWith('twitch:')) return;
     this.activeRoomLoads.get(this.chatrooms.get(String(chatroomId)))?.finishCancelled();
     if (this.chatrooms.has(String(chatroomId))) this.cancelEmoteSpans(this.chatrooms.get(String(chatroomId)));
     this.chatrooms.delete(String(chatroomId));
@@ -827,7 +833,7 @@ class ConnectionManager {
   }
 
   syncSharedStvChatroom(chatroom, channel7TVEmotes) {
-    if (!Array.isArray(channel7TVEmotes)) {
+    if (!this.isActiveRoom(chatroom) || !Array.isArray(channel7TVEmotes)) {
       return;
     }
 
@@ -887,6 +893,7 @@ class ConnectionManager {
 
   // Fetch initial messages for a chatroom
   async fetchInitialMessages(chatroom) {
+    if (!this.isActiveRoom(chatroom)) return { result: 'cancelled' };
     let phase = 'request';
     try {
       const settled = await window.app.kick.initialLoad.messages(chatroom.streamerData.id);
@@ -940,6 +947,7 @@ class ConnectionManager {
 
   // Fetch initial chatroom info (including livestream status)
   async fetchInitialChatroomInfo(chatroom) {
+    if (!this.isActiveRoom(chatroom)) return { result: 'cancelled' };
     try {
       const settled = await window.app.kick.initialLoad.chatroomInfo(chatroom.streamerData.slug);
       if (!this.isActiveRoom(chatroom)) return { result: 'cancelled' };
@@ -973,7 +981,7 @@ class ConnectionManager {
   }
 
   isActiveRoom(chatroom) {
-    return !this.closed && this.chatrooms.get(String(chatroom.id)) === chatroom;
+    return !this.closed && isKickRoom(chatroom) && this.chatrooms.get(String(chatroom.id)) === chatroom;
   }
 
   async fetchInitialUserAndPollInfo(chatroom) {
@@ -1015,9 +1023,9 @@ class ConnectionManager {
   // Initial-load stages run once per room load; retry the failed ones so a transient
   // failure does not leave the room without history or chat-mode info until restart.
   scheduleStageRetry(chatroom, stages, attempt = 0) {
+    if (!this.isActiveRoom(chatroom)) return;
     const key = String(chatroom.id);
     this.clearStageRetry(key);
-    if (!this.isActiveRoom(chatroom)) return;
     const delay = this.config.stageRetryDelays[attempt];
     if (delay === undefined) {
       console.warn(`[ConnectionManager] Giving up on initial load stages for chatroom ${chatroom.id}:`, [...stages]);

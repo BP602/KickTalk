@@ -1,4 +1,6 @@
 import Store from "electron-store";
+import { CHAT_REFRESH_STOPS } from "./chatRefresh.js";
+import { ROOM_LIMITS } from "./constants.js";
 
 const schema = {
   kickId: {
@@ -55,6 +57,13 @@ const schema = {
         type: "boolean",
         default: false,
       },
+      refreshMode: {
+        enum: [...CHAT_REFRESH_STOPS, "economy", "balanced"],
+      },
+      showChatPerformance: {
+        type: "boolean",
+        default: false,
+      },
       showInfoBar: {
         type: "boolean",
         default: true,
@@ -64,13 +73,28 @@ const schema = {
         enum: ["off", "clips", "images", "full"],
         default: "images",
       },
+      maxKickRooms: {
+        type: "integer",
+        minimum: 1,
+        maximum: ROOM_LIMITS.kick.max,
+        default: ROOM_LIMITS.kick.fallback,
+      },
+      maxTwitchRooms: {
+        type: "integer",
+        minimum: 1,
+        maximum: ROOM_LIMITS.twitch.max,
+        default: ROOM_LIMITS.twitch.fallback,
+      },
     },
     default: {
       showModActions: true,
       batchingInterval: 0,
       batching: false,
+      showChatPerformance: false,
       showInfoBar: true,
       linkPreviews: "images",
+      maxKickRooms: ROOM_LIMITS.kick.fallback,
+      maxTwitchRooms: ROOM_LIMITS.twitch.fallback,
     },
   },
   notifications: {
@@ -126,6 +150,19 @@ const schema = {
       volume: 0.2,
       soundFile: "../resources/sounds/default.wav",
       soundFileName: "default",
+    },
+  },
+  twitch: {
+    type: "object",
+    properties: {
+      // Opt-in: loads Twitch chat history from the third-party recent-messages.robotty.de service.
+      recentMessages: {
+        type: "boolean",
+        default: false,
+      },
+    },
+    default: {
+      recentMessages: false,
     },
   },
   liveNotifications: {
@@ -209,6 +246,10 @@ const schema = {
         type: "boolean",
         default: true,
       },
+      twitchLowLatency: {
+        type: "boolean",
+        default: true,
+      },
       quality: {
         type: "string",
         enum: ["best", "worst", "audio_only", "1080p60", "1080p", "720p60", "720p", "480p", "360p", "160p"],
@@ -226,6 +267,7 @@ const schema = {
     default: {
       enabled: false,
       kickLowLatency: true,
+      twitchLowLatency: true,
       quality: "best",
       player: "mpv",
       customArgs: "--player-args=\"--cache=no --speed=1.01\"",

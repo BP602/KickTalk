@@ -436,16 +436,17 @@ const getClipInfo = async (clipId) => {
   };
 };
 
-const getChannelInfo = async (channelName) => {
+const getChannelInfo = async (channelName, { identityOnly = false } = {}) => {
   try {
     const response = await axios.get(`${APIUrl}/api/v2/channels/${channelName}`);
+    if (identityOnly) return withoutDeniedThumbnail(response.data);
     return await withWorkingLiveThumbnail(channelName, response.data);
   } catch (error) {
     if (channelName.includes("_")) {
       const transformedChannelName = channelName.replaceAll("_", "-");
 
       if (transformedChannelName !== channelName) {
-        return await getChannelInfo(transformedChannelName);
+        return await getChannelInfo(transformedChannelName, { identityOnly });
       }
     }
 
@@ -456,6 +457,14 @@ const getChannelInfo = async (channelName) => {
 // The v2 channel payload points live thumbnails at stream.kick.com, which answers 403 AccessDenied.
 // The v1 payload carries the same livestream with a loadable images.kick.com thumbnail.
 const DENIED_THUMBNAIL_HOST = "stream.kick.com";
+
+const withoutDeniedThumbnail = (channel) => {
+  const v2Url = channel?.livestream?.thumbnail?.url;
+  if (URL.canParse(v2Url ?? "") && new URL(v2Url).hostname === DENIED_THUMBNAIL_HOST) {
+    return { ...channel, livestream: { ...channel.livestream, thumbnail: null } };
+  }
+  return channel;
+};
 
 const withWorkingLiveThumbnail = async (channelName, channel) => {
   if (!channel?.livestream) return channel;

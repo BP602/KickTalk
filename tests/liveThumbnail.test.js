@@ -75,6 +75,42 @@ describe('live thumbnail source', () => {
   });
 });
 
+describe('identity-only channel lookup', () => {
+  it('skips v1 and hides the denied thumbnail for a live channel', async () => {
+    route({ v2: v2Channel({ id: 1, is_live: true, thumbnail: { url: DENIED } }), v1: { livestream: { thumbnail: { url: WORKING } } } });
+
+    const channel = await getChannelInfo('synthetic', { identityOnly: true });
+
+    expect(channel.livestream.thumbnail).toBeNull();
+    expect(channel.livestream.id).toBe(1);
+    expect(http.get.mock.calls.map(([url]) => url).some((url) => url.includes('/api/v1/'))).toBe(false);
+  });
+
+  it('keeps identityOnly through the underscore retry', async () => {
+    http.get.mockImplementation(async (url) => {
+      if (url.includes('/api/v1/')) throw new Error('v1 must not be called');
+      if (url.endsWith('/synthetic_name')) throw new Error('not found');
+      return { data: v2Channel({ id: 2, thumbnail: { url: DENIED } }) };
+    });
+
+    const channel = await getChannelInfo('synthetic_name', { identityOnly: true });
+
+    expect(channel.livestream.thumbnail).toBeNull();
+    expect(http.get.mock.calls.map(([url]) => url)).toEqual([
+      'https://kick.com/api/v2/channels/synthetic_name',
+      'https://kick.com/api/v2/channels/synthetic-name',
+    ]);
+  });
+
+  it('leaves ordinary lookup unchanged and still queries v1', async () => {
+    route({ v2: v2Channel({ id: 1, thumbnail: { url: DENIED } }), v1: { livestream: { thumbnail: { url: WORKING } } } });
+
+    const channel = await getChannelInfo('synthetic');
+
+    expect(channel.livestream.thumbnail.url).toBe(WORKING);
+  });
+});
+
 describe('add-channel live thumbnail source', () => {
   it('returns the loadable v1 thumbnail for a live channel instead of the denied v2 one', async () => {
     route({

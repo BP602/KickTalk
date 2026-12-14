@@ -5,8 +5,10 @@ const getPersonalEmoteSet = async (userId) => {
   return response.data;
 };
 
-const getChannelEmotesResult = async (channelId) => {
-  console.log("[7tv Emotes] Fetching channel emotes for", channelId);
+// `platform` names the native account the 7TV channel set is linked to: "kick" or "twitch".
+const getChannelEmotesResult = async (channelId, platform = "kick") => {
+  if (!LINK_PLATFORMS[platform]) throw new Error("Unsupported 7TV channel platform");
+  console.log("[7tv Emotes] Fetching channel emotes for", platform, channelId);
   let formattedGlobalEmotes;
   let phase = "global";
 
@@ -52,7 +54,7 @@ const getChannelEmotesResult = async (channelId) => {
 
     // [7TV] Fetch channel emotes
     phase = "channel";
-    const channelResponse = await axios.get(`https://7tv.io/v3/users/kick/${channelId}`);
+    const channelResponse = await axios.get(`https://7tv.io/v3/users/${platform}/${encodeURIComponent(channelId)}`);
     // Only a rejected channel 404 means no linked account; resolved non-200s are failures.
     if (channelResponse?.status !== 200) {
       return { emotes: formattedGlobalEmotes, failure: { status: channelResponse?.status } };
@@ -107,7 +109,47 @@ const getChannelEmotesResult = async (channelId) => {
   }
 };
 
-const getChannelEmotes = async (channelId) => (await getChannelEmotesResult(channelId)).emotes;
+const getChannelEmotes = async (channelId, platform) => (await getChannelEmotesResult(channelId, platform)).emotes;
+
+const LINK_PLATFORMS = { kick: "KICK", twitch: "TWITCH" };
+
+// Discovery is speculative and blocks the Add dialog's prefill, so an unavailable 7TV must fail fast.
+const LINK_LOOKUP_TIMEOUT_MS = 4000;
+
+// 7TV v3 `user.connections` for the account linked to a native platform ID. Returns the 7TV
+// user's connections as [{ platform:'kick'|'twitch', id, username }], or [] when 7TV has no
+// account for that ID. Throws on any other failure. The queried ID must appear among the
+// returned connections, otherwise the response is not for the requested account. An optional
+// `signal` cancels the request; the request is bounded by LINK_LOOKUP_TIMEOUT_MS either way.
+const getLinkedConnections = async (platform, platformId, { signal } = {}) => {
+  const wanted = LINK_PLATFORMS[platform];
+  const id = String(platformId ?? "");
+  if (!wanted || !id) throw new Error("Unsupported 7TV connection lookup");
+  let response;
+  try {
+    response = await axios.get(`https://7tv.io/v3/users/${platform}/${encodeURIComponent(id)}`, {
+      timeout: LINK_LOOKUP_TIMEOUT_MS,
+      ...(signal ? { signal } : {}),
+    });
+  } catch (error) {
+    if (error?.response?.status === 404) return [];
+    throw error;
+  }
+  if (response?.status === 404) return [];
+  if (response?.status !== 200) throw new Error(`7TV connections lookup failed: ${response?.status}`);
+  const connections = response.data?.user?.connections;
+  if (!Array.isArray(connections)) return [];
+  const normalized = connections
+    .filter((connection) => connection && connection.id != null && typeof connection.platform === "string")
+    .map((connection) => ({
+      platform: connection.platform.toLowerCase(),
+      id: String(connection.id),
+      username: typeof connection.username === "string" ? connection.username : "",
+    }));
+  return normalized.some((connection) => connection.platform === platform && connection.id === id)
+    ? normalized
+    : [];
+};
 
 const sendUserPresence = async (stvId, userId) => {
   try {
@@ -266,4 +308,4 @@ const getUserStvProfile = async (platformId) => {
   }
 };
 
-export { getChannelEmotes, getChannelEmotesResult, sendUserPresence, getUserStvProfile };
+export { getChannelEmotes, getChannelEmotesResult, getLinkedConnections, sendUserPresence, getUserStvProfile };

@@ -4,7 +4,7 @@ import { useDebounceCallback } from "../../../../utils/hooks";
 
 // Keep dragging responsive without writing every intermediate value to disk.
 // `defaultValue` places the track tick at the setting's default; without it no tick is drawn.
-const SettingsSlider = ({ id, label, value, min, max, step, defaultValue, disabled = false, showValue = true, onCommit }) => {
+const SettingsSlider = ({ id, label, value, min, max, step, defaultValue, disabled = false, showValue = true, formatLabel, onCommit }) => {
   const [current, setCurrent] = useState(value);
   const latest = useRef(value);
   const commitRef = useRef(onCommit);
@@ -24,11 +24,12 @@ const SettingsSlider = ({ id, label, value, min, max, step, defaultValue, disabl
 
   return (
     <div
-      className={hasDefault ? "settingsCarbonSlider hasDefault" : "settingsCarbonSlider"}
+      className={`settingsCarbonSlider${hasDefault ? " hasDefault" : ""}${formatLabel ? " namedValues" : ""}`}
       style={hasDefault ? { "--slider-default": defaultOffset } : undefined}>
       <CarbonSlider
         id={id}
         labelText={label}
+        formatLabel={formatLabel}
         hideLabel
         hideTextInput
         className="settingsCarbonControl"
@@ -45,7 +46,7 @@ const SettingsSlider = ({ id, label, value, min, max, step, defaultValue, disabl
           persist(next);
         }}
       />
-      {showValue && <span className="settingsCarbonSliderValue">{current}</span>}
+      {showValue && <span className="settingsCarbonSliderValue">{formatLabel ? formatLabel(current) : current}</span>}
     </div>
   );
 };

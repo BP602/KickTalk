@@ -17,6 +17,19 @@ export const CHAT_MUTING_SETTINGS = [
   { key: "usernameMuting", cssVar: "--chat-username-opacity", fallback: 10, label: "Username Color Muting", subject: "usernames" },
 ];
 
+// Settings > Performance > chatroom limits, counted per platform: a combined pair uses one of each.
+// Twitch's ceiling is EventSub's 300 subscriptions per connection at 5 per channel. Kick's is a
+// safety ceiling chosen for startup load, not a limit Kick documents.
+export const ROOM_LIMITS = {
+  kick: { setting: "maxKickRooms", fallback: 20, max: 50 },
+  twitch: { setting: "maxTwitchRooms", fallback: 20, max: 60 },
+};
+export const roomLimit = (chatroomSettings, platform) => {
+  const { setting, fallback, max } = ROOM_LIMITS[platform];
+  const value = chatroomSettings?.[setting];
+  return Number.isInteger(value) && value >= 1 ? Math.min(value, max) : fallback;
+};
+
 const kickTalkCDN = "https://cdn.kicktalk.app";
 
 export const kickBadgeMap = {
