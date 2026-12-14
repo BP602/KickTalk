@@ -7,6 +7,8 @@ import { spawn, spawnSync } from "child_process";
 import { join, basename } from "path";
 import { pathToFileURL } from "node:url";
 import { forwardReplyOpen } from "./replyOpen";
+import { applyChattersUpdate, chattersOpenPayload, chattersUpdatePayload } from "./services/chattersPayload.js";
+import { registerTwitchIpc } from "./services/twitch/ipc.js";
 import { createLiveNotifier } from "./services/liveNotification.cjs";
 import { createLinkPreviewFetcher } from "./services/linkPreview.cjs";
 import { buildStreamlinkArgs } from "./services/streamlinkArgs.cjs";
@@ -45,6 +47,10 @@ export function registerMainIpcHandlers({
   shell,
   store,
   authStore,
+  safeStorage,
+  twitchStore,
+  twitchClientId = import.meta.env.MAIN_VITE_KT_TWITCH_CLIENT_ID,
+  twitchServices,
   kickRealtime,
   metrics,
   performanceSampler,
@@ -60,20 +66,40 @@ export function registerMainIpcHandlers({
   iconPath,
   mainDir,
 }) {
+  // The frame must be the top frame of the given window and show the page that window was loaded with.
+  const isTrustedFrame = (event, win, page) => {
+    if (!win || win.isDestroyed() || event?.sender !== win.webContents ||
+        event.senderFrame !== win.webContents.mainFrame) {
+      return false;
+    }
+    let rendererUrl;
+    try {
+      rendererUrl = new URL(event.senderFrame.url);
+    } catch {
+      return false;
+    }
+    if (isDev && process.env.ELECTRON_RENDERER_URL) {
+      const base = process.env.ELECTRON_RENDERER_URL;
+      const expected = new URL(page === "index.html" ? base : `${base}/${page}`);
+      return rendererUrl.origin === expected.origin && rendererUrl.pathname === expected.pathname;
+    }
+    return rendererUrl.protocol === "file:" && rendererUrl.host === "" &&
+      rendererUrl.pathname === pathToFileURL(join(mainDir, "../renderer", page)).pathname;
+  };
+
   const requireMainRendererSender = (event) => {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
         event.senderFrame !== mainWindow.webContents.mainFrame) {
       throw new Error("IPC is restricted to the main renderer");
     }
-    const rendererUrl = new URL(event.senderFrame.url);
-    if (isDev && process.env.ELECTRON_RENDERER_URL) {
-      const expected = new URL(process.env.ELECTRON_RENDERER_URL);
-      if (rendererUrl.origin !== expected.origin || rendererUrl.pathname !== expected.pathname) {
-        throw new Error("Invalid realtime renderer");
-      }
-    } else if (rendererUrl.protocol !== "file:" || rendererUrl.pathname !== pathToFileURL(join(mainDir, "../renderer/index.html")).pathname) {
-      throw new Error("Invalid realtime renderer");
-    }
+    if (!isTrustedFrame(event, mainWindow, "index.html")) throw new Error("Invalid realtime renderer");
+  };
+
+  // Twitch methods are callable from the main window; account methods also from the Settings window.
+  const authorizeTwitch = (event, scope) => {
+    if (isTrustedFrame(event, mainWindow, "index.html")) return;
+    if (scope === "main+settings" && isTrustedFrame(event, settingsDialog, "settings.html")) return;
+    throw new Error("Twitch IPC is restricted to trusted windows");
   };
 
   ipcMain.handle("kick:realtime:set-rooms", (event, rooms) => {
@@ -103,11 +129,35 @@ export function registerMainIpcHandlers({
   let authDialog = null;
   let chattersDialog = null;
   let chattersDialogOpener = null;
-  let chattersDialogRoom = null;
+  let chattersDialogSession = null;
+  let pendingChattersData = null;
   let settingsDialog = null;
   let searchDialog = null;
   let replyThreadDialog = null;
   let availableNotificationSounds = [];
+
+  // Twitch is independent of Kick: its own store, its own account, no dependency on Kick credentials.
+  const twitch = registerTwitchIpc({
+    ipcMain,
+    authorize: authorizeTwitch,
+    getMainContents: () => mainWindow?.webContents ?? null,
+    getSettingsContents: () => settingsDialog?.webContents ?? null,
+    authOptions: {
+      clientId: twitchClientId,
+      redirectUri: "http://localhost:17653/twitch/callback",
+      // Only Twitch's own authorization page may be opened for sign-in.
+      openExternal: async (url) => {
+        const target = new URL(url);
+        if (target.protocol !== "https:" || target.hostname !== "id.twitch.tv") throw new Error("Unexpected sign-in URL");
+        await shell.openExternal(target.href);
+      },
+      safeStorage,
+      store: twitchStore,
+    },
+    historyEnabled: () => store.get("twitch.recentMessages") === true,
+    services: twitchServices,
+  });
+  app.on("before-quit", () => twitch.dispose());
 
   // Track all windows for telemetry
   const allWindows = new Set();
@@ -731,6 +781,7 @@ export function registerMainIpcHandlers({
     }
 
     const result = store.set(key, value);
+    if (key === "twitch" || key === "twitch.recentMessages") twitch.historySettingChanged();
     if (key === "telemetry") performanceSampler.sync();
     if (key === "telemetry" || key === "telemetry.enabled") telemetryHealth.notify();
 
@@ -986,8 +1037,14 @@ export function registerMainIpcHandlers({
       },
     });
 
-    mainWindow.webContents.once("destroyed", () => kickRealtime.close());
-    mainWindow.webContents.on("render-process-gone", () => kickRealtime.close());
+    mainWindow.webContents.once("destroyed", () => { kickRealtime.close(); twitch.releaseRooms(); });
+    mainWindow.webContents.on("render-process-gone", () => { kickRealtime.close(); twitch.releaseRooms(); });
+    // A reload or navigation boots a fresh renderer that sends its rooms again.
+    mainWindow.webContents.on("did-start-navigation", (details) => {
+      if (details?.isMainFrame && !details.isSameDocument) twitch.releaseRooms();
+    });
+    // Restores a previously opted-in Twitch session; nothing reaches Twitch without one.
+    void twitch.start();
 
     mainWindow.setThumbarButtons([
       {
@@ -1138,6 +1195,8 @@ export function registerMainIpcHandlers({
 
           loginDialog.close();
           authDialog.close();
+          // A Settings window opened before sign-in would keep the previous Kick account's identity.
+          settingsDialog?.close();
           kickRealtime.close();
           mainWindow.webContents.reload();
 
@@ -1772,37 +1831,41 @@ export function registerMainIpcHandlers({
     }
   });
 
-  // Chatters Dialog Handler
-  // The window that opened the chatters dialog streams that room's chatter and 7TV lists to it while it stays open, and is told
-  // when the dialog closes or switches to another room so it can stop.
+  // A fresh session ID for every open keeps late updates for a previous room or layout out of the singleton window.
   const notifyChattersOpenerClosed = () => {
     if (chattersDialogOpener && !chattersDialogOpener.isDestroyed()) {
-      chattersDialogOpener.send("chattersDialog:closed", chattersDialogRoom);
+      chattersDialogOpener.send("chattersDialog:closed", chattersDialogSession.id);
     }
     chattersDialogOpener = null;
-    chattersDialogRoom = null;
+    chattersDialogSession = null;
   };
 
-  ipcMain.on("chattersDialog:update", (e, update) => {
-    if (!chattersDialog || e.sender !== chattersDialogOpener) return;
-    if (String(update?.chatroomId) !== chattersDialogRoom) return;
-    if (!Array.isArray(update.chatters) || !Array.isArray(update.stvUsers)) return;
-    chattersDialog.webContents.send("chattersDialog:update", { chatters: update.chatters, stvUsers: update.stvUsers });
+  ipcMain.on("chattersDialog:update", (e, payload) => {
+    if (!chattersDialog || e.sender !== chattersDialogOpener || !isTrustedFrame(e, mainWindow, "index.html")) return;
+    if (payload?.sessionId !== chattersDialogSession.id) return;
+    const update = chattersUpdatePayload(payload, chattersDialogSession);
+    if (!update) return;
+    if (pendingChattersData) {
+      applyChattersUpdate(pendingChattersData, update);
+    } else {
+      chattersDialog.webContents.send("chattersDialog:update", { sessionId: chattersDialogSession.id, ...update });
+    }
   });
 
-  ipcMain.handle("chattersDialog:open", (e, { data }) => {
-    if (data) {
-      if (chattersDialogOpener !== e.sender || chattersDialogRoom !== String(data.chatroomId)) notifyChattersOpenerClosed();
-      chattersDialogOpener = e.sender;
-      chattersDialogRoom = String(data.chatroomId);
-    }
+  ipcMain.handle("chattersDialog:open", (e, input) => {
+    if (!isTrustedFrame(e, mainWindow, "index.html")) return false;
+    const data = chattersOpenPayload(input?.data);
+    if (!data) return false;
+    notifyChattersOpenerClosed();
+    chattersDialogOpener = e.sender;
+    chattersDialogSession = { id: data.sessionId, kick: Boolean(data.kick), twitch: Boolean(data.twitch) };
     if (chattersDialog) {
+      if (pendingChattersData) pendingChattersData = data;
+      else chattersDialog.webContents.send("chattersDialog:data", data);
       chattersDialog.focus();
-      if (data) {
-        chattersDialog.webContents.send("chattersDialog:data", data);
-      }
-      return;
+      return true;
     }
+    pendingChattersData = data;
 
     const mainWindowPos = mainWindow.getPosition();
     const newX = mainWindowPos[0] + 100;
@@ -1844,29 +1907,22 @@ export function registerMainIpcHandlers({
       if (isDev) {
         chattersDialog.webContents.openDevTools();
       }
-      if (data) {
-        chattersDialog.webContents.send("chattersDialog:data", data);
-      }
+      chattersDialog.webContents.send("chattersDialog:data", pendingChattersData);
+      pendingChattersData = null;
     });
 
     chattersDialog.on("closed", () => {
       allWindows.delete(chattersDialog);
       chattersDialog = null;
+      pendingChattersData = null;
       notifyChattersOpenerClosed();
       metrics.decrementOpenWindows();
     });
+    return true;
   });
 
-  ipcMain.handle("chattersDialog:close", () => {
-    try {
-      if (chattersDialog) {
-        chattersDialog.close();
-        chattersDialog = null;
-      }
-    } catch (error) {
-      console.error("[Chatters Dialog]: Error closing dialog:", error);
-      chattersDialog = null;
-    }
+  ipcMain.handle("chattersDialog:close", (e) => {
+    if (isTrustedFrame(e, chattersDialog, "chatters.html")) chattersDialog.close();
   });
 
   // Search Dialog Handler
@@ -2108,13 +2164,21 @@ export function registerMainIpcHandlers({
     return null;
   };
 
-  const launchStreamlink = async (username) => {
+  // A Kick channel slug or a Twitch login, validated so the IPC caller cannot shape the URL.
+  const STREAMLINK_CHANNELS = {
+    kick: { pattern: /^[a-zA-Z0-9_-]+$/, url: (channel) => `https://kick.com/${channel}` },
+    twitch: { pattern: /^[a-zA-Z0-9_]{1,25}$/, url: (channel) => `https://www.twitch.tv/${channel.toLowerCase()}` },
+  };
+
+  const launchStreamlink = async (username, platform = "kick") => {
     if (!username) {
       throw new Error("Username is required to launch Streamlink");
     }
-    // Validate Kick slug to avoid malformed URLs or IPC misuse
-    const slugRegex = /^[a-zA-Z0-9_-]+$/;
-    if (typeof username !== 'string' || !slugRegex.test(username)) {
+    const site = Object.hasOwn(STREAMLINK_CHANNELS, platform) ? STREAMLINK_CHANNELS[platform] : null;
+    if (!site) {
+      throw new Error("Unsupported Streamlink platform");
+    }
+    if (typeof username !== 'string' || !site.pattern.test(username)) {
       throw new Error("Invalid username provided for Streamlink");
     }
 
@@ -2124,6 +2188,7 @@ export function registerMainIpcHandlers({
       quality: "best",
       player: "mpv",
       kickLowLatency: true,
+      twitchLowLatency: true,
       customArgs: '--player-args="--cache=no --speed=1.01"'
     });
 
@@ -2138,11 +2203,11 @@ export function registerMainIpcHandlers({
       throw new Error("Streamlink not found. Please install Streamlink to use this feature.");
     }
 
-    const streamUrl = `https://kick.com/${username}`;
+    const streamUrl = site.url(username);
     const userQuality = streamlinkSettings.quality || "best";
     // Helper function to attempt launch with a specific quality
     const attemptLaunch = (quality, isFallback = false) => {
-      const args = buildStreamlinkArgs(streamUrl, quality, streamlinkSettings);
+      const args = buildStreamlinkArgs(streamUrl, quality, streamlinkSettings, platform);
 
       console.log(`[Streamlink]: Attempting launch with quality "${quality}": ${streamlinkPath} ${args.join(" ")}`);
 
@@ -2276,9 +2341,9 @@ export function registerMainIpcHandlers({
   };
 
   // Streamlink IPC Handlers
-  ipcMain.handle("streamlink:launch", async (event, { username }) => {
+  ipcMain.handle("streamlink:launch", async (event, { username, platform = "kick" } = {}) => {
     try {
-      const result = await launchStreamlink(username);
+      const result = await launchStreamlink(username, platform);
       return { success: true, ...result };
     } catch (error) {
       console.error("[Streamlink IPC]: Error launching:", error);
@@ -2321,6 +2386,7 @@ export function registerMainIpcHandlers({
   };
 
   return {
+    twitch,
     createWindow,
     createTray,
     setupLocalShortcuts,

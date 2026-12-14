@@ -37,6 +37,9 @@ describe('sanitizeLiveNotification', () => {
     [null], ['text'], [{}],
     [{ chatroomId: 'abc', streamerName: 'x' }],
     [{ chatroomId: '1; drop', streamerName: 'x' }],
+    [{ chatroomId: 'twitch:abc', streamerName: 'x' }],
+    [{ chatroomId: 'twitch:', streamerName: 'x' }],
+    [{ chatroomId: 'kick:42', streamerName: 'x' }],
     [{ chatroomId: 5, streamerName: '   ' }],
     [{ chatroomId: 5, streamerName: { toString: () => 'x' } }],
   ])('rejects %j', (payload) => {
@@ -60,6 +63,15 @@ describe('createLiveNotifier', () => {
     const [notification] = FakeNotification.instances;
     expect(notification.options).toEqual({ title: 'Streamer is live', body: 'Playing', silent: true });
     expect(notification.show).toHaveBeenCalledTimes(1);
+  });
+
+  it('names Twitch in a Twitch room notification, and a click selects that room', () => {
+    const { notifier, window } = setup();
+    expect(notifier.show({ chatroomId: 'twitch:4401', streamerName: 'TwitchPal', streamTitle: 'Playing' })).toBe(true);
+    const [notification] = FakeNotification.instances;
+    expect(notification.options).toEqual({ title: 'TwitchPal is live on Twitch', body: 'Playing', silent: true });
+    notification.handlers.click();
+    expect(window.webContents.send).toHaveBeenCalledWith('chatroom:select', { chatroomId: 'twitch:4401' });
   });
 
   it('shows nothing for invalid payloads or when the OS has no notification support', () => {

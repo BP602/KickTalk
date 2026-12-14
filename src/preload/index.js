@@ -41,6 +41,7 @@ import { getUserStvProfile, getChannelEmotes, getChannelEmotesResult } from "../
 
 import { CHAT_ERROR_CODES } from "../../utils/constants";
 import Store from "electron-store";
+import { createTwitchBridge } from "./twitch.js";
 
 // Never send error messages/stacks or transport payloads through this operational boundary.
 const runtimeErrorTypes = new Set(['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'URIError', 'EvalError', 'AggregateError']);
@@ -435,16 +436,17 @@ if (process.contextIsolated) {
           ipcRenderer.on("chattersDialog:data", handler);
           return () => ipcRenderer.removeListener("chattersDialog:data", handler);
         },
-        // Opener: sends the room's current chatter and 7TV lists to the open dialog; main drops them for any other room.
-        update: (chatroomId, { chatters, stvUsers }) =>
-          ipcRenderer.send("chattersDialog:update", { chatroomId, chatters, stvUsers }),
-        // Opener: called with the chatroom id the dialog stopped showing, when it closes or switches room or opener.
+        // Opener: sends changed provider lists and/or the combined messages-per-second rate for this opening of the
+        // dialog, not the underlying chat rows.
+        update: (sessionId, { kick, twitch, messagesPerSecond }) =>
+          ipcRenderer.send("chattersDialog:update", { sessionId, kick, twitch, messagesPerSecond }),
+        // Opener: called with the session ID when the dialog closes or switches to another opening.
         onClosed: (callback) => {
-          const handler = (_, chatroomId) => callback(chatroomId);
+          const handler = (_, sessionId) => callback(sessionId);
           ipcRenderer.on("chattersDialog:closed", handler);
           return () => ipcRenderer.removeListener("chattersDialog:closed", handler);
         },
-        // Dialog: receives the updated { chatters, stvUsers } lists.
+        // Dialog: receives the updated Kick and/or Twitch lists, scoped to the current session ID.
         onUpdate: (callback) => {
           const handler = (_, lists) => callback(lists);
           ipcRenderer.on("chattersDialog:update", handler);
@@ -562,6 +564,9 @@ if (process.contextIsolated) {
       linkPreview: {
         get: (url) => ipcRenderer.invoke("linkPreview:get", url),
       },
+
+      // Optional Twitch account and chat transport; all work happens in main.
+      twitch: createTwitchBridge(ipcRenderer),
 
       // Kick API
       kick: {
@@ -683,7 +688,9 @@ if (process.contextIsolated) {
       // Utility functions
       utils: {
         openExternal: (url) => shell.openExternal(url),
-        launchStreamlink: async (username) => await ipcRenderer.invoke("streamlink:launch", { username }),
+        // `platform` is "kick" (a channel slug, the default) or "twitch" (a channel login).
+        launchStreamlink: async (username, platform = "kick") =>
+          await ipcRenderer.invoke("streamlink:launch", { username, platform }),
         checkStreamlinkAvailable: async () => await ipcRenderer.invoke("streamlink:checkAvailable"),
         showNotification: async (options) => await ipcRenderer.invoke("utils:showNotification", options),
       },

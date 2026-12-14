@@ -995,6 +995,35 @@ describe('main IPC handlers', () => {
       expect(args).toEqual(expect.arrayContaining(['--player', 'mpv', '--kick-low-latency']));
     });
 
+    it('starts Streamlink on the Twitch channel URL with Twitch low latency instead of Kick low latency', async () => {
+      vi.spyOn(fs, 'existsSync').mockReturnValue(false);
+      spawnSync.mockReturnValue({ status: 0 });
+      spawn.mockImplementation(() => {
+        const child = fakeChild();
+        setImmediate(() => child.emit('exit', 0));
+        return child;
+      });
+      const h = createHarness({ storeData: streamlinkStore() });
+
+      const result = await h.invoke('streamlink:launch', { username: 'Twitch_Pal', platform: 'twitch' });
+
+      expect(result).toMatchObject({ success: true, streamUrl: 'https://www.twitch.tv/twitch_pal', quality: '720p' });
+      const [, args] = spawn.mock.calls[0];
+      expect(args.slice(0, 5)).toEqual(['https://www.twitch.tv/twitch_pal', '720p', '--player', 'mpv', '--twitch-low-latency']);
+      expect(args).not.toContain('--kick-low-latency');
+    });
+
+    it.each([
+      [{ username: 'kick-slug', platform: 'twitch' }, 'Invalid username provided for Streamlink'],
+      [{ username: 'channel', platform: 'youtube' }, 'Unsupported Streamlink platform'],
+      [{ username: 'channel', platform: 'toString' }, 'Unsupported Streamlink platform'],
+    ])('rejects %o without spawning anything', async (payload, error) => {
+      const h = createHarness({ storeData: streamlinkStore() });
+
+      expect(await h.invoke('streamlink:launch', payload)).toEqual({ success: false, error });
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
     it('retries at best quality when the requested quality is unavailable', async () => {
       vi.spyOn(fs, 'existsSync').mockReturnValue(false);
       spawnSync.mockReturnValue({ status: 0 });

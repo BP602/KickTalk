@@ -46,7 +46,7 @@ try {
   }
 } catch {}
 
-const { app, shell, BrowserWindow, ipcMain, net, screen, session, Tray, Menu, dialog, Notification } = require("electron");
+const { app, shell, BrowserWindow, ipcMain, net, screen, session, Tray, Menu, dialog, Notification, safeStorage } = require("electron");
 // Before telemetry initialization reads the consent setting below.
 if (app.isPackaged && process.platform === "win32") {
   applyInstallerPreferences(store, join(dirname(process.execPath), "install-preferences.json"));
@@ -345,6 +345,16 @@ const authStore = new Store({
   },
 });
 
+// Twitch has its own store, separate from the Kick credentials above; tokens in it are only ever written encrypted.
+const twitchStore = new Store({ name: "twitch" });
+// safeStorage is unusable before the app is ready; until then it reports unavailable and the session stays in memory.
+const readySafeStorage = {
+  isEncryptionAvailable: () => app.isReady() && safeStorage.isEncryptionAvailable(),
+  getSelectedStorageBackend: () => safeStorage.getSelectedStorageBackend?.(),
+  encryptString: (value) => safeStorage.encryptString(value),
+  decryptString: (value) => safeStorage.decryptString(value),
+};
+
 const kickRealtime = new KickRealtimeController({
   getSession: createRealtimeSessionProvider(authStore),
   emit: (event) => mainIpc?.sendToMainRenderer("kick:realtime:event", event),
@@ -378,6 +388,8 @@ mainIpc = registerMainIpcHandlers({
   shell,
   store,
   authStore,
+  safeStorage: readySafeStorage,
+  twitchStore,
   kickRealtime,
   metrics,
   performanceSampler,

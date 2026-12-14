@@ -4,13 +4,41 @@
 * - No custom env normalization, no manual verification spans.
 * - Keep OTLP transport and authentication in main.
 */
-try {
-  require('dotenv').config();
-} catch {}
+const isTwitchHost = (value) => {
+  if (typeof value !== 'string') return false;
+  const hostname = value.toLowerCase().replace(/\.?(?::\d+)?$/, '');
+  return hostname === 'twitch.tv' || hostname.endsWith('.twitch.tv');
+};
+
+function createHttpInstrumentationConfig(collectorHosts, callbackPort = 17653) {
+  return {
+    // All requests on the dedicated OAuth listener are private, including ones
+    // with an invalid path or Host header. Do not read the URL at all.
+    ignoreIncomingRequestHook: (request) => request.socket.localPort === callbackPort,
+    ignoreOutgoingRequestHook: (request) => {
+      try {
+        const host = request?.headers?.host || request?.hostname || '';
+        const hostname = request?.hostname || request?.host || host;
+        // Never start a span for Twitch auth, Helix, or the EventSub upgrade
+        // (including reconnect URLs carrying an opaque query string).
+        if (isTwitchHost(hostname) || isTwitchHost(host) || isTwitchHost(request?.headers?.Host)) return true;
+        // Ignore OTLP exporter requests to prevent instrumentation loops.
+        if (host.includes('otlp-gateway')) return true;
+        if (host.includes('grafana.net')) return true;
+        if (collectorHosts.has(hostname) || collectorHosts.has(hostname.replace(/:\d+$/, ''))) return true;
+      } catch {}
+      return false;
+    },
+  };
+}
 
 // Explicit binding keeps the copied runtime bootstrap and bundled main on the
 // same authoritative health state; this file owns no second singleton.
 module.exports = function initializeTracing({ telemetryHealth, createConsentExporter }) {
+try {
+  require('dotenv').config();
+} catch {}
+
 let telemetryStore;
 const isExportEnabled = () => {
   try { return telemetryStore?.get('telemetry', { enabled: false })?.enabled === true; }
@@ -125,21 +153,7 @@ if (telemetryEnabled) {
     process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
     process.env.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT
   ].filter(Boolean).map((endpoint) => new URL(endpoint).hostname.replace(/^\[|\]$/g, '')));
-  const instrumentations = [
-    new HttpInstrumentation({
-      ignoreOutgoingRequestHook: (request) => {
-        try {
-          const host = request?.headers?.host || request?.hostname || '';
-          // Ignore OTLP exporter requests to prevent instrumentation loops
-          if (host.includes('otlp-gateway')) return true;
-          if (host.includes('grafana.net')) return true;
-          const hostname = request?.hostname || request?.host || host;
-          if (collectorHosts.has(hostname) || collectorHosts.has(hostname.replace(/:\d+$/, ''))) return true;
-        } catch {}
-        return false;
-      }
-    })
-  ];
+  const instrumentations = [new HttpInstrumentation(createHttpInstrumentationConfig(collectorHosts))];
   console.log('[Telemetry] Using manual HTTP instrumentation');
     const classifyTraceResult = (result) => {
       if (result.code === 0) return 'none';
@@ -213,3 +227,5 @@ if (telemetryEnabled) {
   })();
 }
 };
+
+module.exports.createHttpInstrumentationConfig = createHttpInstrumentationConfig;

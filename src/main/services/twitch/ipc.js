@@ -1,0 +1,399 @@
+import { createTwitchAuth } from "./auth.js";
+import { createHelix } from "./helix.js";
+import { createEventSub } from "./eventSub.js";
+import { createRecentMessages, MAX_HISTORY_LIMIT } from "./recentMessages.js";
+import { ROOM_LIMITS } from "../../../../utils/constants.js";
+
+// Main-process IPC surface for Twitch. Credentials never leave main: handlers return only the public
+// DTOs below. Which windows may call each method is decided by `authorize`, supplied by the host.
+
+export const TWITCH_CHANNELS = Object.freeze({
+  status: "twitch:status",
+  login: "twitch:login",
+  cancel: "twitch:cancel",
+  logout: "twitch:logout",
+  resolve: "twitch:resolve",
+  badges: "twitch:badges",
+  emotes: "twitch:emotes",
+  send: "twitch:send",
+  setRooms: "twitch:setRooms",
+  retry: "twitch:retry",
+  history: "twitch:history",
+  statusChanged: "twitch:statusChanged",
+  event: "twitch:event",
+});
+
+const ID = /^\d{1,20}$/;
+const LOGIN = /^[a-zA-Z0-9_]{1,25}$/;
+const MESSAGE_ID = /^[a-zA-Z0-9-]{1,64}$/;
+const ERROR_CODE = /^[a-z_]{1,32}$/;
+// The user's Twitch room limit is enforced when adding rooms; main enforces only the hard ceiling, so
+// lowering the setting never rejects rooms that are already open.
+const MAX_ROOMS = ROOM_LIMITS.twitch.max;
+const MAX_MESSAGE_LENGTH = 500;
+const MAX_MESSAGE_UNITS = MAX_MESSAGE_LENGTH * 2;
+// Twitch chat carries no stream start/end events, and EventSub's stream.online/offline count against a 10-point
+// cost budget for channels other than the user's own, so open rooms' live status comes from one Helix Streams
+// request per interval.
+const STREAM_POLL_MS = 60_000;
+
+const invalid = () => new Error("invalid_twitch_request");
+const isPlainObject = (value) =>
+  value !== null &&
+  typeof value === "object" &&
+  !Array.isArray(value) &&
+  (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+const hasOnly = (value, keys) => Object.keys(value).every((key) => keys.includes(key));
+
+const errorCode = (error) =>
+  typeof error?.code === "string" && ERROR_CODE.test(error.code) ? error.code : "twitch_failed";
+// Renderers only ever see a stable code, never an upstream message, cause or token-bearing detail.
+const sanitized = (error) => new Error(errorCode(error));
+
+const withinMessageLimit = (text) => {
+  if (text.length > MAX_MESSAGE_UNITS) return false;
+  let length = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (++length > MAX_MESSAGE_LENGTH) return false;
+    if (text.codePointAt(i) > 0xffff) i++;
+  }
+  return true;
+};
+
+const requireId = (value) => {
+  if (typeof value !== "string" || !ID.test(value)) throw invalid();
+  return value;
+};
+const isTime = (value) => value === undefined || (Number.isSafeInteger(value) && value > 0);
+
+// Wraps Helix for one EventSub generation. Once the signed-in account changes, the generation is stale:
+// its pending subscriptions must not be created or removed with the replacement account's token, and
+// Twitch drops a closed socket's subscriptions itself, so late removals are skipped. Concurrent removals
+// of one subscription share a single request.
+function scopeHelix({ helix, auth, accountId, isCurrent }) {
+  const stale = () => !isCurrent() || auth.status().account?.id !== accountId;
+  const removing = new Map();
+  return {
+    async subscribe(args) {
+      if (stale()) throw Object.assign(new Error("account_changed"), { code: "account_changed", status: 409 });
+      return helix.subscribe(args);
+    },
+    unsubscribe(subscriptionId) {
+      if (stale()) return Promise.resolve();
+      const pending = removing.get(subscriptionId);
+      if (pending) return pending;
+      const request = Promise.resolve(helix.unsubscribe(subscriptionId)).finally(() => removing.delete(subscriptionId));
+      removing.set(subscriptionId, request);
+      return request;
+    },
+  };
+}
+
+export function registerTwitchIpc({
+  ipcMain,
+  authorize,
+  getMainContents,
+  getSettingsContents,
+  authOptions,
+  // Consent for the third-party history service lives in the persisted settings, never in a renderer request.
+  historyEnabled = () => false,
+  services = {},
+}) {
+  const makeAuth = services.createAuth ?? createTwitchAuth;
+  const makeHelix = services.createHelix ?? createHelix;
+  const makeEventSub = services.createEventSub ?? createEventSub;
+  const recentMessages = (services.createRecentMessages ?? createRecentMessages)();
+
+  let rooms = [];
+  let generation = 0;
+  let activeAccount = null;
+  let eventSub = null;
+  let disposed = false;
+  let streamTimer = null;
+  let streamPolling = false;
+  // Last live status sent per room; only changes are sent.
+  const streamStates = new Map();
+
+  const live = (contents) => (contents && !contents.isDestroyed?.() ? contents : null);
+  const deliver = (contents, scope, channel, payload) => {
+    const target = live(contents);
+    if (!target) return;
+    try {
+      authorize({ sender: target, senderFrame: target.mainFrame }, scope);
+      target.send(channel, payload);
+    } catch {
+      // A window that is closing or no longer showing a trusted page must not receive updates.
+    }
+  };
+
+  const sendEvent = (event) => deliver(getMainContents(), "main", TWITCH_CHANNELS.event, event);
+  const sendStatus = (snapshot) => {
+    const main = getMainContents();
+    const settings = getSettingsContents();
+    deliver(main, "main", TWITCH_CHANNELS.statusChanged, snapshot);
+    if (settings && settings !== main) deliver(settings, "main+settings", TWITCH_CHANNELS.statusChanged, snapshot);
+  };
+
+  let auth = null;
+  let helix = null;
+
+  const closeEventSub = () => {
+    const old = eventSub;
+    eventSub = null;
+    try {
+      old?.close();
+    } catch {
+      // The generation is already retired; nothing more to release.
+    }
+    return old;
+  };
+
+  // A fresh transport per signed-in account: a swap or logout retires the old socket entirely and
+  // anything it still emits is dropped by the generation check.
+  const ensureEventSub = () => {
+    if (disposed || eventSub || !activeAccount || !rooms.length) return;
+    const mine = generation;
+    const transport = makeEventSub({
+      helix: scopeHelix({ helix, auth, accountId: activeAccount, isCurrent: () => mine === generation && !disposed }),
+      emit: (event) => {
+        if (mine !== generation || disposed) return;
+        sendEvent(event);
+      },
+    });
+    eventSub = transport;
+    transport.setRooms(rooms);
+  };
+
+  const pollStreams = async () => {
+    if (streamPolling || disposed || !activeAccount || !rooms.length) return;
+    streamPolling = true;
+    const mine = generation;
+    try {
+      const streams = await helix.streams(rooms.slice());
+      if (mine !== generation || disposed) return;
+      for (const broadcasterId of rooms) {
+        const stream = streams.get(broadcasterId);
+        const next = stream
+          ? { live: true, title: stream.title, viewers: stream.viewers, streamId: stream.id, startedAt: stream.startedAt }
+          : { live: false };
+        const prev = streamStates.get(broadcasterId);
+        if (
+          prev &&
+          prev.live === next.live &&
+          prev.streamId === next.streamId &&
+          prev.title === next.title &&
+          prev.viewers === next.viewers
+        ) {
+          continue;
+        }
+        streamStates.set(broadcasterId, next);
+        sendEvent({ kind: "stream", broadcasterId, ...next });
+      }
+    } catch {
+      // Rooms keep their last known status; the next interval asks again.
+    } finally {
+      streamPolling = false;
+    }
+  };
+
+  const syncStreamPoll = () => {
+    for (const broadcasterId of streamStates.keys()) {
+      if (!rooms.includes(broadcasterId)) streamStates.delete(broadcasterId);
+    }
+    const wanted = !disposed && !!activeAccount && rooms.length > 0;
+    if (wanted && !streamTimer) {
+      streamTimer = setInterval(pollStreams, STREAM_POLL_MS);
+      streamTimer.unref?.();
+    } else if (!wanted && streamTimer) {
+      clearInterval(streamTimer);
+      streamTimer = null;
+    }
+  };
+
+  const swapAccount = (accountId) => {
+    generation += 1;
+    activeAccount = accountId;
+    streamStates.clear();
+    syncStreamPoll();
+    const hadTransport = closeEventSub() !== null && rooms.length > 0;
+    if (hadTransport) {
+      const reason = accountId ? "account_changed" : "signed_out";
+      for (const broadcasterId of rooms) sendEvent({ kind: "state", broadcasterId, state: "disconnected", reason });
+    }
+    ensureEventSub();
+  };
+
+  const onStatus = (snapshot) => {
+    if (disposed) return;
+    sendStatus(snapshot);
+    const accountId = snapshot?.account?.id ?? null;
+    if (accountId !== activeAccount) swapAccount(accountId);
+  };
+
+  auth = makeAuth({ ...authOptions, onChange: onStatus });
+  helix = makeHelix({ auth });
+  activeAccount = auth.status().account?.id ?? null;
+
+  const guard =
+    (scope, handler) =>
+    async (event, ...args) => {
+      authorize(event, scope);
+      return handler(...args);
+    };
+  const handle = (channel, scope, handler) => ipcMain.handle(channel, guard(scope, handler));
+
+  const authAction = (name) => async () => {
+    try {
+      const snapshot = await auth[name]();
+      return isPlainObject(snapshot) ? snapshot : auth.status();
+    } catch {
+      return auth.status();
+    }
+  };
+
+  handle(TWITCH_CHANNELS.status, "main+settings", () => auth.status());
+  handle(TWITCH_CHANNELS.login, "main+settings", authAction("login"));
+  handle(TWITCH_CHANNELS.cancel, "main+settings", authAction("cancel"));
+  handle(TWITCH_CHANNELS.logout, "main+settings", authAction("logout"));
+
+  handle(TWITCH_CHANNELS.resolve, "main", async (query) => {
+    if (!isPlainObject(query) || !hasOnly(query, ["id", "login", "identityOnly"])) throw invalid();
+    if ("identityOnly" in query && typeof query.identityOnly !== "boolean") throw invalid();
+    const hasId = query.id !== undefined;
+    const hasLogin = query.login !== undefined;
+    if (hasId === hasLogin) throw invalid();
+    if (hasLogin && (typeof query.login !== "string" || !LOGIN.test(query.login))) throw invalid();
+    const lookup = hasId ? { id: requireId(query.id) } : { login: query.login.toLowerCase() };
+    if (query.identityOnly === true) lookup.identityOnly = true;
+    try {
+      return (await helix.resolve(lookup)) ?? null;
+    } catch (error) {
+      throw sanitized(error);
+    }
+  });
+
+  handle(TWITCH_CHANNELS.badges, "main", async (broadcasterId) => {
+    requireId(broadcasterId);
+    try {
+      return await helix.badges(broadcasterId);
+    } catch (error) {
+      throw sanitized(error);
+    }
+  });
+
+  handle(TWITCH_CHANNELS.emotes, "main", async (broadcasterId) => {
+    requireId(broadcasterId);
+    try {
+      return await helix.emotes(broadcasterId);
+    } catch (error) {
+      throw sanitized(error);
+    }
+  });
+
+  handle(TWITCH_CHANNELS.send, "main", async (payload) => {
+    if (!isPlainObject(payload) || !hasOnly(payload, ["broadcasterId", "accountId", "text", "replyId"]))
+      throw invalid();
+    const { broadcasterId, accountId, text, replyId } = payload;
+    requireId(broadcasterId);
+    requireId(accountId);
+    if (typeof text !== "string" || !withinMessageLimit(text) || !text.trim()) throw invalid();
+    if (replyId !== undefined && replyId !== null && (typeof replyId !== "string" || !MESSAGE_ID.test(replyId)))
+      throw invalid();
+
+    const current = auth.status().account?.id;
+    if (!current) return { ok: false, reason: "unauthenticated" };
+    if (current !== accountId) return { ok: false, reason: "account_changed" };
+    if (!rooms.includes(broadcasterId)) return { ok: false, reason: "room_closed" };
+    try {
+      return await helix.send({ broadcasterId, accountId, text, ...(replyId ? { replyId } : {}) });
+    } catch (error) {
+      return { ok: false, reason: errorCode(error) };
+    }
+  });
+
+  handle(TWITCH_CHANNELS.setRooms, "main", (ids) => {
+    if (!Array.isArray(ids) || ids.length > MAX_ROOMS) throw invalid();
+    const next = [];
+    const seen = new Set();
+    for (const id of ids) {
+      requireId(id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      next.push(id);
+    }
+    rooms = next;
+    if (eventSub) eventSub.setRooms(rooms);
+    else ensureEventSub();
+    syncStreamPoll();
+    return true;
+  });
+
+  handle(TWITCH_CHANNELS.retry, "main", (broadcasterId) => {
+    requireId(broadcasterId);
+    eventSub?.retry(broadcasterId);
+    return true;
+  });
+
+  handle(TWITCH_CHANNELS.history, "main", async (query) => {
+    if (!isPlainObject(query) || !hasOnly(query, ["broadcasterId", "login", "limit", "after", "before"]))
+      throw invalid();
+    const { broadcasterId, login, limit, after, before } = query;
+    requireId(broadcasterId);
+    if (typeof login !== "string" || !LOGIN.test(login)) throw invalid();
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_HISTORY_LIMIT) throw invalid();
+    if (!isTime(after) || !isTime(before) || (after !== undefined && before !== undefined && after >= before))
+      throw invalid();
+
+    if (!historyEnabled()) return { ok: false, reason: "disabled" };
+    if (!auth.status().account) return { ok: false, reason: "unauthenticated" };
+    if (!rooms.includes(broadcasterId)) return { ok: false, reason: "room_closed" };
+    try {
+      const { events, incomplete, truncated } = await recentMessages.load({
+        login: login.toLowerCase(),
+        broadcasterId,
+        limit,
+        after,
+        before,
+      });
+      return { ok: true, events, incomplete, truncated };
+    } catch (error) {
+      return { ok: false, reason: errorCode(error) };
+    }
+  });
+
+  return {
+    status: () => auth.status(),
+    // Lets open rooms load their history as soon as the user opts in, without waiting for a reconnect.
+    historySettingChanged: () => {
+      if (!disposed && historyEnabled()) sendEvent({ kind: "history" });
+    },
+    start: async () => {
+      try {
+        await auth.start();
+      } catch {
+        // A failed restore leaves the user signed out; status carries the reason.
+      }
+      return auth.status();
+    },
+    // The main renderer is gone or reloading: it re-sends its rooms on boot, so nothing stays subscribed meanwhile.
+    releaseRooms: () => {
+      if (!rooms.length) return;
+      rooms = [];
+      eventSub?.setRooms(rooms);
+      syncStreamPoll();
+    },
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      generation += 1;
+      syncStreamPoll();
+      closeEventSub();
+      try {
+        auth.dispose();
+      } catch {
+        // Shutdown must proceed.
+      }
+      for (const channel of Object.values(TWITCH_CHANNELS)) ipcMain.removeHandler?.(channel);
+    },
+  };
+}

@@ -9,7 +9,8 @@ const clip = (value, max) => value.replace(/\s+/g, " ").trim().slice(0, max);
 const sanitizeLiveNotification = (payload) => {
   if (!payload || typeof payload !== "object") return null;
   const { chatroomId, streamerName, streamTitle } = payload;
-  if (!/^\d{1,20}$/.test(String(chatroomId))) return null;
+  // A Kick room id, or a Twitch room's "twitch:<user id>".
+  if (!/^(?:\d{1,20}|twitch:\d{1,20})$/.test(String(chatroomId))) return null;
   if (typeof streamerName !== "string" || !clip(streamerName, MAX_NAME_LENGTH)) return null;
   return {
     chatroomId: String(chatroomId),
@@ -42,7 +43,7 @@ const createLiveNotifier = ({ Notification, getMainWindow }) => {
       if (!live || !Notification.isSupported()) return false;
 
       const notification = new Notification({
-        title: `${live.streamerName} is live`,
+        title: `${live.streamerName} is live${live.chatroomId.startsWith("twitch:") ? " on Twitch" : ""}`,
         body: live.streamTitle,
         silent: true,
       });

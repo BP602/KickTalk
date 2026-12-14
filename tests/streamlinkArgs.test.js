@@ -66,6 +66,33 @@ describe('Streamlink launch arguments', () => {
     expect(settings.customArgs).toBe(customArgs);
   });
 
+  it.each([
+    ['on', { twitchLowLatency: true }, ['--twitch-low-latency']],
+    ['off', { twitchLowLatency: false }, []],
+    ['missing', {}, ['--twitch-low-latency']],
+  ])('uses only the Twitch low-latency toggle (%s) for Twitch streams', (_label, toggle, flags) => {
+    const twitchUrl = 'https://www.twitch.tv/example';
+    const customArgs = '--kick-low-latency --twitch-low-latency --loglevel info';
+    expect(buildStreamlinkArgs(twitchUrl, 'best', { kickLowLatency: true, customArgs, ...toggle }, 'twitch')).toEqual([
+      twitchUrl,
+      'best',
+      '--player',
+      'mpv',
+      ...flags,
+      '--loglevel',
+      'info',
+    ]);
+  });
+
+  it('never passes the Twitch low-latency flag to a Kick stream', () => {
+    expect(buildStreamlinkArgs(streamUrl, 'best', { twitchLowLatency: true, kickLowLatency: false, customArgs: '--twitch-low-latency' })).toEqual([
+      streamUrl,
+      'best',
+      '--player',
+      'mpv',
+    ]);
+  });
+
   it('preserves lookalikes and embedded flag text when low latency is disabled', () => {
     expect(buildStreamlinkArgs(streamUrl, 'best', {
       kickLowLatency: false,
