@@ -1,83 +1,92 @@
 import { IconButton, Search as CarbonSearch } from "@carbon/react";
 import "../../assets/styles/components/Chat/Message.scss";
-import { useCallback, useEffect, useState, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useState, useMemo, useRef } from "react";
 import { Virtuoso } from "react-virtuoso";
 import { useDebounceValue } from "../../utils/hooks";
 import { XIcon } from "@phosphor-icons/react";
 import RegularMessage from "../Messages/RegularMessage";
+import TwitchMessage from "../Messages/TwitchMessage";
+import { filterSearchRows, isTwitchSearchRow, searchRowKey, searchRowsByQuery } from "./chatSearch";
+
+const PLATFORM_LABELS = { kick: "Kick", twitch: "Twitch" };
+
+// A Twitch row is read-only here: native badges, the room's emotes and the sender's cosmetics come from the snapshot.
+const TwitchResult = memo(({ message, twitch, settings }) => {
+  const userStyle = twitch.userStyles?.[message.sender?.id];
+  const detached = useMemo(() => ({ emoteSets: twitch.emoteSets, userStyle }), [twitch.emoteSets, userStyle]);
+  return (
+    <TwitchMessage
+      message={message}
+      room={twitch.room}
+      badges={twitch.badges}
+      settings={settings}
+      type="dialog"
+      detached={detached}
+    />
+  );
+});
+TwitchResult.displayName = "TwitchResult";
 
 const Search = () => {
   const [searchData, setSearchData] = useState(null);
   const [messages, setMessages] = useState([]);
+  const [inputKey, setInputKey] = useState(0);
   const [debouncedValue, setDebouncedValue] = useDebounceValue("", 200);
   const virtuosoRef = useRef(null);
   const inputRef = useRef(null);
 
-  const filteredMessages = useMemo(() => {
-    if (!messages?.length) return [];
+  const eventVisibility = searchData?.settings?.chatrooms?.eventVisibility;
+  const combined = searchData?.scope === "combined";
 
-    // Filter to only message types first
-    const messageTypeOnly = messages.filter((message) => message.type === "message");
+  // Only the rooms and platforms the snapshot names; a reopened window never keeps rows of an earlier scope.
+  const rows = useMemo(
+    () =>
+      filterSearchRows(
+        messages,
+        {
+          kickId: searchData?.scope === "twitch" ? null : searchData?.chatroomId,
+          twitchId: searchData?.scope === "kick" ? null : searchData?.twitch?.room?.id,
+        },
+        eventVisibility,
+      ),
+    [messages, searchData?.scope, searchData?.chatroomId, searchData?.twitch?.room?.id, eventVisibility],
+  );
 
-    if (!debouncedValue.trim()) {
-      return messageTypeOnly;
-    }
-
-    return messageTypeOnly.filter((message) => {
-      if (!message.content) return false;
-      return message.content.toLowerCase().includes(debouncedValue.toLowerCase());
-    });
-  }, [messages, debouncedValue]);
+  const filteredMessages = useMemo(() => searchRowsByQuery(rows, debouncedValue), [rows, debouncedValue]);
 
   useEffect(() => {
-    const handleData = ({
-      messages,
-      chatroomId,
-      sevenTVEmotes,
-      subscriberBadges,
-      userChatroomInfo,
-      chatroomSlug,
-      chatroomName,
-      filteredKickTalkBadges,
-      userStyle,
-      settings,
-    }) => {
-      setSearchData({
-        chatroomId,
-        sevenTVEmotes,
-        subscriberBadges,
-        userChatroomInfo,
-        chatroomSlug,
-        chatroomName,
-        filteredKickTalkBadges,
-        userStyle,
-        settings,
-      });
-
-      setMessages(messages);
+    const handleData = ({ messages, scope, twitch, ...kick }) => {
+      // Replace everything: a reopened window shows the new scope, never rows or emotes of the previous tab.
+      setSearchData({ scope: scope ?? "kick", twitch, ...kick });
+      setMessages(messages ?? []);
+      setDebouncedValue("");
+      setDebouncedValue.flush();
+      setInputKey((key) => key + 1);
     };
-
-    setTimeout(() => {
-      inputRef.current.focus();
-    }, 0);
 
     const searchDataCleanup = window.app.searchDialog.onData(handleData);
     return () => {
       searchDataCleanup();
     };
-  }, []);
+  }, [setDebouncedValue]);
 
   useEffect(() => {
-    if (messages.length > 0 && virtuosoRef.current) {
-      setTimeout(() => {
+    const timer = setTimeout(() => inputRef.current?.focus(), 0);
+    return () => clearTimeout(timer);
+  }, [inputKey]);
+
+  useEffect(() => {
+    if (filteredMessages.length > 0 && virtuosoRef.current) {
+      const timer = setTimeout(() => {
         virtuosoRef.current?.scrollToIndex({
-          index: messages.length - 1,
+          index: filteredMessages.length - 1,
           align: "end",
           behavior: "auto",
         });
       }, 100);
+      return () => clearTimeout(timer);
     }
-  }, [messages]);
+  }, [filteredMessages]);
 
   const handleOpenUserDialog = useCallback(
     async (e, username) => {
@@ -107,56 +116,68 @@ const Search = () => {
   );
 
   const MessageItem = useCallback(
-    (index) => {
-      const message = filteredMessages[index];
+    (index, message) => {
+      const platform = isTwitchSearchRow(message) ? "twitch" : "kick";
 
       return (
-        <div key={`${message.id}-${index}`} className="searchResultItem">
+        <div className="searchResultItem" data-platform={platform}>
+          {combined && (
+            <span className="searchResultPlatform" data-platform={platform}>
+              {PLATFORM_LABELS[platform]}
+            </span>
+          )}
           <div className="searchResultItemContent">
-            <RegularMessage
-              message={message}
-              sevenTVEmotes={searchData?.sevenTVEmotes}
-              subscriberBadges={searchData?.subscriberBadges}
-              chatroomId={searchData?.chatroomId}
-              userChatroomInfo={searchData?.userChatroomInfo}
-              filteredKickTalkBadges={searchData?.filteredKickTalkBadges}
-              userStyle={searchData?.userStyle}
-              handleOpenUserDialog={handleOpenUserDialog}
-              type={message.type}
-              chatroomName={searchData?.chatroomSlug}
-              isSearch={true}
-              settings={searchData?.settings}
-            />
+            {platform === "twitch" ? (
+              <TwitchResult message={message} twitch={searchData.twitch} settings={searchData?.settings} />
+            ) : (
+              <RegularMessage
+                message={message}
+                sevenTVEmotes={searchData?.sevenTVEmotes}
+                subscriberBadges={searchData?.subscriberBadges}
+                chatroomId={searchData?.chatroomId}
+                userChatroomInfo={searchData?.userChatroomInfo}
+                filteredKickTalkBadges={searchData?.filteredKickTalkBadges}
+                userStyle={searchData?.userStyle}
+                handleOpenUserDialog={handleOpenUserDialog}
+                type="message"
+                chatroomName={searchData?.chatroomSlug}
+                isSearch={true}
+                settings={searchData?.settings}
+              />
+            )}
           </div>
         </div>
       );
     },
-    [filteredMessages, handleOpenUserDialog, searchData],
+    [combined, handleOpenUserDialog, searchData],
   );
+
+  const roomNames = [
+    searchData?.scope !== "twitch" && searchData?.chatroomName,
+    searchData?.scope !== "kick" && (searchData?.twitch?.room?.displayName || searchData?.twitch?.room?.username),
+  ].filter(Boolean);
 
   return (
     <div className="searchDialogContainer">
       <div className="searchDialogHead">
-        {debouncedValue ? (
-          <h2>
-            <p>
-              Searching History in <span>{searchData?.chatroomName}</span>
-            </p>
-            <p>
-              Messages: <span>{filteredMessages.length}</span> of{" "}
-              <span>{messages?.filter((m) => m.type === "message")?.length || 0}</span>
-            </p>
-          </h2>
-        ) : (
-          <h2>
-            <p>
-              Searching History in <span>{searchData?.chatroomName}</span>
-            </p>
-            <p>
-              Messages: <span>{messages?.filter((m) => m.type === "message")?.length || 0}</span>
-            </p>
-          </h2>
-        )}
+        <h2>
+          <p>
+            Searching History in{" "}
+            {roomNames.map((name, index) => (
+              <span key={index}>{name}</span>
+            ))}
+          </p>
+          <p>
+            Messages:{" "}
+            {debouncedValue ? (
+              <>
+                <span>{filteredMessages.length}</span> of <span>{rows.length}</span>
+              </>
+            ) : (
+              <span>{rows.length}</span>
+            )}
+          </p>
+        </h2>
         <IconButton
           kind="ghost"
           size="sm"
@@ -171,6 +192,7 @@ const Search = () => {
 
       <div className="searchInput">
         <CarbonSearch
+          key={inputKey}
           id="history-search"
           labelText="Search messages"
           placeholder="Search messages..."
@@ -191,7 +213,8 @@ const Search = () => {
           <Virtuoso
             ref={virtuosoRef}
             style={{ height: "100%" }}
-            totalCount={filteredMessages.length}
+            data={filteredMessages}
+            computeItemKey={(index, message) => searchRowKey(message)}
             itemContent={MessageItem}
             overscan={5}
             className="virtualSearchResults"

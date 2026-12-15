@@ -9,6 +9,7 @@ import { isTwitchId, twitchId } from "../../providers/twitchMessages";
 import { ComposerIdentityContext } from "../Chat/composerIdentity";
 import { getTimestampFormat } from "../../utils/ChatUtils";
 import { stvEmoteIndex, useTwitchStvEmotes } from "../../utils/twitchStvEmotes";
+import { openTwitchUserCard } from "../../utils/twitchUserCard";
 import Emote from "../Cosmetics/Emote";
 import { StvBadges } from "../Cosmetics/Badges";
 import TwitchEventMessage from "./TwitchEventMessage";
@@ -21,6 +22,7 @@ const EMOTE_ID_PATTERN = /^[\w-]{1,64}$/;
 const URL_PATTERN = /https?:\/\/[^\s<>"']+/gi;
 const TRAILING_PUNCTUATION = /[.,!?;:)\]]+$/;
 const WHITESPACE_SPLIT = /(\s+)/;
+const NO_STV_SETS = [];
 const MESSAGE_LABELS = {
   channel_points_highlighted: "Highlighted with channel points",
   channel_points_sub_only: "Sub-only message (channel points)",
@@ -190,7 +192,7 @@ export const TwitchFragments = memo(({ message, stvEmotes = null }) => {
 });
 TwitchFragments.displayName = "TwitchFragments";
 
-const TwitchBadges = memo(({ badges, badgeMap }) => {
+export const TwitchBadges = memo(({ badges, badgeMap }) => {
   if (!Array.isArray(badges) || !badges.length || !badgeMap) return null;
 
   return badges.map((badge, index) => {
@@ -229,28 +231,35 @@ const TwitchReplyQuote = ({ reply }) => {
   );
 };
 
-const TwitchMessage = memo(({ message, room, badges, settings, type }) => {
+/**
+ * One Twitch chat row. `detached` (`{ emoteSets, userStyle }`) is for rows shown outside the chat, in a window with
+ * no live room: it supplies the 7TV emote sets and the sender's 7TV style, and the row then reads nothing from the
+ * chat or cosmetics stores, highlights nothing and opens nothing. Pair it with `type="dialog"`.
+ */
+const TwitchMessage = memo(({ message, room, badges, settings, type, detached }) => {
   const composerId = useContext(ComposerIdentityContext);
   const accountId = useChatStore((state) => state.twitchStatus?.account?.id);
   const muteTwitchUser = useChatStore((state) => state.muteTwitchUser);
-  const stvSets = useTwitchStvEmotes(message?.chatroom_id);
+  const roomStvSets = useTwitchStvEmotes(detached ? undefined : message?.chatroom_id);
+  const stvSets = detached ? (Array.isArray(detached.emoteSets) ? detached.emoteSets : NO_STV_SETS) : roomStvSets;
   const stvEmotes = settings?.sevenTV?.emotes === false ? null : stvEmoteIndex(stvSets);
 
   const sender = message?.sender;
   const name = sender?.displayName || sender?.username || "";
-  const ownSenderId = accountId ? twitchId(accountId) : null;
+  const ownSenderId = accountId && !detached ? twitchId(accountId) : null;
   const isOwn = !!ownSenderId && sender?.id === ownSenderId;
   const profileUrl = twitchProfileUrl(sender?.username);
   const color = safeColor(sender?.identity?.color);
-  const stvStyle = useCosmeticsStore(useShallow((state) => state.getPlatformUserStyle(sender?.id)));
+  const storeStyle = useCosmeticsStore(useShallow((state) => (detached ? null : state.getPlatformUserStyle(sender?.id))));
+  const stvStyle = detached ? detached.userStyle : storeStyle;
   const paint = settings?.sevenTV?.paints === false ? null : stvStyle?.paint;
   const badge = settings?.sevenTV?.badges === false ? null : stvStyle?.badge;
   const state = message?.state;
   const isDialog = type === "dialog";
 
   const highlighted = useMemo(
-    () => isTwitchHighlighted(message, settings?.notifications, ownSenderId),
-    [message, settings?.notifications, ownSenderId],
+    () => !detached && isTwitchHighlighted(message, settings?.notifications, ownSenderId),
+    [detached, message, settings?.notifications, ownSenderId],
   );
 
   const timestampFormat = settings?.general?.timestampFormat;
@@ -281,6 +290,18 @@ const TwitchMessage = memo(({ message, room, badges, settings, type }) => {
     if (sender?.id) muteTwitchUser?.(sender.id);
   }, [muteTwitchUser, sender?.id]);
 
+  // The sender's card opens on a plain primary click in the chat itself. A modified or middle click keeps the link's
+  // own meaning, and so does every row outside the chat (Mentions, search, the card's own rows).
+  const opensCard = !isDialog && !detached && !!accountId && !!sender?.id;
+  const handleUsernameClick = useCallback(
+    (event) => {
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      openTwitchUserCard({ message, room, badges, settings, point: [event.clientX, event.clientY] });
+    },
+    [message, room, badges, settings],
+  );
+
   if (message?.type === "system") {
     return (
       <div
@@ -299,7 +320,17 @@ const TwitchMessage = memo(({ message, room, badges, settings, type }) => {
   const usernameClass = clsx("chatMessageUsername twitchUsername", paint && "chatMessageUsernamePaint");
   const usernameStyle = paint ? { backgroundImage: paint.backgroundImage, filter: paint.shadows } : color ? { color } : undefined;
   const usernameNode = profileUrl ? (
-    <a className={usernameClass} href={profileUrl} target="_blank" rel="noopener noreferrer" style={usernameStyle}>
+    <a
+      className={usernameClass}
+      href={profileUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      style={usernameStyle}
+      {...(opensCard && {
+        onClick: handleUsernameClick,
+        "aria-haspopup": "dialog",
+        title: `Recent messages from ${name}`,
+      })}>
       <span>{name}</span>
     </a>
   ) : (

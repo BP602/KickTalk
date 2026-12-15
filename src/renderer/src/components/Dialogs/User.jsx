@@ -20,7 +20,9 @@ import { TooltipProvider } from "../Shared/Tooltip";
 import ImageWithFallback from "../Shared/ImageWithFallback";
 import { kickChannelSlug } from "../../utils/chatroomProfile";
 import { applyStvCosmeticSettings } from "../../utils/stvCosmeticSettings";
+import { isTwitchCardRow } from "../../utils/twitchCardRows";
 import { useSettings } from "../../providers/SettingsProvider";
+import TwitchUserCard from "./TwitchUserCard";
 
 const kickTalkBadgeMap = createKickTalkBadgeMap(userKickTalkBadges);
 
@@ -125,11 +127,36 @@ const User = () => {
   const [isDialogPinned, setIsDialogPinned] = useState(false);
   const [dialogUserStyle, setDialogUserStyle] = useState(null);
   const [isUserSilenced, setIsUserSilenced] = useState(false);
+  // A Twitch card replaces the whole Kick dialog: it has no profile, moderation or Kick logs.
+  const [twitchCard, setTwitchCard] = useState(null);
   // Live: the dialog window gets setting changes while it is open.
   const { settings } = useSettings();
   const dialogLogsRef = useRef(null);
   // The user shown now, for log updates: reply-thread updates also carry the other people in the thread.
   const senderIdRef = useRef(null);
+  // Counts openings, so a Kick load that was still in flight when a newer one arrived cannot overwrite it.
+  const loadRef = useRef(0);
+  const stopTwitchUpdatesRef = useRef(null);
+
+  const stopTwitchUpdates = () => {
+    stopTwitchUpdatesRef.current?.();
+    stopTwitchUpdatesRef.current = null;
+  };
+
+  const showTwitchCard = (data) => {
+    loadRef.current++;
+    senderIdRef.current = null;
+    stopTwitchUpdates();
+    const { sessionId, chatroomId } = data;
+    const senderId = data.sender.id;
+    const rowsOf = (logs) => logs.filter((row) => isTwitchCardRow(row, chatroomId, senderId));
+    // Registered while handling the data, so an update that follows it in the queue cannot be missed.
+    stopTwitchUpdatesRef.current = window.app.userDialog.onUpdate((update) => {
+      if (update?.sessionId !== sessionId || !Array.isArray(update.logs)) return;
+      setTwitchCard((card) => (card?.sessionId === sessionId ? { ...card, logs: rowsOf(update.logs) } : card));
+    });
+    setTwitchCard({ ...data, logs: rowsOf(data.logs) });
+  };
 
   const kickUsername = localStorage.getItem("kickUsername");
 
@@ -142,17 +169,25 @@ const User = () => {
     }
   });
 
-  const loadData = async ({
-    sender,
-    chatroomId,
-    pinned,
-    userStyle,
-    cords,
-    subscriberBadges,
-    userChatroomInfo,
-    sevenTVEmotes,
-    fetchedUser = null,
-  }) => {
+  const loadData = async (data) => {
+    if (data?.platform === "twitch") {
+      showTwitchCard(data);
+      return;
+    }
+    stopTwitchUpdates();
+    setTwitchCard(null);
+    const loadToken = ++loadRef.current;
+    const {
+      sender,
+      chatroomId,
+      pinned,
+      userStyle,
+      cords,
+      subscriberBadges,
+      userChatroomInfo,
+      sevenTVEmotes,
+      fetchedUser = null,
+    } = data;
     try {
       senderIdRef.current = sender?.id;
       setUserProfile(fetchedUser);
@@ -182,13 +217,14 @@ const User = () => {
       });
 
       const messages = await window.app.logs.get({ chatroomId: chatroomId, userId: sender.id });
-      // A newer open may have switched user while this read was in flight.
-      if (senderIdRef.current !== sender.id) return;
+      // A newer open may have switched user, or shown a Twitch card, while this read was in flight.
+      if (loadRef.current !== loadToken) return;
       setUserLogs(messages);
 
       // Fetch UserIcon Profile in Channel
       if (!fetchedUser) {
         const { data: user } = await window.app.kick.getUserChatroomInfo(currentChatroom?.slug, sender?.username);
+        if (loadRef.current !== loadToken) return;
         setUserProfile(user);
       } else {
         setUserProfile(fetchedUser);
@@ -227,6 +263,7 @@ const User = () => {
     return () => {
       dataCleanup();
       updateCleanup();
+      stopTwitchUpdates();
     };
   }, []);
 
@@ -304,6 +341,8 @@ const User = () => {
   const isSelf = kickUsername?.replaceAll("-", "_").toLowerCase() === sender?.username?.toLowerCase();
   const following = followingStat(userProfile);
   const subscribed = subscribedStat(userProfile);
+
+  if (twitchCard) return <TwitchUserCard key={twitchCard.sessionId} card={twitchCard} settings={settings} />;
 
   return (
     <TooltipProvider>

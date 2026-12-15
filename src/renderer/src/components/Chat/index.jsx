@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } fro
 import { userKickTalkBadges } from "@utils/kickTalkBadges";
 import ChatInput from "./Input";
 import useChatStore from "../../providers/ChatProvider";
+import useCosmeticsStore from "../../providers/CosmeticsProvider";
+import { buildSearchData } from "../Dialogs/chatSearch";
 import { useShallow } from "zustand/shallow";
 import MessagesHandler from "../Messages/MessagesHandler";
 import { useAllStvEmotes } from "./hooks/useAllStvEmotes";
@@ -101,33 +103,32 @@ const ChatPane = ({
   );
 
   const subscriberBadges = kickRoom?.streamerData?.subscriber_badges ?? EMPTY_ROWS;
-  const openKickSearch = useMemo(() => {
-    if (!kickRoom) return undefined;
+  // The search window gets a fresh snapshot of this pane's rooms: one Kick room, one Twitch room, or a combined pair.
+  const openSearch = useMemo(() => {
     return () => {
-      // The Kick search window only understands Kick messages and cosmetics.
-      const currentMessages = useChatStore.getState().messages[chatroomId];
-      if (!currentMessages?.length) return;
-      window.app.searchDialog.open({
-        messages: currentMessages,
-        chatroomId,
-        sevenTVEmotes: allStvEmotes,
+      const data = buildSearchData(useChatStore.getState(), {
+        kickRoom,
+        twitchRoom,
         settings,
+        allStvEmotes,
         subscriberBadges,
-        userChatroomInfo: kickRoom.userChatroomInfo,
-        chatroomSlug: kickRoom.slug,
-        chatroomName: kickRoom.streamerData?.user?.username,
+        styleOf: useCosmeticsStore.getState().getPlatformUserStyle,
       });
+      if (data) window.app.searchDialog.open(data);
     };
-  }, [kickRoom, chatroomId, allStvEmotes, settings, subscriberBadges]);
+  }, [kickRoom, twitchRoom, allStvEmotes, settings, subscriberBadges]);
 
   useEffect(() => {
-    if (!openKickSearch || autoFocus === false) return;
-    const handleKeyDown = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "f") openKickSearch();
+    const handleKeyDown = (event) => {
+      if (event.defaultPrevented || (!event.ctrlKey && !event.metaKey) || event.key !== "f") return;
+      const focusedPane = document.activeElement?.closest(".chatContainer");
+      if (focusedPane ? focusedPane !== containerRef.current : autoFocus === false) return;
+      event.preventDefault();
+      openSearch();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [openKickSearch, autoFocus]);
+  }, [openSearch, autoFocus]);
 
   return (
     <div className="chatContainer" ref={containerRef}>
@@ -139,7 +140,7 @@ const ChatPane = ({
           isStreamerLive={kickRoom.isStreamerLive}
           chatroomId={chatroomId}
           settings={settings}
-          handleSearch={openKickSearch}
+          handleSearch={openSearch}
           updateSettings={updateSettings}
           showCloseButton={showCloseButton}
           closeLabel={closeLabel}
@@ -149,7 +150,14 @@ const ChatPane = ({
           allStvEmotes={allStvEmotes}
         />
       ) : (
-        <TwitchHeader twitchRoom={twitchRoom} settings={settings} showCloseButton={showCloseButton} closeLabel={closeLabel} onClose={onClose} />
+        <TwitchHeader
+          twitchRoom={twitchRoom}
+          settings={settings}
+          onSearch={openSearch}
+          showCloseButton={showCloseButton}
+          closeLabel={closeLabel}
+          onClose={onClose}
+        />
       )}
 
       <div className="chatBody">

@@ -425,6 +425,21 @@ if (process.contextIsolated) {
           ipcRenderer.on("userDialog:data", handler);
           return () => ipcRenderer.removeListener("userDialog:data", handler);
         },
+        // Opener of a Twitch card: replaces the card's rows, ends the card, and learns when the card is gone. Main
+        // accepts all three only for the session ID it returned `true` for.
+        update: (sessionId, logs) => ipcRenderer.send("userDialog:update", { sessionId, logs }),
+        invalidate: (sessionId) => ipcRenderer.send("userDialog:invalidate", { sessionId }),
+        onClosed: (callback) => {
+          const handler = (_, sessionId) => callback(sessionId);
+          ipcRenderer.on("userDialog:closed", handler);
+          return () => ipcRenderer.removeListener("userDialog:closed", handler);
+        },
+        // Dialog: the card's current rows, scoped to the session that `onData` delivered.
+        onUpdate: (callback) => {
+          const handler = (_, update) => callback(update);
+          ipcRenderer.on("userDialog:update", handler);
+          return () => ipcRenderer.removeListener("userDialog:update", handler);
+        },
       },
 
       chattersDialog: {

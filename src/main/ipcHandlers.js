@@ -8,6 +8,7 @@ import { join, basename } from "path";
 import { pathToFileURL } from "node:url";
 import { forwardReplyOpen } from "./replyOpen";
 import { applyChattersUpdate, chattersOpenPayload, chattersUpdatePayload } from "./services/chattersPayload.js";
+import { twitchUserCardLogs, twitchUserCardOpenPayload } from "./services/twitchUserCardPayload.js";
 import { registerTwitchIpc } from "./services/twitch/ipc.js";
 import { createLiveNotifier } from "./services/liveNotification.cjs";
 import { createLinkPreviewFetcher } from "./services/linkPreview.cjs";
@@ -1292,22 +1293,52 @@ export function registerMainIpcHandlers({
       });
   });
 
-  // User Dialog Handler
-  ipcMain.handle("userDialog:open", (e, { data }) => {
-    dialogInfo = {
-      chatroomId: data.chatroomId,
-      userId: data.sender.id,
-    };
+  // User Dialog Handler. A Twitch card is a session the main window opens and keeps updated from its own chat rows
+  // while the window shows it; main validates and relays, and never reads or stores the rows itself.
+  let userCardOpener = null;
+  let userCardSession = null;
+  let pendingUserDialogData = null;
+
+  const endUserCardSession = () => {
+    if (userCardOpener && !userCardOpener.isDestroyed()) userCardOpener.send("userDialog:closed", userCardSession.id);
+    userCardOpener = null;
+    userCardSession = null;
+  };
+
+  ipcMain.handle("userDialog:open", (e, { data: input }) => {
+    let data = input;
+    const twitch = input?.platform === "twitch";
+    if (twitch) {
+      if (!isTrustedFrame(e, mainWindow, "index.html")) return false;
+      const card = twitchUserCardOpenPayload(input);
+      if (!card) return false;
+      endUserCardSession();
+      userCardOpener = e.sender;
+      userCardSession = card.session;
+      data = card.data;
+      dialogInfo = null;
+    } else {
+      endUserCardSession();
+      dialogInfo = {
+        chatroomId: data.chatroomId,
+        userId: data.sender.id,
+      };
+    }
+    const opened = twitch ? true : undefined;
 
     const mainWindowPos = mainWindow.getPosition();
     const newX = mainWindowPos[0] + data.cords[0] - 150;
     const newY = mainWindowPos[1] + data.cords[1] - 100;
 
+    // Until the window is first shown, the latest data waits for it instead of reaching a page that is still loading.
+    const dialogData = { ...data, pinned: false };
     if (userDialog) {
       userDialog.setPosition(newX, newY);
-      userDialog.webContents.send("userDialog:data", { ...data, pinned: false });
-      return;
+      if (pendingUserDialogData) pendingUserDialogData = dialogData;
+      else userDialog.webContents.send("userDialog:data", dialogData);
+      return opened;
     }
+    pendingUserDialogData = dialogData;
 
     userDialog = new BrowserWindow({
       width: 400,
@@ -1345,7 +1376,8 @@ export function registerMainIpcHandlers({
       userDialog.setVisibleOnAllWorkspaces(false);
       userDialog.focus();
 
-      userDialog.webContents.send("userDialog:data", { ...data, pinned: false });
+      userDialog.webContents.send("userDialog:data", pendingUserDialogData);
+      pendingUserDialogData = null;
       userDialog.webContents.setWindowOpenHandler((details) => {
         shell.openExternal(details.url);
         return { action: "deny" };
@@ -1365,10 +1397,32 @@ export function registerMainIpcHandlers({
       app.removeListener("browser-window-focus", closeOnOtherWindowFocus);
       setAlwaysOnTop(mainWindow);
       dialogInfo = null;
+      pendingUserDialogData = null;
+      endUserCardSession();
       allWindows.delete(userDialog);
       userDialog = null;
       metrics.decrementOpenWindows();
     });
+    return opened;
+  });
+
+  // Only the opener of the open Twitch card may change or end it, and only through its own session ID.
+  const userCardOpenerEvent = (e, payload) =>
+    userDialog && userCardSession && e.sender === userCardOpener && payload?.sessionId === userCardSession.id &&
+    isTrustedFrame(e, mainWindow, "index.html");
+
+  ipcMain.on("userDialog:update", (e, payload) => {
+    if (!userCardOpenerEvent(e, payload)) return;
+    const logs = twitchUserCardLogs(payload.logs, userCardSession);
+    if (!logs) return;
+    if (pendingUserDialogData) pendingUserDialogData.logs = logs;
+    else userDialog.webContents.send("userDialog:update", { sessionId: userCardSession.id, logs });
+  });
+
+  ipcMain.on("userDialog:invalidate", (e, payload) => {
+    if (!userCardOpenerEvent(e, payload)) return;
+    endUserCardSession();
+    userDialog.close();
   });
 
   // Only the dialog's own renderer may close it (close button, Escape).

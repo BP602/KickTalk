@@ -1,6 +1,6 @@
 import "@assets/styles/components/Chat/PairedChat.scss";
 import { IconButton } from "@carbon/react";
-import { XIcon } from "@phosphor-icons/react";
+import { MagnifyingGlassIcon, XIcon } from "@phosphor-icons/react";
 import useChatStore from "../../providers/ChatProvider";
 import ChattersButton from "./ChattersButton";
 import PlatformLogo, { PLATFORM_NAMES, channelUrl } from "./PlatformLogo";
@@ -66,7 +66,7 @@ export const PlatformStatuses = ({ kickRoomId, kickChannel, twitchRoomId, twitch
 );
 
 // A Twitch-only room's header, laid out like the Kick header (StreamerInfo): name and connection, title, actions.
-const TwitchHeader = ({ twitchRoom, settings, showCloseButton, closeLabel = "Close split pane", onClose }) => {
+const TwitchHeader = ({ twitchRoom, settings, onSearch, showCloseButton, closeLabel = "Close split pane", onClose }) => {
   const { buttons, cards } = useTwitchEventCards(twitchRoom, settings);
   const name = twitchRoom.displayName || twitchRoom.username;
   const live = twitchRoom.live !== false;
@@ -78,7 +78,7 @@ const TwitchHeader = ({ twitchRoom, settings, showCloseButton, closeLabel = "Clo
 
   return (
     <ContextMenu>
-      <ContextMenuTrigger disabled={!streamLive && !showCloseButton}>
+      <ContextMenuTrigger>
         <div className="chatStreamerInfo twitchStreamerInfo">
           <div className="chatStreamerInfoContent">
             <a className="streamerName" href={url} target="_blank" rel="noreferrer" title={`Open ${name} on Twitch`}>
@@ -92,6 +92,15 @@ const TwitchHeader = ({ twitchRoom, settings, showCloseButton, closeLabel = "Clo
           <div className="chatStreamerInfoActions">
             <ChattersButton twitchRoom={twitchRoom} />
             {buttons}
+            <IconButton
+              kind="ghost"
+              size="sm"
+              label="Search Chat History"
+              align="bottom-end"
+              className="chatMinorIconBtn"
+              onClick={onSearch}>
+              <MagnifyingGlassIcon size={14} aria-hidden="true" />
+            </IconButton>
             {showCloseButton && (
               <IconButton
                 kind="ghost"
@@ -107,6 +116,7 @@ const TwitchHeader = ({ twitchRoom, settings, showCloseButton, closeLabel = "Clo
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
+        <ContextMenuItem onSelect={onSearch}>Search</ContextMenuItem>
         {streamLive && <ContextMenuItem onSelect={() => window.open(url, "_blank")}>Open Stream in Browser</ContextMenuItem>}
         {streamLive && streamlink.enabled && (
           <ContextMenuItem onSelect={() => streamlink.launch("twitch", login)}>Open Stream in Streamlink</ContextMenuItem>

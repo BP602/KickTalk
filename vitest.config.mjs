@@ -14,6 +14,7 @@ const jsdomTests = [
   'tests/messagesHandler.test.jsx',
   'tests/mutedUsersSettings.test.jsx',
   'tests/replyComposers.test.jsx',
+  'tests/searchDialog.test.jsx',
   'tests/stvChannelPresence.test.jsx',
   'tests/streamerCardImage.test.jsx',
   'tests/tabAvatar.test.jsx',

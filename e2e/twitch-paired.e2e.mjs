@@ -1231,6 +1231,75 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await expect(splitPane.getByText("Kick chat after clear", { exact: true })).toBeVisible();
   });
 
+  await test.step("search uses the selected pane and distinguishes Kick and Twitch rows with the same ID", async () => {
+    await pushKick(page, "history-search", "needle in Kick");
+    await expect(splitPane.getByText("needle in Kick", { exact: true })).toBeVisible();
+    await pushTwitch(electronApp, twitchChat({ id: "kick-history-search", text: "needle in paired Twitch", userId: "5651" }));
+    await expect(splitPane.getByText("needle in paired Twitch", { exact: true })).toBeVisible();
+    await pushTwitch(electronApp, {
+      ...twitchChat({ id: "solo-search", text: "needle in standalone Twitch", userId: "5651" }),
+      broadcaster_user_id: SOLO_BROADCASTER,
+    });
+    await expect(mainPane.getByText("needle in standalone Twitch", { exact: true })).toBeVisible();
+
+    await splitPane.locator("textarea").focus();
+    await page.keyboard.press("Control+f");
+    const combined = await windowMatching(electronApp, "search.html");
+    await combined.getByRole("searchbox", { name: "Search messages" }).fill("NEEDLE");
+    const results = combined.locator(".searchResultItem");
+    await expect(results).toHaveCount(2);
+    await expect(results.nth(0)).toContainText("needle in Kick");
+    await expect(results.nth(0).locator(".searchResultPlatform")).toHaveText("Kick");
+    await expect(results.nth(1)).toContainText("needle in paired Twitch");
+    await expect(results.nth(1).locator(".searchResultPlatform")).toHaveText("Twitch");
+    await expect(combined.getByText("needle in standalone Twitch", { exact: true })).toHaveCount(0);
+    await combined.getByRole("button", { name: "Close", exact: true }).click();
+    await expect.poll(() => combined.isClosed()).toBe(true);
+
+    await mainPane.getByRole("button", { name: "Search Chat History", exact: true }).click();
+    const solo = await windowMatching(electronApp, "search.html");
+    await solo.getByRole("searchbox", { name: "Search messages" }).fill("needle");
+    await expect(solo.getByText("needle in standalone Twitch", { exact: true })).toBeVisible();
+    await expect(solo.getByText("needle in paired Twitch", { exact: true })).toHaveCount(0);
+    await expect(solo.getByText("needle in Kick", { exact: true })).toHaveCount(0);
+    await solo.getByRole("button", { name: "Close", exact: true }).click();
+    await expect.poll(() => solo.isClosed()).toBe(true);
+  });
+
+  await test.step("a Twitch user card shows live local logs for only that user and room", async () => {
+    const chatter = { login: "card_viewer", userId: "9601" };
+    await pushKick(page, "card-other-platform", "same ID in Kick");
+    await pushTwitch(electronApp, {
+      ...twitchChat({ ...chatter, id: "card-other-room", text: "same sender in another room" }),
+      broadcaster_user_id: SOLO_BROADCASTER,
+    });
+    await pushTwitch(electronApp, twitchChat({ id: "card-other-user", text: "different Twitch user", userId: "5051" }));
+    await pushTwitch(electronApp, twitchChat({ ...chatter, id: "card-original", text: "Twitch card original" }));
+
+    const row = splitPane.locator('[data-message-id="card-original"]');
+    await row.locator(".twitchUsername").click();
+    const card = await windowMatching(electronApp, "user.html");
+    await expect(card.locator(".userDialogName")).toContainText("card_viewer");
+    await expect(card.getByText("Twitch card original", { exact: true })).toBeVisible();
+    for (const foreignText of ["same ID in Kick", "same sender in another room", "different Twitch user"]) {
+      await expect(card.getByText(foreignText, { exact: true })).toHaveCount(0);
+    }
+
+    await pushTwitch(electronApp, twitchChat({ ...chatter, id: "card-follow-up", text: "Twitch card follow-up" }));
+    await expect(card.getByText("Twitch card follow-up", { exact: true })).toBeVisible();
+    await pushTwitchEvent(electronApp, {
+      kind: "notification",
+      broadcasterId: TWITCH_BROADCASTER,
+      type: "channel.chat.message_delete",
+      timestamp: new Date().toISOString(),
+      event: { broadcaster_user_id: TWITCH_BROADCASTER, message_id: "card-original" },
+    });
+    await expect(card.getByText("Twitch card original", { exact: true })).toHaveCount(0);
+    await expect(card.getByText("Twitch card follow-up", { exact: true })).toBeVisible();
+    await card.getByRole("button", { name: "Close", exact: true }).click();
+    await expect.poll(() => card.isClosed()).toBe(true);
+  });
+
   await test.step("one switch controls message removal notices on Kick and Twitch", async () => {
     const removeMessages = (login, userId) => pushTwitchEvent(electronApp, {
       kind: "notification",
@@ -1305,5 +1374,17 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await expect(kickNotice).toHaveCount(0);
     await expect(kickRow).toBeVisible();
     await expect(kickRow).toHaveClass(/\bdeleted\b/);
+    await settings.getByRole("button", { name: "Close", exact: true }).click();
+    await expect.poll(() => settings.isClosed()).toBe(true);
+  });
+
+  await test.step("signing out invalidates an open Twitch user card", async () => {
+    await pushTwitch(electronApp, twitchChat({ id: "card-logout", text: "Twitch card before logout", userId: "5350" }));
+    await splitPane.locator('[data-message-id="card-logout"] .twitchUsername').click();
+    const card = await windowMatching(electronApp, "user.html");
+    await expect(card.getByText("Twitch card before logout", { exact: true })).toBeVisible();
+    await page.evaluate(() => window.app.twitch.logout());
+    await expect.poll(() => card.isClosed()).toBe(true);
+    await expect(splitPane.getByText("Kick moderation fixture", { exact: true })).toBeVisible();
   });
 });

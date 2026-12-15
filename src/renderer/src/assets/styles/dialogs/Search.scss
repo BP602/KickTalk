@@ -24,6 +24,7 @@
     line-height: 1.5;
 
     span {
+      margin-inline-end: var(--space-02);
       background-color: var(--cds-tag-background-gray);
       color: var(--cds-tag-color-gray);
       font-weight: 700;
@@ -81,6 +82,25 @@
     &:hover {
       background-color: var(--cds-layer-hover);
       border-color: var(--cds-border-subtle);
+    }
+
+    // Combined search only: names the platform of each result beside its colored edge.
+    .searchResultPlatform {
+      display: inline-block;
+      margin-bottom: var(--space-02);
+      padding-inline-start: var(--space-02);
+      border-inline-start: 2px solid var(--source-color);
+      color: var(--cds-text-secondary);
+      font-size: var(--type-caption, 12px);
+      font-weight: 700;
+
+      &[data-platform="kick"] {
+        --source-color: #53fc18;
+      }
+
+      &[data-platform="twitch"] {
+        --source-color: #9146ff;
+      }
     }
 
     .searchResultItemContent {
