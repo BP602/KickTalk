@@ -528,7 +528,7 @@ export function createTwitchSlice(set, get) {
       const parent =
         replyMessage?.platform === "twitch" && replyMessage.chatroom_id === roomId
           ? state.messages[roomId]?.find(
-              (row) => row.id === replyMessage.id && row.type !== "system" && (!row.state || row.state === "sent"),
+              (row) => row.id === replyMessage.id && !row.deleted && row.type !== "system" && (!row.state || row.state === "sent"),
             )
           : null;
       if (replyMessage && !parent) return { ok: false, reason: "reply_unavailable" };

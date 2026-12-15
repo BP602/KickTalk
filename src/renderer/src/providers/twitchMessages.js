@@ -279,7 +279,11 @@ function editLists(lists, update) {
   return next;
 }
 
-// Keep moderation markers, not message content, for late/replayed notifications and send ACKs.
+const DIM = 1;
+const REMOVE = 2;
+
+// Keep moderation markers for late/replayed notifications and send ACKs. Only rows already in the
+// timeline may be dimmed; this never admits new copies of cleared messages into scrollback.
 // Direct receive-room and shared source IDs are distinct, even for the same shared message.
 export function createTwitchModeration() {
   const deleted = new Map();
@@ -287,21 +291,20 @@ export function createTwitchModeration() {
   const clearedUsers = new Map();
   const muted = new Set();
 
-  const hasDeleted = (row) => deleted.has(seenKey(row.chatroom_id, row.id)) || deleted.has(originKey(row));
-  const cutoff = (roomId, userId) =>
-    Math.max(cleared.get(roomId) ?? -1, clearedUsers.get(seenKey(roomId, userId)) ?? -1);
-  const remove = (row) => {
+  const userCutoff = (roomId, userId) => clearedUsers.get(seenKey(roomId, userId)) ?? -1;
+  const cutoff = (roomId, userId) => Math.max(cleared.get(roomId) ?? -1, userCutoff(roomId, userId));
+  const disposition = (row) => {
     const at = time(row.created_at);
-    return (
-      muted.has(row.sender.id) ||
-      hasDeleted(row) ||
-      at <= cutoff(row.chatroom_id, row.sender.id) ||
-      at <= cutoff(originRoom(row), row.sender.id)
-    );
+    const source = originRoom(row);
+    if (muted.has(row.sender.id) || at <= Math.max(cleared.get(row.chatroom_id) ?? -1, cleared.get(source) ?? -1)) {
+      return REMOVE;
+    }
+    const userCleared = row.deleted || at <= Math.max(userCutoff(row.chatroom_id, row.sender.id), userCutoff(source, row.sender.id));
+    return Math.max(deleted.get(seenKey(row.chatroom_id, row.id)) ?? 0, deleted.get(originKey(row)) ?? 0, userCleared ? DIM : 0);
   };
-  const rememberMessage = (row) => {
-    remember(deleted, seenKey(row.chatroom_id, row.id), 0);
-    remember(deleted, originKey(row), 0);
+  const rememberMessage = (row, rank) => {
+    remember(deleted, seenKey(row.chatroom_id, row.id), rank);
+    remember(deleted, originKey(row), rank);
   };
   const redact = (row, knownParents, removedIds) => {
     const parent = row.reply;
@@ -328,29 +331,38 @@ export function createTwitchModeration() {
   };
 
   const apply = (state) => {
-    const affectedOrigins = new Set();
+    const affectedOrigins = new Map();
     const removedIds = new Set();
     const knownParents = cleared.size || clearedUsers.size ? new Set() : null;
-    // Discover the shared origins before iterating copies, regardless of tab order.
+    // Discover the strongest action on each shared origin before updating any copies.
     forTwitchRows(state, (row) => {
-      if (remove(row)) affectedOrigins.add(originKey(row));
+      const rank = disposition(row);
+      if (!rank) return;
+      const key = originKey(row);
+      if (rank > (affectedOrigins.get(key) ?? 0)) affectedOrigins.set(key, rank);
     });
-    const shouldRemove = (row) => remove(row) || affectedOrigins.has(originKey(row));
     forTwitchRows(state, (row) => {
       const local = seenKey(row.chatroom_id, row.id);
-      if (shouldRemove(row)) {
+      const origin = originKey(row);
+      const rank = affectedOrigins.get(origin);
+      if (rank) {
         removedIds.add(local);
-        rememberMessage(row);
+        rememberMessage(row, rank);
       } else if (knownParents) {
         knownParents.add(local);
-        knownParents.add(originKey(row));
+        knownParents.add(origin);
       }
     });
-    const update = (row) => (shouldRemove(row) ? null : redact(row, knownParents, removedIds));
-    const messages = editLists(state.messages, update);
+    const messages = editLists(state.messages, (row) => {
+      const rank = affectedOrigins.get(originKey(row));
+      if (rank === REMOVE) return null;
+      const message = redact(row, knownParents, removedIds);
+      return rank === DIM && !message.deleted ? { ...message, deleted: true, isMention: false } : message;
+    });
     const mentions = editLists(state.mentions, (mention) => {
-      const message = update(mention.message);
-      return !message ? null : message === mention.message ? mention : { ...mention, message };
+      if (affectedOrigins.has(originKey(mention.message))) return null;
+      const message = redact(mention.message, knownParents, removedIds);
+      return message === mention.message ? mention : { ...mention, message };
     });
     return messages === state.messages && mentions === state.mentions ? state : { messages, mentions };
   };
@@ -359,14 +371,14 @@ export function createTwitchModeration() {
     event(state, roomId, { type, event, timestamp }) {
       if (type === "channel.chat.message_delete" && event?.message_id) {
         const key = seenKey(roomId, event.message_id);
-        remember(deleted, key, 0);
+        remember(deleted, key, REMOVE);
         if (event.source_broadcaster_user_id && event.source_message_id) {
-          remember(deleted, seenKey(twitchId(event.source_broadcaster_user_id), event.source_message_id), 0);
+          remember(deleted, seenKey(twitchId(event.source_broadcaster_user_id), event.source_message_id), REMOVE);
         }
         // If a destination's deletion uses its local ID, find the shared origin before scanning
         // other rooms. Without that association never delete unrelated rooms' messages.
         forTwitchRows(state, (row) => {
-          if (seenKey(row.chatroom_id, row.id) === key) rememberMessage(row);
+          if (seenKey(row.chatroom_id, row.id) === key) rememberMessage(row, REMOVE);
         });
       } else if (type === "channel.chat.clear") {
         remember(cleared, roomId, time(timestamp) || Date.now());
@@ -383,13 +395,14 @@ export function createTwitchModeration() {
       return apply(state);
     },
     accept(state, row) {
-      if (remove(row)) return null;
+      if (disposition(row)) return null;
       if (!row.reply) return row;
       const parent = row.reply;
       const userId = twitchId(parent.parent_user_id);
       if (cutoff(row.chatroom_id, userId) < 0 && cutoff(originRoom(row), userId) < 0) return redact(row);
       const parents = new Set();
       forTwitchRows(state, (candidate) => {
+        if (candidate.deleted) return;
         if (candidate.id === parent.parent_message_id) parents.add(seenKey(candidate.chatroom_id, candidate.id));
         if ((candidate.sourceMessageId || candidate.id) === parent.parent_message_id) parents.add(originKey(candidate));
       });

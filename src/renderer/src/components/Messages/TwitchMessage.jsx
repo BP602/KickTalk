@@ -62,7 +62,7 @@ const rgbaObjectToString = (rgba) => {
  * user's own and apply to both platforms. Own messages never highlight.
  */
 export const isTwitchHighlighted = (message, notifications, ownSenderId) => {
-  if (!notifications?.background || message?.type === "system") return false;
+  if (!notifications?.background || message?.deleted || message?.type === "system") return false;
   if (ownSenderId && message?.sender?.id === ownSenderId) return false;
   if (message?.isMention === true) return true;
 
@@ -267,7 +267,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type }) => {
       ? twitchId(message.sourceBroadcasterId) !== message.chatroom_id
       : sourceLogin.toLowerCase() !== room?.username?.toLowerCase());
 
-  const canReply = accountId && message?.id && (!state || state === "sent");
+  const canReply = accountId && message?.id && !message.deleted && (!state || state === "sent");
 
   const handleReply = useCallback(() => {
     window.dispatchEvent(new CustomEvent("twitch:reply", { detail: { message, composerId } }));
@@ -284,7 +284,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type }) => {
   if (message?.type === "system") {
     return (
       <div
-        className={clsx("chatMessageItem twitchMessageItem", message.notice && "supportEvent")}
+        className={clsx("chatMessageItem twitchMessageItem", message.notice && "supportEvent", message.deleted && "deleted")}
         data-message-id={message.id}
         data-platform="twitch">
         {message.notice ? (
@@ -311,7 +311,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type }) => {
   const rewardLabel = showRewards && message?.rewardId &&
     (message.rewardTitle ? `Redeemed ${message.rewardTitle}` : "Redeemed a channel-points reward");
   const messageLabel = showRewards && Object.hasOwn(MESSAGE_LABELS, message?.messageType) && MESSAGE_LABELS[message.messageType];
-  const pointsHighlighted = showRewards && message?.messageType === "channel_points_highlighted";
+  const pointsHighlighted = showRewards && !message?.deleted && message?.messageType === "channel_points_highlighted";
   const cheerBits = visibility?.cheers !== false && message?.cheerBits;
 
   const failure = state === "failed" || state === "uncertain";
@@ -325,6 +325,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type }) => {
       className={clsx(
         "chatMessageItem",
         "twitchMessageItem",
+        message?.deleted && "deleted",
         highlighted && "highlighted",
         pointsHighlighted && "twitchPointsHighlighted",
         state === "pending" && "optimistic",

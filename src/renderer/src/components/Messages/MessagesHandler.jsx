@@ -9,6 +9,7 @@ import { isTwitchId, twitchId as toTwitchId } from "../../providers/twitchMessag
 import { ArrowDownIcon } from "@phosphor-icons/react";
 import { DEFAULT_SCROLL_SEEK_VELOCITY } from "@utils/constants";
 import { isHighlightedMessage, isOwnMessage } from "../../utils/messageIdentity";
+import { isChatEventVisible } from "../../utils/ChatUtils";
 import { computeMarkerBuckets, markerTrackStyle } from "../../utils/messageMarkers";
 import { readSilencedUserIds } from "../../utils/chatRates";
 import { createKickTalkBadgeMap, getKickTalkBadgesForUsername } from "@utils/kickTalkBadges";
@@ -172,12 +173,12 @@ const MessagesHandler = memo(
       if (!messages?.length) return [];
 
       return messages.filter((message) => {
-        // Twitch rows carry no Kick metadata or Kick silencing; the store already drops muted senders. Their event
-        // rows follow the same Chat Events settings as Kick's.
+        // Twitch rows carry no Kick metadata or Kick silencing; the store already drops muted senders.
         if (isTwitchRow(message)) {
           if (twitchId == null || message?.chatroom_id !== twitchId) return false;
+          if (message.deleted) return !isChatEventVisible(eventVisibility, "twitchMessageRemovals");
           const key = twitchVisibilityKey(message.notice);
-          return !key || eventVisibility?.[key] !== false;
+          return !key || isChatEventVisible(eventVisibility, key);
         }
 
         if (kickId == null || message?.chatroom_id != kickId) return false;

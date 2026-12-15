@@ -1,5 +1,6 @@
 import { Toggle } from "@carbon/react";
 import SettingsInfo from "./SettingsInfo";
+import { isChatEventVisible } from "../../../../utils/ChatUtils";
 import clsx from "clsx";
 
 const CHAT_EVENTS = [
@@ -31,7 +32,7 @@ const CHAT_EVENTS = [
     key: "twitchMessageRemovals",
     id: "twitch-message-removals",
     label: "Twitch Message Removal Notices",
-    info: "Show a notice when Twitch removes a user's messages without saying whether they were timed out or banned. Turning this off does not restore removed messages.",
+    info: "Show Twitch's generic message removal notice and hide the affected chat lines. When off, those lines stay visible but dimmed.",
   },
   { key: "polls", id: "polls", label: "Polls", info: "Channel polls above the chat, with voting on Kick" },
   {
@@ -58,7 +59,7 @@ export const ChatEventsSection = ({ settingsData, onChange }) => {
 
         <div className="settingsItems">
           {CHAT_EVENTS.map(({ key, id, label, info }) => {
-            const visible = settingsData?.chatrooms?.eventVisibility?.[key] !== false;
+            const visible = isChatEventVisible(settingsData?.chatrooms?.eventVisibility, key);
             return (
               <div className="settingsItem" key={key}>
                 <div className={clsx("settingSwitchItem", { active: visible })}>

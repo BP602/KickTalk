@@ -1231,7 +1231,7 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await expect(splitPane.getByText("Kick chat after clear", { exact: true })).toBeVisible();
   });
 
-  await test.step("the message removal notice switch does not undo moderation", async () => {
+  await test.step("message removal notices default off and swap dimmed chat for a notice when enabled", async () => {
     const removeMessages = (login, userId) => pushTwitchEvent(electronApp, {
       kind: "notification",
       broadcasterId: TWITCH_BROADCASTER,
@@ -1245,35 +1245,37 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
       },
     });
     const removed = (login) => splitPane.getByText(`${login}'s messages were removed by a moderator`, { exact: true });
-    const first = splitPane.getByText("First moderation fixture", { exact: true });
+    const first = splitPane.locator('[data-message-id="moderated-first"] .chatMessageContent');
     await pushTwitch(electronApp, twitchChat({ id: "moderated-first", text: "First moderation fixture" }));
     await expect(first).toBeVisible();
     await removeMessages("tw_viewer_a", "5101");
-    await expect(removed("tw_viewer_a")).toBeVisible();
-    await expect(first).toHaveCount(0);
+    await expect(first).toHaveCSS("opacity", "0.25");
+    await expect(removed("tw_viewer_a")).toHaveCount(0);
 
     await page.locator(".titleBarSettingsBtn").click();
     const settings = await windowMatching(electronApp, "settings.html");
     await settings.getByRole("button", { name: "Chat Events", exact: true }).click();
     const toggle = settings.getByRole("switch", { name: "Twitch Message Removal Notices" });
-    await expect(toggle).toHaveAttribute("aria-checked", "true");
-    await toggle.press("Space");
     await expect(toggle).toHaveAttribute("aria-checked", "false");
-    await expect.poll(() => readStore(profile).chatrooms?.eventVisibility?.twitchMessageRemovals).toBe(false);
-    await expect(removed("tw_viewer_a")).toHaveCount(0);
+    await toggle.press("Space");
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect.poll(() => readStore(profile).chatrooms?.eventVisibility?.twitchMessageRemovals).toBe(true);
+    await expect(removed("tw_viewer_a")).toBeVisible();
+    await expect(first).toHaveCount(0);
 
-    const second = splitPane.getByText("Second moderation fixture", { exact: true });
+    const second = splitPane.locator('[data-message-id="moderated-second"] .chatMessageContent');
     await pushTwitch(electronApp, twitchChat({
       id: "moderated-second", login: "tw_viewer_b", userId: "5102", text: "Second moderation fixture",
     }));
     await expect(second).toBeVisible();
     await removeMessages("tw_viewer_b", "5102");
     await expect(second).toHaveCount(0);
-    await expect(removed("tw_viewer_b")).toHaveCount(0);
+    await expect(removed("tw_viewer_b")).toBeVisible();
 
     await toggle.press("Space");
-    await expect(toggle).toHaveAttribute("aria-checked", "true");
-    await expect(removed("tw_viewer_b")).toBeVisible();
-    await expect(second).toHaveCount(0);
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect.poll(() => readStore(profile).chatrooms?.eventVisibility?.twitchMessageRemovals).toBe(false);
+    await expect(removed("tw_viewer_b")).toHaveCount(0);
+    await expect(second).toHaveCSS("opacity", "0.25");
   });
 });

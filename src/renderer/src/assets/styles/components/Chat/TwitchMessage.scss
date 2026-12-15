@@ -97,6 +97,20 @@
     border-left: 3px solid var(--cds-support-warning, #f1c21b);
   }
 
+  &.chatMessageItem.deleted {
+    .chatMessageContent,
+    .twitchEventMessage,
+    .twitchMessageTag,
+    .twitchSharedSource {
+      opacity: 0.25;
+    }
+
+    // Twitch body text is not wrapped per fragment. Dim the body once, including inline links and emotes.
+    .chatMessageContent > :is(div, span, a, .chatroomEmoteWrapper) {
+      opacity: 1;
+    }
+  }
+
   &.chatMessageItem:not(.old, .deleted) .twitchEmoteWrapper {
     opacity: var(--chat-emote-opacity, 1);
   }

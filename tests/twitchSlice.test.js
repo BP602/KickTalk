@@ -492,6 +492,32 @@ describe("Twitch chat rows", () => {
     expect(h.get().messages[KICK.id]).toBe(kickRows);
   });
 
+  it("dims already received shared copies without allowing replies, replay or resurrection after deletion", async () => {
+    const h = await boot({ rooms: [ORIGIN, DESTINATION], account: ACCOUNT });
+    const shared = { source_broadcaster_user_id: ORIGIN.broadcasterId, source_message_id: "source" };
+    h.message(ORIGIN, "source", "@viewer original");
+    h.message(DESTINATION, "copy", "@viewer copy", shared);
+    const original = h.rows()[0];
+
+    h.notification(DESTINATION, "clear_user_messages", {
+      target_user_id: ALICE.chatter_user_id, target_user_name: "Alice", target_user_login: "alice",
+    }, T2);
+    expect(h.rows()).toEqual([expect.objectContaining({ id: "source", deleted: true })]);
+    expect(h.rows(DESTINATION)[0]).toMatchObject({ id: "copy", deleted: true });
+    expect(h.mentions()).toEqual([]);
+    expect(h.mentions(DESTINATION)).toEqual([]);
+    h.message(ORIGIN, "replay", "@viewer replay", { ...shared, timestamp: T3 });
+    expect(h.rows().map(({ id }) => id)).toEqual(["source"]);
+    expect(await h.get().sendTwitch(ORIGIN.id, "late reply", original)).toEqual({
+      ok: false, reason: "reply_unavailable",
+    });
+    expect(h.bridge.send).not.toHaveBeenCalled();
+
+    h.notification(ORIGIN, "message_delete", { message_id: "source" }, T3);
+    expect(h.rows()).toEqual([]);
+    expect(h.rows(DESTINATION).some(({ id }) => id === "copy")).toBe(false);
+  });
+
   it("honors scoped user and room clears, and resets local mutes on logout", async () => {
     const h = await boot({ rooms: [KICK, ORIGIN, DESTINATION], account: ACCOUNT });
     h.message(ORIGIN, "alice", "@viewer first");
@@ -503,8 +529,9 @@ describe("Twitch chat rows", () => {
     h.message(ORIGIN, "late", "@viewer missed");
     h.message(ORIGIN, "after-clear", "new", { timestamp: T3 });
     expect(h.rows().map(({ content }) => content)).toEqual([
-      "@viewer second", "Alice's messages were removed by a moderator", "new",
+      "@viewer first", "@viewer second", "Alice's messages were removed by a moderator", "new",
     ]);
+    expect(h.rows()[0]).toMatchObject({ deleted: true, isMention: false });
     expect(h.mentions().map(({ message }) => message.id)).toEqual(["bob"]);
     expect(h.rows(DESTINATION).map(({ id }) => id)).toEqual(["unrelated"]);
     h.notification(ORIGIN, "clear", {}, T3);
@@ -546,7 +573,7 @@ describe("Twitch EventSub coverage", () => {
     expect(h.rows().every((row) => row.type === "system" && !row.notice)).toBe(true);
   });
 
-  it("keeps typed moderation authoritative while still removing cleared chat messages", async () => {
+  it("keeps typed moderation authoritative while marking cleared chat messages", async () => {
     const h = await boot({ account: ACCOUNT });
     h.message(ORIGIN, "remove", "Removed message");
     const target = { user_id: "13", user_name: "Alice", user_login: "alice" };
@@ -565,6 +592,7 @@ describe("Twitch EventSub coverage", () => {
     moderation("followers", { follow_duration_minutes: 10 });
     moderation("followersoff");
     expect(h.rows()).toEqual([
+      expect.objectContaining({ id: "remove", deleted: true }),
       expect.objectContaining({
         notice: { type: "moderation", action: "timeout", shared: true },
         sourceLogin: "shared_room",
@@ -575,7 +603,7 @@ describe("Twitch EventSub coverage", () => {
     moderation("unban", target);
     moderation("shared_chat_untimeout", target);
     moderation("warn", { ...target, chat_rules_cited: ["Be respectful"] });
-    expect(h.rows().slice(1).map(({ content }) => content)).toEqual([
+    expect(h.rows().slice(2).map(({ content }) => content)).toEqual([
       "Moderator banned Alice", "Moderator unbanned Alice", "Moderator removed the timeout on Alice",
       "Moderator warned Alice: Be respectful",
     ]);

@@ -3,6 +3,9 @@ import utc from "dayjs/plugin/utc";
 
 dayjs.extend(utc);
 
+export const isChatEventVisible = (visibility, key) =>
+  key === "twitchMessageRemovals" ? visibility?.[key] === true : visibility?.[key] !== false;
+
 export const rgbaToString = (rgba) => {
   if (typeof rgba === "string") return rgba;
   return `rgba(${rgba.r}, ${rgba.g}, ${rgba.b}, ${rgba.a})`;

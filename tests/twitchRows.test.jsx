@@ -516,6 +516,25 @@ it("adds Twitch cheer and reward labels on the chat message itself and respects 
   expect(view.getByText("Thanks for streaming!")).toBeTruthy();
 });
 
+it("keeps a dimmed Twitch chat line without a removal notice by default", () => {
+  twitchChat("moderated", "check point");
+  notify("clear_user_messages", { target_user_id: "13", target_user_name: "Alice", target_user_login: "alice" });
+  const messages = useChatStore.getState().messages[TWITCH.id];
+  const view = render(<Timeline messages={messages} />);
+  const notice = "Alice's messages were removed by a moderator";
+  const chat = () => view.queryByText("check point")?.closest("[data-message-id]");
+  expect(chat()?.classList.contains("deleted")).toBe(true);
+  expect(chat()?.classList.contains("highlighted")).toBe(false);
+  expect(within(chat()).queryByRole("button", { name: "Reply to Alice" })).toBeNull();
+  expect(view.queryByText(notice)).toBeNull();
+
+  view.rerender(<Timeline messages={messages} settings={{
+    ...settings, chatrooms: { eventVisibility: { twitchMessageRemovals: true } },
+  }} />);
+  expect(chat()).toBeUndefined();
+  expect(view.getByText(notice)).toBeTruthy();
+});
+
 it("filters Twitch event rows by category without hiding chat clear or AutoMod feedback", () => {
   notify("clear", {});
   notify("clear_user_messages", { target_user_id: "13", target_user_name: "Alice", target_user_login: "alice" });
@@ -538,7 +557,9 @@ it("filters Twitch event rows by category without hiding chat clear or AutoMod f
   });
   notify("user_message_hold", { user_id: "7", message_id: "held", message: { text: "Own message", fragments: [] } });
   const messages = useChatStore.getState().messages[TWITCH.id];
-  const view = render(<Timeline messages={messages} />);
+  const view = render(<Timeline messages={messages} settings={{
+    ...settings, chatrooms: { eventVisibility: { twitchMessageRemovals: true } },
+  }} />);
   expect(view.getByText("Mod banned Bob").closest("[data-notice-type]").textContent).toBe("other_roomMod banned Bob");
   expect(view.getByText("Alice's messages were removed by a moderator")).toBeTruthy();
   expect(view.getByText("Your message is being held for review")).toBeTruthy();
@@ -548,7 +569,7 @@ it("filters Twitch event rows by category without hiding chat clear or AutoMod f
   const removal = "Alice's messages were removed by a moderator";
   const timeout = /^Mod timed out Charlie/;
 
-  setVisibility({ timeouts: false });
+  setVisibility({ timeouts: false, twitchMessageRemovals: true });
   expect(view.queryByText(timeout)).toBeNull();
   expect(view.getByText(removal)).toBeTruthy();
 
