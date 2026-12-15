@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { userKickTalkBadges } from "@utils/kickTalkBadges";
 import ChatInput from "./Input";
 import useChatStore from "../../providers/ChatProvider";
@@ -60,6 +60,23 @@ const ChatPane = ({
   const containerRef = useRef(null);
   const composerRef = useRef(null);
   const hasTwitch = Boolean(twitchRoom);
+  const kickRoomId = kickRoom?.id;
+  const twitchRoomId = twitchRoom?.id;
+  const canRefreshEmotes = useChatStore((state) =>
+    kickRoomId != null || (twitchRoomId != null && Boolean(state.twitchStatus?.account)),
+  );
+  const refreshEmotes = useCallback(() => {
+    const state = useChatStore.getState();
+    if (kickRoomId != null) {
+      void state.refreshKickEmotes(kickRoomId);
+      void state.refresh7TVEmotes(kickRoomId);
+    }
+    if (twitchRoomId != null && state.twitchStatus?.account) {
+      void state.refreshTwitchEmotes(twitchRoomId, "native");
+      void state.refreshTwitchEmotes(twitchRoomId, "7tv");
+    }
+  }, [kickRoomId, twitchRoomId]);
+  const onRefreshEmotes = canRefreshEmotes ? refreshEmotes : undefined;
 
   // The composer overlays the list so its scrollbar stays reachable beside it.
   // Size the list spacer to match; keep a list resting at the bottom there as it changes.
@@ -120,15 +137,19 @@ const ChatPane = ({
 
   useEffect(() => {
     const handleKeyDown = (event) => {
-      if (event.defaultPrevented || (!event.ctrlKey && !event.metaKey) || event.key !== "f") return;
+      if (event.defaultPrevented) return;
+      const search = (event.ctrlKey || event.metaKey) && event.key === "f";
+      const refresh = event.key === "F5" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+      if (!search && !refresh) return;
       const focusedPane = document.activeElement?.closest(".chatContainer");
       if (focusedPane ? focusedPane !== containerRef.current : autoFocus === false) return;
       event.preventDefault();
-      openSearch();
+      if (search) openSearch();
+      else if (!event.repeat) onRefreshEmotes?.();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [openSearch, autoFocus]);
+  }, [openSearch, onRefreshEmotes, autoFocus]);
 
   return (
     <div className="chatContainer" ref={containerRef}>
@@ -141,6 +162,7 @@ const ChatPane = ({
           chatroomId={chatroomId}
           settings={settings}
           handleSearch={openSearch}
+          onRefreshEmotes={onRefreshEmotes}
           updateSettings={updateSettings}
           showCloseButton={showCloseButton}
           closeLabel={closeLabel}
@@ -154,6 +176,7 @@ const ChatPane = ({
           twitchRoom={twitchRoom}
           settings={settings}
           onSearch={openSearch}
+          onRefreshEmotes={onRefreshEmotes}
           showCloseButton={showCloseButton}
           closeLabel={closeLabel}
           onClose={onClose}

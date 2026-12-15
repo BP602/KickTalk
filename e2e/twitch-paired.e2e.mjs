@@ -270,6 +270,39 @@ const installTwitchFake = (electronApp, channels) =>
     { account: ACCOUNT, channels, ipcSource: path.join(REPO, "src/main/services/twitch/ipc.js") },
   );
 
+async function withEmoteRefreshAssets(electronApp, revision, run) {
+  const stvSet = (id, name) => ({ id, name, emotes: [] });
+  const fixtures = new Map([
+    [`https://kick.com/emotes/${KICK_CHANNEL.slug}`, [{ name: `Kick ${revision}`, emotes: [] }]],
+    ["https://7tv.io/v3/emote-sets/global", stvSet("global", "7TV Global")],
+    [`https://7tv.io/v3/users/kick/${KICK_ID}`, { emote_set: stvSet("kick", `Kick 7TV ${revision}`) }],
+    [`https://7tv.io/v3/users/twitch/${TWITCH_BROADCASTER}`, { emote_set: stvSet("paired", `Paired 7TV ${revision}`) }],
+    [`https://7tv.io/v3/users/twitch/${SOLO_BROADCASTER}`, { emote_set: stvSet("solo", `Solo 7TV ${revision}`) }],
+  ]);
+  const urls = [...fixtures.keys()];
+  const paths = new Map(urls.map((url) => [new URL(url).pathname, url]));
+  const requests = [];
+  const server = await startMediaServer(0, (request, response) => {
+    const url = paths.get(request.url);
+    requests.push(url);
+    response.writeHead(url ? 200 : 404, { "content-type": "application/json", "access-control-allow-origin": "*" })
+      .end(JSON.stringify(fixtures.get(url) ?? {}));
+  });
+  const updateRedirects = (port) => electronApp.evaluate((_, { urls, port }) => {
+    for (const url of urls) {
+      if (port) globalThis.__ktE2eLoopbackRedirects.set(url, `http://127.0.0.1:${port}${new URL(url).pathname}`);
+      else globalThis.__ktE2eLoopbackRedirects.delete(url);
+    }
+  }, { urls, port });
+  try {
+    await updateRedirects(server.address().port);
+    await run(requests);
+  } finally {
+    await updateRedirects(null);
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
 const fakeState = (electronApp) =>
   electronApp.evaluate(() => {
     const { calls, sends, rooms, status } = globalThis.__ktTwitchFake;
@@ -1438,15 +1471,42 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await expect.poll(() => settings.isClosed()).toBe(true);
   });
 
-  await test.step("the combined header refreshes the paired Twitch room, not the standalone pane or Kick", async () => {
-    const readEmoteRooms = () => electronApp.evaluate(() => [...globalThis.__ktTwitchFake.emoteReads]);
-    const before = await readEmoteRooms();
-    await splitPane.locator(".chatStreamerInfoContent").click({ button: "right" });
-    for (const name of ["Refresh Kick Emotes", "Refresh Kick 7TV Emotes", "Refresh Twitch 7TV Emotes"]) {
-      await expect(page.getByRole("menuitem", { name, exact: true })).toBeEnabled();
-    }
-    await page.getByRole("menuitem", { name: "Refresh Twitch Emotes", exact: true }).click();
-    await expect.poll(readEmoteRooms).toEqual([...before, TWITCH_BROADCASTER]);
+  const refreshFromHeader = async (pane) => {
+    await pane.locator(".chatStreamerInfoContent").click({ button: "right" });
+    const refresh = page.getByRole("menuitem", { name: /^Refresh.*Emotes$/ });
+    await expect(refresh).toHaveText(["Refresh Emotes"]);
+    await refresh.click();
+  };
+  const readEmoteRooms = () => electronApp.evaluate(() => [...globalThis.__ktTwitchFake.emoteReads]);
+  const readKickSets = () => page.evaluate((id) => {
+    const room = window.__fixtureStore.getState().chatrooms.find((candidate) => candidate.id === id);
+    return [room.emotes?.[0]?.name, room.channel7TVEmotes?.find((set) => set.type === "channel")?.setInfo.name];
+  }, KICK_ID);
+  const readTwitchSet = (roomId) => page.evaluate((id) =>
+    window.__fixtureStore.getState().twitchStvEmotes[id]?.find((set) => set.type === "channel")?.setInfo.name, roomId);
+  await test.step("one header action refreshes both sides, while F5 honors the focused pane", async () => {
+    await withEmoteRefreshAssets(electronApp, "combined", async (requests) => {
+      const before = await readEmoteRooms();
+      const soloBefore = await readTwitchSet(SOLO_ID);
+      await refreshFromHeader(splitPane);
+      await expect.poll(readKickSets).toEqual(["Kick combined", "Kick 7TV combined"]);
+      await expect.poll(() => readTwitchSet(TWITCH_ID)).toBe("Paired 7TV combined");
+      await expect.poll(readEmoteRooms).toEqual([...before, TWITCH_BROADCASTER]);
+      expect(await readTwitchSet(SOLO_ID)).toBe(soloBefore);
+
+      // Focus the standalone editor, then refresh it without restarting the combined pane's requests.
+      const editor = mainPane.getByRole("textbox", { name: "Twitch message" });
+      await editor.focus();
+      await expect.poll(() => page.evaluate((id) =>
+        window.__fixtureStore.getState().twitchEmotes[id]?.loading, SOLO_ID)).toBe(false);
+      const beforeShortcut = await readEmoteRooms();
+      const beforeRequests = requests.length;
+      await editor.press("F5");
+      await expect.poll(() => readTwitchSet(SOLO_ID)).toBe("Solo 7TV combined");
+      await expect.poll(readEmoteRooms).toEqual([...beforeShortcut, SOLO_BROADCASTER]);
+      expect(requests.slice(beforeRequests).filter((url) => url?.includes("/users/")))
+        .toEqual([`https://7tv.io/v3/users/twitch/${SOLO_BROADCASTER}`]);
+    });
   });
 
   await test.step("Twitch mentions and phrases use the existing alert preferences", async () => {
@@ -1582,5 +1642,21 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await expect.poll(() => card.isClosed()).toBe(true);
     await expect.poll(() => thread.isClosed()).toBe(true);
     await expect(splitPane.getByText("Kick moderation fixture", { exact: true })).toBeVisible();
+  });
+
+  await test.step("a combined room still refreshes Kick after Twitch signs out", async () => {
+    await withEmoteRefreshAssets(electronApp, "signed out", async (requests) => {
+      // The room was refreshed earlier in this smoke run. Seed timestamps older than Kick's cooldown.
+      await page.evaluate((id) => window.__fixtureStore.setState((state) => ({
+        chatrooms: state.chatrooms.map((room) => room.id === id
+          ? { ...room, last7TVSetUpdated: undefined, lastKickEmoteRefresh: undefined }
+          : room),
+      })), KICK_ID);
+      const before = await readEmoteRooms();
+      await refreshFromHeader(splitPane);
+      await expect.poll(readKickSets).toEqual(["Kick signed out", "Kick 7TV signed out"]);
+      expect(await readEmoteRooms()).toEqual(before);
+      expect(requests.some((url) => url?.includes("/users/twitch/"))).toBe(false);
+    });
   });
 });

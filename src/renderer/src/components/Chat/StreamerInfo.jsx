@@ -13,7 +13,6 @@ import Predictions from "./Predictions";
 import { convertDateToHumanReadable } from "../../utils/ChatUtils";
 import StreamerCardImage from "./StreamerCardImage";
 import StreamTitle from "./StreamTitle";
-import { TwitchEmoteRefreshItems } from "./TwitchHeader";
 import { channelUrl } from "./PlatformLogo";
 import {
   ContextMenu,
@@ -34,6 +33,7 @@ const StreamerInfo = memo(
     settings,
     updateSettings,
     handleSearch,
+    onRefreshEmotes,
     showCloseButton,
     closeLabel = "Close split pane",
     onClose,
@@ -49,9 +49,6 @@ const StreamerInfo = memo(
     const [showStreamerCard, setShowStreamerCard] = useState(false);
     const streamlink = useStreamlink();
     const twitchEvents = useTwitchEventCards(twitchRoom, settings);
-
-    const refresh7TVEmotes = useChatStore((state) => state.refresh7TVEmotes);
-    const refreshKickEmotes = useChatStore((state) => state.refreshKickEmotes);
 
     const pinDetails = useChatStore(useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)?.pinDetails));
     const pollDetails = useChatStore((state) => state.chatrooms.find((room) => room.id === chatroomId)?.pollDetails);
@@ -86,36 +83,12 @@ const StreamerInfo = memo(
       if (predictionsEnabled && signedIn && slug) refreshPrediction(chatroomId, slug);
     }, [predictionsEnabled, signedIn, slug, chatroomId, refreshPrediction]);
 
-    const handleRefresh7TV = () => {
-      refresh7TVEmotes(chatroomId);
-    };
-
-    const handleRefreshKickEmotes = () => {
-      refreshKickEmotes(chatroomId);
-    };
-
     const canModerate = userChatroomInfo?.is_broadcaster || userChatroomInfo?.is_moderator || userChatroomInfo?.is_super_admin;
     // A combined room names the platform on each browser action; twitchRoom is set only for a combined pair.
     // Stream actions show only for a platform that is live.
     const kick = twitchRoom ? "Kick " : "";
     const twitchLogin = twitchRoom?.live ? twitchRoom.slug || twitchRoom.username : null;
     const hasBrowserActions = isStreamerLive || Boolean(twitchLogin) || canModerate;
-
-    // F5 to refresh streamer info
-    useEffect(() => {
-      const handleKeyPress = (event) => {
-        if (event.key === "F5") {
-          handleRefresh7TV();
-          handleRefreshKickEmotes();
-        }
-      };
-
-      window.addEventListener("keydown", handleKeyPress);
-
-      return () => {
-        window.removeEventListener("keydown", handleKeyPress);
-      };
-    }, [chatroomId, handleRefresh7TV, handleRefreshKickEmotes]);
 
     const handleToggleModMode = () => {
       updateSettings("moderation", {
@@ -248,9 +221,7 @@ const StreamerInfo = memo(
         </ContextMenuTrigger>
 
         <ContextMenuContent>
-          <ContextMenuItem onSelect={handleRefresh7TV}>{twitchRoom ? "Refresh Kick 7TV Emotes" : "Refresh 7TV Emotes"}</ContextMenuItem>
-          <ContextMenuItem onSelect={handleRefreshKickEmotes}>Refresh Kick Emotes</ContextMenuItem>
-          {twitchRoom && <TwitchEmoteRefreshItems roomId={twitchRoom.id} paired />}
+          <ContextMenuItem onSelect={onRefreshEmotes}>Refresh Emotes</ContextMenuItem>
           <ContextMenuItem onSelect={handleSearch}>Search</ContextMenuItem>
           {showCloseButton && (
             <ContextMenuItem onSelect={onClose}>Close Pane</ContextMenuItem>

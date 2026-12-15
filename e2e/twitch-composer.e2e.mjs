@@ -132,8 +132,9 @@ test('the Twitch composer scrolls its emote drawer, completes, suggests and reca
   }, twitchRoom);
   const openHeaderMenu = () => page.locator('.twitchStreamerInfo .chatStreamerLiveStatus').click({ button: 'right' });
   await openHeaderMenu();
-  await expect(page.getByRole('menuitem', { name: 'Refresh Twitch Emotes', exact: true })).toBeDisabled();
-  await expect(page.getByRole('menuitem', { name: 'Refresh 7TV Emotes', exact: true })).toBeDisabled();
+  const refreshAction = page.getByRole('menuitem', { name: /^Refresh.*Emotes$/ });
+  await expect(refreshAction).toHaveText(['Refresh Emotes']);
+  await expect(refreshAction).toBeDisabled();
   await page.keyboard.press('Escape');
   await page.evaluate(() => window.app.twitch.login());
   await expect.poll(() => page.evaluate(() => window.__fixtureStore.getState().twitchStatus.account?.id)).toBe('777');
@@ -238,9 +239,9 @@ test('the Twitch composer scrolls its emote drawer, completes, suggests and reca
   await page.screenshot({ path: path.join(shots, 'message.png') });
 
   // Refreshes use the selected room; the existing editor sees the new lists without a tab change or losing its draft.
-  const refresh = async (label) => {
+  const refresh = async () => {
     await openHeaderMenu();
-    await page.getByRole('menuitem', { name: label, exact: true }).click();
+    await refreshAction.click();
   };
   await electronApp.evaluate((_, emote) => {
     globalThis.__twitchComposerEmoteAssets.emotes = [emote];
@@ -250,8 +251,7 @@ test('the Twitch composer scrolls its emote drawer, completes, suggests and reca
     ...stvResponses[channelUrl],
     emote_set: { ...stvResponses[channelUrl].emote_set, emotes: [stvEmote('01SYNTHETICNEW', 'RefreshedChannel')] },
   };
-  await refresh('Refresh Twitch Emotes');
-  await refresh('Refresh 7TV Emotes');
+  await refresh();
   await expect(field).toHaveValue('hi @alice_tw ');
   await page.getByRole('button', { name: 'Emotes', exact: true }).click();
   await expect(drawer.getByRole('button', { name: 'RefreshedTwitch', exact: true })).toBeVisible();
@@ -269,8 +269,7 @@ test('the Twitch composer scrolls its emote drawer, completes, suggests and reca
   // Failed requests leave the last working entries available rather than replacing them with an empty list.
   await electronApp.evaluate(() => { globalThis.__twitchComposerEmoteAssets.emotes = null; });
   stvResponses[channelUrl] = null;
-  await refresh('Refresh Twitch Emotes');
-  await refresh('Refresh 7TV Emotes');
+  await refresh();
   const chat = page.locator('.chatBody');
   await expect(chat.getByText('Couldn’t refresh Twitch emotes.', { exact: true })).toBeVisible();
   await expect(chat.getByText('Couldn’t refresh 7TV emotes.', { exact: true })).toBeVisible();
