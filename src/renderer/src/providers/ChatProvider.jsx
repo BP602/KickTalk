@@ -391,32 +391,50 @@ const handleSendFailure = (error, { get, chatroomId, optimisticMessage, lifecycl
 
 // Deduplicate support-like events that may arrive via different paths
 // (e.g., explicit Subscription events and ChatMessageEvent with type "celebration").
-const __supportEventDedup = new Set();
+const supportEventDedup = new Map();
 const SUPPORT_DEDUPE_TTL_MS = 15 * 1000;
-const addSupportDedup = (key) => {
-  try {
-    if (__supportEventDedup.has(key)) return false;
-    __supportEventDedup.add(key);
-    setTimeout(() => __supportEventDedup.delete(key), SUPPORT_DEDUPE_TTL_MS);
-    return true;
-  } catch {
-    return true;
-  }
+const addSupportDedup = (key, entry = true) => {
+  if (supportEventDedup.has(key)) return false;
+  supportEventDedup.set(key, entry);
+  setTimeout(() => supportEventDedup.delete(key), SUPPORT_DEDUPE_TTL_MS);
+  return true;
 };
 
 const personalEntitlementDeduper = new Map();
 
-// Create unified subscription deduplication key for cross-event-type deduplication
-// Normalize by username (preferred) so channel + celebration + subscription payloads align.
-// We intentionally omit time buckets; SUPPORT_DEDUPE_TTL_MS bounds how long we keep entries.
-const createSubscriptionDedupKey = (chatroomId, username, userId, _months, _timestamp) => {
-  const normalizedUser = (() => {
-    const base = username ?? userId;
-    if (!base && userId != null) return `id:${userId}`;
-    return (base ?? 'unknown').toString().trim().toLowerCase();
-  })();
+const recordKickEventSender = (get, chatroomId, message) => {
+  const sender = message.sender;
+  if (!sender?.id) return;
+  get().addChatter(chatroomId, sender);
+  window.app?.logs?.add?.({ chatroomId, userId: sender.id, message });
+};
 
-  return `subscription|${chatroomId}|${normalizedUser}`;
+const addKickSubscription = (get, set, chatroomId, message, isCelebration = false) => {
+  const { sender } = message;
+  // Prefer the username so the variants with and without a user ID share a key.
+  const normalizedUser = String(sender?.username ?? sender?.id ?? "unknown").trim().toLowerCase();
+  const key = `subscription|${chatroomId}|${normalizedUser}`;
+  const previousId = supportEventDedup.get(key);
+  if (!previousId) {
+    message.id ||= crypto.randomUUID();
+    addSupportDedup(key, message.id);
+    if (isCelebration) applyRealtimeMessage(get, chatroomId, message, false);
+    else get().addMessage(chatroomId, message);
+    recordKickEventSender(get, chatroomId, message);
+    return;
+  }
+
+  // Kick can send the name-only announcement before the variant that identifies the user.
+  if (!sender?.id) return;
+  const rows = get().messages[chatroomId];
+  const index = rows?.findIndex((row) => row.id === previousId) ?? -1;
+  if (index === -1 || rows[index].sender?.id) return;
+
+  const attributed = { ...rows[index], sender: { ...rows[index].sender, ...sender } };
+  const next = rows.slice();
+  next[index] = attributed;
+  set((state) => ({ messages: { ...state.messages, [chatroomId]: next } }));
+  recordKickEventSender(get, chatroomId, attributed);
 };
 
 const shouldDisplayChatEvent = async (eventKey) => {
@@ -1359,42 +1377,21 @@ const useChatStore = create((set, get) => ({
           const c = parsedEvent?.metadata?.celebration || parsedEvent?.celebration || {};
           const subtype = typeof c?.type === 'string' ? c.type : '';
           if (/^subscription_(started|renewed|resumed|gifted|upgraded)/.test(subtype)) {
-            // Use unified deduplication key for cross-event-type deduplication
-            const dedupKey = createSubscriptionDedupKey(
-              chatroomId,
-              parsedEvent?.sender?.username,
-              parsedEvent?.sender?.id,
-              parsedEvent?.sender?.months_subscribed || c?.total_months,
-              new Date(parsedEvent?.created_at || Date.now()).getTime()
-            );
-
-            if (addSupportDedup(dedupKey)) {
-              // Mark as PRIORITY event to prevent other subscription events from processing
-              addSupportDedup(dedupKey + '|priority');
-
-              const supportMessage = {
-                id: parsedEvent?.id || crypto.randomUUID(),
-                type: "subscription",
-                chatroom_id: chatroomId,
-                timestamp: parsedEvent?.created_at || new Date().toISOString(),
-                sender: parsedEvent?.sender,
-                metadata: {
-                  username: parsedEvent?.sender?.username,
-                  months: parsedEvent?.sender?.months_subscribed || c?.total_months, // Prefer months_subscribed from ChatMessageEvent
-                  celebration_type: subtype,
-                  user_id: parsedEvent?.sender?.id,
-                  ...parsedEvent?.metadata,
-                },
-              };
-              applyRealtimeMessage(get, chatroomId, supportMessage, false);
-              if (supportMessage?.sender?.id) {
-                window.app?.logs?.add?.({
-                  chatroomId: chatroomId,
-                  userId: supportMessage.sender.id,
-                  message: supportMessage,
-                });
-              }
-            }
+            const supportMessage = {
+              id: parsedEvent.id,
+              type: "subscription",
+              chatroom_id: chatroomId,
+              timestamp: parsedEvent?.created_at || new Date().toISOString(),
+              sender: parsedEvent?.sender,
+              metadata: {
+                username: parsedEvent?.sender?.username,
+                months: parsedEvent?.sender?.months_subscribed || c?.total_months,
+                celebration_type: subtype,
+                user_id: parsedEvent?.sender?.id,
+                ...parsedEvent?.metadata,
+              },
+            };
+            addKickSubscription(get, set, chatroomId, supportMessage, true);
             return; // suppress raw celebration chat line
           }
         }
@@ -3453,44 +3450,14 @@ const useChatStore = create((set, get) => ({
       return;
     }
 
-    // Use unified deduplication key
-    const dedupKey = createSubscriptionDedupKey(
-      chatroomId,
-      parsedEvent?.username,
-      null, // no userId in this event
-      parsedEvent?.months,
-      Date.now()
-    );
-
-    // Check if celebration already processed this with priority
-    if (__supportEventDedup.has(dedupKey + '|priority')) {
-      return; // Celebration already handled this better
-    }
-
-    if (!addSupportDedup(dedupKey)) return;
-
-    const supportMessage = {
-      id: parsedEvent?.id || crypto.randomUUID(),
+    addKickSubscription(get, set, chatroomId, {
+      id: parsedEvent.id,
       type: "subscription",
       chatroom_id: chatroomId,
       timestamp: new Date().toISOString(),
-      sender: { username: parsedEvent?.username },
-      metadata: {
-        ...parsedEvent,
-        username: parsedEvent?.username,
-        months: parsedEvent?.months,
-      },
-    };
-
-    get().addMessage(chatroomId, supportMessage);
-    if (supportMessage?.sender) {
-      get().addChatter(chatroomId, supportMessage.sender);
-      window.app?.logs?.add?.({
-        chatroomId: chatroomId,
-        userId: supportMessage.sender.id,
-        message: supportMessage,
-      });
-    }
+      sender: { username: parsedEvent.username },
+      metadata: parsedEvent,
+    });
   },
 
   handleChannelSubscriptionEvent: async (chatroomId, parsedEvent) => {
@@ -3500,46 +3467,17 @@ const useChatStore = create((set, get) => ({
       return;
     }
 
-    // Use unified deduplication key
-    const dedupKey = createSubscriptionDedupKey(
-      chatroomId,
-      parsedEvent?.username,
-      parsedEvent?.user_ids?.[0],
-      null, // no months in this event
-      Date.now()
-    );
-
-    // Check if better events already processed this
-    if (__supportEventDedup.has(dedupKey + '|priority') ||
-        __supportEventDedup.has(dedupKey)) {
-      return; // Better event already handled this
-    }
-
-    if (!addSupportDedup(dedupKey)) return;
-
-    const supportMessage = {
-      id: parsedEvent?.id || crypto.randomUUID(),
+    const { user_ids: userIds, username } = parsedEvent;
+    // The payload names one subscriber but does not map that name to entries in a multi-ID list.
+    const userId = userIds?.length === 1 ? userIds[0] : undefined;
+    addKickSubscription(get, set, chatroomId, {
+      id: parsedEvent.id,
       type: "subscription",
       chatroom_id: chatroomId,
       timestamp: new Date().toISOString(),
-      sender: { username: parsedEvent?.username },
-      metadata: {
-        ...parsedEvent,
-        username: parsedEvent?.username,
-        user_ids: parsedEvent?.user_ids,
-        channel_id: parsedEvent?.channel_id,
-      },
-    };
-
-    get().addMessage(chatroomId, supportMessage);
-    if (supportMessage?.sender) {
-      get().addChatter(chatroomId, supportMessage.sender);
-      window.app?.logs?.add?.({
-        chatroomId: chatroomId,
-        userId: supportMessage.sender.id,
-        message: supportMessage,
-      });
-    }
+      sender: { username, ...(Number.isSafeInteger(userId) && userId > 0 && { id: userId }) },
+      metadata: parsedEvent,
+    });
   },
 
   handleRewardRedeemedEvent: async (chatroomId, parsedEvent) => {
@@ -3572,14 +3510,7 @@ const useChatStore = create((set, get) => ({
     if (!addSupportDedup(dKey)) return;
 
     get().addMessage(chatroomId, supportMessage);
-    if (supportMessage?.sender) {
-      get().addChatter(chatroomId, supportMessage.sender);
-      window.app?.logs?.add?.({
-        chatroomId: chatroomId,
-        userId: supportMessage.sender.id,
-        message: supportMessage,
-      });
-    }
+    recordKickEventSender(get, chatroomId, supportMessage);
   },
 
   handleKicksGiftEvent: async (chatroomId, parsedEvent) => {
@@ -3605,14 +3536,7 @@ const useChatStore = create((set, get) => ({
     };
 
     get().addMessage(chatroomId, supportMessage);
-    if (supportMessage?.sender) {
-      get().addChatter(chatroomId, supportMessage.sender);
-      window.app?.logs?.add?.({
-        chatroomId: chatroomId,
-        userId: supportMessage.sender.id,
-        message: supportMessage,
-      });
-    }
+    recordKickEventSender(get, chatroomId, supportMessage);
   },
 
   handleGiftedSubscriptionsEvent: async (chatroomId, parsedEvent) => {
@@ -3647,14 +3571,7 @@ const useChatStore = create((set, get) => ({
     if (!addSupportDedup(dKey)) return;
 
     get().addMessage(chatroomId, supportMessage);
-    if (supportMessage?.sender) {
-      get().addChatter(chatroomId, supportMessage.sender);
-      window.app?.logs?.add?.({
-        chatroomId: chatroomId,
-        userId: supportMessage.sender.id,
-        message: supportMessage,
-      });
-    }
+    recordKickEventSender(get, chatroomId, supportMessage);
   },
 
   handleLuckyUsersGiftSubscriptionEvent: async (chatroomId, parsedEvent) => {
@@ -3688,14 +3605,7 @@ const useChatStore = create((set, get) => ({
     if (!addSupportDedup(dKey)) return;
 
     get().addMessage(chatroomId, supportMessage);
-    if (supportMessage?.sender) {
-      get().addChatter(chatroomId, supportMessage.sender);
-      window.app?.logs?.add?.({
-        chatroomId: chatroomId,
-        userId: supportMessage.sender.id,
-        message: supportMessage,
-      });
-    }
+    recordKickEventSender(get, chatroomId, supportMessage);
   },
 
   // Host/Raid Event Handlers
@@ -3721,14 +3631,7 @@ const useChatStore = create((set, get) => ({
     };
 
     get().addMessage(chatroomId, hostMessage);
-    if (hostMessage?.sender) {
-      get().addChatter(chatroomId, hostMessage.sender);
-      window.app?.logs?.add?.({
-        chatroomId: chatroomId,
-        userId: hostMessage.sender.id,
-        message: hostMessage,
-      });
-    }
+    recordKickEventSender(get, chatroomId, hostMessage);
   },
 
   handleStreamHostEvent: async (chatroomId, parsedEvent) => {
@@ -3752,14 +3655,7 @@ const useChatStore = create((set, get) => ({
     };
 
     get().addMessage(chatroomId, hostMessage);
-    if (hostMessage?.sender) {
-      get().addChatter(chatroomId, hostMessage.sender);
-      window.app?.logs?.add?.({
-        chatroomId: chatroomId,
-        userId: hostMessage.sender.id,
-        message: hostMessage,
-      });
-    }
+    recordKickEventSender(get, chatroomId, hostMessage);
   },
 
   handleChatMoveToSupportedChannelEvent: async (chatroomId, parsedEvent) => {
@@ -3784,14 +3680,7 @@ const useChatStore = create((set, get) => ({
     };
 
     get().addMessage(chatroomId, raidMessage);
-    if (raidMessage?.sender) {
-      get().addChatter(chatroomId, raidMessage.sender);
-      window.app?.logs?.add?.({
-        chatroomId: chatroomId,
-        userId: raidMessage.sender.id,
-        message: raidMessage,
-      });
-    }
+    recordKickEventSender(get, chatroomId, raidMessage);
   },
 
   handleGoalProgressUpdateEvent: async (chatroomId, parsedEvent) => {
