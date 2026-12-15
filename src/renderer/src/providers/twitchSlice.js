@@ -20,7 +20,11 @@ const LOGIN = /^[a-z0-9_]{1,25}$/;
 const HISTORY_LIMIT = 100;
 // Expected outcomes that are not failures: the user has not opted in, or the room or account went away.
 const QUIET_HISTORY = new Set(["disabled", "unauthenticated", "room_closed", "account_changed"]);
-const GAP_NOTICE = "Twitch chat was interrupted. Some messages may have been missed.";
+const GAP_RECONNECTING = "Reconnecting to Twitch";
+const GAP_CHECKING_HISTORY = "Restoring missed Twitch chat";
+const GAP_MAY_BE_INCOMPLETE = "Twitch reconnected. Some messages may have been missed.";
+const GAP_HISTORY_UNAVAILABLE = "Twitch reconnected. Couldn’t restore missed chat.";
+const GAP_RECONNECT_FAILED = "Couldn’t reconnect to Twitch. Some messages may have been missed.";
 // Kick's freshness window for alert entries and sounds (ChatProvider.handleNotification).
 const ALERT_MAX_AGE_MS = 5000;
 
@@ -148,19 +152,22 @@ function replaceRows(state, roomId, rows) {
   return { messages: { ...state.messages, [roomId]: rows } };
 }
 
-function editGapNotice(state, roomId, noticeId, content) {
+function editGapNotice(state, roomId, noticeId, content, gapPending = false) {
   const rows = state.messages[roomId];
   const index = rows?.findIndex((row) => row.id === noticeId) ?? -1;
-  if (index === -1) return state;
+  if (index === -1 || (rows[index].content === content && rows[index].gapPending === gapPending)) return null;
   const next = rows.slice();
-  next[index] = { ...rows[index], content };
+  next[index] = { ...rows[index], content, gapPending };
   return replaceRows(state, roomId, next);
 }
 
-const restoredNotice = (count) =>
-  count
-    ? `Twitch chat was interrupted. Restored ${count} missed ${count === 1 ? "message" : "messages"} from chat history.`
-    : "Twitch chat was interrupted. Chat history found no missed messages.";
+const restoredNotice = (count, incomplete) => {
+  const restored = `Restored ${count} missed ${count === 1 ? "message" : "messages"}`;
+  if (incomplete) return count
+    ? `Twitch reconnected. ${restored}; some may still be missing.`
+    : "Twitch reconnected. Chat history may be incomplete.";
+  return count ? `Twitch reconnected. ${restored}.` : "Twitch reconnected. No missed messages found.";
+};
 
 export function createTwitchSlice(set, get) {
   let active;
@@ -177,17 +184,35 @@ export function createTwitchSlice(set, get) {
     const epoch = lease.sendEpoch;
     const { id, broadcasterId } = lease.room;
     const login = String(lease.room.username || lease.room.slug || "").toLowerCase();
-    if (!LOGIN.test(login)) return;
+    if (!LOGIN.test(login)) {
+      if (gap) set((state) => editGapNotice(state, id, gap.noticeId, GAP_HISTORY_UNAVAILABLE) ?? state);
+      return;
+    }
+    const current = () => isCurrent(transport, lease, account) && lease.sendEpoch === epoch && !gap?.superseded;
     const now = Math.max(Date.now(), (gap?.from ?? 0) + 1);
     const limit = gap ? Math.min(HISTORY_LIMIT, (Math.ceil((now - gap.from) / 1000) + 1) * 10) : HISTORY_LIMIT;
     const query = { broadcasterId, login, limit, ...(gap && { after: gap.from, before: now }) };
+    let settled = false;
+    if (gap) {
+      // The main process still owns consent for the request. The setting only controls the pending label.
+      void globalThis.window?.app?.store?.get?.("twitch")?.then((settings) => {
+        if (settings?.recentMessages === true && !settled && current()) {
+          set((state) => editGapNotice(state, id, gap.noticeId, GAP_CHECKING_HISTORY, true) ?? state);
+        }
+      }, () => {});
+    }
     void transport.bridge.history(query).then(
       (result) => {
-        if (!isCurrent(transport, lease, account) || lease.sendEpoch !== epoch || gap?.superseded) return;
+        settled = true;
+        if (!current()) return;
         set((state) => {
           if (state.twitchStates[id]?.state === "disconnected") return state;
           if (!result?.ok) {
-            if (gap || QUIET_HISTORY.has(result?.reason)) return state;
+            if (gap) {
+              const content = result?.reason === "disabled" ? GAP_MAY_BE_INCOMPLETE : GAP_HISTORY_UNAVAILABLE;
+              return editGapNotice(state, id, gap.noticeId, content) ?? state;
+            }
+            if (QUIET_HISTORY.has(result?.reason)) return state;
             return appendTwitchMessage(state, lease.room, twitchNotice(id, "Twitch chat history is unavailable."));
           }
           const rows = [];
@@ -203,11 +228,9 @@ export function createTwitchSlice(set, get) {
           const { patch, added } = mergeTwitchHistory(next, lease.room, rows);
           apply(patch);
           if (gap) {
-            // A full page may have cut off older missed messages; then the original notice stays.
-            if (!result.incomplete && !result.truncated) {
-              if (lease.gap === gap) lease.gap = null;
-              apply(editGapNotice(next, id, gap.noticeId, restoredNotice(added)));
-            }
+            const incomplete = result.incomplete || result.truncated;
+            if (!incomplete && lease.gap === gap) lease.gap = null;
+            apply(editGapNotice(next, id, gap.noticeId, restoredNotice(added, incomplete)));
           } else if (result.incomplete) {
             apply(appendTwitchMessage(next, lease.room, twitchNotice(id, "Twitch chat history may be incomplete.")));
           }
@@ -215,12 +238,13 @@ export function createTwitchSlice(set, get) {
         });
       },
       () => {
-        if (gap || !isCurrent(transport, lease, account) || lease.sendEpoch !== epoch) return;
-        set((state) =>
-          state.twitchStates[id]?.state === "disconnected"
-            ? state
-            : appendTwitchMessage(state, lease.room, twitchNotice(id, "Twitch chat history is unavailable.")),
-        );
+        settled = true;
+        if (!current()) return;
+        set((state) => {
+          if (state.twitchStates[id]?.state === "disconnected") return state;
+          if (gap) return editGapNotice(state, id, gap.noticeId, GAP_HISTORY_UNAVAILABLE) ?? state;
+          return appendTwitchMessage(state, lease.room, twitchNotice(id, "Twitch chat history is unavailable."));
+        });
       },
     );
   }
@@ -378,6 +402,7 @@ export function createTwitchSlice(set, get) {
 
     if (message.kind === "state") {
       let notice;
+      let gapStatus;
       if (message.state === "disconnected") {
         lease.sendEpoch++;
         lease.settingsRevision++;
@@ -392,13 +417,25 @@ export function createTwitchSlice(set, get) {
           // restart history from the same boundary so the earlier request can't mark the larger gap covered.
           if (previous) previous.superseded = true;
           if (!previous || !get().messages[roomId]?.some((row) => row.id === previous.noticeId)) {
-            notice = twitchNotice(roomId, GAP_NOTICE);
+            notice = twitchNotice(roomId, GAP_RECONNECTING);
+            notice.gapPending = true;
           }
           lease.gap = {
             from: previous?.from ?? lease.liveAt ?? Date.now(),
             noticeId: notice?.id ?? previous.noticeId,
           };
         }
+        gapStatus = GAP_RECONNECTING;
+      } else if (message.state === "failed" && lease.gap) {
+        const { from, noticeId, backfillStarted } = lease.gap;
+        if (backfillStarted) {
+          lease.gap.superseded = true;
+          lease.gap = { from, noticeId };
+        }
+        gapStatus = GAP_RECONNECT_FAILED;
+      } else if ((message.state === "connecting" || message.state === "reconnecting") &&
+        lease.gap && !lease.gap.backfillStarted) {
+        gapStatus = GAP_RECONNECTING;
       } else if (message.state === "connected") {
         lease.liveAt = Date.now();
         const gap = lease.gap;
@@ -418,6 +455,8 @@ export function createTwitchSlice(set, get) {
           }),
         };
         if (notice) Object.assign(patch, appendTwitchMessage(state, lease.room, notice));
+        else if (gapStatus)
+          Object.assign(patch, editGapNotice(state, roomId, lease.gap.noticeId, gapStatus, gapStatus === GAP_RECONNECTING));
         return patch;
       });
       return;

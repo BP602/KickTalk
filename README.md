@@ -594,7 +594,7 @@ Kick and Twitch sign-ins are independent. You can use Kick without signing in to
 - **Twitch reply threads:** click the quoted message in a Twitch reply to open the conversation and reply from that window. Threads use only messages KickTalk still has in that room; they do not fetch older replies.
 - **Mentions and highlights:** live Twitch mentions, replies to you, and configured phrases use the existing **Settings → Notifications → Mentions** controls. Messages loaded from history do not trigger alerts.
 - **Chat history (off by default):** turn on **Load Twitch chat history** in **Settings → Accounts** to show up to 100 recent messages when a Twitch chat opens, and to fill in messages missed while Twitch chat reconnects. History comes from the third-party [Recent Messages](https://recent-messages.robotty.de/) service, which receives the channel names you open but never your Twitch sign-in. History rows are never counted as mentions or unread messages. With history off, KickTalk shows only chat received while it is connected.
-- **Reconnect gaps:** after a dropped connection the room shows that messages may have been missed. Repeated reconnects before live chat resumes or history fills the gap share one warning. With history on, KickTalk asks for the missed span; the warning reports what was restored or stays if history may be incomplete.
+- **Reconnect gaps:** one chat line follows the interruption from reconnecting through any opted-in history recovery. It says what was restored, whether history may still be incomplete, or if reconnecting or restoring failed. Repeated drops before live chat resumes or history fills the gap reuse that line.
 - **Local mutes:** muting a Twitch chatter hides their messages in KickTalk only. Use **Settings → Chat → Muted Users** to unmute them and see their future messages. Mutes are kept in memory and cleared when you sign out, switch Twitch accounts, or restart the app. No moderation action is sent to Twitch.
 - **Uncertain sends:** if KickTalk cannot confirm a Twitch send, the row is marked uncertain. Check chat before retrying.
 
@@ -603,6 +603,10 @@ For development, register a **public** Twitch application with redirect URL `htt
 ### 7TV paints and badges
 
 **Settings → Chat → Appearance → 7TV Paints** and **7TV Badges** (both on by default). Turning one off shows usernames in their normal color, or hides 7TV badges, in chat, the user card and the chatters list. Changes apply to open windows immediately.
+
+### Kick moderation feedback
+
+Quick moderation controls and the Kick user card show when a ban, timeout, or unban is pending and whether Kick accepted it. The provider’s moderation event is still the chat receipt; a failed or unconfirmed action is shown next to the controls.
 
 ### Muted users
 

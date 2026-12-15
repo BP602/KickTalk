@@ -316,9 +316,9 @@ const getBanUser = async (channelName, username, sessionCookie, kickSession) => 
       },
     );
 
-    return response.data;
+    return response.status;
   } catch (error) {
-    if (channelName.includes("_")) {
+    if (error?.response?.status === 404 && channelName.includes("_")) {
       const transformedChannelName = channelName.replaceAll("_", "-");
 
       if (transformedChannelName !== channelName) {
@@ -344,7 +344,7 @@ const getUnbanUser = async (channelName, username, sessionCookie, kickSession) =
 
     return response.status;
   } catch (error) {
-    if (channelName.includes("_")) {
+    if (error?.response?.status === 404 && channelName.includes("_")) {
       const transformedChannelName = channelName.replaceAll("_", "-");
 
       if (transformedChannelName !== channelName) {
@@ -375,9 +375,9 @@ const getTimeoutUser = async (channelName, username, banDuration, sessionCookie,
         Cookie: `kick_session=${kickSession}, session_token=${sessionCookie}, x-xsrf-token=${sessionCookie}, XSRF-TOKEN=${kickSession}`,
       },
     );
-    return response.data;
+    return response.status;
   } catch (error) {
-    if (channelName.includes("_")) {
+    if (error?.response?.status === 404 && channelName.includes("_")) {
       const transformedChannelName = channelName.replaceAll("_", "-");
 
       if (transformedChannelName !== channelName) {

@@ -188,6 +188,20 @@ const withAuth = async (func) => {
   return func(authSession.token, authSession.session);
 };
 
+const kickModerationWithAuth = async (send) => {
+  let status;
+  try {
+    status = await withAuth(send);
+  } catch (error) {
+    status = error?.response?.status;
+  }
+  if (status === null || status === 401) return { ok: false, reason: "signed_out" };
+  if (Number.isInteger(status) && status >= 200 && status < 300) return { ok: true };
+  if (status === 403) return { ok: false, reason: "forbidden" };
+  if (status >= 400 && status < 500 && status !== 408) return { ok: false, reason: "rejected" };
+  return { ok: false, reason: "uncertain" };
+};
+
 const sanitizeAxiosResponse = (response) => {
   if (!response) return null;
   const { data, status } = response;
@@ -499,11 +513,12 @@ if (process.contextIsolated) {
       },
 
       modActions: {
-        getBanUser: (channelName, username) => withAuth((token, session) => getBanUser(channelName, username, token, session)),
+        getBanUser: (channelName, username) =>
+          kickModerationWithAuth((token, session) => getBanUser(channelName, username, token, session)),
         getUnbanUser: (channelName, username) =>
-          withAuth((token, session) => getUnbanUser(channelName, username, token, session)),
+          kickModerationWithAuth((token, session) => getUnbanUser(channelName, username, token, session)),
         getTimeoutUser: (channelName, username, banDuration) =>
-          withAuth((token, session) => getTimeoutUser(channelName, username, banDuration, token, session)),
+          kickModerationWithAuth((token, session) => getTimeoutUser(channelName, username, banDuration, token, session)),
         getDeleteMessage: (chatroomId, messageId) =>
           withAuth((token, session) => getDeleteMessage(chatroomId, messageId, token, session)),
       },

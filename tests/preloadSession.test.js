@@ -4,6 +4,8 @@ const hoisted = vi.hoisted(() => ({
   authData: new Map(),
   authClear: vi.fn(),
   getSelfInfo: vi.fn(),
+  getBanUser: vi.fn(),
+  getTimeoutUser: vi.fn(),
   exposed: {},
   invoke: vi.fn(async () => null),
 }));
@@ -52,9 +54,9 @@ vi.mock('../utils/services/kick/kickAPI', () => ({
   getChannelPoints: vi.fn(),
   getSubmitPredictionVote: vi.fn(),
   getLivestreamViewers: vi.fn(),
-  getBanUser: vi.fn(),
+  getBanUser: hoisted.getBanUser,
   getUnbanUser: vi.fn(),
-  getTimeoutUser: vi.fn(),
+  getTimeoutUser: hoisted.getTimeoutUser,
   getDeleteMessage: vi.fn(),
   getSilenceUser: vi.fn(),
   getUnsilenceUser: vi.fn(),
@@ -100,6 +102,8 @@ describe('signed-out preload session validation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     hoisted.getSelfInfo.mockReset();
+    hoisted.getBanUser.mockReset();
+    hoisted.getTimeoutUser.mockReset();
     hoisted.invoke.mockReset().mockResolvedValue(null);
     hoisted.authData.clear();
     vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -121,6 +125,33 @@ describe('signed-out preload session validation', () => {
     expect(storage.get('chatrooms')).toBe(SAVED_CHATROOMS);
     expect(storage.get('chatrooms_version')).toBe('2');
     expect(storage.get('unrelatedSetting')).toBe('keep-me');
+  });
+
+  it('does not contact Kick for a moderation action when signed out', async () => {
+    seedLocalStorage();
+    await loadPreload('/user.html');
+
+    await expect(hoisted.exposed.app.modActions.getBanUser('fixture-room', 'fixture-guest'))
+      .resolves.toEqual({ ok: false, reason: 'signed_out' });
+    expect(hoisted.getBanUser).not.toHaveBeenCalled();
+  });
+
+  it('uses the HTTP status, not the response body or raw error, for moderation feedback', async () => {
+    seedLocalStorage();
+    hoisted.authData.set('SESSION_TOKEN', 'fixture-token');
+    hoisted.authData.set('KICK_SESSION', 'fixture-session');
+    hoisted.getSelfInfo.mockResolvedValue({ data: { id: 8 } });
+    hoisted.getBanUser.mockResolvedValue(204);
+    hoisted.getTimeoutUser.mockRejectedValueOnce({ response: { status: 403 }, message: 'private fixture detail' })
+      .mockRejectedValueOnce(new Error('private fixture timeout'));
+    await loadPreload();
+
+    const { modActions } = hoisted.exposed.app;
+    await expect(modActions.getBanUser('fixture-room', 'fixture-guest')).resolves.toEqual({ ok: true });
+    await expect(modActions.getTimeoutUser('fixture-room', 'fixture-guest', 5))
+      .resolves.toEqual({ ok: false, reason: 'forbidden' });
+    await expect(modActions.getTimeoutUser('fixture-room', 'fixture-guest', 5))
+      .resolves.toEqual({ ok: false, reason: 'uncertain' });
   });
 
   it('preserves saved chatrooms when tokens exist but no user ID is returned', async () => {

@@ -128,15 +128,15 @@
   opacity: 0.5;
 }
 
-.emoteRefreshDots {
+.systemMessageDots {
   display: inline-block;
 
   @media (prefers-reduced-motion: no-preference) {
-    animation: emoteRefreshDots 1.2s steps(4, jump-none) infinite;
+    animation: systemMessageDots 1.2s steps(4, jump-none) infinite;
   }
 }
 
-@keyframes emoteRefreshDots {
+@keyframes systemMessageDots {
   from { clip-path: inset(0 100% 0 0); }
   to { clip-path: inset(0); }
 }
@@ -219,6 +219,17 @@
 
 .quickModTools {
   margin-right: var(--space-02);
+}
+
+.kickModerationFeedback {
+  flex-basis: 100%;
+  margin-inline-end: var(--space-02);
+  color: var(--cds-text-secondary);
+  font-size: var(--type-label);
+
+  &[role="alert"] {
+    color: var(--cds-support-error);
+  }
 }
 
 .chatMessageActions,

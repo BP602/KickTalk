@@ -196,6 +196,9 @@ const installTwitchFake = (electronApp, channels) =>
         return found ?? null;
       });
       handle("badges", () => ({}));
+      handle("history", (query) => query.after && fake.gapHistory
+        ? fake.gapHistory.promise
+        : { ok: false, reason: "disabled" });
       handle("emotes", (id) => {
         fake.emoteReads.push(id);
         return [];
@@ -1493,21 +1496,26 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
       const soloBefore = await readTwitchSet(SOLO_ID);
       const reconnectCalls = async () => (await fakeState(electronApp)).calls.filter((name) => name === "setRooms" || name === "retry");
       const beforeReconnectCalls = await reconnectCalls();
-      for (let attempt = 0; attempt < 3; attempt++) {
-        await pushTwitchEvent(electronApp, {
-          kind: "state", broadcasterId: TWITCH_BROADCASTER, state: "reconnecting", reason: "connection-lost", gap: true,
-        });
-        await pushTwitchEvent(electronApp, {
-          kind: "state", broadcasterId: TWITCH_BROADCASTER, state: "connected",
-        });
+      const gapEvent = (state, extra) => pushTwitchEvent(electronApp, {
+        kind: "state", broadcasterId: TWITCH_BROADCASTER, state, ...extra,
+      });
+      const reconnect = () => gapEvent("reconnecting", { reason: "connection-lost", gap: true });
+      const progress = splitPane.locator(".systemMessage", { hasText: "Reconnecting to Twitch" });
+      await reconnect();
+      await expect(progress.locator(".systemMessageDots")).toBeVisible();
+      const noticeId = await progress.evaluate((element) => element.closest("[data-message-id]").getAttribute("data-message-id"));
+      await gapEvent("connected");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await reconnect();
+        await gapEvent("connected");
       }
-      const warning = splitPane.getByText("Twitch chat was interrupted. Some messages may have been missed.", { exact: true });
+      const warning = splitPane.getByText("Twitch reconnected. Some messages may have been missed.", { exact: true });
       await expect(warning).toHaveCount(1);
       await refreshFromHeader(splitPane);
-      const statuses = splitPane.locator(".chatBody .systemMessage[role=status]");
+      const statuses = splitPane.locator(".chatBody .systemMessage[role=status]").filter({ hasText: /emotes/ });
       await expect(statuses).toHaveText(["Refreshing Kick emotes...", "Refreshing Twitch emotes..."]);
-      const dots = statuses.locator(".emoteRefreshDots");
-      await expect(dots.first()).toHaveCSS("animation-name", "emoteRefreshDots");
+      const dots = statuses.locator(".systemMessageDots");
+      await expect(dots.first()).toHaveCSS("animation-name", "systemMessageDots");
       await page.emulateMedia({ reducedMotion: "reduce" });
       await expect(dots.first()).toHaveCSS("animation-name", "none");
       await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -1528,6 +1536,20 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
       expect(await readTwitchSet(SOLO_ID)).toBe(soloBefore);
       expect(await reconnectCalls()).toEqual(beforeReconnectCalls);
       await expect(warning).toHaveCount(1);
+
+      // Opt in and exercise the same gap line as a delayed history response restores it.
+      await page.evaluate(() => window.app.store.set("twitch", { recentMessages: true }));
+      await electronApp.evaluate(() => { globalThis.__ktTwitchFake.gapHistory = Promise.withResolvers(); });
+      await reconnect();
+      await gapEvent("connected");
+      const recovery = splitPane.locator(`[data-message-id="${noticeId}"] .systemMessage`);
+      await expect(recovery).toHaveText("Restoring missed Twitch chat...");
+      await electronApp.evaluate(() => {
+        globalThis.__ktTwitchFake.gapHistory.resolve({ ok: true, events: [], incomplete: false, truncated: false });
+      });
+      await expect(recovery).toHaveText("Twitch reconnected. No missed messages found.");
+      await expect(recovery.locator(".systemMessageDots")).toHaveCount(0);
+      await page.evaluate(() => window.app.store.set("twitch", { recentMessages: false }));
 
       // Focus the standalone editor, then refresh it without restarting the combined pane's requests.
       const editor = mainPane.getByRole("textbox", { name: "Twitch message" });

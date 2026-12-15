@@ -12,6 +12,7 @@ const jsdomTests = [
   'tests/emoteImageLifecycle.test.jsx',
   'tests/profileImageFallback.test.jsx',
   'tests/messagesHandler.test.jsx',
+  'tests/kickModerationFeedback.test.jsx',
   'tests/mutedUsersSettings.test.jsx',
   'tests/replyComposers.test.jsx',
   'tests/searchDialog.test.jsx',

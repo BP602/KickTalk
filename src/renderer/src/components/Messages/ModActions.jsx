@@ -5,6 +5,7 @@ import CarbonSlider from "../Shared/CarbonSlider";
 import { GavelIcon, ClockUserIcon, UserPlusIcon } from "@phosphor-icons/react";
 import { convertSecondsToHumanReadable } from "../../utils/ChatUtils";
 import useClickOutside from "../../utils/useClickOutside";
+import { useKickModeration } from "../../utils/useKickModeration";
 import clsx from "clsx";
 
 const ModActions = ({ chatroomName, message }) => {
@@ -13,6 +14,10 @@ const ModActions = ({ chatroomName, message }) => {
   const [showTimeoutSlider, setShowTimeoutSlider] = useState(false);
   const [sliderValue, setSliderValue] = useState(20);
   const sliderId = useId();
+  const username = message?.sender?.username;
+  const { feedback, run } = useKickModeration(chatroomName, username);
+  const pending = feedback?.phase === "pending";
+  const disabled = pending || !username;
 
   const sliderToDuration = useCallback((value) => {
     const minDuration = 1; // 1 minute
@@ -39,21 +44,8 @@ const ModActions = ({ chatroomName, message }) => {
     return minutes;
   }, []);
 
-  const handleBan = (username, type) => {
-    if (!username) return;
-    window.app.modActions.getBanUser(chatroomName, username, type);
-  };
-
-  const handleTimeoutSlider = (username, value) => {
-    if (!username) return;
-    const duration = sliderToDuration(value);
-    window.app.modActions.getTimeoutUser(chatroomName, username, duration);
-    setShowTimeoutSlider(false);
-  };
-
-  const handleUnbanUser = (username) => {
-    if (!username) return;
-    window.app.modActions.getUnbanUser(chatroomName, username);
+  const handleTimeoutSlider = async () => {
+    if (await run("timeout", sliderToDuration(sliderValue))) setShowTimeoutSlider(false);
   };
 
   // Close slider when clicking outside
@@ -71,8 +63,10 @@ const ModActions = ({ chatroomName, message }) => {
             <TooltipTrigger asChild>
               <button
                 className={clsx("quickModToolsBtn", showTimeoutSlider && "active")}
-                onClick={() => handleUnbanUser(message?.sender?.username)}>
-                <UserPlusIcon size={12} aria-label="Unban User" />
+                disabled={disabled}
+                aria-label={pending && feedback.action === "unban" ? feedback.text : "Unban User"}
+                onClick={() => void run("unban")}>
+                <UserPlusIcon size={12} aria-hidden="true" />
               </button>
             </TooltipTrigger>
             <TooltipContent side="top" sideOffset={5}>
@@ -83,8 +77,10 @@ const ModActions = ({ chatroomName, message }) => {
             <TooltipTrigger asChild>
               <button
                 className={clsx("quickModToolsBtn", showTimeoutSlider && "active")}
+                disabled={disabled}
+                aria-label="Timeout Slider"
                 onClick={() => setShowTimeoutSlider(true)}>
-                <ClockUserIcon size={13} aria-label="Timeout Slider" />
+                <ClockUserIcon size={13} aria-hidden="true" />
               </button>
             </TooltipTrigger>
             <TooltipContent side="top" sideOffset={5}>
@@ -95,8 +91,10 @@ const ModActions = ({ chatroomName, message }) => {
             <TooltipTrigger asChild>
               <button
                 className={clsx("quickModToolsBtn", showTimeoutSlider && "active")}
-                onClick={() => handleBan(message?.sender?.username, "ban")}>
-                <GavelIcon weight="fill" size={12} aria-label="Ban User" />
+                disabled={disabled}
+                aria-label={pending && feedback.action === "ban" ? feedback.text : "Ban User"}
+                onClick={() => void run("ban")}>
+                <GavelIcon weight="fill" size={12} aria-hidden="true" />
               </button>
             </TooltipTrigger>
             <TooltipContent side="top" sideOffset={5}>
@@ -106,6 +104,10 @@ const ModActions = ({ chatroomName, message }) => {
         </div>
       </TooltipProvider>
 
+      {feedback && (
+        <span className="kickModerationFeedback" role={feedback.phase === "error" ? "alert" : "status"}>{feedback.text}</span>
+      )}
+
       {showTimeoutSlider && (
         <div className="timeoutSlider" ref={timeoutSliderRef}>
           <div className="timeoutSliderDuration">
@@ -113,8 +115,9 @@ const ModActions = ({ chatroomName, message }) => {
             <Button
               kind="secondary"
               size="sm"
-              onClick={() => handleTimeoutSlider(message?.sender?.username, sliderValue)}>
-              Confirm
+              disabled={disabled}
+              onClick={handleTimeoutSlider}>
+              {pending && feedback.action === "timeout" ? feedback.text : "Confirm"}
             </Button>
           </div>
           <CarbonSlider
@@ -128,6 +131,7 @@ const ModActions = ({ chatroomName, message }) => {
             max={100}
             step={1}
             value={sliderValue}
+            disabled={disabled}
             onChange={({ value }) => setSliderValue(value)}
           />
         </div>

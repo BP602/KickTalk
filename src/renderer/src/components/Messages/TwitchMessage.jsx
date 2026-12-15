@@ -335,7 +335,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
         {message.notice ? (
           <TwitchEventMessage message={message} room={room} stvEmotes={stvEmotes} eventVisibility={settings?.chatrooms?.eventVisibility} />
         ) : (
-          <SystemMessage refreshing={message.emoteRefreshPending}>{message.content}</SystemMessage>
+          <SystemMessage pending={message.gapPending ?? message.emoteRefreshPending}>{message.content}</SystemMessage>
         )}
       </div>
     );

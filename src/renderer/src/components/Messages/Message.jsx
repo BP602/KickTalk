@@ -335,7 +335,7 @@ const MessageComponent = ({
       )}
 
       {message.type === "system" && (
-        <SystemMessage refreshing={message.emoteRefreshPending}>
+        <SystemMessage pending={message.emoteRefreshPending}>
           {message.content === "connection-pending"
             ? "Connecting to Channel..."
             : message.content === "connection-success"

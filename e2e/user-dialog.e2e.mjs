@@ -12,12 +12,13 @@ test('Open Channel in the user dialog opens the sender channel slug', async ({ a
     };
   });
 
-  const openDialog = (sender) => page.evaluate((user) => window.app.userDialog.open({
+  const openDialog = (sender, moderated = false) => page.evaluate(({ user, moderated }) => window.app.userDialog.open({
     sender: user,
     fetchedUser: { ...user },
     chatroomId: 9001,
     cords: [0, 300],
-  }), sender);
+    userChatroomInfo: moderated ? { is_moderator: true } : undefined,
+  }), { user: sender, moderated });
   const openedUrls = () => electronApp.evaluate(() => globalThis.__ktOpenedUrls);
 
   // Message senders carry Kick's slug; senders looked up only by name may not, so the slug is derived.
@@ -48,4 +49,16 @@ test('Open Channel in the user dialog opens the sender channel slug', async ({ a
   // keydown alone: the window closes before a keyup could be delivered.
   await reopened.keyboard.down('Escape');
   await expect.poll(dialogOpen).toBe(false);
+
+  // The actual preload refuses these clicks before changing anything: this isolated profile has no Kick account.
+  await page.evaluate(() => localStorage.setItem('chatrooms', JSON.stringify([{ id: 9001, username: 'fixture_room' }])));
+  await openDialog({ id: 9204, username: 'fixture_guest' }, true);
+  const moderated = await windowMatching(electronApp, 'user.html');
+  const controls = moderated.getByRole('group', { name: 'Moderation' });
+  for (const name of ['Ban', '5m', 'Unban']) {
+    const button = controls.getByRole('button', { name, exact: true });
+    await button.click();
+    await expect(controls.getByRole('alert')).toHaveText('Sign in to Kick to moderate.');
+    await expect(button).toBeEnabled();
+  }
 });

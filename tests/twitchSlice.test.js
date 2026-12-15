@@ -52,6 +52,7 @@ async function boot({
   snapshot,
   limit = 400,
   stv = null,
+  recentMessages = false,
   notifications = { enabled: true, sound: false },
 } = {}) {
   if (!vi.isFakeTimers()) {
@@ -95,7 +96,7 @@ async function boot({
       notificationSounds: { getSoundUrl: vi.fn(async () => "sound://ping") },
       ...(notifications && {
         store: {
-          get: vi.fn(async (key) => (key === "notifications" ? stored : undefined)),
+          get: vi.fn(async (key) => key === "notifications" ? stored : key === "twitch" ? { recentMessages } : undefined),
           onUpdate(callback) {
             updates.add(callback);
             return () => updates.delete(callback);
@@ -300,7 +301,7 @@ describe("Twitch store transport", () => {
     h.connection(ORIGIN, "connected");
     expect(h.rows().map(({ id }) => id)).toEqual(["before"]);
     h.connection(ORIGIN, "reconnecting", { gap: true });
-    expect(h.rows()[1]).toMatchObject({ type: "system", isRead: true, content: expect.stringContaining("missed") });
+    expect(h.rows()[1]).toMatchObject({ type: "system", isRead: true, gapPending: true, content: "Reconnecting to Twitch" });
     h.connection(ORIGIN, "disconnected");
     h.message(ORIGIN, "in-flight", "ignore");
     expect(h.rows()).toEqual([]);
@@ -513,7 +514,7 @@ describe("Twitch chat history", () => {
   it("backfills a reconnect gap and reports whether it was covered", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const at = (seconds) => vi.setSystemTime(Date.parse(T1) + seconds * 1000);
-    const h = await boot({ account: ACCOUNT });
+    const h = await boot({ account: ACCOUNT, recentMessages: true });
     await settle();
     at(0);
     h.connection(ORIGIN, "connected");
@@ -523,7 +524,10 @@ describe("Twitch chat history", () => {
     at(8);
     const missed = deferred();
     h.bridge.history.mockReturnValueOnce(missed.promise);
+    const noticeId = h.rows().at(-1).id;
     h.connection(ORIGIN, "connected");
+    await Promise.resolve();
+    expect(h.rows().at(-1)).toMatchObject({ id: noticeId, content: "Restoring missed Twitch chat", gapPending: true });
     expect(h.bridge.history.mock.lastCall[0]).toEqual({
       broadcasterId: "42",
       login: "old",
@@ -537,23 +541,27 @@ describe("Twitch chat history", () => {
     expect(h.rows().map((row) => row.content)).toEqual([
       "x",
       "z",
-      "Twitch chat was interrupted. Restored 1 missed message from chat history.",
+      "Twitch reconnected. Restored 1 missed message.",
       "y",
     ]);
+    expect(h.rows()[2]).toMatchObject({ id: noticeId, gapPending: false });
 
-    // A service that may have gaps leaves the original notice; a failed backfill adds nothing.
+    // An incomplete result and a failed retry edit the same warning but don't claim full recovery.
     at(20);
     h.connection(ORIGIN, "reconnecting", { gap: true });
     h.bridge.history.mockResolvedValueOnce(page([], { incomplete: true }));
     h.connection(ORIGIN, "connected");
+    await settle();
+    const incompleteId = h.rows().at(-1).id;
+    expect(h.rows().at(-1)).toMatchObject({ content: "Twitch reconnected. Chat history may be incomplete.", gapPending: false });
     at(30);
     h.connection(ORIGIN, "reconnecting", { gap: true });
     h.bridge.history.mockResolvedValueOnce({ ok: false, reason: "timeout" });
     h.connection(ORIGIN, "connected");
     await settle();
-    expect(h.rows().slice(4).map((row) => row.content)).toEqual([
-      "Twitch chat was interrupted. Some messages may have been missed.",
-    ]);
+    expect(h.rows().slice(4)).toMatchObject([{
+      id: incompleteId, content: "Twitch reconnected. Couldn’t restore missed chat.", gapPending: false,
+    }]);
   });
 
   it("keeps one warning and recovers the full gap when reconnects happen before chat resumes", async () => {
@@ -561,7 +569,7 @@ describe("Twitch chat history", () => {
     await settle();
     const start = Date.parse(T1);
     const at = (seconds) => vi.setSystemTime(start + seconds * 1000);
-    const warning = "Twitch chat was interrupted. Some messages may have been missed.";
+    const warning = "Reconnecting to Twitch";
     at(0);
     h.connection(ORIGIN, "connected");
     h.message(ORIGIN, "before", "before");
@@ -587,19 +595,39 @@ describe("Twitch chat history", () => {
     expect(h.rows().map((row) => row.content)).toEqual([
       "before",
       "missed",
-      "Twitch chat was interrupted. Restored 1 missed message from chat history.",
+      "Twitch reconnected. Restored 1 missed message.",
     ]);
   });
 
   it("warns again if live chat resumed and the next connection drops", async () => {
     const h = await boot({ account: ACCOUNT });
-    const warning = "Twitch chat was interrupted. Some messages may have been missed.";
     h.connection(ORIGIN, "connected");
     h.connection(ORIGIN, "reconnecting", { gap: true });
     h.connection(ORIGIN, "connected");
+    await settle();
     h.message(ORIGIN, "resumed", "chat resumed");
     h.connection(ORIGIN, "reconnecting", { gap: true });
-    expect(h.rows().map((row) => row.content)).toEqual([warning, "chat resumed", warning]);
+    expect(h.rows().map((row) => row.content)).toEqual([
+      "Twitch reconnected. Some messages may have been missed.",
+      "chat resumed",
+      "Reconnecting to Twitch",
+    ]);
+  });
+
+  it("stops the indicator on a failed reconnect and reuses the notice for a retry", async () => {
+    const h = await boot({ account: ACCOUNT });
+    h.connection(ORIGIN, "connected");
+    h.connection(ORIGIN, "reconnecting", { gap: true });
+    const { id } = h.rows()[0];
+    h.connection(ORIGIN, "failed");
+    expect(h.rows()).toMatchObject([{ id, content: "Couldn’t reconnect to Twitch. Some messages may have been missed.", gapPending: false }]);
+    h.connection(ORIGIN, "connecting");
+    expect(h.rows()).toMatchObject([{ id, content: "Reconnecting to Twitch", gapPending: true }]);
+    h.connection(ORIGIN, "connected");
+    await settle();
+    expect(h.rows()).toMatchObject([{
+      id, content: "Twitch reconnected. Some messages may have been missed.", gapPending: false,
+    }]);
   });
 
   it("drops history for a cleared room and notes failures only when history is on", async () => {

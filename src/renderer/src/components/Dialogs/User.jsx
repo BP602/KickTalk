@@ -22,6 +22,7 @@ import { kickChannelSlug } from "../../utils/chatroomProfile";
 import { applyStvCosmeticSettings } from "../../utils/stvCosmeticSettings";
 import { isTwitchCardRow } from "../../utils/twitchCardRows";
 import { useSettings } from "../../providers/SettingsProvider";
+import { useKickModeration } from "../../utils/useKickModeration";
 import TwitchUserCard from "./TwitchUserCard";
 
 const kickTalkBadgeMap = createKickTalkBadgeMap(userKickTalkBadges);
@@ -316,9 +317,11 @@ const User = () => {
     dialogData?.userChatroomInfo?.is_moderator ||
     dialogData?.userChatroomInfo?.is_super_admin;
 
-  const handleTimeoutUser = async (duration) => {
-    await window.app.modActions.getTimeoutUser(dialogData?.chatroom?.username, dialogData?.sender?.username, duration);
-  };
+  const modRoom = dialogData?.chatroom?.username;
+  const modUsername = dialogData?.sender?.username;
+  const { feedback: modFeedback, run: runModeration } = useKickModeration(modRoom, modUsername);
+  const modPending = modFeedback?.phase === "pending";
+  const modDisabled = modPending || !modRoom || !modUsername;
 
   // Channel emotes win name conflicts, as in chat; the user's personal emotes fill in the rest.
   const messageStvEmotes = useMemo(
@@ -442,8 +445,8 @@ const User = () => {
             </span>
             <div className="userDialogTimeouts" role="group" aria-labelledby="userDialogTimeoutLabel">
               {TIMEOUT_PRESETS.map(({ label, minutes }) => (
-                <Button key={label} kind="ghost" size="sm" onClick={() => handleTimeoutUser(minutes)}>
-                  {label}
+                <Button key={label} kind="ghost" size="sm" disabled={modDisabled} onClick={() => void runModeration("timeout", minutes)}>
+                  {modPending && modFeedback.action === "timeout" && modFeedback.minutes === minutes ? "…" : label}
                 </Button>
               ))}
             </div>
@@ -452,17 +455,24 @@ const User = () => {
                 kind="ghost"
                 size="sm"
                 renderIcon={UserPlusIcon}
-                onClick={() => window.app.modActions.getUnbanUser(dialogData?.chatroom?.username, sender?.username)}>
-                Unban
+                disabled={modDisabled}
+                onClick={() => void runModeration("unban")}>
+                {modPending && modFeedback.action === "unban" ? modFeedback.text : "Unban"}
               </Button>
               <Button
                 kind="danger--ghost"
                 size="sm"
                 renderIcon={GavelIcon}
-                onClick={() => window.app.modActions.getBanUser(dialogData?.chatroom?.username, sender?.username)}>
-                Ban
+                disabled={modDisabled}
+                onClick={() => void runModeration("ban")}>
+                {modPending && modFeedback.action === "ban" ? modFeedback.text : "Ban"}
               </Button>
             </div>
+            {modFeedback && (
+              <span className="kickModerationFeedback" role={modFeedback.phase === "error" ? "alert" : "status"}>
+                {modFeedback.text}
+              </span>
+            )}
           </div>
         )}
 

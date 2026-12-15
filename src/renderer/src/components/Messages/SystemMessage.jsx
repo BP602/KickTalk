@@ -1,8 +1,8 @@
-export default function SystemMessage({ children, refreshing }) {
+export default function SystemMessage({ children, pending }) {
   return (
-    <span className="systemMessage" role={refreshing === undefined ? undefined : "status"}>
+    <span className="systemMessage" role={pending === undefined ? undefined : "status"}>
       {children}
-      {refreshing && <span className="emoteRefreshDots" aria-hidden="true">...</span>}
+      {pending && <span className="systemMessageDots" aria-hidden="true">...</span>}
     </span>
   );
 }
