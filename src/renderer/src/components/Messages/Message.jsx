@@ -14,6 +14,7 @@ import RegularMessage from "./RegularMessage";
 import EmoteUpdateMessage from "./EmoteUpdateMessage";
 import ReplyMessage from "./ReplyMessage";
 import SupportEventMessage from "./SupportEventMessage";
+import SystemMessage from "./SystemMessage";
 
 import {
   ContextMenu,
@@ -334,13 +335,13 @@ const MessageComponent = ({
       )}
 
       {message.type === "system" && (
-        <span className="systemMessage">
+        <SystemMessage refreshing={message.emoteRefreshPending}>
           {message.content === "connection-pending"
             ? "Connecting to Channel..."
             : message.content === "connection-success"
               ? "Connected to Channel"
               : message.content}
-        </span>
+        </SystemMessage>
       )}
 
       {message.type === "stvEmoteSetUpdate" && <EmoteUpdateMessage message={message} />}

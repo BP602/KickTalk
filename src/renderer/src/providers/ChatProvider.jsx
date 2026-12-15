@@ -876,6 +876,8 @@ const normalizeChatroomIdForSplitPane = (rawId) => {
 let cachedMentionRegex = null;
 let cachedUsername = null;
 
+const pendingEmoteRefreshes = new Map();
+
 const initialState = getInitialState();
 const useChatStore = create((set, get) => ({
   ...initialState,
@@ -1778,8 +1780,8 @@ const useChatStore = create((set, get) => ({
       };
     });
 
-    // Handle Playing Notification Sounds
-    get().handleNotification(chatroomId, message);
+    // An app-generated refresh status isn't a mention or highlight.
+    if (!message.emoteRefreshPending) get().handleNotification(chatroomId, message);
   },
 
   addChatter: (chatroomId, chatter) => {
@@ -1926,6 +1928,7 @@ const useChatStore = create((set, get) => ({
   },
 
   removeChatroom: (chatroomId) => {
+    pendingEmoteRefreshes.delete(chatroomId);
     const twitchRoom = isTwitchRoomId(chatroomId);
     (get().messages[chatroomId] || []).forEach(cancelConfirmationTimeout);
     // Kick realtime has separate cleanup; 7TV tracks Twitch rooms through their loaded sets.
@@ -3075,107 +3078,81 @@ const useChatStore = create((set, get) => ({
     //   - Need separate tracking system (userEmoteSets map?) to render their emotes in chat
   },
 
-  refresh7TVEmotes: async (chatroomId) => {
-    try {
-      const chatroom = get().chatrooms.find((room) => room.id === chatroomId);
-      if (!isKickRoom(chatroom) || chatroom?.last7TVSetUpdated > dayjs().subtract(30, "second").toISOString()) return;
+  refresh7TVEmotes: async (chatroom, stillCurrent) => {
+    if (chatroom.last7TVSetUpdated > dayjs().subtract(30, "second").toISOString()) return { ok: false, reason: "recent" };
+    const { emotes: channel7TVEmotes, failed } = await window.app.stv.getChannelEmotesResult(chatroom.streamerData.user_id, "kick");
+    if (failed || !Array.isArray(channel7TVEmotes)) return { ok: false, reason: "failed" };
+    if (!stillCurrent()) return { ok: false, reason: "stale" };
 
-      // System message starting refresh
-      get().addMessage(chatroomId, {
-        id: crypto.randomUUID(),
-        type: "system",
-        content: "Refreshing 7TV emotes...",
-        timestamp: new Date().toISOString(),
-      });
-
-      // Fetch new emote sets
-      const channel7TVEmotes = await window.app.stv.getChannelEmotes(chatroom.streamerData.user_id);
-
-      // Update local storage and state
-      if (channel7TVEmotes) {
-        const savedChatrooms = JSON.parse(localStorage.getItem("chatrooms")) || [];
-        const updatedChatrooms = savedChatrooms.map((room) =>
-          room.id === chatroomId ? { ...room, channel7TVEmotes, last7TVSetUpdated: dayjs().toISOString() } : room,
-        );
-        localStorage.setItem("chatrooms", JSON.stringify(updatedChatrooms));
-
-        set((state) => ({
-          chatrooms: state.chatrooms.map((room) => {
-            if (room.id === chatroom.id) {
-              return { ...room, channel7TVEmotes, last7TVSetUpdated: dayjs().toISOString() };
-            }
-            return room;
-          }),
-        }));
-
-        // Clear emote cache to ensure refreshed emotes are loaded
-        clearChatroomEmoteCache(chatroomId);
-
-        // Send system message on success
-        get().addMessage(chatroomId, {
-          id: crypto.randomUUID(),
-          type: "system",
-          content: "7TV emotes refreshed successfully!",
-          timestamp: new Date().toISOString(),
-        });
-      }
-    } catch (error) {
-      console.error("[7TV Refresh]: Error refreshing emotes:", error);
-      // Send system message on error
-      get().addMessage(chatroomId, {
-        id: crypto.randomUUID(),
-        type: "system",
-        content: "Failed to refresh 7TV emotes. Please try again.",
-        timestamp: new Date().toISOString(),
-      });
-    }
+    const { id } = chatroom;
+    const updated = { channel7TVEmotes, last7TVSetUpdated: dayjs().toISOString() };
+    const savedChatrooms = JSON.parse(localStorage.getItem("chatrooms")) || [];
+    localStorage.setItem("chatrooms", JSON.stringify(savedChatrooms.map((room) =>
+      room.id === id ? { ...room, ...updated } : room,
+    )));
+    set((state) => ({ chatrooms: state.chatrooms.map((room) => room.id === id ? { ...room, ...updated } : room) }));
+    clearChatroomEmoteCache(id);
+    return { ok: true };
   },
 
-  refreshKickEmotes: async (chatroomId) => {
-    try {
-      const chatroom = get().chatrooms.find((room) => room.id === chatroomId);
-      if (!isKickRoom(chatroom) || chatroom?.lastKickEmoteRefresh > dayjs().subtract(30, "second").toISOString()) return;
+  refreshKickEmotes: async (chatroom, stillCurrent) => {
+    if (chatroom.lastKickEmoteRefresh > dayjs().subtract(30, "second").toISOString()) return { ok: false, reason: "recent" };
+    const emotes = await window.app.kick.getEmotes(chatroom.slug);
+    if (!Array.isArray(emotes)) return { ok: false, reason: "failed" };
+    if (!stillCurrent()) return { ok: false, reason: "stale" };
 
-      // System message starting Refresh
-      get().addMessage(chatroomId, {
-        id: crypto.randomUUID(),
-        type: "system",
-        content: "Refreshing Kick emotes...",
-        timestamp: new Date().toISOString(),
-      });
+    const { id } = chatroom;
+    const lastKickEmoteRefresh = dayjs().toISOString();
+    set((state) => ({
+      chatrooms: state.chatrooms.map((room) => room.id === id ? { ...room, emotes, lastKickEmoteRefresh } : room),
+    }));
+    return { ok: true };
+  },
 
-      // Fetch new emote sets
-      const kickEmotes = await window.app.kick.getEmotes(chatroom.slug);
+  // One editable notice per provider and room, even if a pane refreshes both platforms.
+  refreshRoomEmotes: async (roomId) => {
+    const state = get();
+    const room = state.chatrooms.find(({ id }) => id === roomId);
+    const twitch = isTwitchRoomId(roomId);
+    if (!room || (twitch && !state.twitchStatus?.account)) return;
+    const pending = pendingEmoteRefreshes.get(roomId);
+    // Twitch sign-out clears its rows; a new account should not be blocked by the old account's request.
+    if (pending && (!twitch || state.messages[roomId]?.some(({ id }) => id === pending))) return;
 
-      // Update local storage and state
-      if (kickEmotes) {
-        set((state) => ({
-          chatrooms: state.chatrooms.map((room) => {
-            if (room.id === chatroom.id) {
-              return { ...room, emotes: kickEmotes, lastKickEmoteRefresh: dayjs().toISOString() };
-            }
-            return room;
-          }),
-        }));
+    const platform = twitch ? "Twitch" : "Kick";
+    const content = `Refreshing ${platform} emotes`;
+    const notice = twitch ? twitchNotice(roomId, content) : {
+      id: crypto.randomUUID(), type: "system", content, timestamp: new Date().toISOString(),
+    };
+    notice.emoteRefreshPending = true;
+    pendingEmoteRefreshes.set(roomId, notice.id);
+    if (twitch) set((current) => appendTwitchMessage(current, room, notice));
+    else state.addMessage(roomId, notice);
 
-        // Send system message on success
-        get().addMessage(chatroomId, {
-          id: crypto.randomUUID(),
-          type: "system",
-          content: "Kick emotes refreshed successfully!",
-          timestamp: new Date().toISOString(),
-        });
-      }
-    } catch (error) {
-      console.error("[Kick Refresh]: Error refreshing emotes:", error);
-      // Send system message on error
-      get().addMessage(chatroomId, {
-        id: crypto.randomUUID(),
-        type: "system",
-        content: "Failed to refresh Kick emotes. Please try again.",
-        timestamp: new Date().toISOString(),
-      });
-    }
+    const stillCurrent = () => pendingEmoteRefreshes.get(roomId) === notice.id;
+    const [native, stv] = await Promise.allSettled(twitch
+      ? [state.refreshTwitchEmotes(roomId, "native"), state.refreshTwitchEmotes(roomId, "7tv")]
+      : [state.refreshKickEmotes(room, stillCurrent), state.refresh7TVEmotes(room, stillCurrent)]);
+    if (!stillCurrent()) return;
+    pendingEmoteRefreshes.delete(roomId);
+    const failed = (result) => result.status === "rejected" || (!result.value.ok && result.value.reason !== "recent");
+    const nativeFailed = failed(native);
+    const stvFailed = failed(stv);
+    let summary;
+    if (nativeFailed && stvFailed) summary = `Couldn’t refresh ${platform} emotes.`;
+    else if (nativeFailed) summary = `Couldn’t refresh ${platform} native emotes.`;
+    else if (stvFailed) summary = `Couldn’t refresh ${platform} 7TV emotes.`;
+    else if (native.value.ok || stv.value.ok) summary = `${platform} emotes refreshed.`;
+    else summary = `${platform} emotes were refreshed recently.`;
+
+    set((current) => {
+      const rows = current.messages[roomId];
+      const index = rows?.findIndex(({ id }) => id === notice.id) ?? -1;
+      if (index === -1) return current;
+      const next = rows.slice();
+      next[index] = { ...rows[index], content: summary, emoteRefreshPending: false };
+      return { messages: { ...current.messages, [roomId]: next } };
+    });
   },
 
   renameChatroom: (chatroomId, newDisplayName) => {

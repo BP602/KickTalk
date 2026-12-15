@@ -14,6 +14,7 @@ import { openTwitchUserCard } from "../../utils/twitchUserCard";
 import Emote from "../Cosmetics/Emote";
 import { StvBadges } from "../Cosmetics/Badges";
 import TwitchEventMessage from "./TwitchEventMessage";
+import SystemMessage from "./SystemMessage";
 import LinkPreviews from "./LinkPreviews";
 
 // Twitch rows use native fragments, badges, colors and reply quotes, plus separately resolved 7TV assets.
@@ -334,7 +335,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
         {message.notice ? (
           <TwitchEventMessage message={message} room={room} stvEmotes={stvEmotes} eventVisibility={settings?.chatrooms?.eventVisibility} />
         ) : (
-          <span className="systemMessage">{message.content}</span>
+          <SystemMessage refreshing={message.emoteRefreshPending}>{message.content}</SystemMessage>
         )}
       </div>
     );

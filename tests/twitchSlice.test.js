@@ -353,19 +353,17 @@ describe("Twitch emote cache and refresh", () => {
     expect(await Promise.all([first, second])).toEqual([{ ok: true }, { ok: true }]);
     expect(h.bridge.emotes).toHaveBeenCalledTimes(2);
     expect(h.get().twitchEmotes[ORIGIN.id].list).toBe(fresh);
-    expect(notices(h)).toEqual(["Twitch emotes refreshed."]);
 
     h.bridge.emotes.mockRejectedValueOnce(new Error("secret"));
     expect(await h.get().refreshTwitchEmotes(ORIGIN.id)).toEqual({ ok: false, reason: "failed" });
     expect(h.get().twitchEmotes[ORIGIN.id]).toEqual({ list: fresh, loading: false, failed: true });
-    expect(notices(h)).toEqual(["Twitch emotes refreshed.", "Couldn’t refresh Twitch emotes."]);
     expect(h.get().draftMessages.get(ORIGIN.id)).toBe("typing");
     // A kept list is a good cache: passive loads do not refetch it.
     await h.get().loadTwitchEmotes(ORIGIN.id);
     expect(h.bridge.emotes).toHaveBeenCalledTimes(3);
   });
 
-  it("announces a passive load that an explicit refresh joined", async () => {
+  it("uses the passive load result when an explicit refresh joins it", async () => {
     const h = await boot({ account: ACCOUNT });
     await settle();
     const gate = deferred();
@@ -373,9 +371,9 @@ describe("Twitch emote cache and refresh", () => {
     const passive = h.get().loadTwitchEmotes(ORIGIN.id);
     const explicit = h.get().refreshTwitchEmotes(ORIGIN.id);
     gate.resolve(NATIVE);
-    await Promise.all([passive, explicit]);
+    expect(await Promise.all([passive, explicit])).toEqual([{ ok: true }, { ok: true }]);
     expect(h.bridge.emotes).toHaveBeenCalledTimes(1);
-    expect(notices(h)).toEqual(["Twitch emotes refreshed."]);
+    expect(h.get().twitchEmotes[ORIGIN.id].list).toBe(NATIVE);
   });
 
   it("drops late native results for a removed or reopened room and a switched account", async () => {
@@ -429,7 +427,6 @@ describe("Twitch emote cache and refresh", () => {
     expect(h.get().twitchStvEmotes[ORIGIN.id]).toBe(fresh);
     stv.getChannelEmotesResult.mockRejectedValueOnce(new Error("raw"));
     expect(await h.get().refreshTwitchEmotes(ORIGIN.id, "7tv")).toEqual({ ok: false, reason: "failed" });
-    expect(notices(h)).toEqual(["7TV emotes refreshed.", "Couldn’t refresh 7TV emotes.", "Couldn’t refresh 7TV emotes."]);
   });
 
   it("keeps a manual 7TV refresh when an older room hydration completes later", async () => {
@@ -459,7 +456,6 @@ describe("Twitch emote cache and refresh", () => {
     gate.resolve({ emotes: [], failed: false });
     expect(await pending).toEqual({ ok: false, reason: "superseded" });
     expect(h.get().twitchStvEmotes[ORIGIN.id]).toBe(live);
-    expect(notices(h)).toEqual(["7TV emotes changed during the refresh. Try again."]);
 
     const stale = deferred();
     stv.getChannelEmotesResult.mockReturnValueOnce(stale.promise);

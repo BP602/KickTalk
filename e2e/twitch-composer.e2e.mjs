@@ -252,6 +252,7 @@ test('the Twitch composer scrolls its emote drawer, completes, suggests and reca
     emote_set: { ...stvResponses[channelUrl].emote_set, emotes: [stvEmote('01SYNTHETICNEW', 'RefreshedChannel')] },
   };
   await refresh();
+  await expect(page.locator('.chatBody .systemMessage[role="status"]')).toHaveText(['Twitch emotes refreshed.']);
   await expect(field).toHaveValue('hi @alice_tw ');
   await page.getByRole('button', { name: 'Emotes', exact: true }).click();
   await expect(drawer.getByRole('button', { name: 'RefreshedTwitch', exact: true })).toBeVisible();
@@ -266,15 +267,16 @@ test('the Twitch composer scrolls its emote drawer, completes, suggests and reca
   await field.pressSequentially(':ref');
   await expect(options.locator('.inputSuggestionInfo > span')).toHaveText(['RefreshedChannel', 'RefreshedTwitch']);
 
-  // Failed requests leave the last working entries available rather than replacing them with an empty list.
-  await electronApp.evaluate(() => { globalThis.__twitchComposerEmoteAssets.emotes = null; });
+  // Report only the failed source and keep its last working entries. The successful sibling still updates.
+  await electronApp.evaluate((_, emote) => {
+    globalThis.__twitchComposerEmoteAssets.emotes = [emote];
+  }, { id: '202', name: 'SecondTwitchRefresh', url: swatch(PALETTE[0]) });
   stvResponses[channelUrl] = null;
   await refresh();
-  const chat = page.locator('.chatBody');
-  await expect(chat.getByText('Couldn’t refresh Twitch emotes.', { exact: true })).toBeVisible();
-  await expect(chat.getByText('Couldn’t refresh 7TV emotes.', { exact: true })).toBeVisible();
+  await expect(page.locator('.chatBody .systemMessage[role="status"]'))
+    .toHaveText(['Twitch emotes refreshed.', 'Couldn’t refresh Twitch 7TV emotes.']);
   await page.getByRole('button', { name: 'Emotes', exact: true }).click();
-  await expect(drawer.getByRole('button', { name: 'RefreshedTwitch', exact: true })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: 'SecondTwitchRefresh', exact: true })).toBeVisible();
   await expect(drawer.getByRole('button', { name: 'RefreshedChannel', exact: true })).toBeVisible();
   stv.close();
 });

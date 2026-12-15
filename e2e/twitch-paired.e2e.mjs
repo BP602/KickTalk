@@ -282,9 +282,11 @@ async function withEmoteRefreshAssets(electronApp, revision, run) {
   const urls = [...fixtures.keys()];
   const paths = new Map(urls.map((url) => [new URL(url).pathname, url]));
   const requests = [];
-  const server = await startMediaServer(0, (request, response) => {
+  const pending = Promise.withResolvers();
+  const server = await startMediaServer(0, async (request, response) => {
     const url = paths.get(request.url);
     requests.push(url);
+    if (url?.includes("/v3/users/")) await pending.promise;
     response.writeHead(url ? 200 : 404, { "content-type": "application/json", "access-control-allow-origin": "*" })
       .end(JSON.stringify(fixtures.get(url) ?? {}));
   });
@@ -296,8 +298,9 @@ async function withEmoteRefreshAssets(electronApp, revision, run) {
   }, { urls, port });
   try {
     await updateRedirects(server.address().port);
-    await run(requests);
+    await run(requests, pending.resolve);
   } finally {
+    pending.resolve();
     await updateRedirects(null);
     await new Promise((resolve) => server.close(resolve));
   }
@@ -1485,7 +1488,7 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
   const readTwitchSet = (roomId) => page.evaluate((id) =>
     window.__fixtureStore.getState().twitchStvEmotes[id]?.find((set) => set.type === "channel")?.setInfo.name, roomId);
   await test.step("one header action refreshes both sides, while F5 honors the focused pane", async () => {
-    await withEmoteRefreshAssets(electronApp, "combined", async (requests) => {
+    await withEmoteRefreshAssets(electronApp, "combined", async (requests, finish) => {
       const before = await readEmoteRooms();
       const soloBefore = await readTwitchSet(SOLO_ID);
       const reconnectCalls = async () => (await fakeState(electronApp)).calls.filter((name) => name === "setRooms" || name === "retry");
@@ -1501,6 +1504,24 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
       const warning = splitPane.getByText("Twitch chat was interrupted. Some messages may have been missed.", { exact: true });
       await expect(warning).toHaveCount(1);
       await refreshFromHeader(splitPane);
+      const statuses = splitPane.locator(".chatBody .systemMessage[role=status]");
+      await expect(statuses).toHaveText(["Refreshing Kick emotes...", "Refreshing Twitch emotes..."]);
+      const dots = statuses.locator(".emoteRefreshDots");
+      await expect(dots.first()).toHaveCSS("animation-name", "emoteRefreshDots");
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await expect(dots.first()).toHaveCSS("animation-name", "none");
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      const statusIds = () => statuses.evaluateAll((nodes) => nodes.map((node) =>
+        node.closest("[data-message-id]").getAttribute("data-message-id"),
+      ));
+      const progressIds = await statusIds();
+      await refreshFromHeader(splitPane);
+      await expect(statuses).toHaveCount(2);
+      await pushKick(page, "during-emote-refresh", "Chat during the refresh");
+      finish();
+      await expect(statuses).toHaveText(["Kick emotes refreshed.", "Twitch emotes refreshed."]);
+      expect(await statusIds()).toEqual(progressIds);
+      await expect(dots).toHaveCount(0);
       await expect.poll(readKickSets).toEqual(["Kick combined", "Kick 7TV combined"]);
       await expect.poll(() => readTwitchSet(TWITCH_ID)).toBe("Paired 7TV combined");
       await expect.poll(readEmoteRooms).toEqual([...before, TWITCH_BROADCASTER]);
@@ -1659,7 +1680,7 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
   });
 
   await test.step("a combined room still refreshes Kick after Twitch signs out", async () => {
-    await withEmoteRefreshAssets(electronApp, "signed out", async (requests) => {
+    await withEmoteRefreshAssets(electronApp, "signed out", async (requests, finish) => {
       // The room was refreshed earlier in this smoke run. Seed timestamps older than Kick's cooldown.
       await page.evaluate((id) => window.__fixtureStore.setState((state) => ({
         chatrooms: state.chatrooms.map((room) => room.id === id
@@ -1668,6 +1689,10 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
       })), KICK_ID);
       const before = await readEmoteRooms();
       await refreshFromHeader(splitPane);
+      const statuses = splitPane.locator(".chatBody .systemMessage[role=status]");
+      await expect(statuses.last()).toHaveText("Refreshing Kick emotes...");
+      finish();
+      await expect(statuses.last()).toHaveText("Kick emotes refreshed.");
       await expect.poll(readKickSets).toEqual(["Kick signed out", "Kick 7TV signed out"]);
       expect(await readEmoteRooms()).toEqual(before);
       expect(requests.some((url) => url?.includes("/users/twitch/"))).toBe(false);

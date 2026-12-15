@@ -128,6 +128,19 @@
   opacity: 0.5;
 }
 
+.emoteRefreshDots {
+  display: inline-block;
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: emoteRefreshDots 1.2s steps(4, jump-none) infinite;
+  }
+}
+
+@keyframes emoteRefreshDots {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
+
 /** [Reply Message] **/
 
 .chatMessageReply {

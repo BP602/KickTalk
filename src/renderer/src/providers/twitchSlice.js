@@ -260,32 +260,24 @@ export function createTwitchSlice(set, get) {
     }
   }
 
-  // One request per room, source and account. A passive load that an explicit refresh joins becomes explicit, so
-  // its outcome is still announced. `run(report)` resolves to the action result and applies the outcome to the store.
-  function shared(transport, lease, source, explicit, run) {
+  // One request per room, source and account, shared by passive loads and explicit refreshes.
+  function shared(transport, lease, source, run) {
     const account = transport.account;
     const joined = lease.loads[source];
-    if (joined && joined.account === account) {
-      joined.explicit ||= explicit;
-      return joined.promise;
-    }
-    const load = { account, explicit };
+    if (joined && joined.account === account) return joined.promise;
+    const load = { account };
     lease.loads[source] = load;
-    load.promise = run(load).finally(() => {
+    load.promise = run(account).finally(() => {
       if (lease.loads[source] === load) delete lease.loads[source];
     });
     return load.promise;
   }
 
-  const noticeIf = (state, lease, load, content) =>
-    load.explicit ? appendTwitchMessage(state, lease.room, twitchNotice(lease.room.id, content)) : {};
-
   // The room's own Twitch emotes: cached for the session, shared by the drawer and suggestions. A failure keeps
   // the last successful list.
-  function fetchNative(transport, lease, explicit) {
+  function fetchNative(transport, lease) {
     const id = lease.room.id;
-    return shared(transport, lease, "native", explicit, async (load) => {
-      const { account } = load;
+    return shared(transport, lease, "native", async (account) => {
       set((state) => {
         const entry = state.twitchEmotes[id];
         return { twitchEmotes: { ...state.twitchEmotes, [id]: { list: entry?.list ?? null, loading: true, failed: false } } };
@@ -303,13 +295,7 @@ export function createTwitchSlice(set, get) {
         const next = list
           ? { list, loading: false, failed: false }
           : { list: entry?.list ?? null, loading: false, failed: true };
-        const notice = noticeIf(
-          state,
-          lease,
-          load,
-          list ? "Twitch emotes refreshed." : "Couldn’t refresh Twitch emotes.",
-        );
-        return { ...notice, twitchEmotes: { ...state.twitchEmotes, [id]: next } };
+        return { twitchEmotes: { ...state.twitchEmotes, [id]: next } };
       });
       return list ? { ok: true } : { ok: false, reason: "failed" };
     });
@@ -317,10 +303,9 @@ export function createTwitchSlice(set, get) {
 
   // Replaces only this room's 7TV sets. Anything that changed them while the request was out (live 7TV events, a
   // re-hydration) wins: the response is dropped rather than overwriting newer data.
-  function fetchStv(transport, lease, explicit) {
+  function fetchStv(transport, lease) {
     const id = lease.room.id;
-    return shared(transport, lease, "7tv", explicit, async (load) => {
-      const { account } = load;
+    return shared(transport, lease, "7tv", async (account) => {
       const before = get().twitchStvEmotes[id];
       const version = lease.stvVersion;
       let produced;
@@ -330,19 +315,16 @@ export function createTwitchSlice(set, get) {
         produced = { emotes: [], failed: true };
       }
       if (!isCurrent(transport, lease, account)) return { ok: false, reason: "stale" };
-      if (lease.stvVersion !== version || get().twitchStvEmotes[id] !== before) {
-        set((state) => noticeIf(state, lease, load, "7TV emotes changed during the refresh. Try again."));
+      if (lease.stvVersion !== version || get().twitchStvEmotes[id] !== before)
         return { ok: false, reason: "superseded" };
-      }
       const sets = Array.isArray(produced?.emotes) ? produced.emotes : [];
       const failed = produced?.failed === true || !Array.isArray(produced?.emotes);
       // A partial result only seeds a room that has nothing; it never replaces sets that worked.
       const apply = !failed || (!before?.length && sets.length > 0);
-      if (apply) lease.stvVersion++;
-      set((state) => ({
-        ...noticeIf(state, lease, load, failed ? "Couldn’t refresh 7TV emotes." : "7TV emotes refreshed."),
-        ...(apply && { twitchStvEmotes: { ...state.twitchStvEmotes, [id]: sets } }),
-      }));
+      if (apply) {
+        lease.stvVersion++;
+        set((state) => ({ twitchStvEmotes: { ...state.twitchStvEmotes, [id]: sets } }));
+      }
       return failed ? { ok: false, reason: "failed" } : { ok: true };
     });
   }
@@ -573,7 +555,7 @@ export function createTwitchSlice(set, get) {
       const lease = transport?.rooms.get(roomId);
       if (!lease || !transport.account) return { ok: false, reason: "unauthenticated" };
       if (get().twitchEmotes[roomId]?.list) return { ok: true };
-      return fetchNative(transport, lease, false);
+      return fetchNative(transport, lease);
     },
 
     // Explicit refresh of one room's emotes from `source` ("native" or "7tv"); always refetches.
@@ -581,10 +563,10 @@ export function createTwitchSlice(set, get) {
       const transport = active;
       const lease = transport?.rooms.get(roomId);
       if (!lease || !transport.account) return { ok: false, reason: "unauthenticated" };
-      if (source === "native") return fetchNative(transport, lease, true);
+      if (source === "native") return fetchNative(transport, lease);
       if (source !== "7tv" || typeof transport.stv?.getChannelEmotesResult !== "function")
         return { ok: false, reason: "unavailable" };
-      return fetchStv(transport, lease, true);
+      return fetchStv(transport, lease);
     },
 
     // `stv` is the optional 7TV bridge (`window.app.stv`); without it Twitch rooms load no 7TV emotes.

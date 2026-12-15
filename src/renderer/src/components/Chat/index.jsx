@@ -67,14 +67,8 @@ const ChatPane = ({
   );
   const refreshEmotes = useCallback(() => {
     const state = useChatStore.getState();
-    if (kickRoomId != null) {
-      void state.refreshKickEmotes(kickRoomId);
-      void state.refresh7TVEmotes(kickRoomId);
-    }
-    if (twitchRoomId != null && state.twitchStatus?.account) {
-      void state.refreshTwitchEmotes(twitchRoomId, "native");
-      void state.refreshTwitchEmotes(twitchRoomId, "7tv");
-    }
+    if (kickRoomId != null) void state.refreshRoomEmotes(kickRoomId);
+    if (twitchRoomId != null && state.twitchStatus?.account) void state.refreshRoomEmotes(twitchRoomId);
   }, [kickRoomId, twitchRoomId]);
   const onRefreshEmotes = canRefreshEmotes ? refreshEmotes : undefined;
 
