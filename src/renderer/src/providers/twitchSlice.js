@@ -9,9 +9,11 @@ import {
   twitchMentionType,
   twitchNotice,
 } from "./twitchMessages.js";
+import { createTwitchRoomEvents, twitchOverlay } from "./twitchEvents.js";
 import { announceWentLive, isPartnerLive } from "../utils/liveNotifications";
 
-const initialStatus = { configured: false, account: null, pending: false, sessionOnly: false };
+const initialStatus = { configured: false, account: null, pending: false, sessionOnly: false, elevated: false };
+const OVERLAYS = ["pollDetails", "predictionDetails"];
 const changedAccount = () => ({ ok: false, reason: "account_changed" });
 const LOGIN = /^[a-z0-9_]{1,25}$/;
 const HISTORY_LIMIT = 100;
@@ -24,7 +26,7 @@ function omitTwitchRoomData(state, ids, { keepConnection = false, keepDrafts = f
   const matches = ids ? (id) => ids.has(id) : isTwitchId;
   const fields = keepConnection
     ? ["messages", "mentions"]
-    : ["messages", "mentions", "twitchStates", "twitchBadges", "twitchStvEmotes"];
+    : ["messages", "mentions", "twitchStates", "twitchBadges", "twitchStvEmotes", "twitchChatSettings"];
   for (const field of fields) {
     const entries = state[field];
     let next = entries;
@@ -70,6 +72,29 @@ function patchRoomMetadata(state, roomId, resolved) {
   const chatrooms = state.chatrooms.slice();
   chatrooms[index] = { ...room, ...next };
   return { chatrooms };
+}
+
+function patchOverlay(state, id, key, details) {
+  const index = state.chatrooms.findIndex((room) => room.id === id);
+  if (index === -1 || (state.chatrooms[index][key] ?? null) === details) return state;
+  const chatrooms = state.chatrooms.slice();
+  chatrooms[index] = { ...chatrooms[index], [key]: details };
+  return { chatrooms };
+}
+
+function clearOverlays(state, roomId) {
+  let chatrooms = state.chatrooms;
+  state.chatrooms.forEach((room, index) => {
+    if (!isTwitchId(room.id) || (roomId && room.id !== roomId) || !OVERLAYS.some((key) => room[key])) return;
+    if (chatrooms === state.chatrooms) chatrooms = chatrooms.slice();
+    chatrooms[index] = { ...room, pollDetails: null, predictionDetails: null };
+  });
+  return chatrooms === state.chatrooms ? {} : { chatrooms };
+}
+
+function resetOverlayTimers(lease) {
+  for (const overlay of Object.values(lease.overlays)) clearTimeout(overlay.timer);
+  lease.overlays = {};
 }
 
 function replaceRows(state, roomId, rows) {
@@ -154,6 +179,41 @@ export function createTwitchSlice(set, get) {
     );
   }
 
+  function loadChatSettings(transport, lease) {
+    const account = transport.account;
+    const revision = ++lease.settingsRevision;
+    const { id, broadcasterId } = lease.room;
+    void transport.bridge.chatSettings(broadcasterId).then(
+      (settings) => {
+        if (settings && isCurrent(transport, lease, account) && lease.settingsRevision === revision) {
+          set((state) => ({ twitchChatSettings: { ...state.twitchChatSettings, [id]: settings } }));
+        }
+      },
+      () => {},
+    );
+  }
+
+  function applyOverlay(transport, lease, message) {
+    const id = lease.room.id;
+    const key = message.type.startsWith("channel.poll.") ? "pollDetails" : "predictionDetails";
+    const previous = lease.overlays[key];
+    const update = twitchOverlay(message, previous);
+    if (!update) return;
+    clearTimeout(previous?.timer);
+    const overlay = update.marker;
+    lease.overlays[key] = overlay;
+    set((state) => patchOverlay(state, id, key, update.details));
+    if (update.expiresIn != null) {
+      const account = transport.account;
+      overlay.timer = setTimeout(() => {
+        if (isCurrent(transport, lease, account) && lease.overlays[key] === overlay) {
+          overlay.expired = true;
+          set((state) => patchOverlay(state, id, key, null));
+        }
+      }, update.expiresIn);
+    }
+  }
+
   function hydrate(transport, lease) {
     const account = transport.account;
     const revision = ++lease.hydration;
@@ -202,7 +262,10 @@ export function createTwitchSlice(set, get) {
       let notice;
       if (message.state === "disconnected") {
         lease.sendEpoch++;
+        lease.settingsRevision++;
         lease.gap = null;
+        lease.events = createTwitchRoomEvents();
+        resetOverlayTimers(lease);
       } else if (message.gap) {
         notice = twitchNotice(roomId, GAP_NOTICE);
         // Several drops before a reconnect form one window, from the last moment the room was known live.
@@ -212,6 +275,7 @@ export function createTwitchSlice(set, get) {
         };
       } else if (message.state === "connected") {
         lease.liveAt = Date.now();
+        if (lease.gap || get().twitchStates[roomId]?.state !== "connected") loadChatSettings(transport, lease);
         if (lease.gap) {
           const gap = lease.gap;
           lease.gap = null;
@@ -221,11 +285,10 @@ export function createTwitchSlice(set, get) {
       set((state) => {
         const patch = {
           twitchStates: { ...state.twitchStates, [roomId]: message },
-          ...(message.state === "disconnected" &&
-            omitTwitchRoomData(state, new Set([roomId]), {
-              keepConnection: true,
-              keepDrafts: true,
-            })),
+          ...(message.state === "disconnected" && {
+            ...omitTwitchRoomData(state, new Set([roomId]), { keepConnection: true, keepDrafts: true }),
+            ...clearOverlays(state, roomId),
+          }),
         };
         if (notice) Object.assign(patch, appendTwitchMessage(state, lease.room, notice));
         return patch;
@@ -270,12 +333,24 @@ export function createTwitchSlice(set, get) {
       return;
     }
 
-    if (message.kind !== "notification") return;
+    if (message.kind !== "notification" || get().twitchStates[roomId]?.state === "disconnected") return;
     lease.liveAt = Date.now();
+    if (message.type === "channel.chat_settings.update") {
+      lease.settingsRevision++;
+      set((state) => ({ twitchChatSettings: { ...state.twitchChatSettings, [roomId]: message.event } }));
+      return;
+    }
+    if (message.type.startsWith("channel.poll.") || message.type.startsWith("channel.prediction.")) {
+      applyOverlay(transport, lease, message);
+      return;
+    }
     set((state) => {
-      if (state.twitchStates[roomId]?.state === "disconnected") return state;
       if (message.type !== "channel.chat.message" && message.type !== "channel.chat.notification") {
-        return transport.moderation.event(state, roomId, message);
+        const moderated = transport.moderation.event(state, roomId, message);
+        if (moderated === state) return lease.events.event(state, lease.room, message);
+        const context = { ...state, ...moderated };
+        const updated = lease.events.event(context, lease.room, message);
+        return updated === context ? moderated : { ...moderated, ...updated };
       }
       const rows = state.messages[roomId];
       const index = rows?.findIndex((row) => row.id === message.event?.message_id) ?? -1;
@@ -285,6 +360,7 @@ export function createTwitchSlice(set, get) {
       if (!normalized) return state;
       const row = transport.moderation.accept(state, normalized);
       if (!row) return state;
+      lease.events.applyRewardTitle(row);
       if (existing) {
         const next = rows.slice();
         next[index] = { ...row, arrival: existing.arrival, isRead: existing.isRead, state: "sent" };
@@ -304,13 +380,19 @@ export function createTwitchSlice(set, get) {
       }
       const mentionType = twitchMentionType(row, state.twitchStatus.account);
       if (mentionType) row.isMention = true;
-      return appendTwitchMessage(state, lease.room, row, mentionType);
+      // The visible copy can arrive before the approval notification.
+      const held = message.type === "channel.chat.message" && message.event.chatter_user_id === transport.account.id
+        ? (rows?.findIndex((entry) => entry.id === `twitch-hold:${row.id}`) ?? -1)
+        : -1;
+      const context = held === -1 ? state : { ...state, ...replaceRows(state, roomId, rows.filter((_, i) => i !== held)) };
+      return appendTwitchMessage(context, lease.room, row, mentionType);
     });
   }
 
   return {
     twitchStatus: initialStatus,
     twitchStates: {},
+    twitchChatSettings: {},
     twitchBadges: {},
     twitchStvEmotes: {},
 
@@ -332,12 +414,21 @@ export function createTwitchSlice(set, get) {
         version++;
         const accountId = status.account?.id ?? null;
         if ((transport.account?.id ?? null) === accountId) {
-          set({ twitchStatus: status });
+          if (get().twitchStatus.elevated && !status.elevated) {
+            for (const lease of transport.rooms.values()) resetOverlayTimers(lease);
+            set((state) => ({ ...clearOverlays(state), twitchStatus: status }));
+          } else {
+            set({ twitchStatus: status });
+          }
           return;
         }
         transport.account = accountId === null ? null : { id: accountId };
         transport.moderation = createTwitchModeration();
-        set((state) => ({ ...omitTwitchRoomData(state), twitchStatus: status }));
+        for (const lease of transport.rooms.values()) {
+          lease.events = createTwitchRoomEvents();
+          resetOverlayTimers(lease);
+        }
+        set((state) => ({ ...omitTwitchRoomData(state), ...clearOverlays(state), twitchStatus: status }));
         if (!transport.account) return;
         for (const lease of transport.rooms.values()) hydrate(transport, lease);
         // Connection states that arrived before the account was known were dropped; resending the rooms makes
@@ -364,8 +455,9 @@ export function createTwitchSlice(set, get) {
         const desired = new Map();
         for (const room of chatrooms) if (room.platform === "twitch") desired.set(room.id, room);
         const removed = new Set();
-        for (const id of transport.rooms.keys()) {
+        for (const [id, lease] of transport.rooms) {
           if (desired.has(id)) continue;
+          resetOverlayTimers(lease);
           transport.rooms.delete(id);
           removed.add(id);
         }
@@ -375,7 +467,7 @@ export function createTwitchSlice(set, get) {
           if (lease) {
             lease.room = room;
           } else {
-            const next = { room, hydration: 0, sendEpoch: 0 };
+            const next = { room, hydration: 0, sendEpoch: 0, settingsRevision: 0, events: createTwitchRoomEvents(), overlays: {} };
             transport.rooms.set(id, next);
             added.push(next);
           }
@@ -398,7 +490,8 @@ export function createTwitchSlice(set, get) {
         offStatus();
         offEvent();
         offStore();
-        set((state) => ({ ...omitTwitchRoomData(state), twitchStatus: initialStatus }));
+        for (const lease of transport.rooms.values()) resetOverlayTimers(lease);
+        set((state) => ({ ...omitTwitchRoomData(state), ...clearOverlays(state), twitchStatus: initialStatus }));
       };
       return transport.stop;
     },

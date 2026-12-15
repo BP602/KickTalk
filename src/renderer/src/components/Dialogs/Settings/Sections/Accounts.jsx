@@ -1,6 +1,6 @@
 import { Button, Toggle } from "@carbon/react";
 import clsx from "clsx";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const TWITCH_ERRORS = new Map([
   ["denied", "Twitch sign-in was declined. Try again if you want to connect Twitch."],
@@ -11,6 +11,8 @@ const TWITCH_ERRORS = new Map([
   ["network", "KickTalk could not reach Twitch. Check your connection and try again."],
   ["port_in_use", "Twitch sign-in needs local port 17653. Close the app using that port and try again."],
   ["scope_missing", "Twitch chat permissions are missing. Sign in again and approve the requested permissions."],
+  ["elevated_scope_missing", "Twitch did not grant all event permissions. Try again and approve the requested permissions."],
+  ["not_signed_in", "Sign in to Twitch before enabling streamer and moderator events."],
   ["timeout", "Twitch sign-in timed out. Please try again."],
   ["session_expired", "Your Twitch session expired. Sign in again to reconnect."],
   ["revoked", "Twitch removed access. Sign in again to reconnect."],
@@ -22,6 +24,7 @@ const TWITCH_ACTION_ERRORS = {
   login: "KickTalk could not start Twitch sign-in. Please try again.",
   cancel: "KickTalk could not cancel Twitch sign-in. Please try again.",
   logout: "KickTalk could not sign out of Twitch. Please try again.",
+  setElevated: "KickTalk could not change Twitch event permissions. Please try again.",
 };
 
 const describeTwitch = (status, statusFailed) => {
@@ -39,6 +42,7 @@ export const AccountsSection = ({ kickAccount, settingsData, onChange }) => {
   const [statusRequest, setStatusRequest] = useState(0);
   const [twitchAction, setTwitchAction] = useState(null);
   const [twitchError, setTwitchError] = useState(null);
+  const statusVersion = useRef(0);
 
   useEffect(() => {
     const twitch = window.app.twitch;
@@ -46,6 +50,7 @@ export const AccountsSection = ({ kickAccount, settingsData, onChange }) => {
     let receivedUpdate = false;
     const unsubscribe = twitch.onStatus((status) => {
       receivedUpdate = true;
+      statusVersion.current++;
       setTwitchStatus(status);
       setStatusFailed(false);
     });
@@ -77,11 +82,18 @@ export const AccountsSection = ({ kickAccount, settingsData, onChange }) => {
     }
   };
 
-  const handleTwitch = async (action) => {
+  const handleTwitch = async (action, enabled) => {
     setTwitchAction(action);
     setTwitchError(null);
     try {
-      await window.app.twitch[action]();
+      const twitch = window.app.twitch;
+      if (action === "setElevated") {
+        const version = statusVersion.current;
+        const status = await twitch.setElevated(enabled);
+        if (statusVersion.current === version) setTwitchStatus(status);
+      } else {
+        await twitch[action]();
+      }
     } catch {
       setTwitchError(TWITCH_ACTION_ERRORS[action]);
     } finally {
@@ -93,7 +105,9 @@ export const AccountsSection = ({ kickAccount, settingsData, onChange }) => {
   const twitchErrorText =
     twitchError ??
     (publicError && publicError !== "not_configured"
-      ? (TWITCH_ERRORS.get(publicError) ?? "There was a problem with your Twitch session. Please try again.")
+      ? (publicError === "account_mismatch" && twitchStatus.account
+        ? `Approve the event permissions as ${twitchStatus.account.login}, the account already signed in to KickTalk.`
+        : TWITCH_ERRORS.get(publicError) ?? "There was a problem with your Twitch session. Please try again.")
       : null);
 
   return (
@@ -166,6 +180,31 @@ export const AccountsSection = ({ kickAccount, settingsData, onChange }) => {
                 ? "Secure storage is unavailable. You’ll need to sign in again after restarting KickTalk."
                 : "Your Twitch sign-in is saved using your operating system’s secure storage."}
             </p>
+          )}
+          {twitchStatus?.account && (
+            <div className="settingsItem">
+              <div className={clsx("settingSwitchItem", { active: twitchStatus.elevated })}>
+                <label id="settings-twitch-elevated-label" className="settingsItemTitle" htmlFor="settings-twitch-elevated">
+                  Streamer &amp; moderator events
+                </label>
+                <Toggle
+                  id="settings-twitch-elevated"
+                  aria-labelledby="settings-twitch-elevated-label"
+                  aria-describedby="settings-twitch-elevated-description"
+                  className="settingsCarbonControl settingsCarbonToggle"
+                  size="sm"
+                  hideLabel
+                  disabled={twitchStatus.pending || twitchAction !== null}
+                  toggled={twitchStatus.elevated === true}
+                  onToggle={(enabled) => handleTwitch("setElevated", enabled)}
+                />
+              </div>
+              <p id="settings-twitch-elevated-description">
+                Asks Twitch for extra read permissions. Polls, predictions, hype trains, goals, charity, ads and redemptions
+                show in your own channel. Typed timeouts and bans and shoutouts show in channels you moderate.
+              </p>
+              {twitchAction === "setElevated" && !twitchStatus.pending && <p role="status">Updating Twitch event permissions…</p>}
+            </div>
           )}
           {twitchStatus?.configured === false && (
             <div className="settingsAccountSetup">

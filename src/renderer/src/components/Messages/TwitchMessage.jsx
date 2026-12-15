@@ -1,18 +1,19 @@
 import "@assets/styles/components/Chat/TwitchMessage.scss";
 import { Fragment, memo, useCallback, useContext, useMemo } from "react";
 import clsx from "clsx";
+import { useShallow } from "zustand/shallow";
 import { ArrowBendUpLeftIcon, ArrowBendUpRightIcon, CopyIcon, EyeSlashIcon } from "@phosphor-icons/react";
 import useChatStore from "../../providers/ChatProvider";
+import useCosmeticsStore from "../../providers/CosmeticsProvider";
 import { isTwitchId, twitchId } from "../../providers/twitchMessages";
 import { ComposerIdentityContext } from "../Chat/composerIdentity";
 import { getTimestampFormat } from "../../utils/ChatUtils";
 import { stvEmoteIndex, useTwitchStvEmotes } from "../../utils/twitchStvEmotes";
 import Emote from "../Cosmetics/Emote";
+import { StvBadges } from "../Cosmetics/Badges";
 import TwitchEventMessage from "./TwitchEventMessage";
 
-// Twitch rows are native: their fragments, badges, colors and reply quotes come straight from the Twitch event and
-// are never routed through the Kick/7TV parser, cosmetics or user dialog. Every value that becomes a URL or a CSS
-// color is validated here, because the event is remote input.
+// Twitch rows use native fragments, badges, colors and reply quotes, plus separately resolved 7TV assets.
 
 const LOGIN_PATTERN = /^[A-Za-z0-9_]{1,25}$/;
 const COLOR_PATTERN = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
@@ -20,6 +21,12 @@ const EMOTE_ID_PATTERN = /^[\w-]{1,64}$/;
 const URL_PATTERN = /https?:\/\/[^\s<>"']+/gi;
 const TRAILING_PUNCTUATION = /[.,!?;:)\]]+$/;
 const WHITESPACE_SPLIT = /(\s+)/;
+const MESSAGE_LABELS = {
+  channel_points_highlighted: "Highlighted with channel points",
+  channel_points_sub_only: "Sub-only message (channel points)",
+  power_ups_message_effect: "Power-up: message effect",
+  power_ups_gigantified_emote: "Power-up: gigantified emote",
+};
 
 export const isTwitchRow = (message) => message?.platform === "twitch" || isTwitchId(message?.chatroom_id);
 
@@ -235,6 +242,9 @@ const TwitchMessage = memo(({ message, room, badges, settings, type }) => {
   const isOwn = !!ownSenderId && sender?.id === ownSenderId;
   const profileUrl = twitchProfileUrl(sender?.username);
   const color = safeColor(sender?.identity?.color);
+  const stvStyle = useCosmeticsStore(useShallow((state) => state.getPlatformUserStyle(sender?.id)));
+  const paint = settings?.sevenTV?.paints === false ? null : stvStyle?.paint;
+  const badge = settings?.sevenTV?.badges === false ? null : stvStyle?.badge;
   const state = message?.state;
   const isDialog = type === "dialog";
 
@@ -286,21 +296,23 @@ const TwitchMessage = memo(({ message, room, badges, settings, type }) => {
     );
   }
 
+  const usernameClass = clsx("chatMessageUsername twitchUsername", paint && "chatMessageUsernamePaint");
+  const usernameStyle = paint ? { backgroundImage: paint.backgroundImage, filter: paint.shadows } : color ? { color } : undefined;
   const usernameNode = profileUrl ? (
-    <a
-      className="chatMessageUsername twitchUsername"
-      href={profileUrl}
-      target="_blank"
-      rel="noopener noreferrer"
-      style={color ? { color } : undefined}
-    >
+    <a className={usernameClass} href={profileUrl} target="_blank" rel="noopener noreferrer" style={usernameStyle}>
       <span>{name}</span>
     </a>
   ) : (
-    <span className="chatMessageUsername twitchUsername" style={color ? { color } : undefined}>
-      <span>{name}</span>
-    </span>
+    <span className={usernameClass} style={usernameStyle}><span>{name}</span></span>
   );
+
+  const visibility = settings?.chatrooms?.eventVisibility;
+  const showRewards = visibility?.rewards !== false;
+  const rewardLabel = showRewards && message?.rewardId &&
+    (message.rewardTitle ? `Redeemed ${message.rewardTitle}` : "Redeemed a channel-points reward");
+  const messageLabel = showRewards && Object.hasOwn(MESSAGE_LABELS, message?.messageType) && MESSAGE_LABELS[message.messageType];
+  const pointsHighlighted = showRewards && message?.messageType === "channel_points_highlighted";
+  const cheerBits = visibility?.cheers !== false && message?.cheerBits;
 
   const failure = state === "failed" || state === "uncertain";
   const failureText =
@@ -314,6 +326,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type }) => {
         "chatMessageItem",
         "twitchMessageItem",
         highlighted && "highlighted",
+        pointsHighlighted && "twitchPointsHighlighted",
         state === "pending" && "optimistic",
         state === "failed" && "failed",
         state === "uncertain" && "uncertain",
@@ -335,6 +348,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type }) => {
 
             <div className="chatMessageBadges">
               <TwitchBadges badges={message?.badges} badgeMap={badges} />
+              {badge?.url && <StvBadges badge={badge} />}
             </div>
 
             {usernameNode}
@@ -344,6 +358,9 @@ const TwitchMessage = memo(({ message, room, badges, settings, type }) => {
               via {sourceLogin}
             </span>
           )}
+          {rewardLabel && <span className="twitchMessageTag">{rewardLabel}</span>}
+          {messageLabel && <span className="twitchMessageTag">{messageLabel}</span>}
+          {cheerBits > 0 && <span className="twitchMessageTag">{`${cheerBits.toLocaleString()} ${cheerBits === 1 ? "Bit" : "Bits"}`}</span>}
           <div className="chatMessageContent">
             <TwitchFragments message={message} stvEmotes={stvEmotes} />
           </div>

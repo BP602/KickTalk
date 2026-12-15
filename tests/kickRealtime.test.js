@@ -696,6 +696,35 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
     ]);
   });
 
+  it('delivers room clears without a body, suppresses aliases, and keeps subsequent clears ordered with chat', async () => {
+    await controller.setRooms([ROOM_A]);
+    await waitConnected(101);
+    const clear = 'App\\Events\\ChatroomClearEvent';
+    const alias = 'chatrooms.101';
+    const message = { id: 'between-clears', content: 'fixture text' };
+    fixture.publish(PRIMARY_A, clear);
+    fixture.publish(alias, clear, {});
+    fixture.publish(PRIMARY_A, MESSAGE_EVENT, message);
+    fixture.publish(alias, MESSAGE_EVENT, message);
+    // The second clear reaches the room through an alias first. It is not a copy of the pre-chat clear.
+    fixture.publish(alias, clear, {});
+    fixture.publish(PRIMARY_A, clear);
+    // A repeat on the originating channel is also a clear, even with no intervening chat.
+    fixture.publish(alias, clear, {});
+    fixture.publish(PRIMARY_A, clear);
+    const sentinel = 'App\\Events\\ChatroomUpdatedEvent';
+    fixture.publish(PRIMARY_A, sentinel, { emotes_mode: true });
+    await until(() => publications(101).some((event) => event.event === sentinel), 'publication after three clears');
+
+    expect(publications(101).map(({ event, channel, data }) => [event, channel, JSON.parse(data)])).toEqual([
+      [clear, PRIMARY_A, {}],
+      [MESSAGE_EVENT, PRIMARY_A, message],
+      [clear, alias, {}],
+      [clear, alias, {}],
+      [sentinel, PRIMARY_A, { emotes_mode: true }],
+    ]);
+  });
+
   it.each([
     ['pin created-deleted-created', 'PinnedMessageCreatedEvent', 'PinnedMessageDeletedEvent', { message: { id: 'fixture-pin' } }, {}],
     ['pin deleted-created-deleted', 'PinnedMessageDeletedEvent', 'PinnedMessageCreatedEvent', {}, { message: { id: 'fixture-pin' } }],

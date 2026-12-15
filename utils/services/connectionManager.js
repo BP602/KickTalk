@@ -73,6 +73,7 @@ class ConnectionManager {
     this.handlerCleanups = [];
     this.closed = false;
     this.stvWebSocket = new SharedStvWebSocket();
+    this.twitchStvRooms = new Map();
     this.initializationInProgress = false;
     this.emoteCache = new Map(); // Cache for global/common emotes
     this.globalStvEmotesCache = null; // Cache for global 7TV emotes
@@ -130,6 +131,11 @@ class ConnectionManager {
       addEarlyEvent('setup_event_handlers_start');
       this.setupEventHandlers(eventHandlers);
       addEarlyEvent('setup_event_handlers_complete');
+
+      if (!chatrooms.length) {
+        this.startSharedConnections();
+        return;
+      }
 
       // Register every Kick room before starting optional 7TV work.
       for (const load of this.activeRoomLoads.values()) load.finishCancelled();
@@ -832,6 +838,18 @@ class ConnectionManager {
     }
   }
 
+  syncTwitchStvRooms(rooms) {
+    for (const [id, room] of rooms) {
+      const current = this.twitchStvRooms.get(id);
+      if (current?.setId === room.setId) continue;
+      this.stvWebSocket.updateChatroom(id, room.broadcasterId, "0", room.setId, "twitch");
+    }
+    for (const id of this.twitchStvRooms.keys()) {
+      if (!rooms.has(id)) this.stvWebSocket.removeChatroom(id);
+    }
+    this.twitchStvRooms = rooms;
+  }
+
   syncSharedStvChatroom(chatroom, channel7TVEmotes) {
     if (!this.isActiveRoom(chatroom) || !Array.isArray(channel7TVEmotes)) {
       return;
@@ -1106,6 +1124,7 @@ class ConnectionManager {
     this.handlerCleanups = [];
     this.kickRealtime.close();
     this.stvWebSocket.close();
+    this.twitchStvRooms.clear();
     this.emoteCache.clear();
     this.channelStvEmoteCache.clear();
     this.storeCallbacks = null;

@@ -58,16 +58,6 @@ const clearPollExpiry = (chatroomId) => {
   pollExpiryTimers.delete(String(chatroomId));
 };
 
-// Simple deterministic hash function for creating dedupe keys from payloads
-const hashCode = (str) => {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    const char = str.charCodeAt(i);
-    hash = ((hash << 5) - hash) + char;
-    hash = hash & hash; // Convert to 32-bit integer
-  }
-  return Math.abs(hash).toString(36); // base36 for shorter string
-};
 import queueChannelFetch from "@utils/fetchQueue";
 import ConnectionManager from "@utils/services/connectionManager";
 import useCosmeticsStore from "./CosmeticsProvider";
@@ -78,12 +68,13 @@ import { createMentionRegex } from "@utils/regex";
 import { clearChatroomEmoteCache } from "../utils/MessageParser";
 import dayjs from "dayjs";
 import { recordChatModeFeatureUsage } from "../telemetry/chatModeTelemetry";
-import { createRoomViews, nextArrival, roomLimitError, roomWithKey, saveRoomPairs } from "./roomViews.js";
+import { createRoomViews, nextArrival, roomLimitError, roomWithKey, saveRoomPairs, visibleRoomId } from "./roomViews.js";
 import { createTwitchSlice, startTwitch } from "./twitchSlice.js";
+import { appendTwitchMessage, twitchNotice } from "./twitchMessages.js";
 import { createRoomRates } from "../utils/chatRates.js";
 import { isTwitchRoomId } from "../utils/splitPaneLayout.js";
 
-// Only Kick rooms ever reach the Kick manager, realtime stages, 7TV and presence updates.
+// Kick realtime, cosmetics, and presence updates only use Kick rooms.
 const isKickRoom = (room) => room != null && room.platform !== "twitch" && !isTwitchRoomId(room.id);
 
 // A room is on screen when it is the main room or a split pane, or when it is the Twitch half of a
@@ -413,8 +404,7 @@ const addSupportDedup = (key) => {
   }
 };
 
-// Deduper for cosmetic events lives outside state so spam doesn't trigger React renders
-const cosmeticEventDeduper = new Map();
+const personalEntitlementDeduper = new Map();
 
 // Create unified subscription deduplication key for cross-event-type deduplication
 // Normalize by username (preferred) so channel + celebration + subscription payloads align.
@@ -602,6 +592,73 @@ const PRESENCE_UPDATE_INTERVAL = 30 * 1000;
 // Global connection manager instance
 let connectionManager = null;
 let initializationInProgress = false;
+
+function channelEmoteChange(pulled, pushed, updated) {
+  const replacedIds = new Set();
+  const replacements = new Map();
+  const removals = [];
+  const added = [];
+  const renamed = [];
+
+  const replace = (value) => {
+    replacedIds.add(value.id);
+    const emote = {
+      id: value.id,
+      actor_id: value.actor_id,
+      flags: value.flags ?? 0,
+      name: value.name || value.data?.name,
+      alias: value.data?.name !== value.name ? value.data?.name : null,
+      owner: value.data?.owner,
+      file: value.data?.host?.files?.[0],
+      added_timestamp: value.timestamp || Date.now(),
+      platform: "7tv",
+      type: "channel",
+    };
+    replacements.set(emote.id, emote);
+    return emote;
+  };
+
+  for (const item of pulled) {
+    const old = item?.old_value;
+    const id = typeof item === "string" ? item : old?.id;
+    if (!id) continue;
+    replacedIds.add(id);
+    removals.push({ id, name: old?.name || old?.data?.name, owner: old?.data?.owner });
+  }
+  for (const { value } of pushed) {
+    const emote = replace(value);
+    if (emote.name) added.push(emote);
+  }
+  for (const { old_value: old, value } of updated) {
+    if (!old?.id || !value?.id) continue;
+    replacedIds.add(old.id);
+    replacements.delete(old.id);
+    const emote = replace(value);
+    const oldName = old.name || old.data?.name;
+    if (oldName && emote.name && oldName !== emote.name) {
+      renamed.push({ ...emote, oldName, newName: emote.name });
+    }
+  }
+  return { replacedIds, replacements, removals, added, renamed };
+}
+
+function channelEmoteNotice({ authoredBy, added, removed, updated }) {
+  const changes = [];
+  if (added.length) changes.push(`added ${added.map((emote) => emote.name).join(", ")}`);
+  if (removed.length) changes.push(`removed ${removed.map((emote) => emote.name).join(", ")}`);
+  if (updated.length) changes.push(`renamed ${updated.map((emote) => `${emote.oldName} → ${emote.newName}`).join(", ")}`);
+  return `7TV: ${authoredBy.display_name || authoredBy.username} ${changes.join("; ")}`;
+}
+
+function twitchStvRooms(state) {
+  const rooms = new Map();
+  for (const room of state.chatrooms) {
+    if (room.platform !== "twitch") continue;
+    const channelSet = state.twitchStvEmotes[room.id]?.find((set) => set.type === "channel");
+    rooms.set(room.id, { broadcasterId: room.broadcasterId, setId: channelSet?.setInfo?.id || "0" });
+  }
+  return rooms;
+}
 
 const modeChangesRef = new Map();
 
@@ -1098,8 +1155,10 @@ const useChatStore = create((set, get) => ({
       // Fetch donators list once on initialization
       get().fetchDonators();
 
-      const chatrooms = get().chatrooms.filter(isKickRoom);
-      if (!chatrooms.length) {
+      const state = get();
+      const chatrooms = state.chatrooms.filter(isKickRoom);
+      const stvRooms = twitchStvRooms(state);
+      if (!chatrooms.length && !stvRooms.size) {
         console.log("[ChatProvider] No chatrooms to initialize");
         return;
       }
@@ -1111,8 +1170,9 @@ const useChatStore = create((set, get) => ({
 
       // Create new connection manager
       connectionManager = new ConnectionManager();
+      if (stvRooms.size) connectionManager.syncTwitchStvRooms(stvRooms);
       set({ kickConnectionStates: {} });
-      if (!get().currentUser) get().cacheCurrentUser().catch(console.error);
+      if (chatrooms.length && !get().currentUser) get().cacheCurrentUser().catch(console.error);
 
     // Set up event handlers for the shared connections
     const eventHandlers = {
@@ -1151,32 +1211,7 @@ const useChatStore = create((set, get) => ({
       // 7TV event handlers
       onStvMessage: (event) => {
         try {
-          const { chatroomId, type, body } = event.detail;
-          if (chatroomId) {
-            get().handleStvMessage(chatroomId, event.detail);
-          } else {
-            // Global events (cosmetics, entitlements, personal emote-set updates) are handled once, not once per chatroom
-            if (type === 'cosmetic.create' || type === 'entitlement.create' || type === 'entitlement.delete' ||
-                (type === 'emote_set.update' && event.detail.isPersonalEmoteSet)) {
-              get().handleStvMessage(null, event.detail);
-            } else {
-              // Broadcast to all chatrooms if no specific chatroom (for non-cosmetic events)
-              // Track which event types arrive without chatroomId for monitoring
-              const chatrooms = get().chatrooms.filter(isKickRoom);
-              const span = window.app?.telemetry?.startSpan?.('seventv.broadcast_event_without_chatroomid');
-              span?.setAttributes?.({
-                'event.type': type,
-                'chatroom.count': chatrooms?.length || 0,
-                'event.body_preview': body?.id || body?.object_id || 'no-id'
-              });
-
-              chatrooms?.forEach?.(chatroom => {
-                get().handleStvMessage(chatroom.id, event.detail);
-              });
-
-              span?.end?.();
-            }
-          }
+          get().handleStvMessage(event.detail);
         } catch (error) {
           console.error("[ChatProvider] Error handling 7TV message:", error);
         }
@@ -1284,6 +1319,30 @@ const useChatStore = create((set, get) => ({
   handleKickMessage: async (chatroomId, eventDetail) => {
     if (!get().chatrooms.some((room) => isKickRoom(room) && String(room.id) === String(chatroomId))) return;
     const eventName = eventDetail.event.split("\\").pop();
+    if (eventName === "ChatroomClearEvent") {
+      set((state) => {
+        state.messages[chatroomId]?.forEach(cancelConfirmationTimeout);
+        const mentions = { ...state.mentions };
+        delete mentions[chatroomId];
+        return {
+          mentions,
+          messages: {
+            ...state.messages,
+            [chatroomId]: [{
+              id: crypto.randomUUID(),
+              type: "system",
+              content: "Chat was cleared by a moderator",
+              timestamp: new Date().toISOString(),
+              chatroom_id: chatroomId,
+              arrival: nextArrival(),
+              deleted: false,
+              isRead: isRoomOnScreen(state, chatroomId),
+            }],
+          },
+        };
+      });
+      return;
+    }
     let parsedEvent;
     try {
       parsedEvent = JSON.parse(eventDetail.data);
@@ -1492,135 +1551,43 @@ const useChatStore = create((set, get) => ({
     }
   },
 
-  handleStvMessage: (chatroomId, eventDetail) => {
-    if (isTwitchRoomId(chatroomId)) return;
-    const { type, body, isPersonalEmoteSet } = eventDetail;
-
-    // Deduplicate cosmetic events (they spam from WebSocket)
-    if (type === 'cosmetic.create' || type === 'entitlement.create' || type === 'entitlement.delete') {
-      let dedupKey;
-
-      if (type === 'cosmetic.create') {
-        // cosmetic.create has raw 7TV structure: { object: { kind: "BADGE"|"PAINT", data: { id, ref_id, ... } } }
-        const cosmeticData = body?.object?.data;
-        const cosmeticKind = body?.object?.kind;
-        const rawId = cosmeticData?.id;
-        const refId = cosmeticData?.ref_id;
-        const sentinelId = "00000000000000000000000000";
-
-        // Extract unique ID, falling back to payload hash to prevent aggregated cosmetic collisions
-        let dedupeId;
-        if (rawId && rawId !== sentinelId) {
-          dedupeId = rawId;
-        } else if (refId) {
-          dedupeId = refId;
-        } else if (body?.id) {
-          dedupeId = body.id;
-        } else {
-          // No ID available - hash the payload to create unique key (prevents aggregated payload collisions)
-          const payloadSource = cosmeticData ?? body?.object ?? body ?? {};
-          let payloadString = '{}';
-          try {
-            payloadString = JSON.stringify(payloadSource) ?? '{}';
-          } catch {
-            // fall through with default '{}'
-          }
-          const payloadHash = hashCode(payloadString);
-          dedupeId = `h${payloadHash}`; // prefix with 'h' for 'hash'
-        }
-
-        dedupKey = `${type}_${cosmeticKind}_${dedupeId}`;
-      } else {
-        // entitlement.create/delete have structure: { object: { user: { id }, ref_id, kind } }
-        const userId = body?.object?.user?.id || body?.user?.id;
-        const refId = body?.object?.ref_id; // ref_id is the actual badge/paint/emote_set ID
-        const eventId = body?.id;
-        dedupKey = `${type}_${userId}_${refId || eventId}`;
-      }
-
-      const now = Date.now();
-
-      // Check if we've already processed this exact event (dedupe for entire session)
-      const lastSeen = cosmeticEventDeduper.get(dedupKey);
-      if (lastSeen) {
-        // Intentional: keep cosmetic dedupe entries for the full retention window to
-        // ignore endpoint spam, accepting the temporary blackout when users quickly
-        // toggle the same cosmetic for performance.
-        return; // Skip duplicate
-      }
-
-      // Log non-duplicate events for debugging
-      console.log("✅ processing", dedupKey, type);
-
-      // Update timestamp for this event
-      cosmeticEventDeduper.set(dedupKey, now);
-
-      // Clean up old entries (older than 30 minutes) to prevent unbounded memory growth
-      for (const [key, timestamp] of cosmeticEventDeduper.entries()) {
-        if (now - timestamp > 1800000) {
-          cosmeticEventDeduper.delete(key);
-        }
-      }
-    }
-
+  handleStvMessage: ({ type, body, chatroomIds, isPersonalEmoteSet }) => {
     switch (type) {
-      case "connection_established":
-        break;
       case "emote_set.update":
-        get().handleEmoteSetUpdate(chatroomId, body, isPersonalEmoteSet);
+        get().handleEmoteSetUpdate(chatroomIds, body, isPersonalEmoteSet);
         break;
       case "cosmetic.create":
-        useCosmeticsStore?.getState()?.addCosmetic(body);
+        useCosmeticsStore.getState().addCosmetic(body);
         break;
       case "cosmetic.delete":
-        useCosmeticsStore?.getState()?.removeCosmetic(body);
+        useCosmeticsStore.getState().removeCosmetic(body);
         break;
-      case "entitlement.create": {
-        const objectKind = body?.object?.kind;
-
-        if (objectKind === "EMOTE_SET") {
-          // Handle personal emote set entitlement grants
-          get().handlePersonalEmoteSetEntitlement(body, "create");
-        } else if (objectKind === "BADGE" || objectKind === "PAINT") {
-          // Handle badge/paint cosmetic entitlements
-          const username = body?.object?.user?.connections?.find((c) => c.platform === "KICK")?.username;
-          const transformedUsername = username?.replaceAll("-", "_").toLowerCase();
-          useCosmeticsStore?.getState()?.addUserStyle(transformedUsername, body);
-        } else {
-          // Log unhandled objectKind to telemetry
-          const span = startSpan('seventv.unhandled_entitlement_create');
-          span?.setAttributes?.({
-            'entitlement.object_kind': objectKind || 'unknown',
-            'entitlement.ref_id': body?.object?.ref_id || 'unknown'
-          });
-          span?.end?.();
-        }
-        break;
-      }
+      case "entitlement.create":
       case "entitlement.delete": {
-        const objectKind = body?.object?.kind;
-
-        if (objectKind === "EMOTE_SET") {
-          // Handle personal emote set entitlement revocations
-          get().handlePersonalEmoteSetEntitlement(body, "delete");
-        } else if (objectKind === "BADGE" || objectKind === "PAINT") {
-          // Handle badge/paint cosmetic entitlement removals
-          const username = body?.object?.user?.connections?.find((c) => c.platform === "KICK")?.username;
-          const transformedUsername = username?.replaceAll("-", "_").toLowerCase();
-          useCosmeticsStore?.getState()?.removeUserStyle(transformedUsername, body);
+        const { kind, ref_id: refId, user } = body?.object || {};
+        const action = type === "entitlement.create" ? "create" : "delete";
+        if (kind === "EMOTE_SET") {
+          const key = `${type}:${user?.id}:${refId}`;
+          const now = Date.now();
+          for (const [id, seenAt] of personalEntitlementDeduper) {
+            if (now - seenAt <= 1800000) break;
+            personalEntitlementDeduper.delete(id);
+          }
+          if (personalEntitlementDeduper.has(key)) break;
+          personalEntitlementDeduper.set(key, now);
+          get().handlePersonalEmoteSetEntitlement(body, action);
+        } else if (kind === "BADGE" || kind === "PAINT") {
+          useCosmeticsStore.getState().applyEntitlement(body, action);
         } else {
-          // Log unhandled objectKind to telemetry
-          const span = startSpan('seventv.unhandled_entitlement_delete');
+          const span = startSpan(`seventv.unhandled_entitlement_${action}`);
           span?.setAttributes?.({
-            'entitlement.object_kind': objectKind || 'unknown',
-            'entitlement.ref_id': body?.object?.ref_id || 'unknown'
+            'entitlement.object_kind': kind || 'unknown',
+            'entitlement.ref_id': refId || 'unknown'
           });
           span?.end?.();
         }
         break;
       }
-      default:
-        break;
     }
   },
 
@@ -1964,7 +1931,7 @@ const useChatStore = create((set, get) => ({
   removeChatroom: (chatroomId) => {
     const twitchRoom = isTwitchRoomId(chatroomId);
     (get().messages[chatroomId] || []).forEach(cancelConfirmationTimeout);
-    // Only Kick rooms exist in the realtime pipeline and the shared connection manager.
+    // Kick realtime has separate cleanup; 7TV tracks Twitch rooms through their loaded sets.
     if (!twitchRoom) {
       console.log(`[ChatProvider]: Removing chatroom ${chatroomId}`);
       chatPipeline.removed(chatroomId);
@@ -1996,8 +1963,10 @@ const useChatStore = create((set, get) => ({
       if (twitchRoom) {
         const { [chatroomId]: ____, ...twitchStates } = state.twitchStates || {};
         const { [chatroomId]: _____, ...twitchBadges } = state.twitchBadges || {};
+        const { [chatroomId]: ______, ...twitchStvEmotes } = state.twitchStvEmotes;
         next.twitchStates = twitchStates;
         next.twitchBadges = twitchBadges;
+        next.twitchStvEmotes = twitchStvEmotes;
       }
 
       if (state.draftMessages?.has(chatroomId)) {
@@ -2774,9 +2743,10 @@ const useChatStore = create((set, get) => ({
     }));
   },
 
-  handleEmoteSetUpdate: (chatroomId, body, isPersonalEmoteSet) => {
-    if (isTwitchRoomId(chatroomId)) return;
-    const updateSpan = startSpan('seventv.emote_set_update', chatroomId == null ? {} : { 'chatroom.id': chatroomId });
+  handleEmoteSetUpdate: (chatroomIds, body, isPersonalEmoteSet) => {
+    const updateSpan = startSpan('seventv.emote_set_update', chatroomIds.length ? {
+      'chatroom.id': chatroomIds[0], 'chatroom.count': chatroomIds.length,
+    } : {});
 
     const startTime = performance.now();
 
@@ -2799,7 +2769,6 @@ const useChatStore = create((set, get) => ({
 
     // Handle personal emote set updates GLOBALLY (not per-chatroom)
     if (isPersonalSetUpdate) {
-      const { pulled = [], pushed = [], updated = [] } = body || {};
       const updateSignature = JSON.stringify({ pulled, pushed, updated });
 
       // Use a stable signature to prevent processing the same personal set update multiple times
@@ -2827,270 +2796,113 @@ const useChatStore = create((set, get) => ({
       return;
     }
 
-    // Handle channel-specific emote set updates
-    const chatroom = get().chatrooms.find((room) => room.id === chatroomId);
-    if (!chatroom) {
-      updateSpan?.addEvent?.('chatroom_not_found');
+    const setId = body.id || body.object_id || body.emote_set_id;
+    const state = get();
+    const updateKey = `channel_${setId}_${JSON.stringify({ pulled, pushed, updated })}`;
+    const { recentChannelUpdates } = state;
+    if (recentChannelUpdates.has(updateKey)) {
+      updateSpan?.addEvent?.('channel_update_already_processed');
       endSpanOk(updateSpan);
       return;
     }
 
-    const channelEmoteSet = Array.isArray(chatroom.channel7TVEmotes)
-      ? chatroom.channel7TVEmotes.find((set) => set.type === "channel")
-      : null;
-
-    if (!channelEmoteSet?.emotes) {
+    const roomIds = new Set(chatroomIds);
+    const rooms = [];
+    for (const room of state.chatrooms) {
+      if (!roomIds.has(room.id)) continue;
+      const sets = isKickRoom(room) ? room.channel7TVEmotes : state.twitchStvEmotes[room.id];
+      const channelSet = Array.isArray(sets)
+        ? sets.find((set) => set.type === "channel" && set.setInfo?.id === setId)
+        : null;
+      if (channelSet) rooms.push({ room, sets, channelSet });
+    }
+    if (!rooms.length) {
       updateSpan?.addEvent?.('no_channel_emotes');
       endSpanOk(updateSpan);
       return;
     }
 
-    // Check for duplicate channel updates (same body content being processed multiple times)
-    const updateKey = `channel_${body.id}_${chatroomId}_${JSON.stringify({ pulled, pushed, updated })}`;
-    const recentChannelUpdates = get().recentChannelUpdates || new Set();
-
-    if (recentChannelUpdates.has(updateKey)) {
-      updateSpan?.addEvent?.('channel_update_already_processed');
-      console.log(`[7TV Dedup] Skipping duplicate channel update for ${chatroomId}`);
-      endSpanOk(updateSpan);
-      return;
-    }
-
-    // Only apply aggressive deduplication if this emote set actually belongs to our chatrooms
-    const setId = body.id;
-    const allChatrooms = get().chatrooms || [];
-    const setActuallyExists = allChatrooms.some(room =>
-      room.channel7TVEmotes?.some(set => set.setInfo?.id === setId)
-    );
-
-    // Always get recentSimpleUpdates for state management
-    const recentSimpleUpdates = get().recentSimpleChannelUpdates || new Set();
-
-    if (setActuallyExists) {
-      // Check for simpler deduplication based on emote set ID and timestamp (more aggressive)
-      if (recentSimpleUpdates.has(`simple_${setId}`)) {
-        updateSpan?.addEvent?.('channel_update_recently_processed');
-        console.log(`[7TV Dedup] Skipping recently processed channel update for set ${setId}`);
-        endSpanOk(updateSpan);
-        return;
-      }
-
-      // Mark as recently processed (expires in 5 seconds)
-      recentSimpleUpdates.add(`simple_${setId}`);
-      setTimeout(() => {
-        const currentState = get();
-        const updates = currentState.recentSimpleChannelUpdates || new Set();
-        updates.delete(`simple_${setId}`);
-        set({ recentSimpleChannelUpdates: updates });
-      }, 5000);
-    }
-
-    // Mark this update as processed
     recentChannelUpdates.add(updateKey);
+    if (recentChannelUpdates.size > 200) recentChannelUpdates.delete(recentChannelUpdates.values().next().value);
 
-    // Clean old update keys (keep only last 200)
-    if (recentChannelUpdates.size > 200) {
-      const updatesArray = Array.from(recentChannelUpdates);
-      updatesArray.slice(0, updatesArray.length - 200).forEach(key => recentChannelUpdates.delete(key));
-    }
-
-    set({ recentChannelUpdates, recentSimpleChannelUpdates: recentSimpleUpdates });
-
-    // This is a channel-specific emote set update
-    let emotes = Array.isArray(channelEmoteSet?.emotes)
-      ? [...channelEmoteSet.emotes]
-      : [];
-
-    // Track changes for update messages in chat
-    const addedEmotes = [];
-    const removedEmotes = [];
-    const updatedEmotes = [];
-
-    if (pulled.length > 0) {
-      pulled.forEach((pulledItem) => {
-        let emoteId = null;
-        let emoteName = null;
-        let emoteOwner = null;
-        if (typeof pulledItem === "string") {
-          emoteId = pulledItem;
-        } else if (pulledItem && typeof pulledItem === "object" && pulledItem.old_value && pulledItem.old_value.id) {
-          emoteId = pulledItem.old_value.id;
-          emoteName = pulledItem.old_value.name || pulledItem.old_value.data?.name;
-          emoteOwner = pulledItem.old_value.data?.owner;
-        }
-
-        if (emoteId) {
-          if (!emoteName) {
-            const emote = emotes.find((emote) => emote.id === emoteId);
-            emoteName = emote?.name;
-            emoteOwner = emote?.owner;
-          }
-
-          if (emoteName) {
-            removedEmotes.push({ id: emoteId, name: emoteName, owner: emoteOwner });
-          }
-
-          emotes = emotes.filter((emote) => emote.id !== emoteId);
-        }
-      });
-    }
-
-    if (pushed.length > 0) {
-      pushed.forEach((pushedItem) => {
-        const { value } = pushedItem;
-        const emoteName = value.name ? value.name : value.data?.name;
-
-        if (emoteName) {
-          addedEmotes.push({ id: value.id, name: emoteName, owner: value.data?.owner });
-        }
-
-        // Remove any existing emote with the same ID first
-        emotes = emotes.filter((emote) => emote.id !== value.id);
-
-        const transformedEmote = {
-          id: value.id,
-          actor_id: value.actor_id,
-          flags: value.data?.flags || 0,
-          name: emoteName,
-          alias: value.data?.name !== value.name ? value?.data?.name : null,
-          owner: value.data?.owner,
-          file: value.data?.host.files?.[0] || value.data?.host.files?.[1],
-          added_timestamp: value.timestamp || Date.now(),
-          platform: "7tv",
-          type: "channel",
-        };
-
-        emotes.push(transformedEmote);
-      });
-    }
-
-    if (updated.length > 0) {
-      updated.forEach((emote) => {
-        const { old_value, value } = emote;
-        if (!old_value?.id || !value?.id) return;
-
-        const oldName = old_value.name || old_value.data?.name;
-        const newName = value.name ? value.name : value.data?.name;
-
-        if (oldName && newName && oldName !== newName) {
-          updatedEmotes.push({
-            id: old_value.id,
-            oldName,
-            newName,
-            oldOwner: old_value.data?.owner,
-            newOwner: value.data?.owner,
-          });
-        }
-
-        // Update channel emote
-        emotes = emotes.filter((e) => e.id !== old_value.id);
-
-        emotes.push({
-          id: value.id,
-          actor_id: value.actor_id,
-          flags: value.data?.flags || 0,
-          name: newName,
-          alias: value.data?.name !== value.name ? value?.data?.name : null,
-          owner: value.data?.owner,
-          file: value.data?.host.files?.[0] || value.data?.host.files?.[1],
-          added_timestamp: value.timestamp || Date.now(),
-          platform: "7tv",
-          type: "channel",
-        });
-      });
-    }
-
-    emotes = [...emotes].sort((a, b) => a.name.localeCompare(b.name));
-
-
-    // Send emote update data to frontend for custom handling
-    if (addedEmotes.length > 0 || removedEmotes.length > 0 || updatedEmotes.length > 0) {
-      try {
-        // Record specific emote change metrics
-        window.app?.telemetry?.recordSevenTVEmoteChanges?.(
-          chatroomId,
-          addedEmotes.length,
-          removedEmotes.length,
-          updatedEmotes.length,
-          'channel'
-        );
-
-        updateSpan?.addEvent?.('emote_changes_detected', {
-          'emotes.added': addedEmotes.length,
-          'emotes.removed': removedEmotes.length,
-          'emotes.updated': updatedEmotes.length,
-          'set.type': 'channel'
-        });
-      } catch (error) {
-        console.warn('[Telemetry] Failed to record emote changes:', error);
+    const change = channelEmoteChange(pulled, pushed, updated);
+    const kickEmotes = new Map();
+    let twitchEmotes;
+    const announcements = new Map();
+    for (const { room, sets, channelSet } of rooms) {
+      const emotes = channelSet.emotes.filter((emote) => !change.replacedIds.has(emote.id));
+      for (const emote of change.replacements.values()) emotes.push(emote);
+      emotes.sort((a, b) => a.name.localeCompare(b.name));
+      const next = sets.map((entry) => entry === channelSet ? { ...channelSet, emotes } : entry);
+      if (isKickRoom(room)) {
+        kickEmotes.set(room.id, next);
+      } else {
+        twitchEmotes ??= { ...state.twitchStvEmotes };
+        twitchEmotes[room.id] = next;
       }
-      
-      const setInfo = channelEmoteSet?.setInfo;
 
-      if (body?.actor) {
-        get().addMessage(chatroomId, {
+      if (!body.actor) continue;
+      const paneId = visibleRoomId(room.id, state.pairs);
+      if (announcements.has(paneId)) continue;
+      const removed = [];
+      for (const entry of change.removals) {
+        const emote = entry.name ? entry : channelSet.emotes.find((emote) => emote.id === entry.id);
+        if (emote) removed.push(emote);
+      }
+      if (!change.added.length && !removed.length && !change.renamed.length) continue;
+      announcements.set(paneId, { room, data: {
+        setType: "channel",
+        setName: channelSet.setInfo.name || "Channel",
+        typeOfUpdate: change.added.length ? "added" : removed.length ? "removed" : "updated",
+        setId,
+        authoredBy: body.actor,
+        added: change.added,
+        removed,
+        updated: change.renamed,
+      } });
+    }
+
+    const chatrooms = kickEmotes.size ? state.chatrooms.map((room) =>
+      kickEmotes.has(room.id) ? { ...room, channel7TVEmotes: kickEmotes.get(room.id) } : room
+    ) : state.chatrooms;
+    set({ chatrooms, twitchStvEmotes: twitchEmotes ?? state.twitchStvEmotes });
+    if (kickEmotes.size) {
+      saveChatrooms(chatrooms);
+      for (const id of kickEmotes.keys()) clearChatroomEmoteCache(id);
+    }
+
+    for (const [paneId, { room, data }] of announcements) {
+      if (isTwitchRoomId(paneId)) {
+        set((state) => appendTwitchMessage(state, room, twitchNotice(paneId, channelEmoteNotice(data))));
+      } else {
+        get().addMessage(paneId, {
           id: crypto.randomUUID(),
           type: "stvEmoteSetUpdate",
           timestamp: new Date().toISOString(),
-          data: {
-            setType: "channel",
-            setName: setInfo?.name || "Channel",
-            typeOfUpdate: addedEmotes.length > 0 ? "added" : removedEmotes.length > 0 ? "removed" : "updated",
-            setId: body.id,
-            authoredBy: body?.actor || null,
-            added: addedEmotes,
-            removed: removedEmotes,
-            updated: updatedEmotes,
-          },
+          data,
         });
       }
     }
 
-    // Update channel emotes
-
-    let updatedChannel7TVEmotes;
-    if (Array.isArray(chatroom.channel7TVEmotes)) {
-      updatedChannel7TVEmotes = chatroom.channel7TVEmotes.map((set) => (set.type === "channel" ? { ...set, emotes } : set));
-    } else if (chatroom.channel7TVEmotes && chatroom.channel7TVEmotes.emote_set) {
-      updatedChannel7TVEmotes = {
-        ...chatroom.channel7TVEmotes,
-        emote_set: {
-          ...chatroom.channel7TVEmotes.emote_set,
-          emotes,
-        },
-      };
-    } else {
-      updatedChannel7TVEmotes = chatroom.channel7TVEmotes;
-    }
-
-    set((state) => ({
-      chatrooms: state.chatrooms.map((room) =>
-        room.id === chatroomId ? { ...room, channel7TVEmotes: updatedChannel7TVEmotes } : room,
-      ),
-    }));
-
-    const savedChatrooms = JSON.parse(localStorage.getItem("chatrooms")) || [];
-    localStorage.setItem(
-      "chatrooms",
-      JSON.stringify(
-        savedChatrooms.map((room) => (room.id === chatroomId ? { ...room, channel7TVEmotes: updatedChannel7TVEmotes } : room)),
-      ),
-    );
-
-    // Clear emote cache to ensure new emotes are loaded from updated store
-    clearChatroomEmoteCache(chatroomId);
-    
     try {
+      const chatroomId = chatroomIds[0];
+      // Report once per emote-set event rather than counting a shared set once per room.
+      const removedCount = change.removals.length;
+      if (change.added.length || removedCount || change.renamed.length) {
+        window.app?.telemetry?.recordSevenTVEmoteChanges?.(
+          chatroomId, change.added.length, removedCount, change.renamed.length, 'channel',
+        );
+        updateSpan?.addEvent?.('emote_changes_detected', {
+          'emotes.added': change.added.length,
+          'emotes.removed': removedCount,
+          'emotes.updated': change.renamed.length,
+          'set.type': 'channel',
+        });
+      }
       const processingDuration = performance.now() - startTime;
-      // Record emote update metrics via IPC
       window.app?.telemetry?.recordSevenTVEmoteUpdate?.(
-        chatroomId,
-        pulled.length,
-        pushed.length, 
-        updated.length,
-        processingDuration
+        chatroomId, pulled.length, pushed.length, updated.length, processingDuration,
       );
-      
       updateSpan?.addEvent?.('emote_update_completed');
       updateSpan?.setAttribute?.('processing.duration_ms', processingDuration);
       endSpanOk(updateSpan);
@@ -4063,6 +3875,14 @@ const useChatStore = create((set, get) => ({
 }));
 
 useChatStore.subscribe((state, previous) => {
+  if (state.twitchStvEmotes !== previous.twitchStvEmotes || state.chatrooms !== previous.chatrooms) {
+    const desired = twitchStvRooms(state);
+    if (connectionManager) {
+      connectionManager.syncTwitchStvRooms(desired);
+    } else if (desired.size) {
+      void state.initializeConnections();
+    }
+  }
   if (state.splitPaneChatrooms !== previous.splitPaneChatrooms) {
     localStorage.setItem(SPLIT_PANES_STORAGE_KEY, JSON.stringify(state.splitPaneChatrooms));
   }

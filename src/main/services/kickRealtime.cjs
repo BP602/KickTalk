@@ -623,8 +623,12 @@ class KickRealtimeController {
     if (!payload || typeof payload.event !== 'string' || !payload.event || payload.event.length > 200) return;
     const roomIds = this.subscriptions.get(channel)?.roomIds;
     if (!roomIds) return;
+    const clear = payload.event === 'ChatroomClearEvent' || payload.event.endsWith('\\ChatroomClearEvent');
     let data;
-    try { data = typeof payload.data === 'string' ? payload.data : JSON.stringify(payload.data); }
+    try {
+      data = clear && payload.data == null ? '{}' :
+        typeof payload.data === 'string' ? payload.data : JSON.stringify(payload.data);
+    }
     catch { return; }
     if (typeof data !== 'string') return;
     // A stable chat-message ID is a durable publication identity across aliases.
@@ -653,10 +657,15 @@ class KickRealtimeController {
         cache.messageIds.add(key);
         if (cache.messageIds.size > 512) cache.messageIds.delete(cache.messageIds.values().next().value);
         this.lastChatMessageAt = now;
+        // A new chat message creates something for the next clear to remove. A duplicate
+        // delivery of that same chat message (an alias) must not reset the boundary.
+        if (cache.lastState?.clearChannel) cache.lastState = null;
       } else {
         const previous = cache.lastState;
-        if (previous?.key === key && now - previous.at < 30000) continue;
-        cache.lastState = { key, at: now };
+        // Two clears on one channel can be real even with identical payloads; suppress only
+        // the adjacent copies from aliases, where no clear publication ID is available.
+        if (previous?.key === key && now - previous.at < 30000 && (!clear || previous.clearChannel !== channel)) continue;
+        cache.lastState = { key, at: now, ...(clear && { clearChannel: channel }) };
       }
       this.emit({ kind: 'publication', chatroomId: id, channel, event: payload.event, data });
     }

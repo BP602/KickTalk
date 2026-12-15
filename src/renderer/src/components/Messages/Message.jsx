@@ -49,21 +49,12 @@ const MessageComponent = ({
   const composerId = useContext(ComposerIdentityContext);
 
   // The sender's full 7TV style; the user dialog gets this one, so it can honour a settings change on its own.
-  const senderStyle = useMemo(() => {
-    if (!message?.sender || type === "replyThread") {
-      return undefined;
-    }
-
-    if (type === "dialog") {
-      return dialogUserStyle;
-    }
-
-    if (!getUserStyle) {
-      return undefined;
-    }
-
-    return getUserStyle(message?.sender?.username);
-  }, [dialogUserStyle, getUserStyle, message?.sender, type]);
+  const liveSenderStyle = useCosmeticsStore(useShallow((state) =>
+    message?.sender && type !== "replyThread" && type !== "dialog"
+      ? state.getUserStyle(message.sender.username, message.sender.id)
+      : undefined,
+  ));
+  const senderStyle = type === "dialog" && message?.sender ? dialogUserStyle : liveSenderStyle;
 
   const sevenTVSettings = settings?.sevenTV;
   const userStyle = useMemo(() => applyStvCosmeticSettings(senderStyle, sevenTVSettings), [senderStyle, sevenTVSettings]);

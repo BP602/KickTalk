@@ -1,12 +1,9 @@
+import { typeSpec } from "./subscriptionTypes.js";
+
 const HELIX_URL = "https://api.twitch.tv/helix";
 const MAX_MESSAGE_LENGTH = 500;
-const CHAT_TYPES = new Set([
-  "channel.chat.message",
-  "channel.chat.message_delete",
-  "channel.chat.clear_user_messages",
-  "channel.chat.clear",
-  "channel.chat.notification",
-]);
+// A paginated listing is bounded so a misbehaving upstream cannot keep a request loop alive.
+const MAX_PAGES = 50;
 // One Helix Streams page. Main holds at most ROOM_LIMITS.twitch.max rooms, which is fewer.
 const MAX_STREAM_IDS = 100;
 const USER_ID = /^\d{1,20}$/;
@@ -92,7 +89,7 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
     return credentials;
   }
 
-  async function request(path, { method = "GET", query, body, accountId } = {}) {
+  async function request(path, { method = "GET", query, body, accountId, paged = false } = {}) {
     const url = new URL(`${base}${path}`);
     if (query) url.search = new URLSearchParams(query);
 
@@ -144,13 +141,14 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
       return;
     }
     let data;
+    let pagination;
     try {
-      ({ data } = await response.json());
+      ({ data, pagination } = await response.json());
     } catch {
       throw helixError("invalid_response", response.status);
     }
     if (!Array.isArray(data)) throw helixError("invalid_response", response.status);
-    return data;
+    return paged ? { data, cursor: pagination?.cursor } : data;
   }
 
   async function resolve({ id, login, identityOnly = false } = {}) {
@@ -266,16 +264,29 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
     }
   }
 
+  // The condition each access level requires; the account is whoever the request is signed as.
+  const condition = (access, broadcasterId, userId) => {
+    switch (access) {
+      case "viewer":
+        return { broadcaster_user_id: broadcasterId, user_id: userId };
+      case "broadcaster":
+        return { broadcaster_user_id: broadcasterId };
+      default:
+        return { broadcaster_user_id: broadcasterId, moderator_user_id: userId };
+    }
+  };
+
   async function subscribe({ type, broadcasterId, sessionId } = {}) {
-    if (!CHAT_TYPES.has(type) || !valid(USER_ID, broadcasterId) || !valid(EVENTSUB_ID, sessionId)) {
+    const spec = typeSpec(type);
+    if (!spec || !valid(USER_ID, broadcasterId) || !valid(EVENTSUB_ID, sessionId)) {
       throw helixError("invalid_request", 400);
     }
     const [subscription] = await request("/eventsub/subscriptions", {
       method: "POST",
       body: (userId) => ({
         type,
-        version: "1",
-        condition: { broadcaster_user_id: broadcasterId, user_id: userId },
+        version: spec.version,
+        condition: condition(spec.access, broadcasterId, userId),
         transport: { method: "websocket", session_id: sessionId },
       }),
     });
@@ -292,5 +303,41 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
     }
   }
 
-  return { resolve, streams, badges, emotes, send, subscribe, unsubscribe };
+  /** Broadcaster IDs of the channels the signed-in account moderates. Needs `user:read:moderated_channels`. */
+  async function moderatedChannels() {
+    const accountId = assertAccount();
+    const ids = new Set();
+    let after;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const { data, cursor } = await request("/moderation/channels", {
+        accountId,
+        paged: true,
+        query: { user_id: accountId, first: "100", ...(after && { after }) },
+      });
+      for (const row of data) {
+        if (valid(USER_ID, row?.broadcaster_id)) ids.add(row.broadcaster_id);
+      }
+      if (typeof cursor !== "string" || !cursor) return [...ids];
+      after = cursor;
+    }
+    throw helixError("invalid_response", 200);
+  }
+
+  /** Chat modes of a room, named as `channel.chat_settings.update` names them. */
+  async function chatSettings(broadcasterId) {
+    if (!valid(USER_ID, broadcasterId)) throw helixError("invalid_request", 400);
+    const [row] = await request("/chat/settings", { query: { broadcaster_id: broadcasterId } });
+    if (!row || typeof row !== "object") throw helixError("invalid_response", 200);
+    return {
+      emote_mode: row.emote_mode ?? null,
+      follower_mode: row.follower_mode ?? null,
+      follower_mode_duration_minutes: row.follower_mode_duration ?? null,
+      slow_mode: row.slow_mode ?? null,
+      slow_mode_wait_time_seconds: row.slow_mode_wait_time ?? null,
+      subscriber_mode: row.subscriber_mode ?? null,
+      unique_chat_mode: row.unique_chat_mode ?? null,
+    };
+  }
+
+  return { resolve, streams, badges, emotes, send, subscribe, unsubscribe, moderatedChannels, chatSettings };
 }

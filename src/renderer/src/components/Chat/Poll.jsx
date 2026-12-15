@@ -10,8 +10,8 @@ const REFRESH_MS = 5_000;
 const formatRemaining = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 const votesLabel = (votes) => `${votes.toLocaleString()} ${votes === 1 ? "vote" : "votes"}`;
 
-// The room's current Kick poll. `pollDetails` comes from the store's handlePollUpdate, which adds `endsAt`.
-const Poll = memo(({ pollDetails, chatroomId, slug, canVote, canModerate, open, onHide }) => {
+// Kick polls are interactive; Twitch counts and results arrive over EventSub.
+const Poll = memo(({ pollDetails, chatroomId, slug, canVote, canModerate, open, onHide, readOnly = false }) => {
   const refreshPoll = useChatStore((state) => state.refreshPoll);
   const markPollVoted = useChatStore((state) => state.markPollVoted);
   const handlePollDelete = useChatStore((state) => state.handlePollDelete);
@@ -23,9 +23,10 @@ const Poll = memo(({ pollDetails, chatroomId, slug, canVote, canModerate, open, 
   const [notice, setNotice] = useState(null);
 
   const { title, options, duration, endsAt, has_voted: hasVoted, voted_option_id: votedOptionId } = pollDetails;
-  const secondsLeft = Math.max(0, Math.ceil((endsAt - now) / 1000));
+  const secondsLeft = pollDetails.finished ? 0 : Math.max(0, Math.ceil((endsAt - now) / 1000));
   const ended = secondsLeft === 0;
-  const votable = canVote && !hasVoted && !ended && !pending;
+  const votable = !readOnly && canVote && !hasVoted && !ended && !pending;
+  const Option = readOnly ? "div" : "button";
 
   useEffect(() => {
     if (ended) return undefined;
@@ -35,14 +36,14 @@ const Poll = memo(({ pollDetails, chatroomId, slug, canVote, canModerate, open, 
 
   // Running: refresh the counts periodically. Ended: fetch the final counts once.
   useEffect(() => {
-    if (!slug) return undefined;
+    if (readOnly || !slug) return undefined;
     if (ended) {
       refreshPoll(chatroomId, slug);
       return undefined;
     }
     const timer = setInterval(() => refreshPoll(chatroomId, slug), REFRESH_MS);
     return () => clearInterval(timer);
-  }, [chatroomId, slug, ended, refreshPoll]);
+  }, [chatroomId, slug, ended, refreshPoll, readOnly]);
 
   const submitVote = async () => {
     if (!votable || selected === null) return;
@@ -85,7 +86,7 @@ const Poll = memo(({ pollDetails, chatroomId, slug, canVote, canModerate, open, 
     <div className={clsx("poll", open && "open", expanded && "expanded")}>
       <div className="pollHeader">
         <div className="pollHeaderInfo">
-          <h4>{status}</h4>
+          <h4>{readOnly && "Twitch "}{status}</h4>
           <span>{title}</span>
         </div>
         <div className="pollActions">
@@ -100,7 +101,7 @@ const Poll = memo(({ pollDetails, chatroomId, slug, canVote, canModerate, open, 
             onClick={() => setExpanded(!expanded)}>
             <CaretDownIcon size={14} weight="bold" aria-hidden="true" style={{ transform: expanded ? "rotate(180deg)" : "none" }} />
           </IconButton>
-          {canModerate && !ended && (
+          {!readOnly && canModerate && !ended && (
             <IconButton
               kind="ghost"
               className="chatMinorIconBtn"
@@ -133,18 +134,20 @@ const Poll = memo(({ pollDetails, chatroomId, slug, canVote, canModerate, open, 
               const isVoted = hasVoted && votedOptionId === option.id;
               const isWinner = ended && maxVotes > 0 && option.votes === maxVotes;
               return (
-                <button
-                  type="button"
+                <Option
                   key={option.id}
-                  disabled={!votable}
-                  aria-pressed={votable ? selected === option.id : undefined}
+                  {...(!readOnly && {
+                    type: "button",
+                    disabled: !votable,
+                    "aria-pressed": votable ? selected === option.id : undefined,
+                    onClick: () => setSelected(option.id),
+                  })}
                   className={clsx(
                     "pollOption",
                     votable && selected === option.id && "pollOptionSelected",
                     isVoted && "pollOptionVoted",
                     isWinner && "pollOptionWon",
-                  )}
-                  onClick={() => setSelected(option.id)}>
+                  )}>
                   <div className="pollOptionBar">
                     <div className="pollOptionBarFill" style={{ width: `${percentage}%` }} />
                   </div>
@@ -160,12 +163,12 @@ const Poll = memo(({ pollDetails, chatroomId, slug, canVote, canModerate, open, 
                     </div>
                     <span>{`${votesLabel(option.votes)} · ${Math.round(percentage)}%`}</span>
                   </div>
-                </button>
+                </Option>
               );
             })}
           </div>
 
-          {(notice || (!ended && !hasVoted)) && (
+          {!readOnly && (notice || (!ended && !hasVoted)) && (
             <div className="pollFooter">
               {!ended && !hasVoted && canVote && (
                 <Button kind="primary" size="sm" disabled={!votable || selected === null} onClick={submitVote}>

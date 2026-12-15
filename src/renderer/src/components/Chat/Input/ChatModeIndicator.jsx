@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { IconButton } from "@carbon/react";
-import { HourglassIcon, SmileyIcon, StarIcon, TimerIcon, UserCheckIcon } from "@phosphor-icons/react";
+import { FingerprintIcon, HourglassIcon, SmileyIcon, StarIcon, TimerIcon, UserCheckIcon } from "@phosphor-icons/react";
 import { getActiveChatModes } from "./chatModes";
 
 // Glyph priority: the mode most likely to stop a send wins, so slow mode always shows the timer.
@@ -10,6 +10,7 @@ const MODE_ICONS = [
   ["subscribers", StarIcon],
   ["emotes", SmileyIcon],
   ["accountAge", HourglassIcon],
+  ["unique", FingerprintIcon],
 ];
 
 // Passive room restrictions shown beside the emote pickers; details live in the tooltip.

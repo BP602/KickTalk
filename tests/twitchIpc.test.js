@@ -9,7 +9,7 @@ const mainDir = fileURLToPath(new URL("../src/main", import.meta.url));
 const clientId = "synthetic-client";
 const account = { id: "101", login: "first_user" };
 const replacement = { id: "102", login: "second_user" };
-const signedOut = { configured: true, account: null, pending: false, sessionOnly: false };
+const signedOut = { configured: true, account: null, pending: false, elevated: false, sessionOnly: false };
 const message = { broadcasterId: "201", accountId: account.id, text: "hello" };
 const trustedError = "Twitch IPC is restricted to trusted windows";
 const invalidError = "invalid_twitch_request";
@@ -110,6 +110,7 @@ async function fixture({ twitchServices, savedSession } = {}) {
   }
   return {
     api,
+    app,
     main,
     settings,
     openExternal,
@@ -129,16 +130,19 @@ function controlledAuth() {
   };
   const login = vi.fn(() => change({ pending: true }));
   const cancel = vi.fn(() => change({ pending: false }));
-  const logout = vi.fn(() => change({ account: null, pending: false }));
+  const logout = vi.fn(() => change({ account: null, pending: false, elevated: false }));
+  const setElevated = vi.fn((enabled) => change({ elevated: enabled && snapshot.account !== null }));
   return {
     createAuth(options) {
       onChange = options.onChange;
-      return { status: () => snapshot, login, cancel, logout, start() {}, dispose() {} };
+      return { status: () => snapshot, login, cancel, logout, setElevated, start() {}, dispose() {} };
     },
     setAccount: (account) => change({ account, pending: false }),
+    change,
     login,
     cancel,
     logout,
+    setElevated,
   };
 }
 
@@ -147,7 +151,7 @@ function controlledEventSub() {
   return {
     transports,
     createEventSub(options) {
-      const transport = { ...options, close: vi.fn(), setRooms: vi.fn(), retry: vi.fn() };
+      const transport = { ...options, close: vi.fn(), setRooms: vi.fn(), retry: vi.fn(), setAccess: vi.fn() };
       transports.push(transport);
       return transport;
     },
@@ -171,9 +175,14 @@ it("restricts Twitch requests to the real main and Settings top frames", async (
     () => settings.twitch.setRooms([message.broadcasterId]),
     () => settings.twitch.retry(message.broadcasterId),
     () => settings.twitch.send(message),
+    () => settings.twitch.chatSettings(message.broadcasterId),
   ]) {
     await expect(request()).rejects.toThrow(trustedError);
   }
+
+  await expect(settings.twitch.setElevated(false)).resolves.toEqual(signedOut);
+  await expect(from({ ...mainEvent, sender: {} }).setElevated(true)).rejects.toThrow(trustedError);
+  expect(auth.setElevated.mock.calls).toEqual([[false]]);
 
   const localUrl = new URL(mainEvent.senderFrame.url);
   localUrl.hostname = "untrusted.invalid";
@@ -457,7 +466,7 @@ it("keeps restored OAuth credentials and upstream errors out of IPC results and 
   await api.twitch.start();
   await expect(settings.twitch.status()).resolves.toEqual(publicStatus);
   for (const [status] of statuses.mock.calls)
-    expect(Object.keys(status).sort()).toEqual(["account", "configured", "pending", "sessionOnly"]);
+    expect(Object.keys(status).sort()).toEqual(["account", "configured", "elevated", "pending", "sessionOnly"]);
   expect(JSON.stringify(statuses.mock.calls)).not.toMatch(/synthetic-oauth/);
   await expect(main.twitch.resolve({ login: account.login })).resolves.toEqual({
     ...account,
@@ -470,6 +479,159 @@ it("keeps restored OAuth credentials and upstream errors out of IPC results and 
   expect(failure.message).toBe("forbidden");
   expect(failure.cause).toBeUndefined();
   expect(JSON.stringify(failure, Object.getOwnPropertyNames(failure))).not.toMatch(/synthetic-oauth/);
+});
+
+it("validates chat settings and elevated requests, and answers null when settings are unavailable", async () => {
+  const auth = controlledAuth();
+  const transport = controlledEventSub();
+  const settingsRow = { emote_mode: false, follower_mode: false, follower_mode_duration_minutes: null };
+  const chatSettings = vi.fn(async () => settingsRow);
+  const { main, settings } = await fixture({
+    twitchServices: {
+      createAuth: auth.createAuth,
+      createEventSub: transport.createEventSub,
+      createHelix: () => ({ chatSettings, moderatedChannels: async () => [] }),
+    },
+  });
+  const { twitch } = main;
+  for (const id of [201, "", "abc", "201/202", null, undefined, {}]) {
+    await expect(twitch.chatSettings(id)).rejects.toThrow(invalidError);
+  }
+  for (const enabled of ["true", 1, null, undefined, {}, []]) {
+    await expect(twitch.setElevated(enabled)).rejects.toThrow(invalidError);
+    await expect(settings.twitch.setElevated(enabled)).rejects.toThrow(invalidError);
+  }
+  expect(auth.setElevated).not.toHaveBeenCalled();
+
+  // Only rooms that are currently open are asked about.
+  await expect(twitch.chatSettings("201")).resolves.toBeNull();
+  expect(chatSettings).not.toHaveBeenCalled();
+  await twitch.setRooms(["201"]);
+  await expect(twitch.chatSettings("201")).resolves.toEqual(settingsRow);
+  chatSettings.mockRejectedValueOnce(Object.assign(new Error("private detail"), { code: "forbidden" }));
+  await expect(twitch.chatSettings("201")).resolves.toBeNull();
+  expect(chatSettings.mock.calls).toEqual([["201"], ["201"]]);
+
+  auth.setAccount(account);
+  await expect(settings.twitch.setElevated(true)).resolves.toMatchObject({ elevated: true });
+  await expect(twitch.setElevated(false)).resolves.toMatchObject({ elevated: false });
+  expect(auth.setElevated.mock.calls).toEqual([[true], [false]]);
+  auth.setElevated.mockRejectedValueOnce(new Error("private detail"));
+  await expect(twitch.setElevated(true)).resolves.toMatchObject({ elevated: false });
+});
+
+it("tells EventSub the account's access and the channels it moderates while the opt-in is on", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  onTestFinished(() => vi.useRealTimers());
+  const flush = () => new Promise((done) => setImmediate(done));
+  const auth = controlledAuth();
+  const transport = controlledEventSub();
+  const moderatedChannels = vi.fn(async () => ["301", "302"]);
+  const { main, app } = await fixture({
+    twitchServices: {
+      createAuth: auth.createAuth,
+      createEventSub: transport.createEventSub,
+      createHelix: () => ({ moderatedChannels, streams: async () => new Map() }),
+    },
+  });
+  const access = (accountId, elevated, ...moderated) => [{ accountId, elevated, moderated: new Set(moderated) }];
+  const calls = (target) => target.setAccess.mock.calls;
+
+  // Access is applied before rooms when the transport is created, and plain sign-in asks for no moderated list.
+  await main.twitch.setRooms(["201"]);
+  auth.setAccount(account);
+  await flush();
+  const [first] = transport.transports;
+  expect(calls(first)).toEqual([access(account.id, false)]);
+  expect(first.setAccess.mock.invocationCallOrder[0]).toBeLessThan(first.setRooms.mock.invocationCallOrder[0]);
+  expect(moderatedChannels).not.toHaveBeenCalled();
+
+  // Opting in applies elevated access now and the moderated channels once Helix answers.
+  auth.change({ elevated: true });
+  expect(calls(first).at(-1)).toEqual(access(account.id, true));
+  await flush();
+  expect(moderatedChannels).toHaveBeenCalledTimes(1);
+  expect(calls(first).at(-1)).toEqual(access(account.id, true, "301", "302"));
+
+  // The list is refreshed every 15 minutes; a failed refresh means no moderated channels.
+  moderatedChannels.mockResolvedValueOnce(["303"]);
+  await vi.advanceTimersByTimeAsync(15 * 60_000);
+  expect(calls(first).at(-1)).toEqual(access(account.id, true, "303"));
+  moderatedChannels.mockRejectedValueOnce(new Error("private detail"));
+  await vi.advanceTimersByTimeAsync(15 * 60_000);
+  expect(moderatedChannels).toHaveBeenCalledTimes(3);
+  expect(calls(first).at(-1)).toEqual(access(account.id, true));
+
+  // Every status change re-applies access, and opting out stops refreshing and drops the list.
+  await vi.advanceTimersByTimeAsync(15 * 60_000);
+  expect(calls(first).at(-1)).toEqual(access(account.id, true, "301", "302"));
+  auth.change({ elevated: false });
+  expect(calls(first).at(-1)).toEqual(access(account.id, false));
+  await vi.advanceTimersByTimeAsync(30 * 60_000);
+  expect(moderatedChannels).toHaveBeenCalledTimes(4);
+
+  // Opting in again refreshes immediately; access reaches a transport created later too.
+  await main.twitch.setRooms([]);
+  auth.change({ elevated: true });
+  await flush();
+  expect(moderatedChannels).toHaveBeenCalledTimes(5);
+  expect(transport.transports).toHaveLength(1);
+  await main.twitch.setRooms(["202"]);
+  expect(transport.transports).toHaveLength(1);
+  auth.logout();
+  expect(calls(first).at(-1)).toEqual(access(account.id, true, "301", "302"));
+  await vi.advanceTimersByTimeAsync(30 * 60_000);
+  expect(moderatedChannels).toHaveBeenCalledTimes(5);
+
+  // Never refresh after shutdown.
+  auth.setAccount(account);
+  auth.change({ elevated: true });
+  await flush();
+  const asked = moderatedChannels.mock.calls.length;
+  app.emit("before-quit");
+  await vi.advanceTimersByTimeAsync(45 * 60_000);
+  expect(moderatedChannels).toHaveBeenCalledTimes(asked);
+});
+
+it("ignores a moderated-channel list that arrives after the account changed", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  onTestFinished(() => vi.useRealTimers());
+  const flush = () => new Promise((done) => setImmediate(done));
+  const auth = controlledAuth();
+  const transport = controlledEventSub();
+  let release;
+  const moderatedChannels = vi
+    .fn()
+    .mockImplementationOnce(() => new Promise((done) => (release = done)))
+    .mockResolvedValue(["999"]);
+  const { main } = await fixture({
+    twitchServices: {
+      createAuth: auth.createAuth,
+      createEventSub: transport.createEventSub,
+      createHelix: () => ({ moderatedChannels, streams: async () => new Map() }),
+    },
+  });
+  await main.twitch.setRooms(["201"]);
+  auth.change({ account, elevated: true });
+  const [old] = transport.transports;
+  expect(moderatedChannels).toHaveBeenCalledTimes(1);
+
+  auth.change({ account: replacement });
+  await flush();
+  const current = transport.transports.at(-1);
+  expect(current).not.toBe(old);
+  expect(moderatedChannels).toHaveBeenCalledTimes(2);
+  expect(current.setAccess.mock.calls.at(-1)).toEqual([
+    { accountId: replacement.id, elevated: true, moderated: new Set(["999"]) },
+  ]);
+
+  release(["301"]);
+  await flush();
+  const applied = [...old.setAccess.mock.calls, ...current.setAccess.mock.calls];
+  expect(applied.some(([{ moderated }]) => moderated.has("301"))).toBe(false);
+  expect(current.setAccess.mock.calls.at(-1)).toEqual([
+    { accountId: replacement.id, elevated: true, moderated: new Set(["999"]) },
+  ]);
 });
 
 it("does not contact Twitch on Kick-only startup or signed-out chat requests", async () => {

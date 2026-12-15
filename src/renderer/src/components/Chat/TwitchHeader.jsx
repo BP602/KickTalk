@@ -6,6 +6,7 @@ import ChattersButton from "./ChattersButton";
 import PlatformLogo, { PLATFORM_NAMES, channelUrl } from "./PlatformLogo";
 import StreamTitle from "./StreamTitle";
 import { useStreamlink } from "./hooks/useStreamlink";
+import { useTwitchEventCards } from "./hooks/useTwitchEventCards";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../Shared/ContextMenu";
 
 const STATUS_LABELS = {
@@ -65,7 +66,8 @@ export const PlatformStatuses = ({ kickRoomId, kickChannel, twitchRoomId, twitch
 );
 
 // A Twitch-only room's header, laid out like the Kick header (StreamerInfo): name and connection, title, actions.
-const TwitchHeader = ({ twitchRoom, showCloseButton, closeLabel = "Close split pane", onClose }) => {
+const TwitchHeader = ({ twitchRoom, settings, showCloseButton, closeLabel = "Close split pane", onClose }) => {
+  const { buttons, cards } = useTwitchEventCards(twitchRoom, settings);
   const name = twitchRoom.displayName || twitchRoom.username;
   const live = twitchRoom.live !== false;
   const login = twitchRoom.slug || twitchRoom.username;
@@ -89,6 +91,7 @@ const TwitchHeader = ({ twitchRoom, showCloseButton, closeLabel = "Close split p
           </div>
           <div className="chatStreamerInfoActions">
             <ChattersButton twitchRoom={twitchRoom} />
+            {buttons}
             {showCloseButton && (
               <IconButton
                 kind="ghost"
@@ -110,6 +113,7 @@ const TwitchHeader = ({ twitchRoom, showCloseButton, closeLabel = "Close split p
         )}
         {showCloseButton && <ContextMenuItem onSelect={onClose}>Close Pane</ContextMenuItem>}
       </ContextMenuContent>
+      {cards && <div className="chatOverlays">{cards}</div>}
     </ContextMenu>
   );
 };

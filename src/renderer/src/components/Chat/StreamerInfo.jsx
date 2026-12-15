@@ -5,6 +5,7 @@ import useChatStore from "../../providers/ChatProvider";
 import ChattersButton from "./ChattersButton";
 import { useViewerCount } from "./hooks/useViewerCount";
 import { useStreamlink } from "./hooks/useStreamlink";
+import { useTwitchEventCards } from "./hooks/useTwitchEventCards";
 import { ChartBarHorizontalIcon, CoinsIcon, PushPinIcon, Sword, XIcon } from "@phosphor-icons/react";
 import Pin from "./Pin";
 import Poll from "./Poll";
@@ -46,6 +47,7 @@ const StreamerInfo = memo(
     const hidePrediction = useCallback(() => setShowPrediction(false), []);
     const [showStreamerCard, setShowStreamerCard] = useState(false);
     const streamlink = useStreamlink();
+    const twitchEvents = useTwitchEventCards(twitchRoom, settings);
 
     const refresh7TVEmotes = useChatStore((state) => state.refresh7TVEmotes);
     const refreshKickEmotes = useChatStore((state) => state.refreshKickEmotes);
@@ -188,6 +190,8 @@ const StreamerInfo = memo(
                 kickViewers={viewers}
               />
 
+              {twitchEvents.buttons}
+
               {showsPrediction && (
                 <IconButton
                   kind="ghost"
@@ -283,6 +287,7 @@ const StreamerInfo = memo(
         </ContextMenuContent>
 
         <div className="chatOverlays">
+          {twitchEvents.cards}
           {showsPrediction && (
             <Predictions
               key={predictionDetails.shownAt}

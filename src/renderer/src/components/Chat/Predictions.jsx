@@ -14,8 +14,8 @@ const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumF
 const pointsLabel = (points) => `${compact.format(points)} ${points === 1 ? "point" : "points"}`;
 const formatRemaining = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
-// The room's current Kick channel-points prediction, from the store's handlePredictionUpdate.
-const Predictions = memo(({ predictionDetails, chatroomId, slug, open, onHide }) => {
+// Kick predictions accept bets; Twitch updates are display-only.
+const Predictions = memo(({ predictionDetails, chatroomId, slug, open, onHide, readOnly = false }) => {
   const refreshPrediction = useChatStore((state) => state.refreshPrediction);
   const recordPredictionVote = useChatStore((state) => state.recordPredictionVote);
 
@@ -29,7 +29,8 @@ const Predictions = memo(({ predictionDetails, chatroomId, slug, open, onHide })
 
   const { prediction, userVote } = predictionDetails;
   const { title, outcomes, state, duration } = prediction;
-  const endsAt = Date.parse(prediction.created_at) + duration * 1000;
+  const endsAt = prediction.endsAt ?? (Date.parse(prediction.created_at) + duration * 1000);
+  const Option = readOnly ? "div" : "button";
   const secondsLeft = state === "ACTIVE" ? Math.max(0, Math.ceil((endsAt - now) / 1000)) : 0;
   const betting = secondsLeft > 0;
   const resolved = state === "RESOLVED";
@@ -43,13 +44,13 @@ const Predictions = memo(({ predictionDetails, chatroomId, slug, open, onHide })
   }, [betting]);
 
   useEffect(() => {
-    if (!slug || resolved) return undefined;
+    if (readOnly || !slug || resolved) return undefined;
     const timer = setInterval(() => refreshPrediction(chatroomId, slug), REFRESH_MS);
     return () => clearInterval(timer);
-  }, [chatroomId, slug, resolved, refreshPrediction]);
+  }, [chatroomId, slug, resolved, refreshPrediction, readOnly]);
 
   useEffect(() => {
-    if (!slug || !betting) return undefined;
+    if (readOnly || !slug || !betting) return undefined;
     let current = true;
     window.app.kick
       .getChannelPoints(slug)
@@ -61,12 +62,12 @@ const Predictions = memo(({ predictionDetails, chatroomId, slug, open, onHide })
     return () => {
       current = false;
     };
-  }, [slug, betting]);
+  }, [slug, betting, readOnly]);
 
   const points = Number(amount);
   const maxBet = balance === null ? MAX_BET : Math.min(MAX_BET, balance);
   const amountValid = amount !== "" && Number.isInteger(points) && points >= MIN_BET && points <= maxBet;
-  const canBet = betting && !pending && chosen !== null && amountValid;
+  const canBet = !readOnly && betting && !pending && chosen !== null && amountValid;
 
   const submitBet = async () => {
     if (!canBet) return;
@@ -91,9 +92,10 @@ const Predictions = memo(({ predictionDetails, chatroomId, slug, open, onHide })
 
   const total = outcomes.reduce((sum, outcome) => sum + outcome.total_vote_amount, 0);
   const winner = resolved ? outcomes.find((outcome) => outcome.id === prediction.winning_outcome_id) : undefined;
+  const finalStatus = state === "CANCELED" ? "Prediction canceled" : resolved ? "Prediction ended" : "Prediction locked";
   const status = betting
     ? `Prediction · ${formatRemaining(secondsLeft)} left · ${pointsLabel(total)}`
-    : `${resolved ? "Prediction ended" : "Prediction locked"} · ${pointsLabel(total)}`;
+    : `${finalStatus} · ${pointsLabel(total)}`;
 
   let result = null;
   if (winner && userVote) {
@@ -106,7 +108,7 @@ const Predictions = memo(({ predictionDetails, chatroomId, slug, open, onHide })
     <div className={clsx("prediction", open && "open", expanded && "expanded")}>
       <div className="pollHeader">
         <div className="pollHeaderInfo">
-          <h4>{status}</h4>
+          <h4>{readOnly && "Twitch "}{status}</h4>
           <span>{title}</span>
         </div>
         <div className="pollActions">
@@ -138,22 +140,24 @@ const Predictions = memo(({ predictionDetails, chatroomId, slug, open, onHide })
           <div className="pollOptions">
             {outcomes.map((outcome) => {
               const share = total === 0 ? 0 : (outcome.total_vote_amount / total) * 100;
-              const selectable = betting && pick === null && !pending;
+              const selectable = !readOnly && betting && pick === null && !pending;
               const isPick = pick === outcome.id;
               const isWinner = winner?.id === outcome.id;
               return (
-                <button
-                  type="button"
+                <Option
                   key={outcome.id}
-                  disabled={!selectable}
-                  aria-pressed={selectable ? selected === outcome.id : undefined}
+                  {...(!readOnly && {
+                    type: "button",
+                    disabled: !selectable,
+                    "aria-pressed": selectable ? selected === outcome.id : undefined,
+                    onClick: () => setSelected(outcome.id),
+                  })}
                   className={clsx(
                     "pollOption",
                     selectable && selected === outcome.id && "pollOptionSelected",
                     isPick && "pollOptionVoted",
                     isWinner && "pollOptionWon",
-                  )}
-                  onClick={() => setSelected(outcome.id)}>
+                  )}>
                   <div className="pollOptionBar">
                     <div className="pollOptionBarFill" style={{ width: `${share}%` }} />
                   </div>
@@ -172,12 +176,12 @@ const Predictions = memo(({ predictionDetails, chatroomId, slug, open, onHide })
                       {Number.isFinite(outcome.return_rate) && ` · 1:${Number(outcome.return_rate.toFixed(1))}`}
                     </span>
                   </div>
-                </button>
+                </Option>
               );
             })}
           </div>
 
-          {betting && (
+          {!readOnly && betting && (
             <div className="pollFooter predictionBet">
               <TextInput
                 id={`prediction-points-${chatroomId}`}

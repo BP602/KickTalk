@@ -140,8 +140,22 @@ const normalizePaintEntry = (paint) => {
   return buildPaintFromData(paint);
 };
 
+const kickNameKey = (username) => `kick-name:${username.replaceAll("-", "_").toLowerCase()}`;
+
+function connectionKeys(connections) {
+  const keys = [];
+  for (const { platform, id, username } of connections) {
+    if (platform !== "KICK" && platform !== "TWITCH") continue;
+    if (id) keys.push(`${platform.toLowerCase()}:${id}`);
+    if (platform === "KICK" && username) keys.push(kickNameKey(username));
+  }
+  return keys;
+}
+
 const useCosmeticsStore = create((set, get) => ({
-  userStyles: {},
+  // Entitlements belong to the 7TV identity; each platform's sender ID is an alias.
+  userStyles: new Map(),
+  styleUsers: new Map(),
   globalCosmetics: {
     badges: [],
     paints: [],
@@ -151,217 +165,103 @@ const useCosmeticsStore = create((set, get) => ({
     paintMap: new Map(),
   },
 
-  addUserStyle: async (username, body) => {
-    if (!body?.object?.user?.style) return;
-    const transformedUsername = username.toLowerCase();
-    const userStyle = body.object.user;
+  applyEntitlement: (body, action) => {
+    const { user, kind, ref_id: assetId } = body?.object || {};
+    const field = kind === "BADGE" ? "badgeId" : kind === "PAINT" ? "paintId" : null;
+    if (!field || !assetId || !user?.id) return;
+    const deleting = action === "delete";
 
     set((state) => {
-      const currentStyle = state.userStyles[transformedUsername] || {};
-      if (currentStyle.badgeId === body.object.user.style.badge_id && currentStyle.paintId === body.object.user.style.paint_id)
-        return state;
+      const current = state.userStyles.get(user.id);
+      if (deleting && current?.[field] !== assetId) return state;
 
-      return {
-        userStyles: {
-          ...state.userStyles,
-          [transformedUsername]: {
-            badgeId: userStyle.style.badge_id,
-            paintId: userStyle.style.paint_id,
-            color: userStyle.style.color,
-            kickConnection: userStyle.connections?.find((c) => c.type === "KICK"),
-            entitlement: body,
-            userId: userStyle.id,
-            username: userStyle.username,
-            updatedAt: new Date().toISOString(),
-          },
-        },
+      let styleUsers = state.styleUsers;
+      const newAliases = deleting ? [] : connectionKeys(user.connections || [])
+        .filter((key) => styleUsers.get(key) !== user.id);
+      if (!deleting && current?.[field] === assetId && !newAliases.length) return state;
+      if (!current && !newAliases.length) return state;
+
+      const next = {
+        ...current,
+        [field]: deleting ? null : assetId,
+        aliases: newAliases.length ? [...(current?.aliases || []), ...newAliases] : current.aliases,
       };
-    });
-  },
-
-  removeUserStyle: (username, body) => {
-    if (!username) return;
-    const transformedUsername = username.toLowerCase();
-    const refId = body?.object?.ref_id;
-    const kind = body?.object?.kind;
-
-    if (!refId || !kind) return;
-
-    set((state) => {
-      const currentStyle = state.userStyles[transformedUsername];
-      if (!currentStyle) return state;
-
-      // Remove by kind and ref_id
-      let updatedStyle = { ...currentStyle };
-      let hasChanges = false;
-
-      if (kind === "BADGE" && currentStyle.badgeId === refId) {
-        updatedStyle.badgeId = null;
-        hasChanges = true;
-      } else if (kind === "PAINT" && currentStyle.paintId === refId) {
-        updatedStyle.paintId = null;
-        hasChanges = true;
-      }
-
-      if (!hasChanges) return state;
-
-      // If both badge and paint are removed, remove the entire user style entry
-      if (!updatedStyle.badgeId && !updatedStyle.paintId) {
-        const { [transformedUsername]: removed, ...restUserStyles } = state.userStyles;
-        return { userStyles: restUserStyles };
-      }
-
-      return {
-        userStyles: {
-          ...state.userStyles,
-          [transformedUsername]: {
-            ...updatedStyle,
-            updatedAt: new Date().toISOString(),
-          },
-        },
-      };
-    });
-  },
-
-  getUserStyle: (username) => {
-    if (!username) return null;
-    const transformedUsername = username.toLowerCase();
-    const userStyle = get().userStyles[transformedUsername];
-
-    if (!userStyle?.badgeId && !userStyle?.paintId) return null;
-
-    const { badgeMap, paintMap } = get().cosmeticsLookup;
-    const badge = userStyle.badgeId ? badgeMap.get(userStyle.badgeId) : null;
-    const paint = userStyle.paintId ? paintMap.get(userStyle.paintId) : null;
-
-    return {
-      badge,
-      paint,
-      color: userStyle.color,
-      username: userStyle.username,
-    };
-  },
-
-  addCosmetic: (body) => {
-    // Handle individual cosmetic.create events with raw 7TV structure
-    // body = { object: { kind: "BADGE"|"PAINT"|"AVATAR", data: {...} } }
-    if (!body?.object) return;
-
-    const { object } = body;
-    const kind = object.kind;
-
-    // Skip cosmetics that have a user (those are entitlements, not global cosmetics)
-    if (object.user) return;
-
-    set((state) => {
-      const newBadges = [...state.globalCosmetics.badges];
-      const newPaints = [...state.globalCosmetics.paints];
-      const newBadgeMap = new Map(state.cosmeticsLookup.badgeMap);
-      const newPaintMap = new Map(state.cosmeticsLookup.paintMap);
-
-      if (kind === "BADGE") {
-        const data = object.data;
-        const badge = buildBadgeFromData(data);
-        if (!badge) return state;
-
-        // Skip if already exists
-        if (newBadgeMap.has(badge.id)) return state;
-
-        newBadges.push(badge);
-        newBadgeMap.set(badge.id, badge);
-      } else if (kind === "PAINT") {
-        const paint = buildPaintFromData(object.data);
-        if (!paint) return state;
-
-        // Skip if already exists
-        if (newPaintMap.has(paint.id)) return state;
-
-        newPaints.push(paint);
-        newPaintMap.set(paint.id, paint);
+      const userStyles = new Map(state.userStyles);
+      if (!next.badgeId && !next.paintId) {
+        userStyles.delete(user.id);
+        styleUsers = new Map(styleUsers);
+        for (const key of next.aliases) {
+          if (styleUsers.get(key) === user.id) styleUsers.delete(key);
+        }
       } else {
-        // Log unhandled cosmetic kinds (e.g., AVATAR) to telemetry
-        const span = startSpan('seventv.unhandled_cosmetic_create');
-        span?.setAttributes?.({
-          'cosmetic.kind': kind || 'unknown',
-          'cosmetic.id': object.data?.id || 'unknown',
-          'cosmetic.has_user': !!object.user
-        });
-        span?.end?.();
+        userStyles.set(user.id, next);
+        if (newAliases.length) {
+          styleUsers = new Map(styleUsers);
+          for (const key of newAliases) styleUsers.set(key, user.id);
+        }
       }
-
-      return {
-        globalCosmetics: {
-          badges: newBadges,
-          paints: newPaints,
-        },
-        cosmeticsLookup: {
-          badgeMap: newBadgeMap,
-          paintMap: newPaintMap,
-        },
-      };
+      return { userStyles, styleUsers };
     });
   },
 
-  removeCosmetic: (body) => {
-    // Handle individual cosmetic.delete events with raw 7TV structure
-    // body = { object: { kind: "BADGE"|"PAINT"|"AVATAR", data: {...} } }
-    if (!body?.object) return;
+  getUserStyle: (username, userId) => {
+    const { getPlatformUserStyle } = get();
+    return (userId ? getPlatformUserStyle(`kick:${userId}`) : null)
+      ?? (username ? getPlatformUserStyle(kickNameKey(username)) : null);
+  },
 
-    const { object } = body;
-    const kind = object.kind;
+  getPlatformUserStyle: (key) => {
+    const { userStyles, styleUsers, cosmeticsLookup: { badgeMap, paintMap } } = get();
+    const userStyle = userStyles.get(styleUsers.get(key));
+    if (!userStyle) return null;
+    const badge = badgeMap.get(userStyle.badgeId);
+    const paint = paintMap.get(userStyle.paintId);
+    return badge || paint ? { badge, paint } : null;
+  },
 
-    // Skip cosmetics that have a user (those are entitlements, not global cosmetics)
-    if (object.user) return;
+  addCosmetic: (body) => get().applyCosmetic(body, "create"),
+  removeCosmetic: (body) => get().applyCosmetic(body, "delete"),
 
+  applyCosmetic: (body, action) => {
+    const object = body?.object;
+    if (!object || object.user) return;
+
+    const { kind, data } = object;
+    const id = normalizeCosmeticId(data?.id, data?.ref_id);
+    if (kind !== "BADGE" && kind !== "PAINT") {
+      const span = startSpan(`seventv.unhandled_cosmetic_${action}`);
+      span?.setAttributes?.({
+        'cosmetic.kind': kind || 'unknown',
+        'cosmetic.id': id || 'unknown',
+        'cosmetic.has_user': false,
+      });
+      span?.end?.();
+      return;
+    }
+    if (!id) return;
+
+    const creating = action === "create";
+    const mapName = kind === "BADGE" ? "badgeMap" : "paintMap";
+    const listName = kind === "BADGE" ? "badges" : "paints";
     set((state) => {
-      const data = object.data;
-      const cosmeticId = normalizeCosmeticId(data?.id, data?.ref_id);
+      const current = state.cosmeticsLookup[mapName];
+      if (current.has(id) === creating) return state;
 
-      if (!cosmeticId) return state;
-
-      if (kind === "BADGE") {
-        const newBadgeMap = new Map(state.cosmeticsLookup.badgeMap);
-        newBadgeMap.delete(cosmeticId);
-
-        const newBadges = state.globalCosmetics.badges.filter(b => b.id !== cosmeticId);
-
-        return {
-          globalCosmetics: {
-            badges: newBadges,
-            paints: state.globalCosmetics.paints,
-          },
-          cosmeticsLookup: {
-            badgeMap: newBadgeMap,
-            paintMap: state.cosmeticsLookup.paintMap,
-          },
-        };
-      } else if (kind === "PAINT") {
-        const newPaintMap = new Map(state.cosmeticsLookup.paintMap);
-        newPaintMap.delete(cosmeticId);
-
-        const newPaints = state.globalCosmetics.paints.filter(p => p.id !== cosmeticId);
-
-        return {
-          globalCosmetics: {
-            badges: state.globalCosmetics.badges,
-            paints: newPaints,
-          },
-          cosmeticsLookup: {
-            badgeMap: state.cosmeticsLookup.badgeMap,
-            paintMap: newPaintMap,
-          },
-        };
+      const map = new Map(current);
+      const oldList = state.globalCosmetics[listName];
+      let list;
+      if (creating) {
+        const asset = kind === "BADGE" ? buildBadgeFromData(data) : buildPaintFromData(data);
+        map.set(id, asset);
+        list = [...oldList, asset];
       } else {
-        // Log unhandled cosmetic kinds (e.g., AVATAR) to telemetry
-        const span = startSpan('seventv.unhandled_cosmetic_delete');
-        span?.setAttributes?.({
-          'cosmetic.kind': kind || 'unknown',
-          'cosmetic.id': cosmeticId || 'unknown',
-          'cosmetic.has_user': !!object.user
-        });
-        span?.end?.();
-        return state;
+        map.delete(id);
+        list = oldList.filter((item) => item.id !== id);
       }
+      return {
+        globalCosmetics: { ...state.globalCosmetics, [listName]: list },
+        cosmeticsLookup: { ...state.cosmeticsLookup, [mapName]: map },
+      };
     });
   },
 
@@ -405,23 +305,6 @@ const useCosmeticsStore = create((set, get) => ({
     });
   },
 
-  getUserBadge: (username) => {
-    const transformedUsername = username.toLowerCase();
-
-    const userStyle = get().userStyles[transformedUsername];
-    if (!userStyle?.badgeId) return null;
-
-    return get().cosmeticsLookup.badgeMap.get(userStyle.badgeId);
-  },
-
-  getUserPaint: (username) => {
-    const transformedUsername = username.toLowerCase();
-
-    const userStyle = get().userStyles[transformedUsername];
-    if (!userStyle?.paintId) return null;
-
-    return get().cosmeticsLookup.paintMap.get(userStyle.paintId);
-  },
 }));
 
 export default useCosmeticsStore;

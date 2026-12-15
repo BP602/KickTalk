@@ -60,6 +60,7 @@ async function boot({ rooms = [KICK, ORIGIN], account = null, snapshot, limit = 
     setRooms: vi.fn(async () => true),
     resolve: vi.fn(async () => null),
     badges: vi.fn(async () => ({})),
+    chatSettings: vi.fn(async () => null),
     retry: vi.fn(async () => true),
     send: vi.fn(async () => ({ ok: false, reason: "forbidden" })),
     history: vi.fn(async () => ({ ok: false, reason: "disabled" })),
@@ -82,14 +83,10 @@ async function boot({ rooms = [KICK, ORIGIN], account = null, snapshot, limit = 
   const publish = (payload) => {
     for (const callback of events) callback(payload);
   };
-  const notification = (room, type, event, timestamp = T1) =>
-    publish({
-      kind: "notification",
-      broadcasterId: room.broadcasterId,
-      type: `channel.chat.${type}`,
-      event,
-      timestamp,
-    });
+  const eventSub = (room, type, event, timestamp = T1, flags = {}) =>
+    publish({ kind: "notification", broadcasterId: room.broadcasterId, type, event, timestamp, ...flags });
+  const notification = (room, type, event, timestamp, flags) =>
+    eventSub(room, `channel.chat.${type}`, event, timestamp, flags);
   const message = (room, id, text, { author = ALICE, timestamp = T1, fragments = [], ...extra } = {}) =>
     notification(room, "message", { message_id: id, ...author, message: { text, fragments }, ...extra }, timestamp);
   const connection = (room, state, extra = {}) =>
@@ -103,6 +100,7 @@ async function boot({ rooms = [KICK, ORIGIN], account = null, snapshot, limit = 
     stop,
     login,
     publish,
+    eventSub,
     message,
     notification,
     connection,
@@ -499,14 +497,19 @@ describe("Twitch chat rows", () => {
     h.message(ORIGIN, "alice", "@viewer first");
     h.message(ORIGIN, "bob", "@viewer second", { author: BOB });
     h.message(DESTINATION, "unrelated", "@viewer elsewhere");
-    h.notification(ORIGIN, "clear_user_messages", { target_user_id: ALICE.chatter_user_id }, T2);
+    h.notification(ORIGIN, "clear_user_messages", {
+      target_user_id: ALICE.chatter_user_id, target_user_name: "Alice", target_user_login: "alice",
+    }, T2);
     h.message(ORIGIN, "late", "@viewer missed");
     h.message(ORIGIN, "after-clear", "new", { timestamp: T3 });
-    expect(h.rows().map(({ id }) => id)).toEqual(["bob", "after-clear"]);
+    expect(h.rows().map(({ content }) => content)).toEqual([
+      "@viewer second", "Alice's messages were removed by a moderator", "new",
+    ]);
     expect(h.mentions().map(({ message }) => message.id)).toEqual(["bob"]);
     expect(h.rows(DESTINATION).map(({ id }) => id)).toEqual(["unrelated"]);
     h.notification(ORIGIN, "clear", {}, T3);
-    expect(h.rows()).toEqual([]);
+    h.notification(ORIGIN, "message_delete", { message_id: "bob" }, T3);
+    expect(h.rows().map(({ content }) => content)).toEqual(["Chat was cleared by a moderator"]);
     expect(h.mentions()).toEqual([]);
 
     h.get().muteTwitchUser("twitch:13");
@@ -517,6 +520,185 @@ describe("Twitch chat rows", () => {
     h.login(ACCOUNT);
     h.message(DESTINATION, "unmuted", "hello", { timestamp: T3 });
     expect(h.rows(DESTINATION).map(({ id }) => id)).toEqual(["unmuted"]);
+  });
+});
+
+describe("Twitch EventSub coverage", () => {
+  it("hydrates chat modes at connect and after a gap, without rolling back live settings", async () => {
+    const h = await boot({ account: ACCOUNT });
+    const slow = { slow_mode: true, slow_mode_wait_time_seconds: 30 };
+    h.bridge.chatSettings.mockResolvedValueOnce(slow);
+    h.connection(ORIGIN, "connected");
+    await Promise.resolve();
+    expect(h.get().twitchChatSettings[ORIGIN.id]).toEqual(slow);
+    expect(h.rows()).toEqual([]);
+
+    const stale = deferred();
+    h.connection(ORIGIN, "reconnecting", { gap: true });
+    h.bridge.chatSettings.mockReturnValueOnce(stale.promise);
+    h.connection(ORIGIN, "connected");
+    const unique = { slow_mode: false, slow_mode_wait_time_seconds: null, unique_chat_mode: true };
+    h.eventSub(ORIGIN, "channel.chat_settings.update", unique);
+    stale.resolve(slow);
+    await Promise.resolve();
+    expect(h.bridge.chatSettings.mock.calls).toEqual([["42"], ["42"]]);
+    expect(h.get().twitchChatSettings[ORIGIN.id]).toEqual(unique);
+    expect(h.rows().every((row) => row.type === "system" && !row.notice)).toBe(true);
+  });
+
+  it("keeps typed moderation authoritative while still removing cleared chat messages", async () => {
+    const h = await boot({ account: ACCOUNT });
+    h.message(ORIGIN, "remove", "Removed message");
+    const target = { user_id: "13", user_name: "Alice", user_login: "alice" };
+    const moderation = (action, data) =>
+      h.eventSub(ORIGIN, "channel.moderate", {
+        action, moderator_user_name: "Moderator", source_broadcaster_user_login: "shared_room", [action]: data,
+      }, T2);
+
+    moderation("shared_chat_timeout", { ...target, expires_at: "2026-01-01T00:01:02Z", reason: "Spam" });
+    h.notification(ORIGIN, "clear_user_messages", {
+      target_user_id: "13", target_user_name: "Alice", target_user_login: "alice",
+    }, T2, { typedModeration: true });
+    moderation("clear");
+    moderation("delete", { message_id: "remove" });
+    moderation("shared_chat_delete", { message_id: "remove" });
+    moderation("followers", { follow_duration_minutes: 10 });
+    moderation("followersoff");
+    expect(h.rows()).toEqual([
+      expect.objectContaining({
+        notice: { type: "moderation", action: "timeout", shared: true },
+        sourceLogin: "shared_room",
+        content: expect.stringMatching(/^Moderator timed out Alice for .+Spam$/),
+      }),
+    ]);
+    moderation("ban", target);
+    moderation("unban", target);
+    moderation("shared_chat_untimeout", target);
+    moderation("warn", { ...target, chat_rules_cited: ["Be respectful"] });
+    expect(h.rows().slice(1).map(({ content }) => content)).toEqual([
+      "Moderator banned Alice", "Moderator unbanned Alice", "Moderator removed the timeout on Alice",
+      "Moderator warned Alice: Be respectful",
+    ]);
+  });
+
+  it.each([true, false])("joins an input redemption with its chat message (redemption first: %s)", async (first) => {
+    const h = await boot({ account: ACCOUNT });
+    const type = "channel.channel_points_custom_reward_redemption.add";
+    const reward = { id: "reward-id", title: "Ask a question", cost: 1000 };
+    const redemption = { id: "redemption-1", user_id: "13", user_name: "Alice", user_login: "alice", reward, user_input: "My question" };
+    h.message(ORIGIN, "unrelated", "Other question", { channel_points_custom_reward_id: reward.id });
+    if (first) h.eventSub(ORIGIN, type, redemption, T2);
+    h.message(ORIGIN, "points-chat", "My question", { timestamp: T2, channel_points_custom_reward_id: reward.id });
+    if (!first) h.eventSub(ORIGIN, type, redemption, T2);
+    h.eventSub(ORIGIN, type, redemption, T2);
+    const standalone = { ...redemption, id: "redemption-2", user_input: "" };
+    h.eventSub(ORIGIN, type, standalone, T3);
+    h.eventSub(ORIGIN, type, standalone, T3);
+    expect(h.rows()[0].rewardTitle).toBeUndefined();
+    expect(h.rows()).toEqual([
+      expect.objectContaining({ id: "unrelated", rewardId: reward.id }),
+      expect.objectContaining({ id: "points-chat", rewardTitle: "Ask a question" }),
+      expect.objectContaining({ notice: { type: "reward" }, content: expect.stringContaining("Alice redeemed Ask a question") }),
+    ]);
+  });
+
+  it.each([true, false])("reconciles an AutoMod hold with a dropped send (hold first: %s)", async (first) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(T1));
+    const h = await boot({ account: ACCOUNT });
+    const reply = deferred();
+    h.bridge.send.mockReturnValueOnce(reply.promise);
+    const result = h.get().sendTwitch(ORIGIN.id, "Review me");
+    const event = {
+      user_id: ACCOUNT.id, user_login: ACCOUNT.login, user_name: "Viewer", message_id: "held",
+      message: { text: "Review me", fragments: [{ type: "text", text: "Review me" }] },
+    };
+    if (first) h.notification(ORIGIN, "user_message_hold", event, T2);
+    reply.resolve({ ok: false, reason: "dropped" });
+    await result;
+    if (!first) h.notification(ORIGIN, "user_message_hold", event, T2);
+    expect(h.rows()).toEqual([expect.objectContaining({ notice: expect.objectContaining({ text: "Review me" }) })]);
+    h.notification(ORIGIN, "user_message_update", { ...event, status: "denied" }, T3);
+    h.notification(ORIGIN, "user_message_hold", event, T2);
+    expect(h.rows()).toEqual([expect.objectContaining({ content: "Your message was denied by a moderator" })]);
+    h.notification(ORIGIN, "user_message_update", { ...event, message_id: "expired", status: "invalid" }, T3);
+    expect(h.rows()[1].content).toBe("Your held message expired");
+  });
+
+  it.each([true, false])("shows the approved message once (visible chat message first: %s)", async (first) => {
+    const h = await boot({ account: ACCOUNT });
+    const event = { user_id: ACCOUNT.id, user_login: ACCOUNT.login, message_id: "held", message: { text: "Review me", fragments: [] } };
+    h.notification(ORIGIN, "user_message_hold", event);
+    if (first) h.message(ORIGIN, "held", "Review me", { author: SELF, timestamp: T2 });
+    h.notification(ORIGIN, "user_message_update", { ...event, status: "approved" }, T2);
+    if (!first) h.message(ORIGIN, "held", "Review me", { author: SELF, timestamp: T2 });
+    expect(h.rows()).toEqual([expect.objectContaining({ id: "held", content: "Review me" })]);
+  });
+
+  it("announces hype-train milestones rather than progress ticks, and only meaningful charity and goal updates", async () => {
+    const h = await boot({ account: ACCOUNT });
+    const hype = (phase, level, progress = 0) => h.eventSub(ORIGIN, `channel.hype_train.${phase}`, { id: "train", level, progress });
+    hype("begin", 1);
+    hype("progress", 1, 200);
+    hype("progress", 2);
+    hype("progress", 2, 500);
+    hype("end", 2);
+    const goal = (phase, amount) => h.eventSub(ORIGIN, `channel.goal.${phase}`, {
+      id: "goal", description: "Subs", current_amount: amount, target_amount: 10, is_achieved: amount >= 10,
+    });
+    goal("begin", 1);
+    goal("progress", 1);
+    goal("progress", 5);
+    goal("end", 10);
+    const charity = (phase, details) => h.eventSub(ORIGIN, `channel.charity_campaign.${phase}`, {
+      id: "campaign", charity_name: "Test Fund", ...details,
+    });
+    const amount = { value: 2500, decimal_places: 2, currency: "USD" };
+    charity("start");
+    charity("progress", { current_amount: amount });
+    charity("donate", { id: "donation", user_name: "Alice", amount });
+    charity("donate", { id: "donation", user_name: "Alice", amount });
+    charity("stop", { current_amount: amount });
+    h.eventSub(ORIGIN, "channel.ad_break.begin", { duration_seconds: 30, is_automatic: true });
+    h.eventSub(ORIGIN, "channel.shoutout.create", { to_broadcaster_user_name: "Bob" });
+    h.eventSub(ORIGIN, "channel.shoutout.receive", { from_broadcaster_user_name: "Bob" });
+    expect(h.rows().map(({ content }) => content)).toEqual([
+      "Hype Train started at level 1", "Hype Train reached level 2", "Hype Train ended at level 2",
+      "Subs started · 1 / 10", "Subs progress · 5 / 10", "Subs reached · 10 / 10",
+      "Charity campaign started for Test Fund", expect.stringMatching(/^Alice donated .+25.+ to Test Fund$/),
+      expect.stringContaining("raised"), expect.stringMatching(/^Scheduled ad break started/),
+      "Shoutout sent to Bob", "Shoutout received from Bob",
+    ]);
+  });
+
+  it("keeps the final poll and prediction results before clearing them, even if a poll is archived", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T1));
+    const h = await boot({ account: ACCOUNT });
+    const getRoom = () => h.get().chatrooms.find(({ id }) => id === ORIGIN.id);
+    const poll = { id: "poll", title: "Choose", choices: [{ id: "yes", title: "Yes" }], started_at: T1, ends_at: T3 };
+    const prediction = {
+      id: "prediction", title: "Will it happen?", outcomes: [{ id: "yes", title: "Yes", channel_points: 500 }],
+      started_at: T1, locks_at: T3,
+    };
+    h.eventSub(ORIGIN, "channel.poll.begin", poll);
+    h.eventSub(ORIGIN, "channel.prediction.begin", prediction);
+    expect(getRoom().pollDetails.options).toEqual([{ id: "yes", label: "Yes", votes: 0 }]);
+    expect(getRoom().predictionDetails.prediction.state).toBe("ACTIVE");
+    h.eventSub(ORIGIN, "channel.prediction.lock", prediction, T2);
+    expect(getRoom().predictionDetails.prediction.state).toBe("LOCKED");
+
+    h.eventSub(ORIGIN, "channel.poll.end", { ...poll, status: "completed", choices: [{ id: "yes", title: "Yes", votes: 12 }] }, T3);
+    h.eventSub(ORIGIN, "channel.poll.end", { ...poll, status: "archived" }, T3);
+    h.eventSub(ORIGIN, "channel.prediction.end", { ...prediction, status: "resolved", winning_outcome_id: "yes" }, T3);
+    expect(getRoom().pollDetails).toMatchObject({ finished: true, options: [{ votes: 12 }] });
+    expect(getRoom().predictionDetails.prediction).toMatchObject({ state: "RESOLVED", winning_outcome_id: "yes" });
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(getRoom().pollDetails).not.toBeNull();
+    expect(getRoom().predictionDetails).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(getRoom()).toMatchObject({ pollDetails: null, predictionDetails: null });
+    expect(h.bridge.setRooms.mock.lastCall).toEqual([["42"]]);
   });
 });
 

@@ -13,6 +13,8 @@ Using the app contacts the services that provide the chat you open. These reques
 - Recent Messages (recent-messages.robotty.de), only when you turn on **Load Twitch chat history** in **Settings > Accounts** (off by default): recent chat for the Twitch channels you open, and the messages missed while Twitch chat reconnects. The service receives the channel names and your IP address, never your Twitch credentials.
 - Streamlink, only when you enable it in Settings and launch a stream.
 
+**Streamer & moderator events** in **Settings > Accounts** is off by default. Turning it on asks Twitch for additional read permissions. While enabled, KickTalk asks Twitch which channels you moderate and subscribes to eligible events in your own channel and the channels you moderate. Turning it off stops those subscriptions without signing you out or revoking the grant on Twitch.
+
 Your Kick session is stored on your computer and sent only to Kick.
 
 Your Twitch credentials are stored on your computer, encrypted with the operating system's secure storage when available; otherwise they last only for the current session. They are sent only to Twitch and are never exposed to the app's windows. The app has no Twitch client secret. Signing out in **Settings > Accounts** removes the Twitch session. To switch Twitch accounts, sign out and then sign in with the other account. Local Twitch mutes are kept in memory and are cleared on sign-out, account changes, or restart. Mutes are not sent to Twitch.

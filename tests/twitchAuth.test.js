@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTwitchAuth } from "../src/main/services/twitch/auth.js";
+import { ELEVATED_SCOPES } from "../src/main/services/twitch/subscriptionTypes.js";
 
 // Model the HTTP listener lifecycle and drive its real request handler directly.
 // No ports, desktop browser, Twitch account, or external network are needed.
@@ -33,6 +34,7 @@ vi.mock("node:http", () => ({
 
 const REDIRECT = "http://localhost:17653/twitch/callback";
 const SCOPES = ["user:read:chat", "user:write:chat"];
+const GRANTED = [...SCOPES, ...ELEVATED_SCOPES];
 const HOUR = 60 * 60 * 1000;
 const clients = [];
 
@@ -166,7 +168,13 @@ afterEach(() => {
 describe("Twitch OAuth loopback", () => {
   it("does not contact Twitch or start a listener before opt-in", async () => {
     const { auth, fetch, openExternal } = fixture();
-    expect(await auth.start()).toEqual({ configured: true, account: null, pending: false, sessionOnly: false });
+    expect(await auth.start()).toEqual({
+      configured: true,
+      account: null,
+      pending: false,
+      elevated: false,
+      sessionOnly: false,
+    });
     await expect(auth.credentials()).rejects.toMatchObject({ code: "not_signed_in" });
     await auth.logout();
     expect(fetch).not.toHaveBeenCalled();
@@ -223,6 +231,7 @@ describe("Twitch OAuth loopback", () => {
       configured: true,
       account: { id: "123", login: "example" },
       pending: false,
+      elevated: false,
       sessionOnly: false,
     });
     expect(calls("token")).toHaveLength(1);
@@ -310,6 +319,210 @@ describe("Twitch OAuth loopback", () => {
     expect(calls("revoke").map(({ body }) => body.get("token"))).toEqual(["access-one"]);
     expect(calls("validate")).toHaveLength(0);
     expect(auth.status()).toMatchObject({ pending: false, account: null });
+  });
+});
+
+describe("Twitch elevated opt-in", () => {
+  // Twitch reports every requested scope the user granted; make validation report them all.
+  const granting = (scopes) => (fetch) =>
+    fetch.mockImplementation(async (url) => {
+      switch (new URL(url).pathname) {
+        case "/oauth2/token":
+          return response(tokens());
+        case "/oauth2/validate":
+          return response(identity({ scopes }));
+        default:
+          return response(null);
+      }
+    });
+
+  const scopeList = (params) => params.get("scope").split(" ");
+
+  it("only flags the opt-in once enabled, and enables without a browser when Twitch already granted the scopes", async () => {
+    const { auth, fetch, signIn, openExternal, statusChanges } = fixture();
+    granting(GRANTED)(fetch);
+    await signIn();
+    expect(auth.status().elevated).toBe(false);
+    expect(openExternal).toHaveBeenCalledTimes(1);
+
+    expect(await auth.setElevated(true)).toMatchObject({ elevated: true, pending: false, account: { id: "123" } });
+    expect(openExternal).toHaveBeenCalledTimes(1);
+    expect(http.servers).toHaveLength(1);
+    expect(statusChanges.at(-1).elevated).toBe(true);
+  });
+
+  it("restores the persisted opt-in after a restart once validation confirms the scopes", async () => {
+    const saved = storage();
+    const first = fixture(saved);
+    granting(GRANTED)(first.fetch);
+    await first.signIn();
+    await first.auth.setElevated(true);
+    first.auth.dispose();
+
+    const second = fixture(saved);
+    granting(GRANTED)(second.fetch);
+    expect(second.auth.status().elevated).toBe(false);
+    expect(await second.auth.start()).toMatchObject({ elevated: true, account: { id: "123" } });
+    expect(second.openExternal).not.toHaveBeenCalled();
+  });
+
+  it("reports the opt-in off, without signing out, when validation finds the elevated scopes missing", async () => {
+    const saved = storage();
+    const first = fixture(saved);
+    granting(GRANTED)(first.fetch);
+    await first.signIn();
+    await first.auth.setElevated(true);
+    first.auth.dispose();
+
+    const second = fixture(saved);
+    granting(SCOPES)(second.fetch);
+    const started = await second.auth.start();
+    expect(started).toMatchObject({ elevated: false, account: { id: "123" }, pending: false });
+    expect(started).not.toHaveProperty("error");
+    expect(saved.values.size).toBe(1);
+    await expect(second.auth.credentials()).resolves.toMatchObject({ userId: "123" });
+  });
+
+  it("starts a consent flow with the elevated scopes when Twitch has not granted them, and only then", async () => {
+    const { auth, fetch, begin, openExternal, whenStatus } = fixture();
+    const plain = await begin();
+    expect(scopeList(plain)).toEqual(SCOPES);
+    expect(plain.get("force_verify")).toBeNull();
+    dispatch({ state: plain.get("state"), code: "callback-code" });
+    await whenStatus((status) => status.account !== null);
+
+    expect(await auth.setElevated(true)).toMatchObject({ pending: true, elevated: false });
+    const upgrade = new URL(openExternal.mock.lastCall[0]).searchParams;
+    expect(scopeList(upgrade)).toEqual([...SCOPES, ...ELEVATED_SCOPES]);
+    expect(upgrade.get("force_verify")).toBe("true");
+    expect(upgrade.get("code_challenge_method")).toBe("S256");
+
+    granting(GRANTED)(fetch);
+    dispatch({ state: upgrade.get("state"), code: "upgrade-code" });
+    expect(await whenStatus((status) => status.elevated)).toMatchObject({
+      account: { id: "123", login: "example" },
+      pending: false,
+      elevated: true,
+    });
+
+    // While the opt-in is on, signing in again keeps asking for the elevated scopes.
+    await auth.login();
+    expect(scopeList(new URL(openExternal.mock.lastCall[0]).searchParams)).toEqual([...SCOPES, ...ELEVATED_SCOPES]);
+    auth.cancel();
+
+    // Logging out ends the session and its opt-in; the next plain sign-in asks for the base scopes only.
+    await auth.logout();
+    await auth.login();
+    expect(scopeList(new URL(openExternal.mock.lastCall[0]).searchParams)).toEqual(SCOPES);
+  });
+
+  it("reports a denied or failed upgrade like a login failure and leaves the session and opt-in unchanged", async () => {
+    const { auth, fetch, signIn, begin, openExternal, whenStatus, values } = fixture();
+    granting(SCOPES)(fetch);
+    await signIn();
+    const before = values.get("session");
+
+    await auth.setElevated(true);
+    const upgrade = new URL(openExternal.mock.lastCall[0]).searchParams;
+    dispatch({ state: upgrade.get("state"), error: "access_denied" });
+    expect(await whenStatus((status) => status.error === "denied")).toMatchObject({
+      account: { id: "123" },
+      pending: false,
+      elevated: false,
+    });
+    expect(values.get("session")).toBe(before);
+    await expect(auth.credentials()).resolves.toMatchObject({ accessToken: "access-one" });
+
+    // The failed upgrade was not remembered: a normal sign-in still asks for the base scopes only.
+    expect(scopeList(await begin())).toEqual(SCOPES);
+  });
+
+  it("requires a verified account before it starts an upgrade", async () => {
+    const saved = storage();
+    const first = fixture(saved);
+    expect(await first.auth.setElevated(true)).toMatchObject({
+      account: null,
+      pending: false,
+      elevated: false,
+      error: "not_signed_in",
+    });
+    expect(first.openExternal).not.toHaveBeenCalled();
+    await first.signIn();
+    first.auth.dispose();
+
+    const second = fixture(saved);
+    const validation = deferred();
+    second.fetch.mockReturnValueOnce(validation.promise);
+    const restoring = second.auth.start();
+    expect(await second.auth.setElevated(true)).toMatchObject({
+      account: null,
+      pending: false,
+      elevated: false,
+      error: "not_signed_in",
+    });
+    expect(second.openExternal).not.toHaveBeenCalled();
+    validation.resolve(response(identity()));
+    expect(await restoring).toMatchObject({ account: { id: "123" }, elevated: false });
+  });
+
+  it.each([
+    ["a different Twitch account", identity({ user_id: "456", scopes: GRANTED }), "upgrade", "account_mismatch"],
+    ["only the base scopes", identity(), "upgrade", "elevated_scope_missing"],
+    ["the current token with only base scopes", identity(), "one", "elevated_scope_missing"],
+  ])("preserves the original verified session when an upgrade returns %s", async (_, granted, suffix, reason) => {
+    const { auth, fetch, signIn, openExternal, whenStatus, calls, values } = fixture();
+    await signIn();
+    const before = values.get("session");
+    expect(await auth.setElevated(true)).toMatchObject({ pending: true });
+
+    fetch.mockResolvedValueOnce(response(tokens(suffix))).mockResolvedValueOnce(response(granted));
+    const upgrade = new URL(openExternal.mock.lastCall[0]).searchParams;
+    dispatch({ state: upgrade.get("state"), code: "upgrade-code" });
+    expect(await whenStatus((status) => !status.pending)).toMatchObject({
+      account: { id: "123" },
+      elevated: false,
+      error: reason,
+    });
+    expect(values.get("session")).toBe(before);
+    await expect(auth.credentials()).resolves.toMatchObject({ accessToken: "access-one", userId: "123" });
+    expect(calls("revoke").map(({ body }) => body.get("token"))).toEqual(suffix === "one" ? [] : ["access-upgrade"]);
+  });
+
+  it("does not turn the opt-in on when the upgrade's code exchange fails", async () => {
+    const { auth, fetch, signIn, openExternal, whenStatus } = fixture();
+    await signIn();
+    await auth.setElevated(true);
+    const upgrade = new URL(openExternal.mock.lastCall[0]).searchParams;
+    fetch.mockResolvedValueOnce(response(null, 400));
+    dispatch({ state: upgrade.get("state"), code: "bad-code" });
+    expect(await whenStatus((status) => status.error === "exchange_failed")).toMatchObject({
+      account: { id: "123" },
+      elevated: false,
+    });
+    await expect(auth.credentials()).resolves.toMatchObject({ accessToken: "access-one" });
+  });
+
+  it("disables the opt-in without contacting Twitch, persists the change, and cancels a pending upgrade", async () => {
+    const saved = storage();
+    const first = fixture(saved);
+    granting(GRANTED)(first.fetch);
+    await first.signIn();
+    await first.auth.setElevated(true);
+    const requests = first.fetch.mock.calls.length;
+    expect(await first.auth.setElevated(false)).toMatchObject({ elevated: false, account: { id: "123" } });
+    expect(first.fetch).toHaveBeenCalledTimes(requests);
+    first.auth.dispose();
+
+    const second = fixture(saved);
+    granting(GRANTED)(second.fetch);
+    expect(await second.auth.start()).toMatchObject({ elevated: false, account: { id: "123" } });
+
+    const pending = fixture();
+    granting(SCOPES)(pending.fetch);
+    await pending.signIn();
+    await pending.auth.setElevated(true);
+    expect(pending.auth.status().pending).toBe(true);
+    expect(await pending.auth.setElevated(false)).toMatchObject({ pending: false, elevated: false });
   });
 });
 

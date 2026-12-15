@@ -37,9 +37,13 @@ The selected zoom is saved and restored after startup and page reloads.
 
 In **Settings → Performance**, drag **Chat FPS limit** from 15 to 360 FPS (default 60). Lower it to save resources or match your monitor’s refresh rate. **Uncapped** uses every available display frame. **Custom** uses a batching interval; previous positive batching settings carry over here. The limit controls when the list refreshes, not how many messages it accepts. Kick and Twitch continue receiving while you scroll back. A combined tab refreshes both together.
 
-**Kick chatroom limit** and **Twitch chatroom limit**, also in **Settings → Performance**, cap how many chatrooms you can open on each platform (default 20 each; up to 50 Kick and 60 Twitch). A combined Kick and Twitch tab uses one of each. More Kick chatrooms mean more requests to Kick at startup and reconnect, and Kick may temporarily refuse them so that some chatrooms don't load. Twitch connects at most 20 channels every 10 seconds, and one Twitch chat connection supports 60. Lowering a limit doesn't close open chatrooms; it only blocks adding more.
+**Kick chatroom limit** and **Twitch chatroom limit**, also in **Settings → Performance**, cap how many chatrooms you can open on each platform (default 20 each; up to 50 Kick and 60 Twitch). A combined Kick and Twitch tab uses one of each. More Kick chatrooms mean more requests to Kick at startup and reconnect, and Kick may temporarily refuse them so that some chatrooms don't load. Twitch connects at most 20 channels every 10 seconds and opens extra connections as needed. Lowering a limit doesn't close open chatrooms; it only blocks adding more.
 
-Twitch chatrooms show subscriptions, gifted subscriptions, raids and announcements as event rows, and a row when the stream starts or ends. Twitch has no stream start or end chat event, so KickTalk checks the open Twitch channels' live status once a minute while you're signed in; a start or end appears up to a minute late. The **Subscriptions**, **Raids** and **Stream Status** switches in **Settings → Chat Events** apply to both platforms. Twitch removed hosting in October 2022, so Twitch chatrooms have no host events.
+Kick and Twitch chat clears affect only the platform that sent them, even in a combined tab. Live 7TV emote-set, paint and badge updates apply to both platforms. When the two halves of a combined tab share an emote set, the change appears once in that tab.
+
+Twitch chat shows subscriptions, gifts, raids, announcements, cheers, visible channel-points rewards, chat modes and your own messages held by AutoMod. KickTalk checks Twitch live status once a minute while you're signed in, so stream start and end rows can appear up to a minute late.
+
+Turn on **Streamer & moderator events** in **Settings → Accounts** to grant Twitch extra read permissions. In your own channel this adds polls, predictions, hype trains, goals, charity events, ad breaks and custom reward redemptions. In channels you moderate it adds typed moderation notices and shoutouts. Polls and predictions are display-only. Without the extra permissions, Twitch only tells KickTalk that a user's messages were removed, not whether they were banned or timed out.
 
 Hover over or focus **Chatters** to see incoming messages per second over the last minute. Open Chatters to keep the rate visible. A paired tab combines Kick and Twitch. This rate follows the open rooms even while you scroll back or switch tabs, without enabling the performance overlay.
 
@@ -286,7 +290,7 @@ Main and renderer telemetry share resource attribute `app.session.id`, a random 
 | `app.runtime.failure` | Main fatal exceptions/rejections, main-page uncaught errors/rejections, React error boundaries, preload initialization/readiness/settings failures and renderer telemetry-import failures; fixed `runtime.source` and error class |
 | `app.auth.validation` | Anonymous/incomplete/valid/missing-identity/denied/unavailable validation results, actual HTTP status when available, previous outcome and `auth.recovered` on a later valid result |
 | `transport.recovery` | One shared 7TV retry schedule/recovery/stop event, actual delay/attempt count and fixed stop reason |
-| `seventv.route_anomaly` | An emote-set update has no identifier, matches no open room, or matches several rooms. Reports the set-kind category, matched-room count and the dispatch action, without the set ID or payload. |
+| `seventv.route_anomaly` | An emote-set update has no identifier or matches no open room. Reports the set-kind category and routing outcome, without the set ID or payload. |
 | `app.lifecycle.quit` | Orderly app shutdown; absence does not prove a crash |
 | `renderer.page.load` | Observed page startup time, navigation type, dev-server flag and initial browser online state |
 | `renderer.network.online`, `renderer.network.offline` | Browser connectivity transitions; `network.online` is Chromium's belief, not proof that Kick is reachable |

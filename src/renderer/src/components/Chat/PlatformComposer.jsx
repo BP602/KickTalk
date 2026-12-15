@@ -134,6 +134,7 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
         <TwitchInput
           key={account?.id ?? "signed-out"}
           room={twitchRoom}
+          showInfoBar={settings?.chatrooms?.showInfoBar}
           autoFocus={autoFocus && initialTarget.current === "twitch" && target === "twitch"}
           reply={twitchReply}
           onClearReply={clearTwitchReply}

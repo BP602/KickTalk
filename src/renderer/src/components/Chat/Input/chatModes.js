@@ -29,6 +29,16 @@ export const getChatModes = (chatroomInfo, initialChatroomInfo) => {
   };
 };
 
+export const getTwitchChatModes = (settings) => ({
+  emotes: settings.emote_mode,
+  followers: settings.follower_mode,
+  followersMinutes: settings.follower_mode_duration_minutes,
+  subscribers: settings.subscriber_mode,
+  slow: settings.slow_mode,
+  slowSeconds: settings.slow_mode_wait_time_seconds,
+  unique: settings.unique_chat_mode,
+});
+
 export const followersModeLabel = (modes) => withDuration("Followers Only Mode", modes.followersMinutes * 60);
 export const slowModeLabel = (modes) => withDuration("Slow Mode", modes.slowSeconds);
 
@@ -40,6 +50,7 @@ export const getActiveChatModes = (modes) =>
     modes.subscribers && { key: "subscribers", label: "Subscribers Only Mode" },
     modes.accountAge && { key: "accountAge", label: withDuration("Account Age Mode", modes.accountAgeMinutes * 60) },
     modes.slow && { key: "slow", label: slowModeLabel(modes) },
+    modes.unique && { key: "unique", label: "Unique Chat Mode" },
   ].filter(Boolean);
 
 // Kick lets the broadcaster and moderators chat in followers-only mode; everyone else must have followed for min_duration.

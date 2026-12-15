@@ -73,6 +73,20 @@
     color: var(--text-accent);
   }
 
+  .twitchMessageTag {
+    margin-inline-end: var(--space-02);
+    padding-inline: var(--space-02);
+    border-radius: 2px;
+    background: color-mix(in srgb, #9146ff 20%, var(--cds-layer));
+    color: var(--cds-text-primary);
+    font-size: var(--type-label);
+  }
+
+  &.twitchPointsHighlighted {
+    box-shadow: inset 3px 0 #9146ff;
+    background-image: linear-gradient(90deg, color-mix(in srgb, #9146ff 18%, transparent), transparent 75%);
+  }
+
   .twitchPending {
     margin-left: var(--space-02);
     color: var(--cds-text-secondary);

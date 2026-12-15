@@ -35,37 +35,78 @@ class SharedStvWebSocket extends EventTarget {
     this.chatrooms = new Map(); // Map of chatroomId -> channel data
     this.subscribedEvents = new Set(); // Track subscribed events
     this.userEventSubscribed = false; // Track global user events
+    this.closedWhenEmpty = false; // The last room left, so the next added room has to reopen the socket
     this.connectionSpan = null; // Track current connection span
     this.recoveryAttempts = 0; // Actual scheduled shared-socket retries, independent of the backoff step.
   }
 
-  addChatroom(chatroomId, channelKickID, stvId = "0", stvEmoteSetId = "0") {
+  // Channel subscriptions are platform-scoped; emote sets are shared by object ID.
+  addChatroom(chatroomId, channelId, stvId = "0", stvEmoteSetId = "0", platform = "kick") {
     this.chatrooms.set(chatroomId, {
-      channelKickID: String(channelKickID),
+      channelId: String(channelId),
       stvId,
       stvEmoteSetId,
+      platform,
     });
+
+    if (this.closedWhenEmpty) {
+      this.closedWhenEmpty = false;
+      this.shouldReconnect = true;
+      this.connect();
+      return;
+    }
 
     // If we're already connected, subscribe to this chatroom's events
     if (this.connectionState === 'connected') {
+      if (platform === "kick") this.subscribeToUserEvents();
       this.subscribeToChatroomEvents(chatroomId);
     }
   }
 
   removeChatroom(chatroomId) {
     const chatroomData = this.chatrooms.get(chatroomId);
-    if (chatroomData && this.connectionState === 'connected') {
-      this.unsubscribeFromChatroomEvents(chatroomId);
-    }
+    if (!chatroomData) return;
     this.chatrooms.delete(chatroomId);
+    if (this.connectionState === 'connected') {
+      this.releaseEmoteSet(chatroomData.stvEmoteSetId);
+      this.releaseChannelEvents(chatroomData);
+    }
 
     // If no more chatrooms, close the connection
     if (this.chatrooms.size === 0) {
+      this.closedWhenEmpty = true;
       this.close();
     }
   }
 
-  updateChatroom(chatroomId, channelKickID, stvId = "0", stvEmoteSetId = "0") {
+  // Unsubscribes an emote set once no room uses it any more; rooms sharing the set keep it subscribed.
+  releaseEmoteSet(setId) {
+    const eventKey = `emote_set.*:${setId}`;
+    if (!this.subscribedEvents.has(eventKey)) return;
+    for (const data of this.chatrooms.values()) {
+      if (data.stvEmoteSetId === setId) return;
+    }
+    this.unsubscribe(eventKey, "emote_set.*", { object_id: setId });
+  }
+
+  releaseChannelEvents({ platform, channelId }) {
+    for (const data of this.chatrooms.values()) {
+      if (data.platform === platform && data.channelId === channelId) return;
+    }
+    const condition = { platform: platform.toUpperCase(), ctx: "channel", id: channelId };
+    for (const type of ["cosmetic.*", "entitlement.*"]) {
+      this.unsubscribe(`${type}:${platform}:${channelId}`, type, condition);
+    }
+  }
+
+  unsubscribe(key, type, condition) {
+    if (!this.subscribedEvents.delete(key)) return;
+    if (this.chat?.readyState === WebSocket.OPEN) {
+      this.chat.send(JSON.stringify({ op: 36, t: Date.now(), d: { type, condition } }));
+    }
+  }
+
+  updateChatroom(chatroomId, channelId, stvId = "0", stvEmoteSetId = "0", platform = "kick") {
     const existingData = this.chatrooms.get(chatroomId);
 
     if (process.env.NODE_ENV === 'development') {
@@ -77,7 +118,7 @@ class SharedStvWebSocket extends EventTarget {
       if (process.env.NODE_ENV === 'development') {
         console.log(`[Shared7TV]: No existing data found, adding new chatroom ${chatroomId}`);
       }
-      this.addChatroom(chatroomId, channelKickID, stvId, stvEmoteSetId);
+      this.addChatroom(chatroomId, channelId, stvId, stvEmoteSetId, platform);
       return;
     }
 
@@ -91,32 +132,15 @@ class SharedStvWebSocket extends EventTarget {
 
     // Update chatroom data
     this.chatrooms.set(chatroomId, {
-      channelKickID: String(channelKickID),
+      channelId: String(channelId),
       stvId,
       stvEmoteSetId,
+      platform,
     });
 
+    if (this.connectionState === 'connected' && platform === "kick") this.subscribeToUserEvents();
     if (this.connectionState === 'connected' && hasEmoteSetChanged) {
-      // Unsubscribe from old emote set events if we had a valid one
-      if (oldStvEmoteSetId && oldStvEmoteSetId !== "0" && oldStvEmoteSetId !== INVALID_7TV_NULL_ID) {
-        const oldEventKey = `emote_set.*:${oldStvEmoteSetId}`;
-        if (this.subscribedEvents.has(oldEventKey)) {
-          console.log(`[Shared7TV]: Unsubscribing from old emote set events for chatroom ${chatroomId}: ${oldStvEmoteSetId}`);
-          // Send unsubscribe message
-          const unsubscribeMessage = {
-            op: 36, // UNSUBSCRIBE
-            t: Date.now(),
-            d: {
-              type: "emote_set.*",
-              condition: { object_id: oldStvEmoteSetId },
-            },
-          };
-          if (this.chat && this.chat.readyState === WebSocket.OPEN) {
-            this.chat.send(JSON.stringify(unsubscribeMessage));
-          }
-          this.subscribedEvents.delete(oldEventKey);
-        }
-      }
+      this.releaseEmoteSet(oldStvEmoteSetId);
 
       // Subscribe to new emote set events
       console.log(`[Shared7TV]: Subscribing to new emote set events for chatroom ${chatroomId}`);
@@ -157,9 +181,12 @@ class SharedStvWebSocket extends EventTarget {
       connection_state: 'connecting'
     });
 
-    this.chat = new WebSocket("wss://events.7tv.io/v3?app=kicktalk&version=420.69");
+    const chat = new WebSocket("wss://events.7tv.io/v3?app=kicktalk&version=420.69");
+    this.chat = chat;
+    this.setupMessageHandler();
 
-    this.chat.onerror = (event) => {
+    chat.onerror = (event) => {
+      if (this.chat !== chat) return;
       console.log(`[Shared7TV]: WebSocket error:`, event);
       this.connectionState = 'disconnected';
       this.publishConnectionHealth();
@@ -191,7 +218,8 @@ class SharedStvWebSocket extends EventTarget {
       } catch (_) {}
     };
 
-    this.chat.onclose = (event) => {
+    chat.onclose = (event) => {
+      if (this.chat !== chat) return;
       console.log(`[Shared7TV]: WebSocket closed. Code: ${event.code}`);
       this.connectionState = 'disconnected';
       this.publishConnectionHealth();
@@ -244,7 +272,8 @@ class SharedStvWebSocket extends EventTarget {
       this.handleReconnection();
     };
 
-    this.chat.onopen = async () => {
+    chat.onopen = async () => {
+      if (this.chat !== chat) return;
       console.log(`[Shared7TV]: Connection opened successfully`);
       this.connectionState = 'connected';
       this.publishConnectionHealth();
@@ -269,14 +298,14 @@ class SharedStvWebSocket extends EventTarget {
 
 
       await this.delay(1000);
+      if (this.chat !== chat) return;
 
       // Subscribe to events for all chatrooms
       console.log(`[Shared7TV]: Starting subscription to events for ${this.chatrooms.size} chatrooms`);
       await this.subscribeToAllEvents();
       console.log(`[Shared7TV]: Completed subscription setup. Subscribed events: ${this.subscribedEvents.size}`);
 
-      // Setup message handler
-      this.setupMessageHandler();
+      if (this.chat !== chat) return;
 
       // Dispatch connection event
       this.dispatchEvent(
@@ -327,38 +356,11 @@ class SharedStvWebSocket extends EventTarget {
   }
 
   async subscribeToChatroomEvents(chatroomId) {
-    const chatroomData = this.chatrooms.get(chatroomId);
-    if (!chatroomData) {
-      console.log(`[Shared7TV]: Chatroom ${chatroomId} not found`);
-      return;
+    const { channelId, stvEmoteSetId, platform } = this.chatrooms.get(chatroomId);
+    if (channelId && channelId !== "0") {
+      this.subscribeToChannelEvents(chatroomId, platform, channelId);
     }
-
-    const { channelKickID, stvEmoteSetId } = chatroomData;
-
-    // Validate IDs for specific subscriptions
-    const hasValidChannelKickID = channelKickID && channelKickID !== "0" && typeof channelKickID === "string";
-    const hasValidEmoteSetId = stvEmoteSetId && stvEmoteSetId !== "0" && stvEmoteSetId !== INVALID_7TV_NULL_ID;
-    
-    // Subscribe to cosmetic and entitlement events if we have a valid Kick channel ID
-    if (hasValidChannelKickID) {
-      await this.subscribeToCosmeticEvents(chatroomId, channelKickID);
-      await this.subscribeToEntitlementEvents(chatroomId, channelKickID);
-    } else {
-      console.log(`[Shared7TV]: No valid Kick channel ID for chatroom ${chatroomId} (channelKickID: ${channelKickID}) - skipping cosmetic/entitlement subscriptions`);
-    }
-
-    // Subscribe to emote set events only if we have valid emote set ID
-    if (hasValidEmoteSetId) {
-      await this.subscribeToEmoteSetEvents(chatroomId, stvEmoteSetId);
-    } else {
-      console.log(`[Shared7TV]: No valid emote set ID for chatroom ${chatroomId} (setId: ${stvEmoteSetId}) - skipping emote set subscription`);
-    }
-  }
-
-  unsubscribeFromChatroomEvents(chatroomId) {
-    // Note: 7TV doesn't have explicit unsubscribe, so we just remove tracking
-    // The events will be filtered out in the message handler
-    console.log(`[Shared7TV]: Unsubscribing events for chatroom ${chatroomId}`);
+    await this.subscribeToEmoteSetEvents(chatroomId, stvEmoteSetId);
   }
 
   /**
@@ -369,16 +371,20 @@ class SharedStvWebSocket extends EventTarget {
       return;
     }
 
-    // Find any chatroom with a valid 7TV user ID
-    const chatroomWithStvId = Array.from(this.chatrooms.values()).find(data => 
-      data.stvId && data.stvId !== "0" && data.stvId !== INVALID_7TV_NULL_ID
-    );
-    if (!chatroomWithStvId) {
+    // Only Kick rooms participate in user events.
+    let stvId;
+    for (const data of this.chatrooms.values()) {
+      if (data.platform === "kick" && data.stvId && data.stvId !== "0" && data.stvId !== INVALID_7TV_NULL_ID) {
+        stvId = data.stvId;
+        break;
+      }
+    }
+    if (!stvId) {
       console.log(`[Shared7TV]: No valid 7TV user ID found for user events (skipping subscription)`);
       return;
     }
 
-    const eventKey = `user.*:${chatroomWithStvId.stvId}`;
+    const eventKey = `user.*:${stvId}`;
     if (this.subscribedEvents.has(eventKey)) {
       return;
     }
@@ -388,70 +394,28 @@ class SharedStvWebSocket extends EventTarget {
       t: Date.now(),
       d: {
         type: "user.*",
-        condition: { object_id: chatroomWithStvId.stvId },
+        condition: { object_id: stvId },
       },
     };
 
     this.chat.send(JSON.stringify(subscribeUserMessage));
     this.subscribedEvents.add(eventKey);
     this.userEventSubscribed = true;
-    console.log(`[Shared7TV]: Subscribed to user.* events with stvId: ${chatroomWithStvId.stvId}`);
+    console.log(`[Shared7TV]: Subscribed to user.* events with stvId: ${stvId}`);
   }
 
-  /**
-   * Subscribe to cosmetic events for a specific chatroom
-   */
-  async subscribeToCosmeticEvents(chatroomId, channelKickID) {
-    if (!this.chat || this.chat.readyState !== WebSocket.OPEN) {
-      console.log(`[Shared7TV]: Cannot subscribe to cosmetic events - WebSocket not ready`);
-      return;
+  subscribeToChannelEvents(chatroomId, platform, channelId) {
+    if (this.chat?.readyState !== WebSocket.OPEN) return;
+    const condition = { platform: platform.toUpperCase(), ctx: "channel", id: channelId };
+    const entitlementKey = `entitlement.*:${platform}:${channelId}`;
+    const alreadySubscribed = this.subscribedEvents.has(entitlementKey);
+    for (const type of ["cosmetic.*", "entitlement.*"]) {
+      const key = `${type}:${platform}:${channelId}`;
+      if (this.subscribedEvents.has(key)) continue;
+      this.chat.send(JSON.stringify({ op: 35, t: Date.now(), d: { type, condition } }));
+      this.subscribedEvents.add(key);
     }
-
-    const eventKey = `cosmetic.*:${channelKickID}`;
-    if (this.subscribedEvents.has(eventKey)) {
-      return;
-    }
-
-    const subscribeAllCosmetics = {
-      op: 35,
-      t: Date.now(),
-      d: {
-        type: "cosmetic.*",
-        condition: { platform: "KICK", ctx: "channel", id: channelKickID },
-      },
-    };
-
-    this.chat.send(JSON.stringify(subscribeAllCosmetics));
-    this.subscribedEvents.add(eventKey);
-    console.log(`[Shared7TV]: Subscribed to cosmetic.* events for chatroom ${chatroomId}`);
-  }
-
-  /**
-   * Subscribe to entitlement events for a specific chatroom
-   */
-  async subscribeToEntitlementEvents(chatroomId, channelKickID) {
-    if (!this.chat || this.chat.readyState !== WebSocket.OPEN) {
-      console.log(`[Shared7TV]: Cannot subscribe to entitlement events - WebSocket not ready`);
-      return;
-    }
-
-    const eventKey = `entitlement.*:${channelKickID}`;
-    if (this.subscribedEvents.has(eventKey)) {
-      return;
-    }
-
-    const subscribeAllEntitlements = {
-      op: 35,
-      t: Date.now(),
-      d: {
-        type: "entitlement.*",
-        condition: { platform: "KICK", ctx: "channel", id: channelKickID },
-      },
-    };
-
-    this.chat.send(JSON.stringify(subscribeAllEntitlements));
-    this.subscribedEvents.add(eventKey);
-    console.log(`[Shared7TV]: Subscribed to entitlement.* events for chatroom ${chatroomId}`);
+    if (alreadySubscribed) return;
 
     this.dispatchEvent(
       new CustomEvent("open", {
@@ -499,7 +463,9 @@ class SharedStvWebSocket extends EventTarget {
   }
 
   setupMessageHandler() {
-    this.chat.onmessage = (event) => {
+    const chat = this.chat;
+    chat.onmessage = (event) => {
+      if (this.chat !== chat) return;
       try {
         const msg = JSON.parse(event.data);
 
@@ -518,7 +484,7 @@ class SharedStvWebSocket extends EventTarget {
         }
 
         const route = this.resolveEventRoute(type, body);
-        const chatroomId = route === null ? null : route.chatroomId;
+        const chatroomId = route?.chatroomIds[0] ?? null;
 
         // Debug: Log the routing result (controlled by VITE_DEBUG_7TV_WS flag)
         if (import.meta.env.VITE_DEBUG_7TV_WS === 'true') {
@@ -538,20 +504,21 @@ class SharedStvWebSocket extends EventTarget {
             );
             break;
 
-          case "emote_set.update":
+          case "emote_set.update": {
             if (route?.result) this.publishStvRouteAnomaly(route, body.kind);
-            // Dispatch once - Zustand global state handles propagation to all rooms
+            const chatroomIds = route?.chatroomIds ?? [];
             this.dispatchEvent(
               new CustomEvent("message", {
                 detail: {
                   body,
                   type: "emote_set.update",
-                  chatroomId,
-                  isPersonalEmoteSet: chatroomId === null, // null = personal, specific ID = channel
+                  chatroomIds,
+                  isPersonalEmoteSet: chatroomIds.length === 0,
                 },
               }),
             );
             break;
+          }
 
           case "cosmetic.create":
           case "cosmetic.delete":
@@ -622,7 +589,7 @@ class SharedStvWebSocket extends EventTarget {
 
       if (!incomingSetId) {
         console.log("[Shared7TV][Debug] emote_set event missing expected set identifier", { type, body });
-        return isUpdate ? { chatroomId: null, result: 'missing_identifier', matchCount: 0 } : null;
+        return isUpdate ? { chatroomIds: [], result: 'missing_identifier' } : null;
       }
 
       // Check if this is a personal emote set (kind: 3 = PERSONAL)
@@ -641,20 +608,13 @@ class SharedStvWebSocket extends EventTarget {
         console.log("[Shared7TV][Debug] Full emote_set event payload:", { type, body });
       }
 
-      let firstChatroomId;
-      let matchCount = 0;
+      const chatroomIds = [];
       for (const [chatroomId, data] of this.chatrooms) {
         if (data.stvEmoteSetId !== incomingSetId) continue;
-        if (matchCount === 0) {
-          console.log("[Shared7TV][Debug] Matched emote_set event to chatroom", { chatroomId, incomingSetId });
-          if (!isUpdate) return { chatroomId };
-          firstChatroomId = chatroomId;
-        }
-        matchCount++;
+        chatroomIds.push(chatroomId);
+        if (!isUpdate) break;
       }
-
-      if (matchCount > 1) return { chatroomId: firstChatroomId, result: 'ambiguous_match', matchCount };
-      if (matchCount === 1) return { chatroomId: firstChatroomId };
+      if (chatroomIds.length) return { chatroomIds };
 
       // Only log unmatched events in development to reduce noise
       if (process.env.NODE_ENV === 'development') {
@@ -665,7 +625,7 @@ class SharedStvWebSocket extends EventTarget {
         );
         console.log("[Shared7TV][Debug] Current chatroom emote set IDs:", storedEmoteSetIds);
       }
-      return isUpdate ? { chatroomId: null, result: 'unmatched_set', matchCount: 0 } : null;
+      return isUpdate ? { chatroomIds, result: 'unmatched_set' } : null;
     }
 
     // For cosmetic and entitlement events, they should include channel context
@@ -673,13 +633,14 @@ class SharedStvWebSocket extends EventTarget {
     return null;
   }
 
-  publishStvRouteAnomaly({ result, matchCount }, kind) {
+  publishStvRouteAnomaly({ result }, kind) {
     try {
       const setKind = kind === 3 ? 'personal'
         : Number.isInteger(kind) ? 'non_personal'
         : kind == null ? 'unspecified' : 'unknown';
-      const action = result === 'ambiguous_match' ? 'dispatch_first_room' : 'dispatch_as_personal';
-      window.app?.telemetry?.recordStvRouteAnomaly?.({ result, setKind, matchCount, action })?.catch?.(() => {});
+      window.app?.telemetry?.recordStvRouteAnomaly?.({
+        result, setKind, matchCount: 0, action: 'dispatch_as_personal',
+      })?.catch?.(() => {});
     } catch {
       // Optional diagnostics must not interrupt delivery.
     }

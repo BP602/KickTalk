@@ -30,11 +30,23 @@ const TWITCH_SUB_NOTICES = new Set([
   "prime_paid_upgrade",
   "pay_it_forward",
 ]);
-const twitchVisibilityKey = (type) => {
+const twitchVisibilityKey = (notice) => {
+  const type = notice?.type;
   if (TWITCH_SUB_NOTICES.has(type)) return "subscriptions";
-  if (type === "raid" || type === "unraid") return "raids";
-  if (type === "stream_live" || type === "stream_end") return "streamStatus";
-  return null;
+  switch (type) {
+    case "raid":
+    case "unraid": return "raids";
+    case "stream_live":
+    case "stream_end": return "streamStatus";
+    case "moderation": return notice.action === "ban" || notice.action === "unban" ? "bans" : "timeouts";
+    case "reward": return "rewards";
+    case "goal_progress": return "goalProgress";
+    case "hype_train": return "hypeTrain";
+    case "charity": return "charity";
+    case "ad_break": return "ads";
+    case "shoutout": return "shoutouts";
+    default: return null;
+  }
 };
 
 // Carbon passes the icon class and aria-hidden; the button's text names it.
@@ -162,7 +174,7 @@ const MessagesHandler = memo(
         // rows follow the same Chat Events settings as Kick's.
         if (isTwitchRow(message)) {
           if (twitchId == null || message?.chatroom_id !== twitchId) return false;
-          const key = twitchVisibilityKey(message.notice?.type);
+          const key = twitchVisibilityKey(message.notice);
           return !key || eventVisibility?.[key] !== false;
         }
 

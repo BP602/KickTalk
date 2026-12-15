@@ -103,7 +103,7 @@ export function saveRoomPairs({ pairs }) {
   );
 }
 
-const visibleRoomId = (id, pairs) => pairs.find((pair) => pair.combined && pair.twitchId === id)?.kickId ?? id;
+export const visibleRoomId = (id, pairs) => pairs.find((pair) => pair.combined && pair.twitchId === id)?.kickId ?? id;
 
 function pairChanges(state, kickId, twitchId, combined) {
   const previous = state.pairs.find((pair) => pair.kickId === kickId && pair.twitchId === twitchId);

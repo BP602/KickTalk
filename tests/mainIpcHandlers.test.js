@@ -690,9 +690,8 @@ describe('main IPC handlers', () => {
       expect(() => h.invokeFrom(channel, foreignEvent(), anomaly)).toThrow('restricted');
       for (const payload of [
         { ...anomaly, result: 'private-id' }, { ...anomaly, setKind: 'private-id' },
-        { ...anomaly, action: 'dispatch_first_room' }, { ...anomaly, matchCount: 1 },
-        { ...anomaly, result: 'ambiguous_match', action: 'dispatch_first_room', matchCount: Infinity },
-        { ...anomaly, result: 'ambiguous_match', action: 'dispatch_first_room', matchCount: 1 },
+        { ...anomaly, action: 'unsupported_action' }, { ...anomaly, matchCount: 1 },
+        { ...anomaly, matchCount: Infinity },
       ]) report(payload);
       report({ ...anomaly, setId: 'private-id', body: { viewer: 'private-viewer' } });
       h.telemetry.enabled = false;
@@ -714,18 +713,20 @@ describe('main IPC handlers', () => {
       const event = mainRendererEvent(h.instances[0]);
       const report = (payload) => h.invokeFrom(channel, event, payload);
       const missing = { ...anomaly, result: 'missing_identifier', setKind: 'personal' };
-      const ambiguous = { ...anomaly, result: 'ambiguous_match', matchCount: 2, action: 'dispatch_first_room' };
       report(anomaly);
       elapsed = 59_999;
       report(anomaly);
       report({ ...anomaly, setKind: 'unspecified' });
       report(missing);
-      report(ambiguous);
-      report({ ...ambiguous, matchCount: 3 });
+      report(missing);
       elapsed = 60_000;
       report(anomaly);
-      expect(diagnosticExporter.getFinishedSpans().map(span => span.attributes['route.match_count']))
-        .toEqual([0, 0, 0, 2, 0]);
+      expect(diagnosticExporter.getFinishedSpans().map(span => [
+        span.attributes['route.result'], span.attributes['seventv.set_kind'],
+      ])).toEqual([
+        ['unmatched_set', 'non_personal'], ['unmatched_set', 'unspecified'],
+        ['missing_identifier', 'personal'], ['unmatched_set', 'non_personal'],
+      ]);
       for (let i = 0; i < 10; i++) {
         elapsed += 60_000;
         report(anomaly);

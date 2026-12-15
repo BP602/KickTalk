@@ -150,6 +150,15 @@ const installTwitchFake = (electronApp, channels) =>
       });
       handle("badges", () => ({}));
       handle("emotes", () => []);
+      handle("chatSettings", () => ({
+        emote_mode: false,
+        follower_mode: false,
+        follower_mode_duration_minutes: null,
+        slow_mode: false,
+        slow_mode_wait_time_seconds: null,
+        subscriber_mode: false,
+        unique_chat_mode: false,
+      }));
       handle("setRooms", (rooms) => {
         fake.rooms = [...rooms];
         connectAll();
@@ -1130,5 +1139,95 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await page.waitForTimeout(500);
     expect(await shown()).toHaveLength(1);
     await page.evaluate((saved) => window.app.store.set("liveNotifications", saved ?? { streamers: [] }), savedLive);
+  });
+
+  await test.step("Twitch mode changes and cheers reach the paired pane once", async () => {
+    const mode = splitPane.locator(".chatModeIndicator");
+    await expect(mode).toHaveCount(0);
+    const setEmoteOnly = (enabled) => pushTwitchEvent(electronApp, {
+      kind: "notification",
+      broadcasterId: TWITCH_BROADCASTER,
+      type: "channel.chat_settings.update",
+      timestamp: new Date().toISOString(),
+      event: { broadcaster_user_id: TWITCH_BROADCASTER, emote_mode: enabled },
+    });
+    await setEmoteOnly(true);
+    await expect(mode).toBeVisible();
+
+    await pushTwitch(electronApp, {
+      ...twitchChat({ id: "ev-cheer", text: "Synthetic cheer" }),
+      cheer: { bits: 42 },
+    });
+    const row = splitPane.locator('[data-message-id="ev-cheer"]');
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText("42 Bits");
+    await shot(page, "11-twitch-mode-and-cheer");
+    await setEmoteOnly(false);
+    await expect(mode).toHaveCount(0);
+  });
+
+  await test.step("7TV cosmetics update the Twitch half without touching the same numeric Kick user ID", async () => {
+    await pushKick(page, "cosmetic-fixture", "Kick user before 7TV entitlement");
+    await pushTwitch(electronApp, twitchChat({ id: "tw-cosmetic-fixture", text: "Twitch user before 7TV entitlement", userId: "9601" }));
+    const kick = splitPane.locator('[data-message-id="kick-cosmetic-fixture"]');
+    const twitch = splitPane.locator('[data-message-id="tw-cosmetic-fixture"]');
+    const badge = (row) => row.getByAltText("Fixture 7TV Badge");
+    await expect(kick).toBeVisible();
+    await expect(twitch).toBeVisible();
+    await expect(badge(twitch)).toHaveCount(0);
+
+    const image = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"><circle cx="9" cy="9" r="8" fill="#6acfaf"/></svg>')}`;
+    await page.evaluate(async (url) => {
+      const deliver = window.__fixtureStore.getState().handleStvMessage;
+      await deliver({
+        type: "cosmetic.create",
+        body: { object: { kind: "BADGE", data: { id: "fixture-badge", tooltip: "Fixture 7TV Badge", url } } },
+      });
+      const entitlement = {
+        type: "entitlement.create",
+        body: { object: {
+          kind: "BADGE",
+          ref_id: "fixture-badge",
+          user: { id: "fixture-stv-user", connections: [{ platform: "TWITCH", id: "9601", username: "tw_viewer_a" }] },
+        } },
+      };
+      await deliver(entitlement);
+      await deliver(entitlement);
+    }, image);
+    await expect(badge(twitch)).toHaveCount(1);
+    await expect(badge(twitch)).toBeVisible();
+    await expect(badge(kick)).toHaveCount(0);
+    await shot(page, "12-twitch-7tv-badge");
+  });
+
+  await test.step("a chat clear removes only the rows from the platform that sent it", async () => {
+    const cleared = splitPane.getByText("Chat was cleared by a moderator", { exact: true });
+    const kickRow = splitPane.getByText("Kick clear fixture", { exact: true });
+    const twitchRow = splitPane.getByText("Twitch clear fixture", { exact: true });
+    await pushKick(page, "clear-fixture", "Kick clear fixture");
+    await pushTwitch(electronApp, twitchChat({ id: "tw-clear-fixture", text: "Twitch clear fixture" }));
+    await expect(kickRow).toBeVisible();
+    await expect(twitchRow).toBeVisible();
+
+    await page.evaluate(
+      (id) => window.__fixtureStore.getState().handleKickMessage(id, { event: "App\\Events\\ChatroomClearEvent" }),
+      KICK_ID,
+    );
+    await expect(cleared).toHaveCount(1);
+    await expect(cleared).toBeVisible();
+    await expect(kickRow).toHaveCount(0);
+    await expect(twitchRow).toBeVisible();
+
+    await pushKick(page, "after-clear", "Kick chat after clear");
+    await pushTwitchEvent(electronApp, {
+      kind: "notification",
+      broadcasterId: TWITCH_BROADCASTER,
+      type: "channel.chat.clear",
+      timestamp: new Date().toISOString(),
+      event: { broadcaster_user_id: TWITCH_BROADCASTER },
+    });
+    await expect(cleared).toHaveCount(2);
+    await expect(twitchRow).toHaveCount(0);
+    await expect(splitPane.getByText("Kick chat after clear", { exact: true })).toBeVisible();
   });
 });

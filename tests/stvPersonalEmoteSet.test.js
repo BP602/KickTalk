@@ -46,7 +46,7 @@ const pushed = (id, name) => ({ value: { id, name, data: { name, host: { files: 
 
 it('applies a personal emote-set update once with one span, however many rooms are open', () => {
   onStvMessage({ detail: {
-    chatroomId: null, type: 'emote_set.update', isPersonalEmoteSet: true,
+    chatroomIds: [], type: 'emote_set.update', isPersonalEmoteSet: true,
     body: { id: 'personal-set', pushed: [pushed('e1', 'FixtureEmote')], pulled: [], updated: [] },
   } });
 

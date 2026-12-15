@@ -7,7 +7,7 @@ import { expect, test, windowMatching } from "./support/fixtures.mjs";
 const SHOTS = path.join(REPO, ".scratch", "twitch");
 const CALLBACK_PORT = 17653;
 const TWITCH_HOST = "(^|\\.)(twitch\\.tv|ttvnw\\.net|jtvnw\\.net|twitchcdn\\.net)$";
-const STATUS_KEYS = new Set(["configured", "account", "sessionOnly", "pending", "error"]);
+const STATUS_KEYS = new Set(["configured", "account", "sessionOnly", "pending", "elevated", "error"]);
 const SECRETISH = /token|secret|verifier|credential|authorization|refresh/i;
 const SYNTHETIC_ACCOUNT = { id: "424242", login: "synthetic_viewer" };
 const TWITCH_URL_ALERT = "Sign in to Twitch in Settings → Accounts to add a Twitch channel.";
@@ -66,13 +66,18 @@ const installSynthetic = (electronApp, initial) =>
       status: () => state.status,
       login: () => state.publish({ ...clean(state.status), pending: true }),
       cancel: () => state.publish({ ...clean(state.status), pending: false }),
-      logout: () => state.publish({ ...clean(state.status), account: null, pending: false }),
+      logout: () => state.publish({ ...clean(state.status), account: null, pending: false, elevated: false }),
+      elevated: (enabled) => state.publish({
+        ...clean(state.status),
+        pending: enabled,
+        elevated: false,
+      }),
     };
     for (const [method, run] of Object.entries(actions)) {
       ipcMain.removeHandler(`twitch:${method}`);
-      ipcMain.handle(`twitch:${method}`, () => {
+      ipcMain.handle(`twitch:${method}`, (_event, ...args) => {
         state.calls.push(method);
-        return run();
+        return run(...args);
       });
     }
     return true;
@@ -129,6 +134,7 @@ test("twitch accounts stay opt-in, independent of Kick, and never expose tokens"
   expect(bridge.twitch).toEqual([
     "badges",
     "cancel",
+    "chatSettings",
     "emotes",
     "history",
     "login",
@@ -138,6 +144,7 @@ test("twitch accounts stay opt-in, independent of Kick, and never expose tokens"
     "resolve",
     "retry",
     "send",
+    "setElevated",
     "setRooms",
     "status",
   ]);
@@ -229,6 +236,31 @@ test("twitch accounts stay opt-in, independent of Kick, and never expose tokens"
   await expect(kick.getByRole("button", { name: "Sign in to Kick" })).toBeVisible();
   await shot(settings, "e2e-06-accounts-twitch-signed-in.png");
 
+  const elevated = twitch.getByLabel("Streamer & moderator events", { exact: true });
+  const cancel = twitch.getByRole("button", { name: "Cancel Twitch sign-in" });
+  const toggleElevated = async () => {
+    await expect(elevated).toBeEnabled();
+    await elevated.press("Space");
+  };
+  await expect(elevated).not.toBeChecked();
+  await toggleElevated();
+  await expect(cancel).toBeVisible();
+  await expect(elevated).toBeDisabled();
+  const signedIn = { configured: true, account: SYNTHETIC_ACCOUNT, sessionOnly: true, pending: false };
+  await publish(electronApp, { ...signedIn, elevated: false, error: "elevated_scope_missing" });
+  await expect(twitch.getByRole("alert")).toContainText("Twitch did not grant all event permissions");
+  await expect(twitch.getByRole("status")).toHaveText("Signed in as synthetic_viewer");
+  await expect(elevated).not.toBeChecked();
+
+  await toggleElevated();
+  await expect(cancel).toBeVisible();
+  await expect(elevated).toBeDisabled();
+  await publish(electronApp, { ...signedIn, elevated: true });
+  await expect(elevated).toBeChecked();
+  await toggleElevated();
+  await expect(elevated).not.toBeChecked();
+  await expect(twitch.getByRole("status")).toHaveText("Signed in as synthetic_viewer");
+
   // A Twitch-only session can open and close Mentions without signing in to Kick.
   await expect(kickSignIn).toBeVisible();
   await expect(mentionsButton).toBeVisible();
@@ -265,7 +297,9 @@ test("twitch accounts stay opt-in, independent of Kick, and never expose tokens"
   await page.keyboard.press("Escape");
   await expect(dialog).not.toHaveClass(/open/);
 
-  expect(await syntheticCalls(electronApp)).toEqual(["login", "cancel", "login", "login", "logout"]);
+  expect(await syntheticCalls(electronApp)).toEqual([
+    "login", "cancel", "login", "login", "elevated", "elevated", "elevated", "logout",
+  ]);
 
   // The main window received the same broadcasts, carrying only public status fields.
   const events = await page.evaluate(() => window.__twitchEvents);

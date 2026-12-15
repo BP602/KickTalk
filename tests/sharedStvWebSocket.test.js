@@ -18,17 +18,18 @@ async function until(predicate, description, timeout = 2000) {
 const INVALID_STV_NULL_ID = '00000000000000000000000000';
 const ROOM_A = { id: 101, kickId: 501, stvId: 'stv-7', setId: 'set-A' };
 const ROOM_B = { id: 102, kickId: 502, stvId: 'stv-8', setId: 'set-B' };
+const TWITCH = { id: 'twitch:501', twitchId: ROOM_A.kickId, setId: ROOM_A.setId };
 // Delay before each retry after a failed handshake: 1000 * 2^(step - 1), step capped at 5.
 const BACKOFF_DELAYS = [1000, 2000, 4000, 8000, 16000, 16000];
 
 const userSub = (stvId) => ({ op: 35, type: 'user.*', condition: { object_id: stvId } });
 const emoteSetSub = (setId) => ({ op: 35, type: 'emote_set.*', condition: { object_id: setId } });
 const emoteSetUnsub = (setId) => ({ op: 36, type: 'emote_set.*', condition: { object_id: setId } });
-const roomSubs = ({ kickId, setId }) => [
-  { op: 35, type: 'cosmetic.*', condition: { platform: 'KICK', ctx: 'channel', id: String(kickId) } },
-  { op: 35, type: 'entitlement.*', condition: { platform: 'KICK', ctx: 'channel', id: String(kickId) } },
-  emoteSetSub(setId),
-];
+const channelFrames = (platform, id, op = 35) => ['cosmetic.*', 'entitlement.*'].map((type) => ({
+  op, type, condition: { platform, ctx: 'channel', id: String(id) },
+}));
+const twitchChannelSubs = channelFrames('TWITCH', TWITCH.twitchId);
+const roomSubs = ({ kickId, setId }) => [...channelFrames('KICK', kickId), emoteSetSub(setId)];
 
 // Loopback stand-in for the 7TV EventAPI. Records every client frame per connection.
 async function startLoopbackServer() {
@@ -84,6 +85,7 @@ const subscribedFrames = () => (latestSession()?.frames ?? [])
   .map(({ op, d }) => ({ op, type: d.type, condition: d.condition }));
 const track = (sock) => { sockets.push(sock); return sock; };
 const addRoom = (sock, room) => sock.addChatroom(room.id, room.kickId, room.stvId, room.setId);
+const addTwitch = (sock) => sock.addChatroom(TWITCH.id, TWITCH.twitchId, '0', TWITCH.setId, 'twitch');
 const collect = (target, type) => {
   const details = [];
   target.addEventListener(type, (event) => details.push(event.detail));
@@ -166,6 +168,43 @@ describe('SharedStvWebSocket subscriptions', () => {
     await until(() => subscribedFrames().length >= 6, 'emote set change frames');
 
     expect(subscribedFrames().slice(4)).toEqual([emoteSetUnsub('set-A'), emoteSetSub('set-A2')]);
+  });
+
+  it('keeps a shared set subscribed when a Twitch room changes sets and only releases unused sets', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    addTwitch(sock);
+    await connectAndSubscribe(sock, 6);
+
+    sock.updateChatroom(TWITCH.id, TWITCH.twitchId, '0', 'twitch-only-set', 'twitch');
+    await until(() => subscribedFrames().length >= 7, 'Twitch set change');
+    sock.removeChatroom(TWITCH.id);
+    await until(() => subscribedFrames().length >= 10, 'Twitch channel and set unsubscribe');
+
+    expect(subscribedFrames()).toEqual([
+      userSub(ROOM_A.stvId), ...roomSubs(ROOM_A), ...twitchChannelSubs,
+      emoteSetSub('twitch-only-set'), emoteSetUnsub('twitch-only-set'), ...channelFrames('TWITCH', TWITCH.twitchId, 36),
+    ]);
+    const messages = collect(sock, 'message');
+    const body = { id: ROOM_A.setId, kind: 1 };
+    sendDispatch('emote_set.update', body);
+    await until(() => messages.length === 1, 'update after Twitch removal');
+    expect(messages).toEqual([{ body, type: 'emote_set.update', chatroomIds: [ROOM_A.id], isPersonalEmoteSet: false }]);
+  });
+
+  it('subscribes Twitch channel cosmetics before its emote set is known and dispatches its entitlements', async () => {
+    const sock = track(new SharedStvWebSocket());
+    sock.addChatroom(TWITCH.id, TWITCH.twitchId, '0', '0', 'twitch');
+    await connectAndSubscribe(sock, 2);
+    expect(subscribedFrames()).toEqual(twitchChannelSubs);
+
+    const messages = collect(sock, 'message');
+    const body = { object: { kind: 'BADGE', ref_id: 'badge-1', user: {
+      id: 'stv-alice', connections: [{ platform: 'TWITCH', id: '123', username: 'alice' }],
+    } } };
+    sendDispatch('entitlement.create', body);
+    await until(() => messages.length === 1, 'Twitch entitlement');
+    expect(messages).toEqual([{ body, type: 'entitlement.create', chatroomId: null }]);
   });
 
   it('skips the subscriptions that lack valid 7TV or Kick ids', async () => {
@@ -258,7 +297,7 @@ describe('SharedStvWebSocket event routing', () => {
     sendDispatch('emote_set.update', body);
     await until(() => messages.length === 1, 'routed emote set update');
 
-    expect(messages).toEqual([{ body, type: 'emote_set.update', chatroomId: 102, isPersonalEmoteSet: false }]);
+    expect(messages).toEqual([{ body, type: 'emote_set.update', chatroomIds: [102], isPersonalEmoteSet: false }]);
     expect(recordStvRouteAnomaly).not.toHaveBeenCalled();
   });
 
@@ -272,7 +311,7 @@ describe('SharedStvWebSocket event routing', () => {
     sendDispatch('emote_set.update', body);
     await until(() => messages.length === 1, 'personal emote set update');
 
-    expect(messages).toEqual([{ body, type: 'emote_set.update', chatroomId: null, isPersonalEmoteSet: true }]);
+    expect(messages).toEqual([{ body, type: 'emote_set.update', chatroomIds: [], isPersonalEmoteSet: true }]);
     expect(recordStvRouteAnomaly).not.toHaveBeenCalled();
   });
 
@@ -293,30 +332,34 @@ describe('SharedStvWebSocket event routing', () => {
     await until(() => messages.length === cases.length, 'updates dispatched as personal');
 
     expect(messages).toEqual(cases.map(([body]) => ({
-      body, type: 'emote_set.update', chatroomId: null, isPersonalEmoteSet: true,
+      body, type: 'emote_set.update', chatroomIds: [], isPersonalEmoteSet: true,
     })));
     expect(recordStvRouteAnomaly.mock.calls).toStrictEqual(cases.map(([, result, setKind]) => [
       { result, setKind, matchCount: 0, action: 'dispatch_as_personal' },
     ]));
   });
 
-  it('reports the exact number of matching rooms and delivers once to the first room inserted', async () => {
+  it('subscribes a shared Kick and Twitch set once and delivers one event naming every matching room', async () => {
     const sock = track(new SharedStvWebSocket());
-    addRoom(sock, { ...ROOM_B, setId: ROOM_A.setId });
-    addRoom(sock, { id: 100, kickId: 500, stvId: 'stv-6', setId: 'different-set' });
     addRoom(sock, ROOM_A);
+    addTwitch(sock);
     addRoom(sock, { id: 103, kickId: 503, stvId: 'stv-9', setId: ROOM_A.setId });
+    addRoom(sock, ROOM_B);
     await connectAndSubscribe(sock, 11);
+    expect(subscribedFrames()).toEqual([
+      userSub(ROOM_A.stvId), ...roomSubs(ROOM_A), ...twitchChannelSubs,
+      ...roomSubs({ kickId: 503, setId: ROOM_A.setId }).slice(0, 2), ...roomSubs(ROOM_B),
+    ]);
     const messages = collect(sock, 'message');
 
     const body = { id: ROOM_A.setId, kind: 2, pulled: [{ name: 'synthetic-emote' }] };
     sendDispatch('emote_set.update', body);
-    await until(() => messages.length === 1, 'ambiguous update delivered to the first match');
+    await until(() => messages.length === 1, 'shared set update');
 
-    expect(messages).toEqual([{ body, type: 'emote_set.update', chatroomId: ROOM_B.id, isPersonalEmoteSet: false }]);
-    expect(recordStvRouteAnomaly.mock.calls).toStrictEqual([
-      [{ result: 'ambiguous_match', setKind: 'non_personal', matchCount: 3, action: 'dispatch_first_room' }],
-    ]);
+    expect(messages).toEqual([{
+      body, type: 'emote_set.update', chatroomIds: [ROOM_A.id, TWITCH.id, 103], isPersonalEmoteSet: false,
+    }]);
+    expect(recordStvRouteAnomaly).not.toHaveBeenCalled();
   });
 
   it('still delivers anomalous updates if the diagnostic bridge throws or rejects', async () => {
@@ -335,8 +378,8 @@ describe('SharedStvWebSocket event routing', () => {
     await until(() => messages.length === 2, 'updates delivered despite reporting errors');
 
     expect(messages).toEqual([
-      { body: missing, type: 'emote_set.update', chatroomId: null, isPersonalEmoteSet: true },
-      { body: unmatched, type: 'emote_set.update', chatroomId: null, isPersonalEmoteSet: true },
+      { body: missing, type: 'emote_set.update', chatroomIds: [], isPersonalEmoteSet: true },
+      { body: unmatched, type: 'emote_set.update', chatroomIds: [], isPersonalEmoteSet: true },
     ]);
     expect(recordStvRouteAnomaly).toHaveBeenCalledTimes(2);
   });
@@ -423,11 +466,23 @@ describe('SharedStvWebSocket teardown', () => {
     expect(sock.getConnectionState()).toBe('disconnected');
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('reopens the shared socket when a Twitch room joins after the last room left', async () => {
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    await connectAndSubscribe(sock, 4);
+
+    sock.removeChatroom(ROOM_A.id);
+    addTwitch(sock);
+    await until(() => harness.state.sessions.length === 2, 'new session after the last room left');
+    await connectAndSubscribe(sock, 3);
+
+    expect(subscribedFrames()).toEqual([...twitchChannelSubs, emoteSetSub(TWITCH.setId)]);
+  });
 });
 
 describe('SharedStvWebSocket known bugs', () => {
-  // BUG: findChatroomForEvent returns null both for a personal set and for a channel set that matches no
-  // room. The dispatch then sets isPersonalEmoteSet = (chatroomId === null), so an unmatched channel set is
+  // BUG: Both a personal set and an unmatched channel set have no routed rooms, so an unmatched channel set is
   // treated as personal (global) by ChatProvider.handleEmoteSetUpdate.
   // Repro: one room with set 'set-A'; server sends emote_set.update { id: 'set-unknown', kind: 1 }.
   it.fails('does not flag a channel emote-set update that matches no room as personal', async () => {

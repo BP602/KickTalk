@@ -9,6 +9,8 @@ import useClickOutside from "../../utils/useClickOutside";
 import { useTwitchStvEmotes } from "../../utils/twitchStvEmotes";
 import EmoteImage from "../Cosmetics/EmoteImage";
 import { observedTwitchChatters } from "../Dialogs/chatterSections";
+import ChatModeIndicator from "./Input/ChatModeIndicator";
+import { getTwitchChatModes } from "./Input/chatModes";
 
 const MAX_LENGTH = 500;
 // The counter only appears once the limit is near, so it does not add noise to normal messages.
@@ -261,6 +263,7 @@ const Suggestions = ({ listId, trigger, items, selected, onPick, onHover }) => {
 
 export default function TwitchInput({
   room,
+  showInfoBar,
   autoFocus,
   reply,
   onClearReply,
@@ -270,6 +273,7 @@ export default function TwitchInput({
   const { id, broadcasterId } = room;
   const accountId = useChatStore((state) => state.twitchStatus?.account?.id);
   const configured = useChatStore((state) => state.twitchStatus?.configured);
+  const chatSettings = useChatStore((state) => showInfoBar ? state.twitchChatSettings[id] : null);
   const draft = useChatStore((state) => state.draftMessages.get(id) ?? "");
   const saveDraft = useChatStore((state) => state.saveDraftMessage);
   const draftLength = useMemo(() => countCodePoints(draft), [draft]);
@@ -640,6 +644,7 @@ export default function TwitchInput({
           />
         </div>
         <div className="chatInputActions">
+          {chatSettings && <ChatModeIndicator modes={getTwitchChatModes(chatSettings)} />}
           {draftLength >= COUNTER_FROM && (
             <span
               className={clsx("twitchInputCounter", tooLong && "over")}

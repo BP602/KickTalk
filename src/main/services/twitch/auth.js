@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
+import { ELEVATED_SCOPES } from "./subscriptionTypes.js";
 
 const OAUTH = "https://id.twitch.tv/oauth2/";
 const SESSION_KEY = "session";
@@ -12,6 +13,7 @@ const authError = (code, status) => Object.assign(new Error(code), { code, statu
 const nonempty = (value) => typeof value === "string" && value.length > 0;
 const userId = (value) => typeof value === "string" && /^[1-9]\d*$/.test(value);
 const hasScopes = (scopes) => Array.isArray(scopes) && TWITCH_SCOPES.every((scope) => scopes.includes(scope));
+const hasElevatedScopes = (scopes) => Array.isArray(scopes) && ELEVATED_SCOPES.every((scope) => scopes.includes(scope));
 
 function loopbackRedirect(uri) {
   try {
@@ -86,6 +88,8 @@ export function createTwitchAuth({
       configured,
       account: !disposed && session?.verified ? { ...session.account } : null,
       pending: Boolean(attempt),
+      // The user's opt-in to streamer and moderator events, effective only while Twitch has granted every scope for it.
+      elevated: !disposed && Boolean(session?.verified && session.elevated && session.elevatedGranted),
       sessionOnly: storageFailed || !secureStorage(),
       ...(error ? { error } : {}),
     };
@@ -112,13 +116,13 @@ export function createTwitchAuth({
     }
   }
 
-  function saveSession({ accessToken, refreshToken, expiresAt, account }) {
+  function saveSession({ accessToken, refreshToken, expiresAt, account, elevated }) {
     if (!secureStorage()) {
       eraseSession();
       return;
     }
     try {
-      const secret = JSON.stringify({ clientId, accessToken, refreshToken, expiresAt, account });
+      const secret = JSON.stringify({ clientId, accessToken, refreshToken, expiresAt, account, elevated: elevated === true });
       store.set(SESSION_KEY, safeStorage.encryptString(secret).toString("base64"));
       storageFailed = false;
     } catch {
@@ -141,7 +145,7 @@ export function createTwitchAuth({
         userId(saved.account?.id) &&
         nonempty(saved.account.login)
       ) {
-        return { ...saved, verified: false };
+        return { ...saved, elevated: saved.elevated === true, verified: false };
       }
     } catch {
       // A stale or unreadable ciphertext must not be used to contact Twitch.
@@ -204,6 +208,7 @@ export function createTwitchAuth({
     if (Number.isFinite(identity.expires_in) && identity.expires_in >= 0) {
       target.expiresAt = Date.now() + identity.expires_in * 1000;
     }
+    target.elevatedGranted = hasElevatedScopes(identity.scopes);
     target.verified = true;
     saveSession(target);
   }
@@ -252,7 +257,7 @@ export function createTwitchAuth({
     }
 
     if (disposed) {
-      saveSession({ ...tokens, account: target.account });
+      saveSession({ ...tokens, account: target.account, elevated: target.elevated });
       return status();
     }
 
@@ -384,6 +389,11 @@ export function createTwitchAuth({
   }
 
   async function exchange(target, code) {
+    const { upgradeSession } = target;
+    const discard = (token) => {
+      // A rejected upgrade must not revoke the token that still powers the current session.
+      if (!upgradeSession || token !== session?.accessToken) return revoke(token);
+    };
     let body;
     try {
       const res = await post("token", {
@@ -396,14 +406,18 @@ export function createTwitchAuth({
       body = await json(res, "exchange_failed");
       const tokens = tokenPair(body);
       if (!tokens) throw authError("exchange_failed");
-      if (attempt !== target) return revoke(tokens.accessToken);
+      if (attempt !== target) return discard(tokens.accessToken);
       const identity = await validateToken(tokens.accessToken);
-      const problem = identityError(identity);
+      const problem = identityError(identity, upgradeSession?.account);
       if (problem) throw authError(problem);
-      if (!finishAttempt(target)) return revoke(tokens.accessToken);
+      if (upgradeSession) {
+        if (session !== upgradeSession) throw authError("not_signed_in");
+        if (!hasElevatedScopes(identity.scopes)) throw authError("elevated_scope_missing");
+      }
+      if (!finishAttempt(target)) return discard(tokens.accessToken);
       // Same-account re-login shares a grant; only retire the old token for a different account.
       const replaced = session && session.account.id !== identity.user_id ? session.accessToken : undefined;
-      session = tokens;
+      session = { ...tokens, elevated: target.elevated };
       updateIdentity(session, identity);
       scheduleValidation();
       emit();
@@ -411,7 +425,7 @@ export function createTwitchAuth({
     } catch (cause) {
       const reason = cause?.code;
       failAttempt(target, !reason || reason === "revoked" ? "exchange_failed" : reason);
-      if (nonempty(body?.access_token)) await revoke(body.access_token);
+      if (nonempty(body?.access_token)) await discard(body.access_token);
     }
   }
 
@@ -448,7 +462,9 @@ export function createTwitchAuth({
     void exchange(target, codes[0]);
   }
 
-  async function login() {
+  // An upgrade re-prompts consent for the signed-in account. A plain login asks for the elevated scopes
+  // while the opt-in is on, so signing in again never silently drops it.
+  async function beginLogin(upgradeSession) {
     if (disposed || attempt) return status();
     if (!configured) {
       error = "not_configured";
@@ -460,6 +476,8 @@ export function createTwitchAuth({
       state: randomBytes(32).toString("base64url"),
       verifier: randomBytes(64).toString("base64url"),
       used: false,
+      upgradeSession,
+      elevated: Boolean(upgradeSession) || session?.elevated === true,
     };
     attempt = target;
     error = undefined;
@@ -494,18 +512,46 @@ export function createTwitchAuth({
       client_id: clientId,
       redirect_uri: redirectUri,
       response_type: "code",
-      scope: TWITCH_SCOPES.join(" "),
+      scope: [...TWITCH_SCOPES, ...(target.elevated ? ELEVATED_SCOPES : [])].join(" "),
       state: target.state,
       code_challenge: createHash("sha256").update(target.verifier).digest("base64url"),
       code_challenge_method: "S256",
     });
-    if (session) query.set("force_verify", "true");
+    if (session || upgradeSession) query.set("force_verify", "true");
     try {
       await openExternal(OAUTH + "authorize?" + query);
     } catch {
       failAttempt(target, "browser_failed");
     }
     return status();
+  }
+
+  const login = () => beginLogin();
+
+  async function setElevated(enabled) {
+    if (disposed) return status();
+    if (enabled !== true) {
+      if (attempt?.upgradeSession) failAttempt(attempt);
+      if (session?.elevated) {
+        session.elevated = false;
+        saveSession(session);
+        emit();
+      }
+      return status();
+    }
+    if (!session?.verified) {
+      error = "not_signed_in";
+      emit();
+      return status();
+    }
+    if (session.elevatedGranted) {
+      session.elevated = true;
+      error = undefined;
+      saveSession(session);
+      emit();
+      return status();
+    }
+    return beginLogin(session);
   }
 
   function cancel() {
@@ -527,5 +573,5 @@ export function createTwitchAuth({
     clearInterval(validationTimer);
   }
 
-  return { start, login, cancel, logout, status, credentials, refresh, dispose };
+  return { start, login, setElevated, cancel, logout, status, credentials, refresh, dispose };
 }

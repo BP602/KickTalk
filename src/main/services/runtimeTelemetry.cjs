@@ -21,11 +21,7 @@ const ASSET_HOSTS = new Set(['kick_stream', 'kick_images', 'kick_files', 'kick',
 const ASSET_FALLBACKS = new Set(['alternate_loaded', 'alternate_pending', 'placeholder', 'hidden']);
 const ASSET_REPORT_LIMIT = 10;
 const ASSET_REPEAT_MS = 60_000;
-const STV_ROUTE_ACTIONS = new Map([
-  ['missing_identifier', 'dispatch_as_personal'],
-  ['unmatched_set', 'dispatch_as_personal'],
-  ['ambiguous_match', 'dispatch_first_room'],
-]);
+const STV_ROUTE_RESULTS = new Set(['missing_identifier', 'unmatched_set']);
 const STV_SET_KINDS = new Set(['personal', 'non_personal', 'unspecified', 'unknown']);
 const STV_ROUTE_REPORT_LIMIT = 10;
 const STV_ROUTE_REPEAT_MS = 60_000;
@@ -165,8 +161,8 @@ function createRuntimeTelemetry(options = {}) {
 
   const recordStvRouteAnomaly = ({ result, setKind, matchCount, action }) => {
     if (!isEnabled() || stvRouteReports >= STV_ROUTE_REPORT_LIMIT) return false;
-    if (!STV_ROUTE_ACTIONS.has(result) || STV_ROUTE_ACTIONS.get(result) !== action || !STV_SET_KINDS.has(setKind)) return false;
-    if (result === 'ambiguous_match' ? !Number.isSafeInteger(matchCount) || matchCount < 2 : matchCount !== 0) return false;
+    if (!STV_ROUTE_RESULTS.has(result) || !STV_SET_KINDS.has(setKind) ||
+        matchCount !== 0 || action !== 'dispatch_as_personal') return false;
 
     const key = `${result}:${setKind}`;
     const at = elapsedNow();

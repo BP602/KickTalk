@@ -48,6 +48,7 @@ const installManager = async () => {
     this.removeChatroom = vi.fn(async (id) => {
       this.chatrooms.delete(String(id));
     });
+    this.syncTwitchStvRooms = vi.fn();
     this.fetchChatroomEmotes = vi.fn();
     this.fetchInitialChatroomInfo = vi.fn();
     this.cleanup = vi.fn();
@@ -190,6 +191,108 @@ describe("same ID and name on both platforms", () => {
     expect(messages[42].map((row) => row.id)).toEqual(["k1"]);
     expect(messages["twitch:42"]).toBeUndefined();
     expect(window.app.logs.add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chatroomId: 42 }));
+  });
+});
+
+describe("room events in paired chats", () => {
+  const setId = "shared-emote-set";
+  const channelSet = (emotes) => ({ type: "channel", setInfo: { id: setId, name: "Fixture Set" }, emotes });
+  const globalSet = { type: "global", setInfo: { id: "global-set" }, emotes: [{ id: "global", name: "FixtureGlobal" }] };
+
+  it("clears the Kick half's messages and mentions without disturbing its Twitch half or another Kick room", async () => {
+    await loadStore(pairedSeed());
+    const twitchRows = [{ id: "twitch-line", isRead: true }];
+    const otherRows = [{ id: "other-line" }];
+    const twitchMentions = [{ id: "twitch-ping" }];
+    const otherMentions = [{ id: "other-ping" }];
+    useChatStore.setState((state) => ({
+      chatrooms: [...state.chatrooms, keyed(OTHER)],
+      messages: { 42: [{ id: "old-kick-line" }], 7: otherRows, "twitch:42": twitchRows },
+      mentions: { 42: [{ id: "old-kick-ping" }], 7: otherMentions, "twitch:42": twitchMentions },
+    }));
+
+    await useChatStore.getState().handleKickMessage(42, {
+      event: "App\\Events\\ChatroomClearEvent",
+      data: "{}",
+    });
+
+    const { messages, mentions } = useChatStore.getState();
+    expect(messages[42]).toEqual([expect.objectContaining({
+      type: "system", content: "Chat was cleared by a moderator",
+    })]);
+    expect(messages["twitch:42"]).toBe(twitchRows);
+    expect(messages[7]).toBe(otherRows);
+    expect(mentions).not.toHaveProperty("42");
+    expect(mentions["twitch:42"]).toBe(twitchMentions);
+    expect(mentions[7]).toBe(otherMentions);
+  });
+
+  it.each([true, false])("updates both sets, with exactly one announcement per pane (combined=%s)", async (combined) => {
+    await loadStore(pairedSeed());
+    await useChatStore.getState().initializeConnections();
+    const startingEmotes = [{ id: "to-remove", name: "Gone" }, { id: "to-rename", name: "Before" }];
+    useChatStore.setState((state) => ({
+      chatrooms: state.chatrooms.map((room) => room.id === 42
+        ? { ...room, channel7TVEmotes: [channelSet(startingEmotes)] }
+        : room),
+      pairs: state.pairs.map((pair) => ({ ...pair, combined })),
+      twitchStvEmotes: { "twitch:42": [globalSet, channelSet(startingEmotes)] },
+    }));
+    const stv = manager.initializeConnections.mock.calls[0][1].onStvMessage;
+    const dispatch = (body) => stv({ detail: {
+      type: "emote_set.update", chatroomIds: ["twitch:42", 42], isPersonalEmoteSet: false,
+      body: { id: setId, actor: { display_name: "Editor" }, ...body },
+    } });
+    const first = {
+      pushed: [{ value: { id: "new", name: "Fresh", flags: 1 } }],
+      pulled: ["to-remove"],
+      updated: [{ old_value: { id: "to-rename", name: "Before" }, value: { id: "to-rename", name: "After" } }],
+    };
+    dispatch(first);
+    dispatch(first);
+
+    let state = useChatStore.getState();
+    const names = (set) => set.emotes.map(({ name }) => name);
+    expect(names(state.chatrooms[0].channel7TVEmotes[0])).toEqual(["After", "Fresh"]);
+    expect(names(savedRooms()[0].channel7TVEmotes[0])).toEqual(["After", "Fresh"]);
+    expect(state.twitchStvEmotes["twitch:42"][0]).toBe(globalSet);
+    expect(names(state.twitchStvEmotes["twitch:42"][1])).toEqual(["After", "Fresh"]);
+    expect(state.twitchStvEmotes["twitch:42"][1].emotes[1].flags).toBe(1);
+    expect(state.messages[42]).toEqual([expect.objectContaining({ type: "stvEmoteSetUpdate" })]);
+    if (combined) {
+      expect(state.messages["twitch:42"]).toBeUndefined();
+    } else {
+      expect(state.messages["twitch:42"]).toEqual([expect.objectContaining({
+        platform: "twitch", type: "system", content: "7TV: Editor added Fresh; removed Gone; renamed Before → After",
+      })]);
+    }
+
+    // An immediate but different event for this same set is not a replay.
+    dispatch({ pulled: ["new"] });
+    state = useChatStore.getState();
+    expect(names(state.chatrooms[0].channel7TVEmotes[0])).toEqual(["After"]);
+    expect(names(state.twitchStvEmotes["twitch:42"][1])).toEqual(["After"]);
+    expect(state.messages[42]).toHaveLength(2);
+    expect(state.messages["twitch:42"]?.length ?? 0).toBe(combined ? 0 : 2);
+  });
+
+  it("registers cosmetics before Twitch emote hydration and releases both on room removal", async () => {
+    const seed = pairedSeed();
+    seed.chatrooms = JSON.stringify(JSON.parse(seed.chatrooms).slice(1));
+    await loadStore(seed);
+    await useChatStore.getState().initializeConnections();
+
+    expect(manager.initializeConnections.mock.calls[0][0]).toEqual([]);
+    expect(manager.syncTwitchStvRooms).toHaveBeenLastCalledWith(new Map([
+      ["twitch:42", { broadcasterId: "42", setId: "0" }],
+    ]));
+    useChatStore.setState({ twitchStvEmotes: { "twitch:42": [channelSet([])] } });
+    expect(manager.syncTwitchStvRooms).toHaveBeenLastCalledWith(new Map([
+      ["twitch:42", { broadcasterId: "42", setId }],
+    ]));
+    useChatStore.getState().removeChatroom("twitch:42");
+    expect(manager.syncTwitchStvRooms).toHaveBeenLastCalledWith(new Map());
+    expect(manager.removeChatroom).not.toHaveBeenCalled();
   });
 });
 

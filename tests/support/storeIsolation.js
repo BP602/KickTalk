@@ -4,7 +4,13 @@
 import { vi } from 'vitest';
 
 vi.mock('../../utils/fetchQueue', () => ({ default: vi.fn() }));
-vi.mock('../../utils/services/connectionManager', () => ({ default: vi.fn() }));
-vi.mock('../../src/renderer/src/providers/CosmeticsProvider', () => ({ default: vi.fn() }));
+vi.mock('../../utils/services/connectionManager', () => ({
+  default: vi.fn(function () {
+    this.chatrooms = new Map();
+    this.initializeConnections = vi.fn(async () => {});
+    this.syncTwitchStvRooms = vi.fn();
+    this.cleanup = vi.fn();
+  }),
+}));
 vi.mock('../../utils/services/seventv/stvAPI', () => ({ sendUserPresence: vi.fn() }));
 vi.mock('../../utils/services/kick/kickAPI', () => ({ getKickTalkDonators: vi.fn() }));

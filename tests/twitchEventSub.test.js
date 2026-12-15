@@ -2,6 +2,7 @@ import { EventEmitter, once } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
 import { createEventSub } from "../src/main/services/twitch/eventSub.js";
+import { BROADCASTER_TYPES, MODERATOR_TYPES } from "../src/main/services/twitch/subscriptionTypes.js";
 
 const ENDPOINT = "wss://eventsub.wss.twitch.tv/ws";
 const TYPES = [
@@ -10,6 +11,9 @@ const TYPES = [
   "channel.chat.clear_user_messages",
   "channel.chat.clear",
   "channel.chat.notification",
+  "channel.chat_settings.update",
+  "channel.chat.user_message_hold",
+  "channel.chat.user_message_update",
 ];
 const TIMESTAMP = "2026-01-02T03:04:05.000Z";
 const realSetTimeout = globalThis.setTimeout;
@@ -131,6 +135,11 @@ async function startFixture(onSubscribe, onUnsubscribe) {
 
 const notifications = () => fixture.events.filter((event) => event.kind === "notification");
 const gaps = () => fixture.events.filter((event) => event.gap);
+const roomIds = (count) => Array.from({ length: count }, (_, index) => String(index + 1));
+const roomSubscriptions = (id) => fixture.subscriptions.filter(({ broadcasterId }) => broadcasterId === id);
+const subscriptionTypes = (id) => roomSubscriptions(id).map(({ type }) => type);
+const broadcasterTypes = BROADCASTER_TYPES.map(({ type }) => type);
+const moderatorTypes = MODERATOR_TYPES.map(({ type }) => type);
 
 async function welcomeFirst(rooms, timeout) {
   fixture.service.setRooms(rooms);
@@ -172,6 +181,7 @@ describe("Twitch EventSub", () => {
     const joined = fixture.subscriptions.filter(({ broadcasterId, id }) => broadcasterId === "42" && id !== stale.id);
     expect(joined.map(({ type }) => type)).toEqual(TYPES);
     fixture.chat(0, stale, "stale");
+    fixture.chat(0, joined[0], "wrong-broadcaster", { broadcaster_user_id: "7" });
     for (const sub of joined) fixture.chat(0, sub, sub.type, { broadcaster_user_id: "42", eventMarker: sub.type });
     await fixture.until(() => notifications().some(({ type }) => type === TYPES.at(-1)), "every chat event type");
     expect(notifications()).toEqual(
@@ -380,21 +390,32 @@ describe("Twitch EventSub", () => {
     expect(fixture.urls).toEqual([ENDPOINT]);
   });
 
-  it("paces chat joins and admits a room over capacity when a slot is freed", async () => {
+  it("paces joins across shards, fits 60 rooms on two sockets, and admits the 61st only when a room leaves", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     fixture = await startFixture();
-    const ids = Array.from({ length: 61 }, (_, index) => String(index + 1));
+    const ids = roomIds(61);
     await welcomeFirst(ids, 600);
     await fixture.connected("20");
     expect(
       fixture.subscriptions.filter(({ type }) => type === TYPES[0]).map(({ broadcasterId }) => broadcasterId),
     ).toEqual(ids.slice(0, 20));
     await vi.advanceTimersByTimeAsync(9999);
-    expect(fixture.subscriptions.some(({ broadcasterId }) => broadcasterId === "21")).toBe(false);
+    expect(roomSubscriptions("21")).toEqual([]);
+    expect(fixture.urls).toEqual([ENDPOINT]);
     await vi.advanceTimersByTimeAsync(1);
+    await fixture.until(() => fixture.sockets.length === 2, "second shard");
+    fixture.welcome(1, "second-session", 600);
     await fixture.connected("40");
+    expect(roomSubscriptions("41")).toEqual([]);
     await vi.advanceTimersByTimeAsync(10_000);
     await fixture.connected("60");
+    expect(fixture.urls).toEqual([ENDPOINT, ENDPOINT]);
+    for (const [index, id] of ids.slice(0, 60).entries()) {
+      expect(subscriptionTypes(id)).toEqual(TYPES);
+      expect(new Set(roomSubscriptions(id).map(({ sessionId }) => sessionId))).toEqual(
+        new Set([index < 37 ? "first-session" : "second-session"]),
+      );
+    }
     await vi.advanceTimersByTimeAsync(10_000);
     expect(fixture.events).toContainEqual({
       kind: "state",
@@ -402,9 +423,262 @@ describe("Twitch EventSub", () => {
       state: "failed",
       reason: "room-limit",
     });
-    expect(fixture.subscriptions.some(({ broadcasterId }) => broadcasterId === "61")).toBe(false);
+    expect(roomSubscriptions("61")).toEqual([]);
     fixture.service.setRooms(ids.slice(1));
     await fixture.connected("61");
+    expect(fixture.urls).toEqual([ENDPOINT, ENDPOINT]);
+  });
+
+  it("keeps a full shard online during another shard's handoff and subsequent outage", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const pending = Promise.withResolvers();
+    fixture = await startFixture((sub) =>
+      sub.broadcasterId === "38" && sub.type === TYPES[0] && sub.sessionId === "second-session"
+        ? pending.promise
+        : sub.id,
+    );
+    await welcomeFirst(roomIds(37), 600);
+    await fixture.connected("20");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await fixture.connected("37");
     expect(fixture.urls).toEqual([ENDPOINT]);
+
+    fixture.service.setRooms(roomIds(38));
+    await fixture.until(() => fixture.sockets.length === 2, "second shard for the 38th room");
+    fixture.welcome(1, "second-session", 600);
+    await fixture.until(() => roomSubscriptions("38").length === 1, "pending join on second shard");
+    const a = roomSubscriptions("1")[0];
+    const url = `${ENDPOINT}?reconnect_token=second-shard`;
+    const before = fixture.events.length;
+    fixture.reconnect(1, url);
+    await fixture.until(() => fixture.sockets.length === 3, "handoff socket for the second shard");
+    const oldClosed = once(fixture.sockets[1], "close");
+    fixture.welcome(2, "migrated-session", 600);
+    await oldClosed;
+    pending.reject(Object.assign(new Error("Session migrated"), { status: 404 }));
+    await fixture.connected("38");
+    const [old, ...migrated] = roomSubscriptions("38");
+    expect(old.sessionId).toBe("second-session");
+    expect(migrated.map(({ type }) => type)).toEqual(TYPES);
+    expect(migrated.every(({ sessionId }) => sessionId === "migrated-session")).toBe(true);
+    expect(fixture.deleted).toEqual([]);
+    expect(gaps()).toEqual([]);
+
+    fixture.chat(2, migrated[0], "from-b");
+    await fixture.until(() => notifications().length === 1, "chat from migrated shard");
+    fixture.chat(0, a, "from-b");
+    fixture.chat(0, a, "from-a");
+    await fixture.until(() => notifications().length === 2, "chat from unaffected shard");
+    expect(notifications().map(({ broadcasterId }) => broadcasterId)).toEqual(["38", "1"]);
+
+    fixture.sockets[2].terminate();
+    await fixture.until(() => gaps().length === 1, "gap from the lost shard");
+    expect(gaps()).toEqual([
+      { kind: "state", broadcasterId: "38", state: "reconnecting", reason: "connection-lost", gap: true },
+    ]);
+    fixture.chat(0, a, "a-during-loss");
+    await fixture.until(() => notifications().length === 3, "chat during second shard outage");
+    await vi.advanceTimersByTimeAsync(1000);
+    await fixture.until(() => fixture.sockets.length === 4, "replacement for the lost shard");
+    fixture.welcome(3, "fresh-session", 600);
+    await fixture.connected("38", 2);
+    expect(
+      fixture.events.slice(before).filter(({ kind, broadcasterId }) => kind === "state" && broadcasterId !== "38"),
+    ).toEqual([]);
+    expect(subscriptionTypes("1")).toEqual(TYPES);
+    expect(
+      fixture.subscriptions.filter(({ sessionId }) => sessionId === "fresh-session").map(({ broadcasterId }) => broadcasterId),
+    ).toEqual(TYPES.map(() => "38"));
+    expect(fixture.urls).toEqual([ENDPOINT, ENDPOINT, url, ENDPOINT]);
+  });
+
+  it("accounts for elevated subscriptions when sharding and shares the concurrent join budget", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const blocked = new Map(["23", "24", "25", "26"].map((id) => [id, Promise.withResolvers()]));
+    fixture = await startFixture((sub) =>
+      sub.type === TYPES[0] ? blocked.get(sub.broadcasterId)?.promise ?? sub.id : sub.id,
+    );
+    const ids = roomIds(60);
+    fixture.service.setAccess({ accountId: "1", elevated: true, moderated: ids.slice(1) });
+    await welcomeFirst(ids, 600);
+    await fixture.connected("20");
+    expect(fixture.urls).toEqual([ENDPOINT]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await fixture.until(() => fixture.sockets.length === 2, "second shard after reserving rooms through 25");
+    fixture.welcome(1, "second-session", 600);
+    await fixture.until(() => roomSubscriptions("26").length === 1, "fourth concurrent join across sockets");
+    expect(roomSubscriptions("27")).toEqual([]);
+
+    blocked.get("23").resolve(roomSubscriptions("23")[0].id);
+    await fixture.connected("27");
+    for (const id of ["24", "25", "26"]) blocked.get(id).resolve(roomSubscriptions(id)[0].id);
+    await fixture.connected("40");
+    expect(fixture.urls).toEqual([ENDPOINT, ENDPOINT]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await fixture.until(() => fixture.sockets.length === 3, "third shard for the remaining moderator rooms");
+    fixture.welcome(2, "third-session", 600);
+    await fixture.connected("60");
+    expect(fixture.urls).toEqual([ENDPOINT, ENDPOINT, ENDPOINT]);
+    expect(fixture.subscriptions.filter(({ sessionId }) => sessionId === "first-session")).toHaveLength(294);
+    expect(fixture.subscriptions.filter(({ sessionId }) => sessionId === "second-session")).toHaveLength(297);
+    expect(fixture.subscriptions.filter(({ sessionId }) => sessionId === "third-session")).toHaveLength(88);
+
+    const url = `${ENDPOINT}?reconnect_token=at-capacity`;
+    fixture.reconnect(1, url);
+    await fixture.until(() => fixture.sockets.length === 4, "handoff while three shards are in use");
+    const oldClosed = once(fixture.sockets[1], "close");
+    fixture.welcome(3, "migrated-session", 600);
+    await fixture.connected("26", 2);
+    await oldClosed;
+    expect(fixture.urls).toEqual([ENDPOINT, ENDPOINT, ENDPOINT, url]);
+    expect(subscriptionTypes("26")).toEqual([...TYPES, ...moderatorTypes]);
+  });
+
+  it("adds only authorized elevated types to existing joins and removes them without renewing viewer types", async () => {
+    fixture = await startFixture();
+    await welcomeFirst(["own", "mod", "viewer"]);
+    await Promise.all(["own", "mod", "viewer"].map((id) => fixture.connected(id)));
+    const viewerSubscriptions = fixture.subscriptions.slice();
+    fixture.service.setAccess({ accountId: "own", elevated: true, moderated: new Set(["mod"]) });
+    await fixture.until(
+      () => roomSubscriptions("own").length === 30 && roomSubscriptions("mod").length === 11,
+      "broadcaster and moderator subscriptions",
+    );
+    expect(subscriptionTypes("own")).toEqual([...TYPES, ...broadcasterTypes, ...moderatorTypes]);
+    expect(subscriptionTypes("mod")).toEqual([...TYPES, ...moderatorTypes]);
+    expect(subscriptionTypes("viewer")).toEqual(TYPES);
+
+    const moderatedClear = roomSubscriptions("mod").find(({ type }) => type === "channel.chat.clear_user_messages");
+    const viewerClear = roomSubscriptions("viewer").find(({ type }) => type === "channel.chat.clear_user_messages");
+    fixture.chat(0, moderatedClear, "typed");
+    fixture.chat(0, viewerClear, "untyped");
+    await fixture.until(() => notifications().length === 2, "clear-user-messages notifications");
+    expect(notifications()[0]).toHaveProperty("typedModeration", true);
+    expect(notifications()[1]).not.toHaveProperty("typedModeration");
+
+    const elevated = fixture.subscriptions.slice(viewerSubscriptions.length);
+    fixture.service.setAccess({ accountId: "own", elevated: false, moderated: [] });
+    await fixture.until(() => fixture.deleted.length === elevated.length, "DELETE for every elevated subscription");
+    expect(new Set(fixture.deleted)).toEqual(new Set(elevated.map(({ id }) => id)));
+    fixture.chat(0, elevated[0], "removed");
+    fixture.chat(0, moderatedClear, "no-longer-typed");
+    await fixture.until(() => notifications().length >= 3, "viewer notification after disabling");
+    expect(notifications()).toHaveLength(3);
+    expect(notifications()[2]).not.toHaveProperty("typedModeration");
+    expect(fixture.subscriptions).toEqual([...viewerSubscriptions, ...elevated]);
+    expect(fixture.urls).toEqual([ENDPOINT]);
+  });
+
+  it("keeps a room connected after an elevated 403 and an elevated revocation", async () => {
+    fixture = await startFixture((sub) => {
+      if (sub.type === "channel.shoutout.create") throw Object.assign(new Error("Forbidden"), { status: 403 });
+      return sub.id;
+    });
+    const access = { accountId: "own", elevated: true, moderated: ["mod"] };
+    fixture.service.setAccess(access);
+    await welcomeFirst(["mod"]);
+    await fixture.connected("mod");
+    expect(subscriptionTypes("mod")).toEqual([...TYPES, ...moderatorTypes]);
+    const [moderate, forbidden, remaining] = roomSubscriptions("mod").slice(TYPES.length);
+    fixture.chat(0, forbidden, "failed-subscription");
+    fixture.chat(0, moderate, "revocation", null, "revocation");
+    fixture.chat(0, moderate, "revoked-subscription");
+    fixture.chat(0, remaining, "healthy-elevated-subscription");
+    await fixture.until(() => notifications().length >= 1, "notification on surviving elevated subscription");
+    expect(notifications().map(({ type }) => type)).toEqual([remaining.type]);
+
+    fixture.service.setAccess(access);
+    const clear = roomSubscriptions("mod").find(({ type }) => type === "channel.chat.clear_user_messages");
+    fixture.chat(0, clear, "no-longer-typed");
+    await fixture.until(() => notifications().length === 2, "viewer notification after revocation");
+    expect(notifications()[1]).not.toHaveProperty("typedModeration");
+    expect(fixture.deleted).toEqual([]);
+    expect(subscriptionTypes("mod")).toEqual([...TYPES, ...moderatorTypes]);
+    expect(fixture.events.filter(({ kind }) => kind === "state").map(({ state }) => state)).toEqual([
+      "connecting",
+      "connected",
+    ]);
+  });
+
+  it("upgrades all 60 viewer rooms after opt-in, moving only the rooms needed to fit", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const pendingDelete = Promise.withResolvers();
+    let blockedId;
+    fixture = await startFixture(undefined, (id) => {
+      if (!blockedId) {
+        blockedId = id;
+        return pendingDelete.promise;
+      }
+    });
+    const ids = roomIds(60);
+    await welcomeFirst(ids, 600);
+    await fixture.connected("20");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await fixture.until(() => fixture.sockets.length === 2, "second viewer shard");
+    fixture.welcome(1, "second-session", 600);
+    await fixture.connected("40");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await fixture.connected("60");
+    expect(fixture.urls).toEqual([ENDPOINT, ENDPOINT]);
+
+    const viewerSubscriptions = fixture.subscriptions.slice();
+    fixture.service.setAccess({ accountId: "1", elevated: true, moderated: ids.slice(1) });
+    const moved = new Set(gaps().map(({ broadcasterId }) => broadcasterId));
+    // The full first shard needs to shed 126 planned slots. Its own room uses 30 and the
+    // other rooms use 11 each, so no plan moving fewer than ten rooms can upgrade them all.
+    expect(moved.size).toBe(10);
+    expect(gaps()).toHaveLength(moved.size);
+    const blockedRoom = viewerSubscriptions.find(({ id }) => id === blockedId).broadcasterId;
+    expect(moved.has(blockedRoom)).toBe(true);
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(fixture.urls).toEqual([ENDPOINT, ENDPOINT]);
+    for (const id of moved) expect(subscriptionTypes(id)).toEqual(TYPES);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await fixture.until(() => fixture.sockets.length === 3, "third shard for relocating rooms");
+    fixture.welcome(2, "third-session", 600);
+    await Promise.all([...moved].filter((id) => id !== blockedRoom).map((id) => fixture.connected(id, 2)));
+    expect(subscriptionTypes(blockedRoom)).toEqual(TYPES);
+    pendingDelete.resolve();
+    await fixture.connected(blockedRoom, 2);
+    const expectedTypes = (id) => id === "1" ? [...TYPES, ...broadcasterTypes, ...moderatorTypes] : [...TYPES, ...moderatorTypes];
+    await fixture.until(
+      () => fixture.subscriptions.length - fixture.deleted.length === 679,
+      "complete coverage across all rooms",
+    );
+    const deleted = new Set(fixture.deleted);
+    expect(deleted).toEqual(new Set(viewerSubscriptions.filter(({ broadcasterId }) => moved.has(broadcasterId)).map(({ id }) => id)));
+    const active = fixture.subscriptions.filter(({ id }) => !deleted.has(id));
+    for (const id of ids) {
+      const room = active.filter(({ broadcasterId }) => broadcasterId === id);
+      expect(room.map(({ type }) => type)).toEqual(expectedTypes(id));
+      expect(new Set(room.map(({ sessionId }) => sessionId)).size).toBe(1);
+    }
+    for (const session of ["first-session", "second-session", "third-session"]) {
+      expect(active.filter(({ sessionId }) => sessionId === session).length).toBeLessThanOrEqual(300);
+    }
+    expect(fixture.urls).toEqual([ENDPOINT, ENDPOINT, ENDPOINT]);
+  });
+
+  it("drops buffered events and deletes a late subscription if access is withdrawn mid-request", async () => {
+    const pending = Promise.withResolvers();
+    fixture = await startFixture((sub) => sub.type === "channel.moderate" ? pending.promise : sub.id);
+    await welcomeFirst(["mod"]);
+    await fixture.connected("mod");
+    fixture.service.setAccess({ accountId: "own", elevated: true, moderated: ["mod"] });
+    const moderate = roomSubscriptions("mod").at(-1);
+    expect(moderate.type).toBe("channel.moderate");
+    const received = once(fixture.clients[0], "message");
+    fixture.chat(0, moderate, "buffered");
+    await received;
+
+    fixture.service.setAccess({ accountId: "own", elevated: true, moderated: [] });
+    pending.resolve(moderate.id);
+    await fixture.until(() => fixture.deleted.includes(moderate.id), "DELETE for late elevated result");
+    fixture.chat(0, moderate, "removed");
+    fixture.chat(0, roomSubscriptions("mod")[0], "viewer");
+    await fixture.until(() => notifications().some(({ type }) => type === TYPES[0]), "viewer notification");
+    expect(notifications().map(({ type }) => type)).toEqual([TYPES[0]]);
+    expect(subscriptionTypes("mod")).toEqual([...TYPES, moderate.type]);
   });
 });

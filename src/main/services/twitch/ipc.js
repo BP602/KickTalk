@@ -18,6 +18,8 @@ export const TWITCH_CHANNELS = Object.freeze({
   send: "twitch:send",
   setRooms: "twitch:setRooms",
   retry: "twitch:retry",
+  chatSettings: "twitch:chatSettings",
+  elevated: "twitch:elevated",
   history: "twitch:history",
   statusChanged: "twitch:statusChanged",
   event: "twitch:event",
@@ -36,6 +38,8 @@ const MAX_MESSAGE_UNITS = MAX_MESSAGE_LENGTH * 2;
 // cost budget for channels other than the user's own, so open rooms' live status comes from one Helix Streams
 // request per interval.
 const STREAM_POLL_MS = 60_000;
+// Channels the account moderates change rarely; one Helix request per interval keeps moderator events current.
+const MODERATED_REFRESH_MS = 15 * 60_000;
 
 const invalid = () => new Error("invalid_twitch_request");
 const isPlainObject = (value) =>
@@ -111,6 +115,12 @@ export function registerTwitchIpc({
   let disposed = false;
   let streamTimer = null;
   let streamPolling = false;
+  // Streamer and moderator events: the user's opt-in, and the channels the account moderates while it is on.
+  let elevated = false;
+  let moderated = new Set();
+  let moderatedTimer = null;
+  // Bumped whenever pending moderated-channel results stop being valid: account swap, opt-out, dispose.
+  let moderatedRun = 0;
   // Last live status sent per room; only changes are sent.
   const streamStates = new Map();
 
@@ -148,6 +158,39 @@ export function registerTwitchIpc({
     return old;
   };
 
+  const applyAccess = () => eventSub?.setAccess({ accountId: activeAccount, elevated, moderated });
+
+  const resetModerated = () => {
+    moderatedRun += 1;
+    moderated = new Set();
+    clearInterval(moderatedTimer);
+    moderatedTimer = null;
+  };
+
+  const refreshModerated = async () => {
+    if (disposed || !elevated || !activeAccount) return;
+    const run = ++moderatedRun;
+    let ids;
+    try {
+      ids = new Set(await helix.moderatedChannels());
+    } catch {
+      // Without the list the account is treated as moderating nowhere; the next interval asks again.
+      ids = new Set();
+    }
+    if (run !== moderatedRun) return;
+    moderated = ids;
+    applyAccess();
+  };
+
+  const syncModerated = (refreshNow) => {
+    if (disposed || !elevated || !activeAccount) return;
+    if (!moderatedTimer) {
+      moderatedTimer = setInterval(refreshModerated, MODERATED_REFRESH_MS);
+      moderatedTimer.unref?.();
+    }
+    if (refreshNow) void refreshModerated();
+  };
+
   // A fresh transport per signed-in account: a swap or logout retires the old socket entirely and
   // anything it still emits is dropped by the generation check.
   const ensureEventSub = () => {
@@ -161,6 +204,7 @@ export function registerTwitchIpc({
       },
     });
     eventSub = transport;
+    applyAccess();
     transport.setRooms(rooms);
   };
 
@@ -213,6 +257,7 @@ export function registerTwitchIpc({
   const swapAccount = (accountId) => {
     generation += 1;
     activeAccount = accountId;
+    resetModerated();
     streamStates.clear();
     syncStreamPoll();
     const hadTransport = closeEventSub() !== null && rooms.length > 0;
@@ -227,12 +272,21 @@ export function registerTwitchIpc({
     if (disposed) return;
     sendStatus(snapshot);
     const accountId = snapshot?.account?.id ?? null;
-    if (accountId !== activeAccount) swapAccount(accountId);
+    const wasElevated = elevated;
+    elevated = accountId !== null && snapshot?.elevated === true;
+    const changed = accountId !== activeAccount;
+    if (!elevated) resetModerated();
+    if (changed) swapAccount(accountId);
+    else applyAccess();
+    syncModerated(changed || !wasElevated);
   };
 
   auth = makeAuth({ ...authOptions, onChange: onStatus });
   helix = makeHelix({ auth });
-  activeAccount = auth.status().account?.id ?? null;
+  const initial = auth.status();
+  activeAccount = initial.account?.id ?? null;
+  elevated = activeAccount !== null && initial.elevated === true;
+  syncModerated(true);
 
   const guard =
     (scope, handler) =>
@@ -255,6 +309,25 @@ export function registerTwitchIpc({
   handle(TWITCH_CHANNELS.login, "main+settings", authAction("login"));
   handle(TWITCH_CHANNELS.cancel, "main+settings", authAction("cancel"));
   handle(TWITCH_CHANNELS.logout, "main+settings", authAction("logout"));
+  handle(TWITCH_CHANNELS.elevated, "main+settings", async (enabled) => {
+    if (typeof enabled !== "boolean") throw invalid();
+    try {
+      const snapshot = await auth.setElevated(enabled);
+      return isPlainObject(snapshot) ? snapshot : auth.status();
+    } catch {
+      return auth.status();
+    }
+  });
+
+  handle(TWITCH_CHANNELS.chatSettings, "main", async (broadcasterId) => {
+    requireId(broadcasterId);
+    if (!rooms.includes(broadcasterId)) return null;
+    try {
+      return await helix.chatSettings(broadcasterId);
+    } catch {
+      return null;
+    }
+  });
 
   handle(TWITCH_CHANNELS.resolve, "main", async (query) => {
     if (!isPlainObject(query) || !hasOnly(query, ["id", "login", "identityOnly"])) throw invalid();
@@ -386,6 +459,7 @@ export function registerTwitchIpc({
       if (disposed) return;
       disposed = true;
       generation += 1;
+      resetModerated();
       syncStreamPoll();
       closeEventSub();
       try {

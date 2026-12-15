@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import "./support/memoryLocalStorage";
 import "./support/storeIsolation";
-import "./support/componentStubs";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import useChatStore from "../src/renderer/src/providers/ChatProvider";
+import useCosmeticsStore from "../src/renderer/src/providers/CosmeticsProvider";
 import { startTwitch } from "../src/renderer/src/providers/twitchSlice";
 import { ComposerIdentityContext } from "../src/renderer/src/components/Chat/composerIdentity";
 import PlatformComposer from "../src/renderer/src/components/Chat/PlatformComposer";
 import Mentions from "../src/renderer/src/components/Dialogs/Mentions";
 import MessagesHandler from "../src/renderer/src/components/Messages/MessagesHandler";
+import TwitchHeader from "../src/renderer/src/components/Chat/TwitchHeader";
+import TwitchInput from "../src/renderer/src/components/Chat/TwitchInput";
+import { AccountsSection } from "../src/renderer/src/components/Dialogs/Settings/Sections/Accounts";
 
+vi.mock("../src/renderer/src/components/Messages/ModActions", () => ({ default: () => null }));
 vi.mock("../src/renderer/src/providers/SettingsProvider", () => ({ useSettings: () => ({}) }));
 vi.mock("../src/renderer/src/utils/MessageParser", () => ({
   clearChatroomEmoteCache: vi.fn(),
@@ -80,6 +84,7 @@ beforeEach(async () => {
     },
     setRooms: async () => {},
     resolve: async () => null,
+    chatSettings: async () => null,
     badges: async (id) =>
       id === TWITCH.broadcasterId ? { "vip/1": BADGE_URL, "unsafe/1": "javascript:alert(1)" } : {},
     send: vi.fn(),
@@ -98,14 +103,19 @@ afterEach(() => {
   localStorage.clear();
 });
 
-function notify(type, event, room = TWITCH) {
+function eventSub(type, event, room = TWITCH, flags = {}) {
   publish({
     kind: "notification",
     broadcasterId: room.broadcasterId,
-    type: `channel.chat.${type}`,
+    type,
     event,
     timestamp: TIMESTAMP,
+    ...flags,
   });
+}
+
+function notify(type, event, room) {
+  eventSub(`channel.chat.${type}`, event, room);
 }
 
 function twitchChat(id, text, { room = TWITCH, sender = ALICE, fragments = [], ...extra } = {}) {
@@ -170,6 +180,78 @@ it("renders native fragments, safe links, and the receiving Twitch room badge ma
   expect(view.getByText("invalid", { exact: false })).toBeTruthy();
   expect(view.getByText("@twitch_viewer")).toBeTruthy();
   expect(view.getByRole("link", { name: "https://example.test/clip" }).href).toBe("https://example.test/clip");
+});
+
+it("applies live 7TV cosmetics once across linked accounts without sharing numeric IDs", () => {
+  const initialCosmetics = useCosmeticsStore.getState();
+  onTestFinished(() => useCosmeticsStore.setState(initialCosmetics));
+  const handle = (type, object) => useChatStore.getState().handleStvMessage({ type, body: { object } });
+  const badge = { kind: "BADGE", data: { id: "fixture-badge", title: "Fixture 7TV Badge", url: "https://example.test/badge.webp" } };
+  const paint = { kind: "PAINT", data: { id: "fixture-paint", color: "#00ff00" } };
+  const user = { id: "linked-stv-user", connections: [
+    { platform: "TWITCH", id: ALICE.chatter_user_id, username: "alice" },
+    { platform: "KICK", id: "9", username: "kick-alice" },
+  ] };
+  const badgeEntitlement = { kind: "BADGE", ref_id: badge.data.id, user };
+  const paintEntitlement = { kind: "PAINT", ref_id: paint.data.id, user };
+  twitchChat("stv", "With cosmetics", { color: "#123456", badges: [VIP] });
+  twitchChat("same-as-kick", "No cosmetics", { sender: {
+    chatter_user_id: "9", chatter_user_login: "kick_alice", chatter_user_name: "Unrelated",
+  } });
+  const messages = [kickChat("kick-linked", "Linked Kick row", 9), ...useChatStore.getState().messages[TWITCH.id]];
+  const timeline = (props = {}) => <Timeline messages={messages} chatroomId={KICK.id} paired {...props} />;
+  const view = render(timeline());
+  const twitchRow = within(view.getByText("With cosmetics").closest('[data-platform="twitch"]'));
+  const kickRow = within(view.getByText("Linked Kick row").closest(".chatMessageItem"));
+  const profile = twitchRow.getByRole("link", { name: "Alice" });
+  const kickName = kickRow.getByText("kick_chatter");
+  expect(profile.style.color).toBe("rgb(18, 52, 86)");
+
+  act(() => {
+    handle("entitlement.create", badgeEntitlement);
+    handle("cosmetic.create", badge);
+    handle("cosmetic.create", paint);
+    handle("entitlement.create", paintEntitlement);
+  });
+  const { getUserStyle, getPlatformUserStyle } = useCosmeticsStore.getState();
+  const linked = getPlatformUserStyle("twitch:13");
+  expect(getUserStyle("kick_alice").badge).toBe(linked.badge);
+  expect(getPlatformUserStyle("kick:9").paint).toBe(linked.paint);
+  expect(getPlatformUserStyle("kick:13")).toBeNull();
+  expect(twitchRow.getByRole("img", { name: "Fixture 7TV Badge" }).src).toBe(badge.data.url);
+  expect(kickRow.getByRole("img", { name: "Fixture 7TV Badge" }).src).toBe(badge.data.url);
+  expect(twitchRow.getByRole("img", { name: "vip" }).src).toBe(BADGE_URL);
+  expect(profile.classList.contains("chatMessageUsernamePaint")).toBe(true);
+  expect(kickName.closest(".chatMessageUsername").classList.contains("chatMessageUsernamePaint")).toBe(true);
+  expect(view.getByRole("link", { name: "Unrelated" }).classList.contains("chatMessageUsernamePaint")).toBe(false);
+
+  const changed = vi.fn();
+  const unsubscribe = useCosmeticsStore.subscribe(changed);
+  onTestFinished(unsubscribe);
+  act(() => {
+    handle("cosmetic.create", badge);
+    handle("entitlement.create", badgeEntitlement);
+    handle("entitlement.create", paintEntitlement);
+  });
+  expect(changed).not.toHaveBeenCalled();
+  expect(twitchRow.getAllByRole("img", { name: "Fixture 7TV Badge" })).toHaveLength(1);
+  expect(kickRow.getAllByRole("img", { name: "Fixture 7TV Badge" })).toHaveLength(1);
+
+  view.rerender(timeline({ settings: { ...settings, sevenTV: { paints: false, badges: false } } }));
+  expect(view.queryByRole("img", { name: "Fixture 7TV Badge" })).toBeNull();
+  expect(profile.style.color).toBe("rgb(18, 52, 86)");
+  expect(view.getByRole("img", { name: "vip" })).toBeTruthy();
+  view.rerender(timeline());
+  expect(twitchRow.getByRole("img", { name: "Fixture 7TV Badge" })).toBeTruthy();
+
+  act(() => handle("entitlement.delete", { ...badgeEntitlement, user: { id: user.id } }));
+  expect(view.queryByRole("img", { name: "Fixture 7TV Badge" })).toBeNull();
+  expect(getUserStyle("kick_alice").badge).toBeUndefined();
+  expect(profile.classList.contains("chatMessageUsernamePaint")).toBe(true);
+
+  act(() => handle("cosmetic.delete", paint));
+  expect(profile.classList.contains("chatMessageUsernamePaint")).toBe(false);
+  expect(profile.style.color).toBe("rgb(18, 52, 86)");
 });
 
 it("labels shared-chat replies by origin and replaces a removed parent with a deleted quote", () => {
@@ -402,4 +484,127 @@ it("filters Twitch mentions independently and opens their combined or separate r
   act(() => useChatStore.setState({ chatrooms: [KICK, OTHER], pairs: [] }));
   expect(view.getByText("All Chatrooms")).toBeTruthy();
   expect(view.getByText("Kick mention @kick_viewer")).toBeTruthy();
+});
+
+it("adds Twitch cheer and reward labels on the chat message itself and respects Chat Events visibility", () => {
+  twitchChat("enhanced", "Thanks for streaming!", {
+    cheer: { bits: 42 }, message_type: "channel_points_highlighted", channel_points_custom_reward_id: "reward",
+  });
+  twitchChat("effect", "Effect", { message_type: "power_ups_message_effect" });
+  twitchChat("emote", "Large emote", { message_type: "power_ups_gigantified_emote" });
+  twitchChat("bypass", "Bypass", { message_type: "channel_points_sub_only" });
+  const messages = () => useChatStore.getState().messages[TWITCH.id];
+  const view = render(<Timeline messages={messages()} />);
+  const row = view.getByText("Thanks for streaming!").closest("[data-message-id]");
+  expect(row.classList.contains("twitchPointsHighlighted")).toBe(true);
+  expect(within(row).getByText("Highlighted with channel points")).toBeTruthy();
+  expect(within(row).getByText("42 Bits")).toBeTruthy();
+  expect(within(row).getByText("Redeemed a channel-points reward")).toBeTruthy();
+  expect(view.getByText("Power-up: message effect")).toBeTruthy();
+  expect(view.getByText("Power-up: gigantified emote")).toBeTruthy();
+  expect(view.getByText("Sub-only message (channel points)")).toBeTruthy();
+
+  eventSub("channel.channel_points_custom_reward_redemption.add", {
+    id: "redemption", user_id: "13", user_input: "Thanks for streaming!", reward: { id: "reward", title: "Celebration" },
+  });
+  view.rerender(<Timeline messages={messages()} />);
+  expect(view.getAllByText("Redeemed Celebration")).toEqual([within(row).getByText("Redeemed Celebration")]);
+  view.rerender(<Timeline messages={messages()} settings={{ ...settings, chatrooms: { eventVisibility: { rewards: false, cheers: false } } }} />);
+  expect(view.queryByText("Redeemed Celebration")).toBeNull();
+  expect(view.queryByText("42 Bits")).toBeNull();
+  expect(row.classList.contains("twitchPointsHighlighted")).toBe(false);
+  expect(view.getByText("Thanks for streaming!")).toBeTruthy();
+});
+
+it("filters Twitch event rows by category without hiding chat clear or AutoMod feedback", () => {
+  notify("clear", {});
+  notify("clear_user_messages", { target_user_id: "13", target_user_name: "Alice", target_user_login: "alice" });
+  eventSub("channel.moderate", {
+    action: "shared_chat_ban", moderator_user_name: "Mod", source_broadcaster_user_login: "other_room",
+    shared_chat_ban: { user_name: "Bob", user_login: "bob" },
+  });
+  eventSub("channel.hype_train.begin", { id: "train", level: 1 });
+  eventSub("channel.charity_campaign.start", { id: "charity", charity_name: "Test Fund" });
+  eventSub("channel.ad_break.begin", { duration_seconds: 30 });
+  eventSub("channel.shoutout.receive", { from_broadcaster_user_name: "Bob" });
+  eventSub("channel.goal.begin", { id: "goal", description: "Subs", current_amount: 0, target_amount: 10 });
+  eventSub("channel.channel_points_custom_reward_redemption.add", {
+    id: "reward", user_id: "13", user_name: "Alice", user_login: "alice", user_input: "",
+    reward: { id: "reward", title: "Stretch", cost: 50 },
+  });
+  notify("user_message_hold", { user_id: "7", message_id: "held", message: { text: "Own message", fragments: [] } });
+  const messages = useChatStore.getState().messages[TWITCH.id];
+  const view = render(<Timeline messages={messages} />);
+  expect(view.getByText("Mod banned Bob").closest("[data-notice-type]").textContent).toBe("other_roomMod banned Bob");
+  expect(view.getByText("Alice's messages were removed by a moderator")).toBeTruthy();
+  expect(view.getByText("Your message is being held for review")).toBeTruthy();
+  expect(view.getByText("Own message")).toBeTruthy();
+  const eventVisibility = Object.fromEntries(
+    ["bans", "timeouts", "hypeTrain", "charity", "ads", "shoutouts", "goalProgress", "rewards"].map((key) => [key, false]),
+  );
+  view.rerender(<Timeline messages={messages} settings={{ ...settings, chatrooms: { eventVisibility } }} />);
+  expect([...view.container.querySelectorAll("[data-platform=twitch]")].map((row) => row.textContent)).toEqual([
+    "Chat was cleared by a moderator", "Your message is being held for reviewOwn message",
+  ]);
+});
+
+it("shows Twitch chat modes on the composer without inserting mode-change rows", () => {
+  eventSub("channel.chat_settings.update", { follower_mode: true, follower_mode_duration_minutes: 10, unique_chat_mode: true });
+  const view = render(<TwitchInput room={TWITCH} showInfoBar />);
+  const indicator = view.container.querySelector(".chatModeIndicator");
+  fireEvent.focus(indicator);
+  expect(view.getByText(/^Followers Only Mode \[/)).toBeTruthy();
+  expect(view.getByText("Unique Chat Mode")).toBeTruthy();
+  expect(useChatStore.getState().messages[TWITCH.id]).toBeUndefined();
+});
+
+it("shows display-only Twitch poll and prediction options and obeys their visibility settings", () => {
+  const started = Date.now();
+  const start = new Date(started).toISOString();
+  const end = new Date(started + 10_000).toISOString();
+  const announce = (type, event) => publish({
+    kind: "notification", broadcasterId: TWITCH.broadcasterId, type, event: { started_at: start, ...event }, timestamp: start,
+  });
+  announce("channel.poll.begin", { id: "poll", title: "Chat poll", ends_at: end, choices: [{ id: "yes", title: "Good", votes: 4 }] });
+  announce("channel.prediction.begin", {
+    id: "prediction", title: "Twitch prediction", locks_at: end,
+    outcomes: [{ id: "win", title: "Win", channel_points: 50 }, { id: "lose", title: "Lose", channel_points: 10 }],
+  });
+  const room = useChatStore.getState().chatrooms.find(({ id }) => id === TWITCH.id);
+  const view = render(<TwitchHeader twitchRoom={room} settings={settings} />);
+  expect(view.getByText("4 votes · 100%")).toBeTruthy();
+  expect(view.getByText("Win").closest("button")).toBeNull();
+  expect(view.getByText("Good").closest("button")).toBeNull();
+  expect(view.queryByRole("button", { name: /^(vote|bet)$/i })).toBeNull();
+  expect(view.queryByText("Sign in to vote.")).toBeNull();
+  view.rerender(<TwitchHeader twitchRoom={room} settings={{ ...settings, chatrooms: { eventVisibility: { polls: false, predictions: false } } }} />);
+  expect(view.queryByText("Chat poll")).toBeNull();
+  expect(view.queryByText("Twitch prediction")).toBeNull();
+});
+
+it("allows users to opt in and out of Twitch's extra permissions and displays errors", async () => {
+  const base = { configured: true, account: ACCOUNT, elevated: false };
+  let update;
+  bridge.status = async () => base;
+  bridge.onStatus = (callback) => {
+    update = callback;
+    return () => {};
+  };
+  bridge.setElevated = vi.fn()
+    .mockResolvedValueOnce({ ...base, pending: true })
+    .mockResolvedValueOnce(base)
+    .mockRejectedValueOnce(new Error("IPC unavailable"));
+  const view = render(<AccountsSection onChange={vi.fn()} />);
+  const toggle = await view.findByLabelText("Streamer & moderator events");
+  await act(async () => fireEvent.click(toggle));
+  expect(bridge.setElevated).toHaveBeenLastCalledWith(true);
+  expect(toggle.disabled).toBe(true);
+  expect(view.getByText(/Finish signing in in your browser/)).toBeTruthy();
+  act(() => update({ ...base, elevated: true }));
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  await act(async () => fireEvent.click(toggle));
+  expect(bridge.setElevated).toHaveBeenLastCalledWith(false);
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await act(async () => fireEvent.click(toggle));
+  expect(view.getByRole("alert").textContent).toContain("could not change Twitch event permissions");
 });

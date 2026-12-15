@@ -204,7 +204,7 @@ describe("twitch:history IPC", () => {
       services: {
         createAuth: () => ({ status: () => ({ account }), dispose() {} }),
         createHelix: () => ({}),
-        createEventSub: () => ({ setRooms() {}, close() {}, retry() {} }),
+        createEventSub: () => ({ setAccess() {}, setRooms() {}, close() {}, retry() {} }),
         createRecentMessages: () => ({ load }),
       },
     });

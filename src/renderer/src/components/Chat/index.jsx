@@ -149,7 +149,7 @@ const ChatPane = ({
           allStvEmotes={allStvEmotes}
         />
       ) : (
-        <TwitchHeader twitchRoom={twitchRoom} showCloseButton={showCloseButton} closeLabel={closeLabel} onClose={onClose} />
+        <TwitchHeader twitchRoom={twitchRoom} settings={settings} showCloseButton={showCloseButton} closeLabel={closeLabel} onClose={onClose} />
       )}
 
       <div className="chatBody">

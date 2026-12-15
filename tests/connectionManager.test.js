@@ -139,7 +139,7 @@ function expectChannelEvent(socket, id) {
   expect(events.at(-1)).toEqual({
     type: 'emote_set.update',
     body,
-    chatroomId: id,
+    chatroomIds: [id],
     isPersonalEmoteSet: false,
   });
 }
@@ -214,7 +214,7 @@ describe('ConnectionManager concurrent 7TV hydration', () => {
     if (action === 'remove') {
       expect(manager.getConnectionStatus().stv.chatrooms).toBe(1);
       socket.receive('emote_set.update', { id: 'stv-set-2', kind: 1 });
-      expect(events.at(-1)).toMatchObject({ chatroomId: null, isPersonalEmoteSet: true });
+      expect(events.at(-1)).toMatchObject({ chatroomIds: [], isPersonalEmoteSet: true });
     } else {
       expect(socket.readyState).toBe(SocketFixture.CLOSED);
     }

@@ -1,11 +1,19 @@
 import { memo } from "react";
 import {
+  ClockUserIcon,
   EyeSlashIcon,
   FlagCheckeredIcon,
+  GavelIcon,
   GiftIcon,
+  HeartIcon,
   MegaphoneIcon,
   RecordIcon,
+  ShieldWarningIcon,
   SparkleIcon,
+  TargetIcon,
+  TrainIcon,
+  UserPlusIcon,
+  VideoCameraIcon,
 } from "@phosphor-icons/react";
 import { TwitchFragments, twitchProfileUrl } from "./TwitchMessage";
 
@@ -15,7 +23,28 @@ const GIFTS = new Set(["sub_gift", "community_sub_gift", "gift_paid_upgrade", "p
 // Twitch's announcement colors, by the first stop of each gradient.
 const ANNOUNCEMENT_COLORS = { PRIMARY: "#9146ff", PURPLE: "#9146ff", BLUE: "#00d6d6", GREEN: "#00db84", ORANGE: "#ffb31a" };
 
+const EVENT_STYLES = {
+  reward: { color: "#9146ff", Icon: GiftIcon, label: "reward", weight: "fill" },
+  goal_progress: { color: "#20c997", Icon: TargetIcon, label: "goal", weight: "fill" },
+  hype_train: { color: "#9146ff", Icon: TrainIcon, label: "hype train", weight: "fill" },
+  charity: { color: "#e64980", Icon: HeartIcon, label: "charity", weight: "fill" },
+  ad_break: { color: "#4dabf7", Icon: VideoCameraIcon, label: "ad break", weight: "fill" },
+  shoutout: { color: "#ff922b", Icon: MegaphoneIcon, label: "shoutout", weight: "fill" },
+  automod: { color: "#ffc107", Icon: ShieldWarningIcon, label: "AutoMod", weight: "fill" },
+};
+const MOD_ICONS = {
+  ban: GavelIcon,
+  timeout: ClockUserIcon,
+  unban: UserPlusIcon,
+  untimeout: UserPlusIcon,
+  messages_removed: GavelIcon,
+  warn: GavelIcon,
+};
+
 function look(notice) {
+  if (notice.type === "moderation")
+    return { color: "#ffc107", Icon: MOD_ICONS[notice.action], weight: "fill", label: notice.action.replaceAll("_", " ") };
+  if (Object.hasOwn(EVENT_STYLES, notice.type)) return EVENT_STYLES[notice.type];
   if (notice.type === "stream_live") return { color: "#ff4757", Icon: RecordIcon, weight: "fill", label: "stream live" };
   if (notice.type === "stream_end") return { color: "#6c757d", Icon: EyeSlashIcon, weight: "fill", label: "stream end" };
   if (notice.type === "raid" || notice.type === "unraid") {

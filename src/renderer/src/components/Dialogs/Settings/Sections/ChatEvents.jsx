@@ -17,7 +17,7 @@ const CHAT_EVENTS = [
     key: "goalProgress",
     id: "goal-progress",
     label: "Goal Progress",
-    info: "Follower and subscriber goal progress updates",
+    info: "Updates on channel goals",
   },
   {
     key: "streamStatus",
@@ -25,15 +25,20 @@ const CHAT_EVENTS = [
     label: "Stream Status",
     info: "Stream online/offline and category change notifications",
   },
-  { key: "timeouts", id: "timeouts", label: "Timeouts", info: "Temporary user timeouts and mutes" },
+  { key: "timeouts", id: "timeouts", label: "Timeouts", info: "Temporary timeouts, warnings, and message removal notices" },
   { key: "bans", id: "bans", label: "Bans", info: "Permanent user bans and unbans" },
-  { key: "polls", id: "polls", label: "Polls", info: "Channel polls above the chat, with voting" },
+  { key: "polls", id: "polls", label: "Polls", info: "Channel polls above the chat, with voting on Kick" },
   {
     key: "predictions",
     id: "predictions",
     label: "Predictions",
-    info: "Channel points predictions above the chat, with betting. Shown only when signed in",
+    info: "Channel points predictions above the chat, with betting on Kick. Shown only when signed in",
   },
+  { key: "hypeTrain", id: "hype-train", label: "Hype Trains", info: "Twitch Hype Train starts, level-ups, and results" },
+  { key: "charity", id: "charity", label: "Charity", info: "Twitch charity campaigns and donations" },
+  { key: "ads", id: "ads", label: "Ad Breaks", info: "Twitch ad break notices" },
+  { key: "shoutouts", id: "shoutouts", label: "Shoutouts", info: "Twitch shoutouts sent or received" },
+  { key: "cheers", id: "cheers", label: "Cheers", info: "Bit amounts on Twitch chat messages" },
 ];
 
 export const ChatEventsSection = ({ settingsData, onChange }) => {

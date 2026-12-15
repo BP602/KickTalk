@@ -16,9 +16,13 @@ export function createTwitchBridge(ipcRenderer) {
     login: () => call("login"),
     cancel: () => call("cancel"),
     logout: () => call("logout"),
+    // Opt in or out of streamer and moderator events; opting in may open Twitch's consent page.
+    setElevated: (enabled) => call("elevated", enabled),
     resolve: (query) => call("resolve", query),
     badges: (broadcasterId) => call("badges", broadcasterId),
     emotes: (broadcasterId) => call("emotes", broadcasterId),
+    // The room's chat modes, or null when unavailable.
+    chatSettings: (broadcasterId) => call("chatSettings", broadcasterId),
     send: (payload) => call("send", payload),
     setRooms: (broadcasterIds) => call("setRooms", broadcasterIds),
     retry: (broadcasterId) => call("retry", broadcasterId),

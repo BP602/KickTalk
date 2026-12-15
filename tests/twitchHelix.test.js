@@ -353,6 +353,119 @@ describe("Twitch Helix", () => {
     );
   });
 
+  it.each([
+    ["channel.chat_settings.update", "1", { broadcaster_user_id: "97", user_id: "23" }],
+    ["channel.chat.user_message_hold", "1", { broadcaster_user_id: "97", user_id: "23" }],
+    ["channel.poll.begin", "1", { broadcaster_user_id: "97" }],
+    ["channel.hype_train.progress", "2", { broadcaster_user_id: "97" }],
+    ["channel.channel_points_custom_reward_redemption.add", "1", { broadcaster_user_id: "97" }],
+    ["channel.moderate", "2", { broadcaster_user_id: "97", moderator_user_id: "23" }],
+    ["channel.shoutout.receive", "1", { broadcaster_user_id: "97", moderator_user_id: "23" }],
+  ])("subscribes to %s at version %s with the condition its access level requires", async (type, version, condition) => {
+    const { helix, requests } = await fixture((_request, res) => data(res, [{ id: "sub-1" }], 202));
+    await expect(helix.subscribe({ ...subscription, type })).resolves.toBe("sub-1");
+    expect(requests).toHaveLength(1);
+    expect(requests[0].body).toEqual({
+      type,
+      version,
+      condition,
+      transport: { method: "websocket", session_id: "session_test" },
+    });
+  });
+
+  it("rejects unknown subscription types before contacting Twitch", async () => {
+    const { helix, requests } = await fixture((_request, res) => data(res, [{ id: "sub-1" }], 202));
+    for (const type of ["channel.update", "stream.online", "", undefined, "channel.moderate.v3"]) {
+      await expect(helix.subscribe({ ...subscription, type })).rejects.toMatchObject({ status: 400 });
+    }
+    expect(requests).toEqual([]);
+  });
+
+  it("keeps a 403 status on subscriptions the token is not authorized for", async () => {
+    const { helix } = await fixture((_request, res) => res.writeHead(403).end("private detail"));
+    await expect(helix.subscribe({ ...subscription, type: "channel.poll.begin" })).rejects.toMatchObject({
+      code: "forbidden",
+      status: 403,
+    });
+  });
+
+  it("lists every moderated channel across pages for the signed-in account, ignoring malformed rows", async () => {
+    const pages = {
+      undefined: { rows: [{ broadcaster_id: "10" }, { broadcaster_id: "11" }], cursor: "page-2" },
+      "page-2": { rows: [{ broadcaster_id: "11" }, { broadcaster_id: "not-an-id" }, null, { broadcaster_id: "12" }], cursor: "page-3" },
+      "page-3": { rows: [{ broadcaster_id: "13" }] },
+    };
+    const { helix, requests } = await fixture(({ query }, res) => {
+      const page = pages[query.after];
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ data: page.rows, pagination: page.cursor ? { cursor: page.cursor } : {} }));
+    });
+    await expect(helix.moderatedChannels()).resolves.toEqual(["10", "11", "12", "13"]);
+    expect(requests).toMatchObject([
+      { method: "GET", path: "/helix/moderation/channels", query: { user_id: "23", first: "100" } },
+      { path: "/helix/moderation/channels", query: { user_id: "23", first: "100", after: "page-2" } },
+      { path: "/helix/moderation/channels", query: { user_id: "23", first: "100", after: "page-3" } },
+    ]);
+    expect(requests[0].query).not.toHaveProperty("after");
+  });
+
+  it("returns no moderated channels for an account that moderates none, and does not contact Twitch signed out", async () => {
+    const { helix, requests } = await fixture((_request, res) => data(res, []));
+    await expect(helix.moderatedChannels()).resolves.toEqual([]);
+    expect(requests).toHaveLength(1);
+
+    const signedOut = await fixture((_request, res) => data(res, []), { signedIn: false });
+    await expect(signedOut.helix.moderatedChannels()).rejects.toMatchObject({ status: 401 });
+    expect(signedOut.requests).toEqual([]);
+  });
+
+  it("stops listing moderated channels when Twitch never ends the cursor chain", async () => {
+    const { helix, requests } = await fixture((_request, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ data: [{ broadcaster_id: "10" }], pagination: { cursor: "again" } }));
+    });
+    await expect(helix.moderatedChannels()).rejects.toMatchObject({ code: "invalid_response" });
+    expect(requests.length).toBeLessThanOrEqual(50);
+  });
+
+  it("normalizes chat settings to EventSub field names and keeps nulls", async () => {
+    const { helix, requests } = await fixture((_request, res) =>
+      data(res, [
+        {
+          broadcaster_id: "97",
+          emote_mode: true,
+          follower_mode: true,
+          follower_mode_duration: 30,
+          slow_mode: false,
+          slow_mode_wait_time: null,
+          subscriber_mode: false,
+          unique_chat_mode: true,
+          non_moderator_chat_delay: 6,
+        },
+      ]),
+    );
+    await expect(helix.chatSettings("97")).resolves.toEqual({
+      emote_mode: true,
+      follower_mode: true,
+      follower_mode_duration_minutes: 30,
+      slow_mode: false,
+      slow_mode_wait_time_seconds: null,
+      subscriber_mode: false,
+      unique_chat_mode: true,
+    });
+    expect(requests).toMatchObject([{ method: "GET", path: "/helix/chat/settings", query: { broadcaster_id: "97" } }]);
+    expect(requests[0].query).not.toHaveProperty("moderator_id");
+  });
+
+  it("rejects invalid chat settings requests and empty responses", async () => {
+    const { helix, requests } = await fixture((_request, res) => data(res, []));
+    for (const id of ["", "abc", 97, null]) {
+      await expect(helix.chatSettings(id)).rejects.toMatchObject({ status: 400 });
+    }
+    expect(requests).toEqual([]);
+    await expect(helix.chatSettings("97")).rejects.toMatchObject({ code: "invalid_response" });
+  });
+
   it("does not create subscriptions for a replaced account when credentials were already in flight", async () => {
     const { helix, auth, requests, setCredentials } = await fixture((_request, res) => data(res, [{ id: "sub" }], 202));
     vi.spyOn(auth, "credentials").mockImplementationOnce(async () => {
