@@ -21,6 +21,8 @@
 
 .settingsCarbonToggle {
   flex: none;
+  // Keep Carbon's absolutely positioned focus button inside the Settings scroll pane.
+  position: relative;
 
   .cds--toggle__label {
     display: flex;
