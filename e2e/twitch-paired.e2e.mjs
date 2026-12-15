@@ -1488,11 +1488,25 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await withEmoteRefreshAssets(electronApp, "combined", async (requests) => {
       const before = await readEmoteRooms();
       const soloBefore = await readTwitchSet(SOLO_ID);
+      const reconnectCalls = async () => (await fakeState(electronApp)).calls.filter((name) => name === "setRooms" || name === "retry");
+      const beforeReconnectCalls = await reconnectCalls();
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await pushTwitchEvent(electronApp, {
+          kind: "state", broadcasterId: TWITCH_BROADCASTER, state: "reconnecting", reason: "connection-lost", gap: true,
+        });
+        await pushTwitchEvent(electronApp, {
+          kind: "state", broadcasterId: TWITCH_BROADCASTER, state: "connected",
+        });
+      }
+      const warning = splitPane.getByText("Twitch chat was interrupted. Some messages may have been missed.", { exact: true });
+      await expect(warning).toHaveCount(1);
       await refreshFromHeader(splitPane);
       await expect.poll(readKickSets).toEqual(["Kick combined", "Kick 7TV combined"]);
       await expect.poll(() => readTwitchSet(TWITCH_ID)).toBe("Paired 7TV combined");
       await expect.poll(readEmoteRooms).toEqual([...before, TWITCH_BROADCASTER]);
       expect(await readTwitchSet(SOLO_ID)).toBe(soloBefore);
+      expect(await reconnectCalls()).toEqual(beforeReconnectCalls);
+      await expect(warning).toHaveCount(1);
 
       // Focus the standalone editor, then refresh it without restarting the combined pane's requests.
       const editor = mainPane.getByRole("textbox", { name: "Twitch message" });

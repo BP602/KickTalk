@@ -148,16 +148,13 @@ function replaceRows(state, roomId, rows) {
   return { messages: { ...state.messages, [roomId]: rows } };
 }
 
-function editNotices(state, roomId, noticeIds, content) {
+function editGapNotice(state, roomId, noticeId, content) {
   const rows = state.messages[roomId];
-  if (!rows) return state;
-  let next = rows;
-  rows.forEach((row, index) => {
-    if (!noticeIds.includes(row.id) || row.content === content) return;
-    if (next === rows) next = rows.slice();
-    next[index] = { ...row, content };
-  });
-  return next === rows ? state : replaceRows(state, roomId, next);
+  const index = rows?.findIndex((row) => row.id === noticeId) ?? -1;
+  if (index === -1) return state;
+  const next = rows.slice();
+  next[index] = { ...rows[index], content };
+  return replaceRows(state, roomId, next);
 }
 
 const restoredNotice = (count) =>
@@ -186,7 +183,7 @@ export function createTwitchSlice(set, get) {
     const query = { broadcasterId, login, limit, ...(gap && { after: gap.from, before: now }) };
     void transport.bridge.history(query).then(
       (result) => {
-        if (!isCurrent(transport, lease, account) || lease.sendEpoch !== epoch) return;
+        if (!isCurrent(transport, lease, account) || lease.sendEpoch !== epoch || gap?.superseded) return;
         set((state) => {
           if (state.twitchStates[id]?.state === "disconnected") return state;
           if (!result?.ok) {
@@ -207,8 +204,10 @@ export function createTwitchSlice(set, get) {
           apply(patch);
           if (gap) {
             // A full page may have cut off older missed messages; then the original notice stays.
-            if (!result.incomplete && !result.truncated)
-              apply(editNotices(next, id, gap.notices, restoredNotice(added)));
+            if (!result.incomplete && !result.truncated) {
+              if (lease.gap === gap) lease.gap = null;
+              apply(editGapNotice(next, id, gap.noticeId, restoredNotice(added)));
+            }
           } else if (result.incomplete) {
             apply(appendTwitchMessage(next, lease.room, twitchNotice(id, "Twitch chat history may be incomplete.")));
           }
@@ -401,21 +400,30 @@ export function createTwitchSlice(set, get) {
         lease.sendEpoch++;
         lease.settingsRevision++;
         lease.gap = null;
+        lease.liveAt = undefined;
         lease.events = createTwitchRoomEvents();
         resetOverlayTimers(lease);
       } else if (message.gap) {
-        notice = twitchNotice(roomId, GAP_NOTICE);
-        // Several drops before a reconnect form one window, from the last moment the room was known live.
-        lease.gap = {
-          from: lease.gap?.from ?? lease.liveAt ?? Date.now(),
-          notices: [...(lease.gap?.notices ?? []), notice.id],
-        };
+        const previous = lease.gap;
+        if (!previous || previous.backfillStarted) {
+          // A reconnect without live chat or complete backfill doesn't end the gap. Reuse its warning and
+          // restart history from the same boundary so the earlier request can't mark the larger gap covered.
+          if (previous) previous.superseded = true;
+          if (!previous || !get().messages[roomId]?.some((row) => row.id === previous.noticeId)) {
+            notice = twitchNotice(roomId, GAP_NOTICE);
+          }
+          lease.gap = {
+            from: previous?.from ?? lease.liveAt ?? Date.now(),
+            noticeId: notice?.id ?? previous.noticeId,
+          };
+        }
       } else if (message.state === "connected") {
         lease.liveAt = Date.now();
-        if (lease.gap || get().twitchStates[roomId]?.state !== "connected") loadChatSettings(transport, lease);
-        if (lease.gap) {
-          const gap = lease.gap;
-          lease.gap = null;
+        const gap = lease.gap;
+        const needsBackfill = gap && !gap.backfillStarted;
+        if (needsBackfill || get().twitchStates[roomId]?.state !== "connected") loadChatSettings(transport, lease);
+        if (needsBackfill) {
+          gap.backfillStarted = true;
           loadHistory(transport, lease, gap);
         }
       }
@@ -499,6 +507,7 @@ export function createTwitchSlice(set, get) {
       if (!normalized) return state;
       const row = transport.moderation.accept(state, normalized);
       if (!row) return state;
+      if (row.type !== "system" && lease.gap?.backfillStarted) lease.gap = null;
       lease.events.applyRewardTitle(row);
       if (existing) {
         const next = rows.slice();
@@ -609,6 +618,8 @@ export function createTwitchSlice(set, get) {
         transport.account = accountId === null ? null : { id: accountId };
         transport.moderation = createTwitchModeration();
         for (const lease of transport.rooms.values()) {
+          lease.gap = null;
+          lease.liveAt = undefined;
           lease.events = createTwitchRoomEvents();
           resetOverlayTimers(lease);
         }

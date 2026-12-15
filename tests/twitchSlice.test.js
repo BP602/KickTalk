@@ -557,8 +557,53 @@ describe("Twitch chat history", () => {
     await settle();
     expect(h.rows().slice(4).map((row) => row.content)).toEqual([
       "Twitch chat was interrupted. Some messages may have been missed.",
-      "Twitch chat was interrupted. Some messages may have been missed.",
     ]);
+  });
+
+  it("keeps one warning and recovers the full gap when reconnects happen before chat resumes", async () => {
+    const h = await boot({ account: ACCOUNT });
+    await settle();
+    const start = Date.parse(T1);
+    const at = (seconds) => vi.setSystemTime(start + seconds * 1000);
+    const warning = "Twitch chat was interrupted. Some messages may have been missed.";
+    at(0);
+    h.connection(ORIGIN, "connected");
+    h.message(ORIGIN, "before", "before");
+    at(1);
+    h.connection(ORIGIN, "reconnecting", { gap: true });
+    const first = deferred();
+    h.bridge.history.mockReturnValueOnce(first.promise);
+    at(2);
+    h.connection(ORIGIN, "connected");
+
+    at(3);
+    h.connection(ORIGIN, "reconnecting", { gap: true });
+    h.connection(ORIGIN, "reconnecting", { gap: true });
+    first.resolve(page([historyEvent("stale", "stale recovery", T2)]));
+    await settle();
+    expect(h.rows().map((row) => row.content)).toEqual(["before", warning]);
+
+    at(4);
+    h.bridge.history.mockResolvedValueOnce(page([historyEvent("missed", "missed", new Date(start + 500).toISOString())]));
+    h.connection(ORIGIN, "connected");
+    await settle();
+    expect(h.bridge.history.mock.lastCall[0]).toMatchObject({ after: start, before: start + 4000 });
+    expect(h.rows().map((row) => row.content)).toEqual([
+      "before",
+      "missed",
+      "Twitch chat was interrupted. Restored 1 missed message from chat history.",
+    ]);
+  });
+
+  it("warns again if live chat resumed and the next connection drops", async () => {
+    const h = await boot({ account: ACCOUNT });
+    const warning = "Twitch chat was interrupted. Some messages may have been missed.";
+    h.connection(ORIGIN, "connected");
+    h.connection(ORIGIN, "reconnecting", { gap: true });
+    h.connection(ORIGIN, "connected");
+    h.message(ORIGIN, "resumed", "chat resumed");
+    h.connection(ORIGIN, "reconnecting", { gap: true });
+    expect(h.rows().map((row) => row.content)).toEqual([warning, "chat resumed", warning]);
   });
 
   it("drops history for a cleared room and notes failures only when history is on", async () => {
