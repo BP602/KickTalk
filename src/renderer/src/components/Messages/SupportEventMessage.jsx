@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { messageRemovalNotice, moderationNoticeMode } from "../../utils/ChatUtils";
 import { Sparkle as SparkleIcon, Gift as GiftIcon, Record as RecordIcon, EyeSlash as EyeSlashIcon, ClockUser as ClockUserIcon, Gavel as GavelIcon, UserPlus as UserPlusIcon, UsersThree as UsersThreeIcon, FlagCheckered as FlagCheckeredIcon, Target as TargetIcon } from "@phosphor-icons/react";
 
 const KinkIcon = () => (
@@ -95,7 +96,7 @@ const KinkIcon = () => (
 );
 
 
-const SupportEventMessage = memo(({ message, handleOpenUserDialog }) => {
+const SupportEventMessage = memo(({ message, handleOpenUserDialog, eventVisibility }) => {
   const metadata = message?.metadata || {};
   const username = metadata.username || message?.sender?.username || "";
   const rawDescription = metadata.message || metadata.description || message?.content || "";
@@ -170,7 +171,7 @@ const SupportEventMessage = memo(({ message, handleOpenUserDialog }) => {
     }
 
     if (eventType === "moderation") {
-      const action = metadata.action;
+      const action = moderationNoticeMode(eventVisibility, metadata.action) === "removal" ? "messages_removed" : metadata.action;
       const targetUser = metadata.target_user;
       const moderator = metadata.moderator;
       const duration = metadata.duration;
@@ -484,6 +485,8 @@ const SupportEventMessage = memo(({ message, handleOpenUserDialog }) => {
             </>
           )}
         </span>
+      ) : isModerationObject && supportMessage.action === "messages_removed" ? (
+        <span className="supportEventContent">{messageRemovalNotice(supportMessage.targetUser)}</span>
       ) : isModerationObject ? (
         <span className="supportEventContent">
           <button

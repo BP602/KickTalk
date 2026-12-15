@@ -45,7 +45,7 @@ Twitch chat shows subscriptions, gifts, raids, announcements, cheers, visible ch
 
 Turn on **Streamer & moderator events** in **Settings → Accounts** to grant Twitch extra read permissions. In your own channel this adds polls, predictions, hype trains, goals, charity events, ad breaks and custom reward redemptions. In channels you moderate it adds typed moderation notices and shoutouts. Polls and predictions are display-only. Without the extra permissions, Twitch only tells KickTalk that a user's messages were removed, not whether they were banned or timed out.
 
-**Twitch Message Removal Notices** in **Settings → Chat Events** is off by default. When off, affected messages already in scrollback stay visible but dimmed, like Kick, without the generic notice. Turning it on shows the notice and hides those rows. This does not change individual message deletions, full chat clears, or the **Bans** and **Timeouts** settings.
+**Message Removal Notices** in **Settings → Chat Events** applies to both Kick and Twitch and is off by default. When off, affected messages already in scrollback stay visible but dimmed, without a generic notice. Turning it on hides those rows and shows a generic notice if no specific ban or timeout notice is shown. Individual message deletions, full chat clears, and the **Bans** and **Timeouts** settings are unchanged.
 
 Hover over or focus **Chatters** to see incoming messages per second over the last minute. Open Chatters to keep the rate visible. A paired tab combines Kick and Twitch. This rate follows the open rooms even while you scroll back or switch tabs, without enabling the performance overlay.
 

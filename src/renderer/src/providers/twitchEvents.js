@@ -1,4 +1,4 @@
-import { convertSecondsToHumanReadable } from "../utils/ChatUtils";
+import { convertSecondsToHumanReadable, messageRemovalNotice } from "../utils/ChatUtils";
 import { appendTwitchMessage, twitchId, twitchNotice } from "./twitchMessages.js";
 
 const REWARD_WINDOW = 60_000;
@@ -145,7 +145,7 @@ export function createTwitchRoomEvents() {
         }
         case "channel.chat.clear_user_messages":
           return message.typedModeration ? state : append(
-            "moderation", `${event.target_user_name || event.target_user_login}'s messages were removed by a moderator`,
+            "moderation", messageRemovalNotice(event.target_user_name || event.target_user_login),
             { action: "messages_removed" },
           );
         case "channel.moderate": {
@@ -158,7 +158,7 @@ export function createTwitchRoomEvents() {
           const reason = target.reason || target.chat_rules_cited?.join(", ");
           const moderator = event.moderator_user_name || event.moderator_user_login;
           const content = `${moderator} ${MOD_ACTIONS[action](name, seconds)}${reason ? `: ${reason}` : ""}`;
-          const row = noticeRow(room, message, "moderation", content, { action, shared });
+          const row = noticeRow(room, message, "moderation", content, { action, shared, targetUser: name });
           if (shared) row.sourceLogin = event.source_broadcaster_user_login;
           return appendTwitchMessage(state, room, row);
         }

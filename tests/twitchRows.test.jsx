@@ -529,7 +529,7 @@ it("keeps a dimmed Twitch chat line without a removal notice by default", () => 
   expect(view.queryByText(notice)).toBeNull();
 
   view.rerender(<Timeline messages={messages} settings={{
-    ...settings, chatrooms: { eventVisibility: { twitchMessageRemovals: true } },
+    ...settings, chatrooms: { eventVisibility: { messageRemovals: true } },
   }} />);
   expect(chat()).toBeUndefined();
   expect(view.getByText(notice)).toBeTruthy();
@@ -558,7 +558,7 @@ it("filters Twitch event rows by category without hiding chat clear or AutoMod f
   notify("user_message_hold", { user_id: "7", message_id: "held", message: { text: "Own message", fragments: [] } });
   const messages = useChatStore.getState().messages[TWITCH.id];
   const view = render(<Timeline messages={messages} settings={{
-    ...settings, chatrooms: { eventVisibility: { twitchMessageRemovals: true } },
+    ...settings, chatrooms: { eventVisibility: { messageRemovals: true } },
   }} />);
   expect(view.getByText("Mod banned Bob").closest("[data-notice-type]").textContent).toBe("other_roomMod banned Bob");
   expect(view.getByText("Alice's messages were removed by a moderator")).toBeTruthy();
@@ -569,17 +569,19 @@ it("filters Twitch event rows by category without hiding chat clear or AutoMod f
   const removal = "Alice's messages were removed by a moderator";
   const timeout = /^Mod timed out Charlie/;
 
-  setVisibility({ timeouts: false, twitchMessageRemovals: true });
+  setVisibility({ timeouts: false, messageRemovals: true });
   expect(view.queryByText(timeout)).toBeNull();
   expect(view.getByText(removal)).toBeTruthy();
+  expect(view.getByText("Charlie's messages were removed by a moderator")).toBeTruthy();
 
-  setVisibility({ twitchMessageRemovals: false });
+  setVisibility({ messageRemovals: false });
   expect(view.queryByText(removal)).toBeNull();
   expect(view.getByText(timeout)).toBeTruthy();
+  expect(view.queryByText("Charlie's messages were removed by a moderator")).toBeNull();
   expect(view.getByText("Mod banned Bob")).toBeTruthy();
 
   setVisibility(Object.fromEntries(
-    ["bans", "timeouts", "twitchMessageRemovals", "hypeTrain", "charity", "ads", "shoutouts", "goalProgress", "rewards"]
+    ["bans", "timeouts", "messageRemovals", "hypeTrain", "charity", "ads", "shoutouts", "goalProgress", "rewards"]
       .map((key) => [key, false]),
   ));
   expect([...view.container.querySelectorAll("[data-platform=twitch]")].map((row) => row.textContent)).toEqual([

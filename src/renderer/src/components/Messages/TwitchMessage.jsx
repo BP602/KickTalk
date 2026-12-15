@@ -288,7 +288,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type }) => {
         data-message-id={message.id}
         data-platform="twitch">
         {message.notice ? (
-          <TwitchEventMessage message={message} room={room} stvEmotes={stvEmotes} />
+          <TwitchEventMessage message={message} room={room} stvEmotes={stvEmotes} eventVisibility={settings?.chatrooms?.eventVisibility} />
         ) : (
           <span className="systemMessage">{message.content}</span>
         )}

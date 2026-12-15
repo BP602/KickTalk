@@ -16,6 +16,7 @@ import {
   VideoCameraIcon,
 } from "@phosphor-icons/react";
 import { TwitchFragments, twitchProfileUrl } from "./TwitchMessage";
+import { messageRemovalNotice, moderationNoticeMode } from "../../utils/ChatUtils";
 
 const SUB = "var(--text-success)";
 const RAID = "#ff922b";
@@ -41,9 +42,9 @@ const MOD_ICONS = {
   warn: GavelIcon,
 };
 
-function look(notice) {
+function look(notice, action = notice.action) {
   if (notice.type === "moderation")
-    return { color: "#ffc107", Icon: MOD_ICONS[notice.action], weight: "fill", label: notice.action.replaceAll("_", " ") };
+    return { color: "#ffc107", Icon: MOD_ICONS[action], weight: "fill", label: action.replaceAll("_", " ") };
   if (Object.hasOwn(EVENT_STYLES, notice.type)) return EVENT_STYLES[notice.type];
   if (notice.type === "stream_live") return { color: "#ff4757", Icon: RecordIcon, weight: "fill", label: "stream live" };
   if (notice.type === "stream_end") return { color: "#6c757d", Icon: EyeSlashIcon, weight: "fill", label: "stream end" };
@@ -93,9 +94,11 @@ function Headline({ text, name, login }) {
   );
 }
 
-const TwitchEventMessage = memo(({ message, room, stvEmotes = null }) => {
+const TwitchEventMessage = memo(({ message, room, stvEmotes = null, eventVisibility }) => {
   const { notice, sender } = message;
-  const { color, Icon, weight, label } = look(notice);
+  const genericRemoval = notice.type === "moderation" && notice.action !== "messages_removed" &&
+    moderationNoticeMode(eventVisibility, notice.action) === "removal";
+  const { color, Icon, weight, label } = look(notice, genericRemoval ? "messages_removed" : notice.action);
   const style = {
     background: `linear-gradient(90deg, color-mix(in srgb, ${color} 20%, transparent), transparent 75%)`,
     borderLeft: `3px solid ${color}`,
@@ -130,6 +133,8 @@ const TwitchEventMessage = memo(({ message, room, stvEmotes = null }) => {
         )}
       </>
     );
+  } else if (genericRemoval) {
+    headline = <span className="supportEventAction">{messageRemovalNotice(notice.targetUser)}</span>;
   } else {
     headline = <Headline text={notice.system || message.content} name={sender?.displayName} login={sender?.username} />;
   }

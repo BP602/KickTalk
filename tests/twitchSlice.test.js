@@ -594,7 +594,7 @@ describe("Twitch EventSub coverage", () => {
     expect(h.rows()).toEqual([
       expect.objectContaining({ id: "remove", deleted: true }),
       expect.objectContaining({
-        notice: { type: "moderation", action: "timeout", shared: true },
+        notice: { type: "moderation", action: "timeout", shared: true, targetUser: "Alice" },
         sourceLogin: "shared_room",
         content: expect.stringMatching(/^Moderator timed out Alice for .+Spam$/),
       }),

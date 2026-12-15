@@ -238,6 +238,40 @@ describe('event visibility and filtering', () => {
     expect(rowTexts(hidden.container)).toEqual([]);
   });
 
+  it.each([
+    { permanent: false, key: 'timeouts', specific: 'mod1 timed out troll for 10 minutes' },
+    { permanent: true, key: 'bans', specific: 'mod1 banned troll' },
+  ])('uses the shared removal switch for Kick $key without adding a second notice', ({ permanent, key, specific }) => {
+    useChatStore.setState({
+      messages: {
+        [ROOM]: [
+          chat('affected', 'troll', 'affected chat line', 13),
+          { ...chat('single-delete', 'other', 'individually deleted line', 14), deleted: true },
+        ],
+      },
+    });
+    useChatStore.getState().handleUserBanned(ROOM, {
+      user: { id: 13, username: 'troll' },
+      banned_by: { username: 'mod1' },
+      permanent,
+      duration: 10,
+    });
+    const rows = useChatStore.getState().messages[ROOM];
+    const off = renderList(rows);
+    expect(rowTexts(off.container)).toEqual(['troll affected chat line', 'other individually deleted line', specific]);
+    expect(off.container.querySelector('[data-message-id="affected"].deleted')).not.toBeNull();
+    off.unmount();
+
+    const on = renderList(rows, { eventVisibility: { messageRemovals: true } });
+    expect(rowTexts(on.container)).toEqual(['other individually deleted line', specific]);
+    on.unmount();
+
+    const fallback = renderList(rows, { eventVisibility: { messageRemovals: true, [key]: false } });
+    expect(rowTexts(fallback.container)).toEqual([
+      'other individually deleted line', "troll's messages were removed by a moderator",
+    ]);
+  });
+
   it('hides bans without hiding timeouts when only the bans setting is off', () => {
     const { container } = renderList([timeoutRow, banRow], { eventVisibility: { bans: false } });
 

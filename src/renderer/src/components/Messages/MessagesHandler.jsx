@@ -9,7 +9,7 @@ import { isTwitchId, twitchId as toTwitchId } from "../../providers/twitchMessag
 import { ArrowDownIcon } from "@phosphor-icons/react";
 import { DEFAULT_SCROLL_SEEK_VELOCITY } from "@utils/constants";
 import { isHighlightedMessage, isOwnMessage } from "../../utils/messageIdentity";
-import { isChatEventVisible } from "../../utils/ChatUtils";
+import { isChatEventVisible, moderationNoticeMode } from "../../utils/ChatUtils";
 import { computeMarkerBuckets, markerTrackStyle } from "../../utils/messageMarkers";
 import { readSilencedUserIds } from "../../utils/chatRates";
 import { createKickTalkBadgeMap, getKickTalkBadgesForUsername } from "@utils/kickTalkBadges";
@@ -39,9 +39,6 @@ const twitchVisibilityKey = (notice) => {
     case "unraid": return "raids";
     case "stream_live":
     case "stream_end": return "streamStatus";
-    case "moderation":
-      if (notice.action === "messages_removed") return "twitchMessageRemovals";
-      return notice.action === "ban" || notice.action === "unban" ? "bans" : "timeouts";
     case "reward": return "rewards";
     case "goal_progress": return "goalProgress";
     case "hype_train": return "hypeTrain";
@@ -172,16 +169,19 @@ const MessagesHandler = memo(
     const filteredMessages = useMemo(() => {
       if (!messages?.length) return [];
 
+      const showRemovals = isChatEventVisible(eventVisibility, "messageRemovals");
       return messages.filter((message) => {
         // Twitch rows carry no Kick metadata or Kick silencing; the store already drops muted senders.
         if (isTwitchRow(message)) {
           if (twitchId == null || message?.chatroom_id !== twitchId) return false;
-          if (message.deleted) return !isChatEventVisible(eventVisibility, "twitchMessageRemovals");
+          if (message.deleted && showRemovals) return false;
+          if (message.notice?.type === "moderation") return moderationNoticeMode(eventVisibility, message.notice.action) !== null;
           const key = twitchVisibilityKey(message.notice);
           return !key || isChatEventVisible(eventVisibility, key);
         }
 
         if (kickId == null || message?.chatroom_id != kickId) return false;
+        if (showRemovals && message.deleted && (message.modAction === "banned" || message.modAction === "ban_temporary")) return false;
 
         let metadata = {};
         if (typeof message?.metadata === "string") {
@@ -195,6 +195,7 @@ const MessagesHandler = memo(
         }
 
         const eventType = message?.type === "metadata" ? metadata?.type : message?.type;
+        if (eventType === "moderation") return moderationNoticeMode(eventVisibility, metadata?.action) !== null;
 
         const visibilityKey = (() => {
           switch (eventType) {
@@ -214,8 +215,6 @@ const MessagesHandler = memo(
               return "goalProgress";
             case "kick_gift":
               return "kickGifts";
-            case "moderation":
-              return metadata?.action === "timed_out" ? "timeouts" : "bans";
             default:
               return null;
           }

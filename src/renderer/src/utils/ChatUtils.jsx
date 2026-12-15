@@ -4,7 +4,18 @@ import utc from "dayjs/plugin/utc";
 dayjs.extend(utc);
 
 export const isChatEventVisible = (visibility, key) =>
-  key === "twitchMessageRemovals" ? visibility?.[key] === true : visibility?.[key] !== false;
+  key === "messageRemovals" ? visibility?.[key] === true : visibility?.[key] !== false;
+
+export const moderationNoticeMode = (visibility, action) => {
+  const timeout = action === "timeout" || action === "timed_out" || action === "untimeout" || action === "warn";
+  if (action !== "messages_removed" && isChatEventVisible(visibility, timeout ? "timeouts" : "bans")) return "specific";
+
+  const removesMessages = action === "messages_removed" || action === "ban" || action === "banned" ||
+    action === "timeout" || action === "timed_out";
+  return removesMessages && isChatEventVisible(visibility, "messageRemovals") ? "removal" : null;
+};
+
+export const messageRemovalNotice = (username) => `${username || "A user"}'s messages were removed by a moderator`;
 
 export const rgbaToString = (rgba) => {
   if (typeof rgba === "string") return rgba;

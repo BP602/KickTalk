@@ -1231,7 +1231,7 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await expect(splitPane.getByText("Kick chat after clear", { exact: true })).toBeVisible();
   });
 
-  await test.step("message removal notices default off and swap dimmed chat for a notice when enabled", async () => {
+  await test.step("one switch controls message removal notices on Kick and Twitch", async () => {
     const removeMessages = (login, userId) => pushTwitchEvent(electronApp, {
       kind: "notification",
       broadcasterId: TWITCH_BROADCASTER,
@@ -1252,16 +1252,41 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await expect(first).toHaveCSS("opacity", "0.25");
     await expect(removed("tw_viewer_a")).toHaveCount(0);
 
+    const kickRow = splitPane.locator('[data-message-id="kick-moderated"]');
+    const kickTimeout = splitPane.getByText("timed out", { exact: true });
+    const kickNotice = removed("kick_viewer_a");
+    await pushKick(page, "moderated", "Kick moderation fixture");
+    await expect(kickRow).toBeVisible();
+    await page.evaluate((id) => window.__fixtureStore.getState().handleKickMessage(id, {
+      event: "App\\Events\\UserBannedEvent",
+      data: JSON.stringify({
+        user: { id: 9601, username: "kick_viewer_a" },
+        banned_by: { username: "fixture_mod" },
+        permanent: false,
+        duration: 10,
+      }),
+    }), KICK_ID);
+    await expect(kickRow).toHaveClass(/\bdeleted\b/);
+    await expect(kickTimeout).toBeVisible();
+    await expect(kickNotice).toHaveCount(0);
+
     await page.locator(".titleBarSettingsBtn").click();
     const settings = await windowMatching(electronApp, "settings.html");
     await settings.getByRole("button", { name: "Chat Events", exact: true }).click();
-    const toggle = settings.getByRole("switch", { name: "Twitch Message Removal Notices" });
+    const toggle = settings.getByRole("switch", { name: "Message Removal Notices", exact: true });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await toggle.press("Space");
     await expect(toggle).toHaveAttribute("aria-checked", "true");
-    await expect.poll(() => readStore(profile).chatrooms?.eventVisibility?.twitchMessageRemovals).toBe(true);
+    await expect.poll(() => readStore(profile).chatrooms?.eventVisibility?.messageRemovals).toBe(true);
     await expect(removed("tw_viewer_a")).toBeVisible();
     await expect(first).toHaveCount(0);
+    await expect(kickRow).toHaveCount(0);
+    await expect(kickTimeout).toBeVisible();
+    await expect(kickNotice).toHaveCount(0);
+
+    await settings.getByRole("switch", { name: "Timeouts", exact: true }).press("Space");
+    await expect(kickTimeout).toHaveCount(0);
+    await expect(kickNotice).toBeVisible();
 
     const second = splitPane.locator('[data-message-id="moderated-second"] .chatMessageContent');
     await pushTwitch(electronApp, twitchChat({
@@ -1274,8 +1299,11 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
 
     await toggle.press("Space");
     await expect(toggle).toHaveAttribute("aria-checked", "false");
-    await expect.poll(() => readStore(profile).chatrooms?.eventVisibility?.twitchMessageRemovals).toBe(false);
+    await expect.poll(() => readStore(profile).chatrooms?.eventVisibility?.messageRemovals).toBe(false);
     await expect(removed("tw_viewer_b")).toHaveCount(0);
     await expect(second).toHaveCSS("opacity", "0.25");
+    await expect(kickNotice).toHaveCount(0);
+    await expect(kickRow).toBeVisible();
+    await expect(kickRow).toHaveClass(/\bdeleted\b/);
   });
 });

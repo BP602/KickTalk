@@ -357,7 +357,11 @@ const MessageComponent = ({
       )}
 
       {isSupportEvent && (
-        <SupportEventMessage message={{ ...message, metadata: parsedMetadata }} handleOpenUserDialog={handleOpenUserDialog} />
+        <SupportEventMessage
+          message={{ ...message, metadata: parsedMetadata }}
+          handleOpenUserDialog={handleOpenUserDialog}
+          eventVisibility={settings?.chatrooms?.eventVisibility}
+        />
       )}
     </div>
   );

@@ -29,10 +29,10 @@ const CHAT_EVENTS = [
   { key: "timeouts", id: "timeouts", label: "Timeouts", info: "Temporary timeouts and warnings" },
   { key: "bans", id: "bans", label: "Bans", info: "Permanent user bans and unbans" },
   {
-    key: "twitchMessageRemovals",
-    id: "twitch-message-removals",
-    label: "Twitch Message Removal Notices",
-    info: "Show Twitch's generic message removal notice and hide the affected chat lines. When off, those lines stay visible but dimmed.",
+    key: "messageRemovals",
+    id: "message-removals",
+    label: "Message Removal Notices",
+    info: "Hide affected chat lines on Kick and Twitch and show a notice if no ban or timeout notice is shown. When off, those lines stay visible but dimmed.",
   },
   { key: "polls", id: "polls", label: "Polls", info: "Channel polls above the chat, with voting on Kick" },
   {

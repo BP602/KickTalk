@@ -1408,7 +1408,7 @@ const useChatStore = create((set, get) => ({
     } else if (eventName === "MessageDeletedEvent") {
       get().handleMessageDelete(chatroomId, parsedEvent.message.id);
     } else if (eventName === "UserBannedEvent") {
-      await get().handleUserBanned(chatroomId, parsedEvent);
+      get().handleUserBanned(chatroomId, parsedEvent);
     } else if (eventName === "UserUnbannedEvent") {
       await get().handleUserUnbanned(chatroomId, parsedEvent);
     } else if (eventName === "SubscriptionEvent") {
@@ -2074,41 +2074,7 @@ const useChatStore = create((set, get) => ({
     set({ splitPaneChatrooms: [] });
   },
 
-  handleUserBanned: async (chatroomId, event) => {
-    // Check if the appropriate moderation event type is enabled
-    const settings = await window.app.store.get("chatrooms");
-    const isTimeout = !event?.permanent;
-    const settingKey = isTimeout ? 'timeouts' : 'bans';
-
-    if (settings?.eventVisibility?.[settingKey] === false) {
-      // Still update existing messages but don't show notification
-      set((state) => {
-        const messages = state.messages[chatroomId];
-        if (!messages) return state;
-
-        const updatedMessages = messages.map((message) => {
-          if (message?.sender?.id === event?.user?.id) {
-            return {
-              ...message,
-              deleted: true,
-              modAction: event?.permanent ? "banned" : "ban_temporary",
-              modActionDetails: event,
-            };
-          }
-          return message;
-        });
-
-        return {
-          ...state,
-          messages: {
-            ...state.messages,
-            [chatroomId]: updatedMessages,
-          },
-        };
-      });
-      return;
-    }
-
+  handleUserBanned: (chatroomId, event) => {
     set((state) => {
       const messages = state.messages[chatroomId];
       if (!messages) return state;
@@ -2134,7 +2100,7 @@ const useChatStore = create((set, get) => ({
       };
     });
 
-    // Add a moderation notification message
+    // The timeline chooses the specific notice, the generic fallback, or neither.
     const moderationMessage = {
       id: crypto.randomUUID(),
       type: "moderation",
