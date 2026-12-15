@@ -13,6 +13,7 @@ import { openTwitchUserCard } from "../../utils/twitchUserCard";
 import Emote from "../Cosmetics/Emote";
 import { StvBadges } from "../Cosmetics/Badges";
 import TwitchEventMessage from "./TwitchEventMessage";
+import LinkPreviews from "./LinkPreviews";
 
 // Twitch rows use native fragments, badges, colors and reply quotes, plus separately resolved 7TV assets.
 
@@ -396,6 +397,9 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
           <div className="chatMessageContent">
             <TwitchFragments message={message} stvEmotes={stvEmotes} />
           </div>
+          {!message?.deleted && (!state || state === "sent") && (
+            <LinkPreviews content={message?.content} mode={settings?.chatrooms?.linkPreviews} />
+          )}
           {state === "pending" && (
             <span className="twitchPending" role="status">
               Sending…

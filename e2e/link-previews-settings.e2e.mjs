@@ -12,10 +12,20 @@ const message = (id, content) => ({
   id: `synthetic-${id}`, type: 'message', content, metadata: {}, created_at: new Date(0).toISOString(), is_old: false,
   sender: { id: 9101, username: 'viewer-a', slug: 'viewer-a', identity: { color: '#4a8', badges: [] } },
 });
+const TWITCH = {
+  id: 'twitch:7700', platform: 'twitch', broadcasterId: '7700',
+  username: 'twitch_pal', slug: 'twitch_pal', displayName: 'Twitch Pal', live: false, order: 2,
+};
+const twitchMessage = (id, content, arrival, extra = {}) => ({
+  id, content, arrival, platform: 'twitch', type: 'message', chatroom_id: TWITCH.id,
+  created_at: new Date(0).toISOString(), isRead: true,
+  sender: { id: 'twitch:9101', username: 'viewer_b', displayName: 'Viewer B' },
+  ...extra,
+});
 
 // Kick, the image host and a news site are served by an https protocol handler in main. Main's page fetch (Electron
 // net) goes through the same handler; its DNS check is answered with a public address so no lookup leaves the host.
-test('the Link Previews setting switches between off, clips, images and all links', async ({ app }) => {
+test('one Link Previews setting controls Kick and Twitch chat', async ({ app }) => {
   const { electronApp, page, profile } = app;
   await expect(page.locator('.chatPageContainer')).toBeVisible();
   await electronApp.evaluate(({ protocol, session, nativeImage }, clipId) => {
@@ -56,9 +66,15 @@ test('the Link Previews setting switches between off, clips, images and all link
   }, CLIP);
   await exposeChatStore(page, path.join(REPO, 'out'));
 
-  await page.evaluate(({ room, messages }) => {
-    window.__fixtureStore.setState({ chatrooms: [room], messages: { [room.id]: [] } });
-    for (const msg of messages) window.__fixtureStore.getState().addMessage(room.id, msg);
+  await page.evaluate(({ room, twitch, messages, twitchMessages }) => {
+    const store = window.__fixtureStore;
+    store.setState({
+      chatrooms: [room, twitch],
+      pairs: [{ kickId: room.id, twitchId: twitch.id, combined: true, target: 'kick' }],
+      currentChatroomId: room.id,
+      messages: { [room.id]: [], [twitch.id]: twitchMessages },
+    });
+    for (const msg of messages) store.getState().addMessage(room.id, msg);
   }, {
     room: ROOM,
     messages: [
@@ -66,10 +82,24 @@ test('the Link Previews setting switches between off, clips, images and all link
       message(2, 'pic https://kappalol.com/ySzXKx'),
       message(3, 'news https://news.example.com/story'),
     ],
+    twitch: TWITCH,
+    twitchMessages: [
+      twitchMessage('tw-image', 'Twitch image https://kappalol.com/ySzXKx', 100),
+      twitchMessage('tw-story', 'Twitch story https://news.example.com/story', 101, {
+        type: 'reply', reply: { parent_user_name: 'Viewer A', parent_message_body: 'A related link' },
+      }),
+      twitchMessage('tw-removed', 'Twitch removed https://news.example.com/removed', 102, { deleted: true }),
+      twitchMessage('tw-uncertain', 'Twitch uncertain https://news.example.com/uncertain', 103, { state: 'uncertain' }),
+    ],
   });
 
   const body = page.locator('.chatBody');
-  const previews = (text) => body.locator('.chatMessageItem', { hasText: text }).locator('.linkPreview');
+  const scrollChat = (end) => body.locator('.chatMessageScroller').evaluate((element, last) => {
+    element.scrollTo({ top: last ? element.scrollHeight : 0, behavior: 'instant' });
+  }, end);
+  const previews = (text) => body.locator('[data-source="kick"] .chatMessageItem', { hasText: text }).locator('.linkPreview');
+  const twitchRow = (id) => body.locator(`[data-message-id="${id}"]`);
+  const twitchPreview = (id) => twitchRow(id).locator('.linkPreview');
   const newsRequested = async () => (await electronApp.evaluate(() => globalThis.__previewRequests))
     .some((entry) => entry.startsWith('news.example.com'));
 
@@ -77,6 +107,9 @@ test('the Link Previews setting switches between off, clips, images and all link
   await expect(previews('clip ').locator('.linkPreviewTitle')).toHaveText('Crash');
   await expect.poll(() => previews('pic ').locator('img').evaluate((img) => img.complete && img.naturalWidth)).toBe(60);
   await expect(previews('news ')).toHaveCount(0);
+  await expect.poll(() => twitchPreview('tw-image').locator('img').evaluate((img) => img.complete && img.naturalWidth)).toBe(60);
+  await expect(twitchRow('tw-story').locator('.chatMessageContent a')).toHaveAttribute('href', 'https://news.example.com/story');
+  await expect(twitchPreview('tw-story')).toHaveCount(0);
   expect(await newsRequested()).toBe(false);
 
   await page.locator('.titleBarSettingsBtn').click();
@@ -107,8 +140,21 @@ test('the Link Previews setting switches between off, clips, images and all link
     };
   })).toEqual({ lines: 2, metaInside: true });
   await expect.poll(() => news.locator('img').evaluate((img) => img.complete && img.naturalWidth)).toBe(64);
+  // All links makes the combined list taller than the viewport, so exercise each end of the virtual list.
+  await scrollChat(false);
   await expect(previews('clip ').locator('.linkPreviewTitle')).toHaveText('Crash');
   await expect(previews('pic ')).toHaveCount(1);
+  await scrollChat(true);
+  await expect(twitchPreview('tw-story').locator('.linkPreviewTitle')).toHaveText('Synthetic headline about a stream');
+  await expect.poll(() => twitchPreview('tw-story').locator('img').evaluate((img) => img.complete && img.naturalWidth)).toBe(64);
+  for (const id of ['tw-removed', 'tw-uncertain']) {
+    await expect(twitchRow(id)).toBeVisible();
+    await expect(twitchPreview(id)).toHaveCount(0);
+  }
+  const requested = await electronApp.evaluate(() => globalThis.__previewRequests);
+  expect(requested.filter((entry) => entry === 'news.example.com/story')).toHaveLength(1);
+  expect(requested).not.toContain('news.example.com/removed');
+  expect(requested).not.toContain('news.example.com/uncertain');
   if (process.env.KT_PREVIEW_SHOT) {
     await page.addStyleTag({ content: '.loaderContainer { display: none !important; }' });
     await page.screenshot({ path: process.env.KT_PREVIEW_SHOT.replace(/\.png$/, '-full.png') });
@@ -118,7 +164,10 @@ test('the Link Previews setting switches between off, clips, images and all link
   await expect(previews('pic ')).toHaveCount(0);
   await expect(previews('news ')).toHaveCount(0);
   await expect(previews('clip ').locator('.linkPreviewTitle')).toHaveText('Crash');
+  await expect(twitchPreview('tw-image')).toHaveCount(0);
+  await expect(twitchPreview('tw-story')).toHaveCount(0);
 
   await select('Off', 'off');
   await expect(body.locator('.linkPreview')).toHaveCount(0);
+  await expect(twitchRow('tw-story').locator('.chatMessageContent a')).toHaveAttribute('href', 'https://news.example.com/story');
 });

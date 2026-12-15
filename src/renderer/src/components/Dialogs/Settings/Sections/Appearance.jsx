@@ -100,11 +100,11 @@ const AppearanceSection = ({ settingsData, onChange }) => {
               <span className="settingsItemTitle">Link Previews</span>
               <SettingsInfo label="Link Previews">
                 <p>
-                  Show previews under chat links. <b>Kick clips</b>: clip cards. <b>Clips and images</b>: also images from
-                  known image hosts (kappalol, imgur, Discord). <b>All links</b>: also a title and picture for any other
-                  https link.
+                  Show previews under links in Kick and Twitch chat. <b>Kick clips</b>: clip cards for links to Kick
+                  clips. <b>Clips and images</b>: also images from known hosts (kappalol, imgur, Discord). <b>All links</b>:
+                  also a title and picture for other HTTPS links that provide them.
                 </p>
-                <p>Previews load from your computer, so linked sites see your IP address. With All links that is every site linked in chat.</p>
+                <p>Preview hosts see your IP address. All links can contact any eligible HTTPS site linked in chat.</p>
               </SettingsInfo>
             </div>
 
