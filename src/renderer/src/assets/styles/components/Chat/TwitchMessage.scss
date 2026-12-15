@@ -64,6 +64,20 @@
     cursor: default;
   }
 
+  // A reply's quote in the chat opens that reply's thread.
+  .twitchReplyThreadLink {
+    cursor: pointer;
+
+    .twitchReplyUser {
+      cursor: inherit;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--cds-focus);
+      outline-offset: -2px;
+    }
+  }
+
   .twitchMention {
     font-weight: 700;
   }

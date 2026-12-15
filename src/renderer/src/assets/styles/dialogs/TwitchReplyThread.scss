@@ -1,0 +1,32 @@
+// The Twitch reply thread in the reply thread window. The frame and message list come from ReplyThreadDialog.scss
+// and the composer from Input.scss / TwitchInput.scss; this adds the original message as a chat row of its own.
+
+.replyThreadWrapper[data-platform="twitch"] {
+  .replyThreadContent .replyThreadOriginalMessage {
+    // A long original scrolls inside its own band instead of pushing the replies out of the window.
+    max-height: 40%;
+    overflow-y: auto;
+    padding: 0;
+
+    .chatMessageItem {
+      padding: var(--space-02) var(--space-03);
+    }
+
+    > .twitchReplyThreadSnapshot {
+      display: block;
+      padding: var(--space-03);
+      color: var(--cds-text-secondary);
+      overflow-wrap: anywhere;
+
+      > p {
+        display: inline;
+        font-weight: 600;
+        color: var(--cds-text-primary);
+      }
+    }
+  }
+
+  .twitchReplyUnavailable {
+    color: var(--cds-text-secondary);
+  }
+}

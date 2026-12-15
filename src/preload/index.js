@@ -573,6 +573,32 @@ if (process.contextIsolated) {
           ipcRenderer.on("replyThreadDialog:data", handler);
           return () => ipcRenderer.removeListener("replyThreadDialog:data", handler);
         },
+        // Opener of a Twitch thread: replaces the thread's rows, ends the thread, learns when its window is gone, and
+        // answers the replies the window sends through main. Main accepts these only for the session ID it returned
+        // `true` for.
+        twitchUpdate: (sessionId, thread) => ipcRenderer.send("replyThreadDialog:twitch-update", { sessionId, thread }),
+        twitchInvalidate: (sessionId) => ipcRenderer.send("replyThreadDialog:twitch-invalidate", { sessionId }),
+        twitchSendResult: (sessionId, requestId, result) =>
+          ipcRenderer.send("replyThreadDialog:twitch-send-result", { sessionId, requestId, result }),
+        onTwitchClosed: (callback) => {
+          const handler = (_, sessionId) => callback(sessionId);
+          ipcRenderer.on("replyThreadDialog:twitch-closed", handler);
+          return () => ipcRenderer.removeListener("replyThreadDialog:twitch-closed", handler);
+        },
+        onTwitchSendRequest: (callback) => {
+          const handler = (_, request) => callback(request);
+          ipcRenderer.on("replyThreadDialog:twitch-send-request", handler);
+          return () => ipcRenderer.removeListener("replyThreadDialog:twitch-send-request", handler);
+        },
+        // Thread window: the thread's current rows, scoped to the session that `onData` delivered, and a reply
+        // composed in it. The answer is the outcome the main window reports for the send.
+        onTwitchUpdate: (callback) => {
+          const handler = (_, update) => callback(update);
+          ipcRenderer.on("replyThreadDialog:twitch-update", handler);
+          return () => ipcRenderer.removeListener("replyThreadDialog:twitch-update", handler);
+        },
+        twitchSend: (sessionId, text, targetId) =>
+          ipcRenderer.invoke("replyThreadDialog:twitch-send", { sessionId, text, targetId }),
       },
 
       // Open Graph previews for chat links ("All links" previews), fetched in main

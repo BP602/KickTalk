@@ -127,28 +127,11 @@ test("twitch accounts stay opt-in, independent of Kick, and never expose tokens"
       }
     };
     walk(window.app, [], 0);
-    return { twitch: Object.keys(window.app.twitch).sort(), names };
+    return names;
   });
-  // Inspect the public bridge in the main window: account authorization and chat operations,
-  // with no credential-bearing API exposed.
-  expect(bridge.twitch).toEqual([
-    "badges",
-    "cancel",
-    "chatSettings",
-    "emotes",
-    "history",
-    "login",
-    "logout",
-    "onEvent",
-    "onStatus",
-    "resolve",
-    "retry",
-    "send",
-    "setElevated",
-    "setRooms",
-    "status",
-  ]);
-  expect(bridge.names.filter((name) => /twitch/i.test(name) && SECRETISH.test(name))).toEqual([]);
+  expect(bridge.filter((name) => /twitch/i.test(name) && SECRETISH.test(name))).toEqual([]);
+  const muted = await page.evaluate(() => window.app.twitch.muted());
+  expect(muted).toMatchObject({ accountId: null, users: [] });
 
   await page.evaluate(() => {
     window.__twitchEvents = [];

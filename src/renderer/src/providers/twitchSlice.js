@@ -8,9 +8,10 @@ import {
   twitchId,
   twitchMentionType,
   twitchNotice,
+  twitchSenderName,
 } from "./twitchMessages.js";
 import { createTwitchRoomEvents, twitchOverlay } from "./twitchEvents.js";
-import { announceWentLive, isPartnerLive } from "../utils/liveNotifications";
+import { announceWentLive, isPartnerLive, playNotificationAudio } from "../utils/liveNotifications";
 
 const initialStatus = { configured: false, account: null, pending: false, sessionOnly: false, elevated: false };
 const OVERLAYS = ["pollDetails", "predictionDetails"];
@@ -20,6 +21,52 @@ const HISTORY_LIMIT = 100;
 // Expected outcomes that are not failures: the user has not opted in, or the room or account went away.
 const QUIET_HISTORY = new Set(["disabled", "unauthenticated", "room_closed", "account_changed"]);
 const GAP_NOTICE = "Twitch chat was interrupted. Some messages may have been missed.";
+// Kick's freshness window for alert entries and sounds (ChatProvider.handleNotification).
+const ALERT_MAX_AGE_MS = 5000;
+
+// Keeps `transport.notifications` equal to the main-owned `notifications` setting without per-row IPC: one read,
+// then pushes from `store:updated`. Full-object writes replace by key (as SettingsProvider merges them);
+// deletes and any other shape re-read. Without a store bridge alerts stay off.
+function mirrorNotifications(transport, store) {
+  if (typeof store?.get !== "function") return () => {};
+  let revision = 0;
+  const load = async () => {
+    const seen = ++revision;
+    try {
+      const value = await store.get("notifications");
+      if (seen === revision) transport.notifications = value;
+    } catch (error) {
+      console.error("[Notifications]: Failed to read Twitch alert settings:", error);
+    }
+  };
+  const off = store.onUpdate?.((data) => {
+    if (!data || !Object.hasOwn(data, "notifications")) return;
+    const value = data.notifications;
+    if (value && typeof value === "object") {
+      revision++;
+      transport.notifications = { ...transport.notifications, ...value };
+    } else {
+      void load();
+    }
+  });
+  void load();
+  return () => {
+    revision++;
+    off?.();
+  };
+}
+
+// A Shared Chat message arrives once per joined room, each with the shared source IDs. Only the first plays a sound.
+const hasSharedCopy = (state, row) =>
+  !!row.sourceMessageId &&
+  Object.entries(state.messages).some(
+    ([id, rows]) =>
+      id !== row.chatroom_id &&
+      isTwitchId(id) &&
+      rows.some(
+        (other) => other.sourceMessageId === row.sourceMessageId && other.sourceBroadcasterId === row.sourceBroadcasterId,
+      ),
+  );
 
 function omitTwitchRoomData(state, ids, { keepConnection = false, keepDrafts = false } = {}) {
   const patch = {};
@@ -344,6 +391,8 @@ export function createTwitchSlice(set, get) {
       applyOverlay(transport, lease, message);
       return;
     }
+    // Set inside the update below, once the row is known to be new, visible to moderation and alert-worthy.
+    let sound = false;
     set((state) => {
       if (message.type !== "channel.chat.message" && message.type !== "channel.chat.notification") {
         const moderated = transport.moderation.event(state, roomId, message);
@@ -378,8 +427,15 @@ export function createTwitchSlice(set, get) {
         };
         return replaceRows(state, roomId, next);
       }
-      const mentionType = twitchMentionType(row, state.twitchStatus.account);
-      if (mentionType) row.isMention = true;
+      // Alert entries and sounds follow Kick: the master switch, and only for fresh live rows (never history or
+      // replays). The background highlight has its own setting, so the account mention flag does not depend on this.
+      const settings = transport.notifications;
+      const fresh = Date.now() - Date.parse(row.created_at) <= ALERT_MAX_AGE_MS;
+      const alertable = settings?.enabled === true && fresh;
+      const match = twitchMentionType(row, state.twitchStatus.account, alertable ? settings.phrases : null);
+      if (match === "reply" || match === "mention") row.isMention = true;
+      const mentionType = alertable ? match : null;
+      sound = !!mentionType && settings.sound === true && !hasSharedCopy(state, row);
       // The visible copy can arrive before the approval notification.
       const held = message.type === "channel.chat.message" && message.event.chatter_user_id === transport.account.id
         ? (rows?.findIndex((entry) => entry.id === `twitch-hold:${row.id}`) ?? -1)
@@ -387,6 +443,20 @@ export function createTwitchSlice(set, get) {
       const context = held === -1 ? state : { ...state, ...replaceRows(state, roomId, rows.filter((_, i) => i !== held)) };
       return appendTwitchMessage(context, lease.room, row, mentionType);
     });
+    if (sound) {
+      playNotificationAudio(transport.notifications).catch((error) =>
+        console.error("[Notifications]: Error playing notification sound:", error),
+      );
+    }
+  }
+
+  // This window is the only one that filters Twitch chat, so it owns the mutes. Main keeps just the last list sent
+  // here (for Settings, per account) and rejects one sent for an account that is no longer signed in.
+  function publishMuted(transport) {
+    if (!transport.account) return;
+    const { id: accountId } = transport.account;
+    const users = transport.moderation.mutedUsers();
+    void Promise.resolve(transport.bridge.publishMuted?.({ accountId, users })).catch(() => {});
   }
 
   return {
@@ -405,8 +475,10 @@ export function createTwitchSlice(set, get) {
         rooms: new Map(),
         account: null,
         moderation: createTwitchModeration(),
+        notifications: undefined,
       };
       active = transport;
+      const stopNotifications = mirrorNotifications(transport, globalThis.window?.app?.store);
 
       let version = 0;
       const onStatus = (status) => {
@@ -430,6 +502,8 @@ export function createTwitchSlice(set, get) {
         }
         set((state) => ({ ...omitTwitchRoomData(state), ...clearOverlays(state), twitchStatus: status }));
         if (!transport.account) return;
+        // The mutes just reset with the account; replaces whatever main still holds from before a reload.
+        publishMuted(transport);
         for (const lease of transport.rooms.values()) hydrate(transport, lease);
         // Connection states that arrived before the account was known were dropped; resending the rooms makes
         // main re-announce each room's current state.
@@ -439,6 +513,10 @@ export function createTwitchSlice(set, get) {
 
       const offStatus = bridge.onStatus(onStatus);
       const offEvent = bridge.onEvent((event) => onEvent(transport, event));
+      // Settings asked to unmute someone; main already checked the request against the signed-in account.
+      const offUnmute = bridge.onUnmuteRequest?.(({ accountId, userId }) => {
+        if (active === transport && transport.account?.id === accountId) get().unmuteTwitchUser(twitchId(userId));
+      });
       const statusVersion = version;
       void bridge.status().then(
         (status) => {
@@ -489,7 +567,9 @@ export function createTwitchSlice(set, get) {
         active = undefined;
         offStatus();
         offEvent();
+        offUnmute?.();
         offStore();
+        stopNotifications();
         for (const lease of transport.rooms.values()) resetOverlayTimers(lease);
         set((state) => ({ ...omitTwitchRoomData(state), ...clearOverlays(state), twitchStatus: initialStatus }));
       };
@@ -506,9 +586,20 @@ export function createTwitchSlice(set, get) {
 
     muteTwitchUser(userId) {
       const transport = active;
-      if (transport?.account && isTwitchId(userId)) {
-        set((state) => transport.moderation.mute(state, userId));
-      }
+      if (!transport?.account || !isTwitchId(userId) || transport.moderation.isMuted(userId)) return;
+      // The name comes from the rows the mute is about to remove.
+      const username = twitchSenderName(get(), userId);
+      set((state) => transport.moderation.mute(state, userId, username));
+      publishMuted(transport);
+    },
+
+    // Rows hidden by the mute stay hidden; only what arrives afterwards is shown. Always publishes, so a request for
+    // someone already unmuted is answered by the same list.
+    unmuteTwitchUser(userId) {
+      const transport = active;
+      if (!transport?.account || !isTwitchId(userId)) return;
+      transport.moderation.unmute(userId);
+      publishMuted(transport);
     },
 
     async sendTwitch(roomId, text, replyMessage = null) {

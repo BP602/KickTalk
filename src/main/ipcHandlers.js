@@ -9,6 +9,12 @@ import { pathToFileURL } from "node:url";
 import { forwardReplyOpen } from "./replyOpen";
 import { applyChattersUpdate, chattersOpenPayload, chattersUpdatePayload } from "./services/chattersPayload.js";
 import { twitchUserCardLogs, twitchUserCardOpenPayload } from "./services/twitchUserCardPayload.js";
+import {
+  twitchReplyThreadOpenPayload,
+  twitchReplyThreadSendRequest,
+  twitchReplyThreadSendResult,
+  twitchReplyThreadUpdate,
+} from "./services/twitchReplyThreadPayload.js";
 import { registerTwitchIpc } from "./services/twitch/ipc.js";
 import { createLiveNotifier } from "./services/liveNotification.cjs";
 import { createLinkPreviewFetcher } from "./services/linkPreview.cjs";
@@ -2078,17 +2084,78 @@ export function registerMainIpcHandlers({
     forwardReplyOpen(payload?.data, (reply) => mainWindow.webContents.send("reply:data", reply));
   });
 
-  // Reply Thread Dialog Handler
-  ipcMain.handle("replyThreadDialog:open", (e, { data }) => {
-    replyThreadInfo = {
-      chatroomId: data.chatroomId,
-      originalMessageId: data.originalMessageId,
+  // Reply Thread Dialog Handler. A Twitch thread is a session the main window opens and keeps updated from its own
+  // chat rows while the window shows it, and the replies composed in it go out through that window's own chat store.
+  // Main validates and relays; it never reads or stores the rows, and the Kick reply logs are not involved.
+  let twitchThreadOpener = null;
+  let twitchThreadSession = null;
+  let twitchThreadSend = null;
+  let pendingReplyThreadData = null;
+  // The send itself times out after 10 seconds; this only bounds a main window that never answers.
+  const TWITCH_THREAD_SEND_TIMEOUT = 45_000;
+
+  const settleTwitchThreadSend = (result) => {
+    const send = twitchThreadSend;
+    if (!send) return;
+    twitchThreadSend = null;
+    clearTimeout(send.timer);
+    send.resolve(result);
+  };
+
+  const endTwitchThreadSession = () => {
+    const opener = twitchThreadOpener;
+    const session = twitchThreadSession;
+    twitchThreadOpener = null;
+    twitchThreadSession = null;
+    if (!session) return;
+    session.detach();
+    settleTwitchThreadSend({ ok: false, reason: "closed" });
+    if (!opener.isDestroyed()) opener.send("replyThreadDialog:twitch-closed", session.id);
+  };
+
+  const closeTwitchThread = () => {
+    endTwitchThreadSession();
+    replyThreadDialog?.close();
+  };
+
+  // A reloaded main window has lost the thread's session, so nothing could answer a reply any more.
+  const watchTwitchThreadOpener = (opener, session) => {
+    const onNavigate = (details) => {
+      if (twitchThreadSession === session && details?.isMainFrame && !details.isSameDocument) closeTwitchThread();
     };
+    opener.on("did-start-navigation", onNavigate);
+    session.detach = () => opener.removeListener("did-start-navigation", onNavigate);
+  };
+
+  ipcMain.handle("replyThreadDialog:open", (e, { data }) => {
+    let dialogData = data;
+    const twitch = data?.platform === "twitch";
+    if (twitch) {
+      if (!isTrustedFrame(e, mainWindow, "index.html")) return false;
+      const thread = twitchReplyThreadOpenPayload(data);
+      if (!thread) return false;
+      endTwitchThreadSession();
+      twitchThreadOpener = e.sender;
+      twitchThreadSession = thread.session;
+      watchTwitchThreadOpener(e.sender, thread.session);
+      dialogData = thread.data;
+      replyThreadInfo = null;
+    } else {
+      endTwitchThreadSession();
+      replyThreadInfo = {
+        chatroomId: data.chatroomId,
+        originalMessageId: data.originalMessageId,
+      };
+    }
+    const opened = twitch ? true : undefined;
+    // Until the window is first shown, the latest data waits for it instead of reaching a page that is still loading.
     if (replyThreadDialog) {
       replyThreadDialog.focus();
-      replyThreadDialog.webContents.send("replyThreadDialog:data", data);
-      return;
+      if (pendingReplyThreadData) pendingReplyThreadData = dialogData;
+      else replyThreadDialog.webContents.send("replyThreadDialog:data", dialogData);
+      return opened;
     }
+    pendingReplyThreadData = dialogData;
 
     const mainWindowPos = mainWindow.getPosition();
     const newX = mainWindowPos[0] + 100;
@@ -2124,9 +2191,10 @@ export function registerMainIpcHandlers({
     replyThreadDialog.once("ready-to-show", () => {
       replyThreadDialog.show();
 
-      if (data) {
-        replyThreadDialog.webContents.send("replyThreadDialog:data", data);
+      if (pendingReplyThreadData) {
+        replyThreadDialog.webContents.send("replyThreadDialog:data", pendingReplyThreadData);
       }
+      pendingReplyThreadData = null;
 
       if (isDev) {
         replyThreadDialog.webContents.openDevTools();
@@ -2134,10 +2202,13 @@ export function registerMainIpcHandlers({
     });
 
     replyThreadDialog.on("closed", () => {
+      pendingReplyThreadData = null;
+      endTwitchThreadSession();
       allWindows.delete(replyThreadDialog);
       replyThreadDialog = null;
       metrics.decrementOpenWindows();
     });
+    return opened;
   });
 
   ipcMain.handle("replyThreadDialog:close", () => {
@@ -2148,6 +2219,55 @@ export function registerMainIpcHandlers({
     } catch (error) {
       console.error("[Reply Thread Dialog]: Error closing dialog:", error);
     }
+  });
+
+  // Only the opener of the open Twitch thread may change, end or answer for it, and only through its own session ID.
+  const twitchThreadOpenerEvent = (e, payload) =>
+    replyThreadDialog && twitchThreadSession && e.sender === twitchThreadOpener &&
+    payload?.sessionId === twitchThreadSession.id && isTrustedFrame(e, mainWindow, "index.html");
+
+  ipcMain.on("replyThreadDialog:twitch-update", (e, payload) => {
+    if (!twitchThreadOpenerEvent(e, payload)) return;
+    const thread = twitchReplyThreadUpdate(payload.thread, twitchThreadSession);
+    if (!thread) return;
+    twitchThreadSession.target = thread.target?.id ?? null;
+    if (pendingReplyThreadData) pendingReplyThreadData.thread = thread;
+    else replyThreadDialog.webContents.send("replyThreadDialog:twitch-update", { sessionId: twitchThreadSession.id, thread });
+  });
+
+  ipcMain.on("replyThreadDialog:twitch-invalidate", (e, payload) => {
+    if (!twitchThreadOpenerEvent(e, payload)) return;
+    closeTwitchThread();
+  });
+
+  // A reply composed in the thread window. Main relays it to the main window only while it still names the thread's
+  // current target, one at a time, and answers with the outcome the main window reports.
+  ipcMain.handle("replyThreadDialog:twitch-send", (e, payload) => {
+    if (!isDetachedDialogSender(e, replyThreadDialog, "replyThread.html")) throw new Error("Invalid reply thread sender");
+    const session = twitchThreadSession;
+    if (!session || payload?.sessionId !== session.id || twitchThreadOpener.isDestroyed()) return { ok: false, reason: "closed" };
+    const request = twitchReplyThreadSendRequest(payload, session);
+    if (!request.ok) return request;
+    if (twitchThreadSend) return { ok: false, reason: "busy" };
+    return new Promise((resolve) => {
+      const requestId = randomUUID();
+      const timer = setTimeout(
+        () => settleTwitchThreadSend({ ok: false, reason: "network", uncertain: true }),
+        TWITCH_THREAD_SEND_TIMEOUT,
+      );
+      twitchThreadSend = { requestId, resolve, timer };
+      twitchThreadOpener.send("replyThreadDialog:twitch-send-request", {
+        sessionId: session.id,
+        requestId,
+        text: request.text,
+        targetId: request.targetId,
+      });
+    });
+  });
+
+  ipcMain.on("replyThreadDialog:twitch-send-result", (e, payload) => {
+    if (!twitchThreadOpenerEvent(e, payload) || !twitchThreadSend || payload.requestId !== twitchThreadSend.requestId) return;
+    settleTwitchThreadSend(twitchReplyThreadSendResult(payload.result));
   });
 
   // Streamlink Integration

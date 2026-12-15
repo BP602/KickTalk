@@ -28,6 +28,13 @@ export function createTwitchBridge(ipcRenderer) {
     retry: (broadcasterId) => call("retry", broadcasterId),
     // Recent chat history; main sends it only when the user has opted in to the history service.
     history: (query) => call("history", query),
+    // Muted Twitch users of the signed-in account, `{ revision, accountId, users: [{ id, username }] }`. The chat
+    // window publishes the list and answers unmute requests; Settings lists them, asks, and follows the changes.
+    muted: () => call("muted"),
+    publishMuted: (snapshot) => call("mutedPublish", snapshot),
+    unmute: (accountId, userId) => call("unmute", { accountId, userId }),
+    onMutedChanged: (callback) => subscribe(ipcRenderer, "twitch:mutedChanged", callback),
+    onUnmuteRequest: (callback) => subscribe(ipcRenderer, "twitch:unmuteRequest", callback),
     onStatus: (callback) => subscribe(ipcRenderer, "twitch:statusChanged", callback),
     onEvent: (callback) => subscribe(ipcRenderer, "twitch:event", callback),
   };

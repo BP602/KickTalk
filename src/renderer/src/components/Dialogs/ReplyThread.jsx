@@ -5,6 +5,8 @@ import { IconButton } from "@carbon/react";
 import { XIcon } from "@phosphor-icons/react";
 import { MessageParser } from "../../utils/MessageParser";
 import ChatInput from "../Chat/Input";
+import TwitchReplyThread from "./TwitchReplyThread";
+import { useSettings } from "../../providers/SettingsProvider";
 
 const kickTalkBadgeMap = createKickTalkBadgeMap(userKickTalkBadges);
 
@@ -33,23 +35,35 @@ const ReplyThreadMessages = ({ messages, dialogData }) => {
 };
 
 const ReplyThread = () => {
+  const { settings: appSettings } = useSettings();
+  // A Twitch thread is the data main sent for its session; it replaces the Kick thread, and the other way around.
+  const [twitch, setTwitch] = useState(null);
   const [dialogData, setDialogData] = useState(null);
   const [replyThreadMessages, setReplyThreadMessages] = useState([]);
   const [originalMessage, setOriginalMessage] = useState(null);
   const replyThreadRef = useRef(null);
 
   useEffect(() => {
-    const loadData = async ({
-      chatroomId,
-      messages,
-      originalMessageId,
-      userChatroomInfo,
-      chatroomName,
-      username,
-      settings,
-      sevenTVEmotes,
-      subscriberBadges,
-    }) => {
+    const loadData = async (data) => {
+      if (data?.platform === "twitch") {
+        setTwitch(data);
+        setDialogData(null);
+        setReplyThreadMessages([]);
+        setOriginalMessage(null);
+        return;
+      }
+      setTwitch(null);
+      const {
+        chatroomId,
+        messages,
+        originalMessageId,
+        userChatroomInfo,
+        chatroomName,
+        username,
+        settings,
+        sevenTVEmotes,
+        subscriberBadges,
+      } = data;
       setDialogData({
         chatroomId,
         originalMessageId,
@@ -75,12 +89,20 @@ const ReplyThread = () => {
       setReplyThreadMessages(data?.messages);
     };
 
+    // A Twitch thread is updated only through its own session, so a late update of an earlier one changes nothing.
+    const updateTwitch = (update) =>
+      setTwitch((current) =>
+        current && current.sessionId === update?.sessionId ? { ...current, thread: update.thread } : current,
+      );
+
     const dataCleanup = window.app.replyThreadDialog.onData(loadData);
     const updateCleanup = window.app.replyLogs.onUpdate(updateData);
+    const twitchCleanup = window.app.replyThreadDialog.onTwitchUpdate(updateTwitch);
 
     return () => {
       dataCleanup();
       updateCleanup();
+      twitchCleanup();
     };
   }, []);
 
@@ -89,6 +111,8 @@ const ReplyThread = () => {
       replyThreadRef.current.scrollTop = replyThreadRef.current.scrollHeight;
     }
   }, [replyThreadMessages]);
+
+  if (twitch) return <TwitchReplyThread key={twitch.sessionId} card={twitch} settings={appSettings} />;
 
   return (
     <>

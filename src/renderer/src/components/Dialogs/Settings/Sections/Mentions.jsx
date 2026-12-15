@@ -66,7 +66,7 @@ const MentionsSection = ({ settingsData, onChange }) => {
             <div className="settingsItemTitleWithInfo">
               <label id="settings-notifications-enabled-label" className="settingsItemTitle" htmlFor="settings-notifications-enabled">Enable Notifications</label>
               <SettingsInfo label="Enable Notifications">
-                <p>Enable desktop notifications when mentioned or highlighted phrases are detected</p>
+                <p>Collect new mentions, replies to you, and matching phrases from Kick and Twitch in Mentions.</p>
               </SettingsInfo>
             </div>
 

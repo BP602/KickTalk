@@ -69,6 +69,16 @@ const kickMessage = (id, content) => ({
   is_old: false,
 });
 
+const twitchReplyTo = (parent) => ({
+  parent_message_id: parent.message_id,
+  parent_message_body: parent.message.text,
+  parent_user_id: parent.chatter_user_id,
+  parent_user_name: parent.chatter_user_name,
+  parent_user_login: parent.chatter_user_login,
+  thread_message_id: parent.reply?.thread_message_id ?? parent.message_id,
+  thread_user_id: parent.reply?.thread_user_id ?? parent.chatter_user_id,
+});
+
 const twitchChat = ({ id, text, login = "tw_viewer_a", userId = "5101", reply = null }) => ({
   broadcaster_user_id: TWITCH_BROADCASTER,
   broadcaster_user_login: "twitch_pal",
@@ -101,10 +111,14 @@ const installTwitchFake = (electronApp, channels) =>
         calls: [],
         sends: [],
         rooms: [],
+        messages: new Map(),
         echo: 0,
       };
       globalThis.__ktTwitchFake = fake;
       const broadcast = (channel, payload) => {
+        if (channel === "twitch:event" && payload.type === "channel.chat.message") {
+          fake.messages.set(`${payload.broadcasterId}/${payload.event.message_id}`, payload.event);
+        }
         for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(channel, payload);
       };
       fake.broadcast = broadcast;
@@ -117,9 +131,41 @@ const installTwitchFake = (electronApp, channels) =>
           setTimeout(() => fake.status.account && emitState(id, "connected"), 20);
         }
       };
+      let notifyAuth;
+      const contentsFor = (file) => BrowserWindow.getAllWindows().find((win) =>
+        !win.isDestroyed() && win.webContents.getURL().endsWith(`/${file}`),
+      )?.webContents;
+      // Use the real local-mute IPC with the same synthetic sign-in as the provider-facing fixture.
+      // Other handlers still use the deterministic events and send echoes below.
+      const { registerTwitchIpc, TWITCH_CHANNELS } = process.mainModule.require(seed.ipcSource);
+      const localMuteMethods = new Set([TWITCH_CHANNELS.muted, TWITCH_CHANNELS.mutedPublish, TWITCH_CHANNELS.unmute]);
+      registerTwitchIpc({
+        ipcMain: {
+          handle(channel, handler) {
+            if (!localMuteMethods.has(channel)) return;
+            ipcMain.removeHandler(channel);
+            ipcMain.handle(channel, handler);
+          },
+        },
+        getMainContents: () => contentsFor("index.html"),
+        getSettingsContents: () => contentsFor("settings.html"),
+        authorize(event, scope) {
+          const isOwnFrame = event.sender?.mainFrame === event.senderFrame;
+          if (!isOwnFrame || (event.sender !== contentsFor("index.html") &&
+            (scope !== "main+settings" || event.sender !== contentsFor("settings.html")))) {
+            throw new Error("Untrusted Twitch fixture window");
+          }
+        },
+        services: {
+          createAuth: ({ onChange }) => {
+            notifyAuth = onChange;
+            return { status: () => fake.status };
+          },
+        },
+      });
       const setStatus = (status) => {
         fake.status = { configured: true, pending: false, sessionOnly: false, ...status };
-        broadcast("twitch:statusChanged", fake.status);
+        notifyAuth(fake.status);
       };
       const handle = (method, fn) => {
         ipcMain.removeHandler(`twitch:${method}`);
@@ -174,6 +220,16 @@ const installTwitchFake = (electronApp, channels) =>
         });
         fake.echo += 1;
         const messageId = `sent-${fake.echo}`;
+        const parent = fake.messages.get(`${payload.broadcasterId}/${payload.replyId}`);
+        const reply = parent ? {
+          parent_message_id: parent.message_id,
+          parent_message_body: parent.message.text,
+          parent_user_id: parent.chatter_user_id,
+          parent_user_name: parent.chatter_user_name,
+          parent_user_login: parent.chatter_user_login,
+          thread_message_id: parent.reply?.thread_message_id ?? parent.message_id,
+          thread_user_id: parent.reply?.thread_user_id ?? parent.chatter_user_id,
+        } : null;
         // Twitch echoes an accepted message back through EventSub.
         setTimeout(
           () =>
@@ -198,7 +254,7 @@ const installTwitchFake = (electronApp, channels) =>
                 badges: [],
                 message_type: "text",
                 cheer: null,
-                reply: null,
+                reply,
                 channel_points_custom_reward_id: null,
               },
             }),
@@ -207,7 +263,7 @@ const installTwitchFake = (electronApp, channels) =>
         return { ok: true, messageId };
       });
     },
-    { account: ACCOUNT, channels },
+    { account: ACCOUNT, channels, ipcSource: path.join(REPO, "src/main/services/twitch/ipc.js") },
   );
 
 const fakeState = (electronApp) =>
@@ -1378,13 +1434,138 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await expect.poll(() => settings.isClosed()).toBe(true);
   });
 
-  await test.step("signing out invalidates an open Twitch user card", async () => {
+  await test.step("Twitch mentions and phrases use the existing alert preferences", async () => {
+    await page.evaluate(async () => {
+      const notifications = await window.app.store.get("notifications");
+      const chatrooms = await window.app.store.get("chatrooms");
+      await window.app.store.set("chatrooms", { ...chatrooms, linkPreviews: "off" });
+      window.__parityAudio = { play: Audio.prototype.play, count: 0 };
+      Audio.prototype.play = async () => { window.__parityAudio.count++; };
+      await window.app.store.set("notifications", {
+        ...notifications, enabled: true, sound: true, phrases: ["fixture alert phrase"],
+      });
+    });
+    try {
+      const phrase = "A FIXTURE ALERT PHRASE https://i.imgur.com/alert.png";
+      const line = twitchChat({ id: "alert-phrase", text: phrase });
+      await pushTwitch(electronApp, line);
+      await pushTwitch(electronApp, line); // A duplicate must not ring twice.
+      await pushTwitch(electronApp, twitchChat({ id: "alert-direct", text: `hello @${ACCOUNT.login}` }));
+      await expect.poll(() => page.evaluate(() => window.__parityAudio.count)).toBe(2);
+
+      const mentions = page.getByRole("button", { name: "Mentions", exact: true });
+      await mentions.click();
+      const list = page.locator(".mentionsList");
+      const entry = list.locator(".mentionItem", { hasText: "A FIXTURE ALERT PHRASE" });
+      await expect(entry.locator(".mentionType")).toHaveText("highlight");
+      await expect(entry.locator(".chatMessageContent a")).toHaveAttribute("href", "https://i.imgur.com/alert.png");
+      await expect(entry.locator(".linkPreview")).toHaveCount(0);
+      await expect(list.locator(".mentionItem", { hasText: `hello @${ACCOUNT.login}` }).locator(".mentionType")).toHaveText("mention");
+
+      await page.evaluate(async () => {
+        const notifications = await window.app.store.get("notifications");
+        await window.app.store.set("notifications", { ...notifications, enabled: false, sound: false });
+      });
+      const mutedAlert = "disabled fixture alert phrase";
+      await pushTwitch(electronApp, twitchChat({ id: "alert-disabled", text: mutedAlert }));
+      await expect(splitPane.getByText(mutedAlert, { exact: true })).toBeVisible();
+      await expect(list.getByText(mutedAlert, { exact: true })).toHaveCount(0);
+      expect(await page.evaluate(() => window.__parityAudio.count)).toBe(2);
+      await mentions.click();
+    } finally {
+      await page.evaluate(() => {
+        Audio.prototype.play = window.__parityAudio.play;
+        delete window.__parityAudio;
+      });
+    }
+  });
+
+  await test.step("unmuting one Twitch chatter in Settings restores delivery only for that chatter", async () => {
+    const first = { login: "locally_muted_one", userId: "8181" };
+    const second = { login: "locally_muted_two", userId: "8182" };
+    for (const user of [first, second]) {
+      await pushTwitch(electronApp, twitchChat({ ...user, id: user.login, text: `Before mute: ${user.login}` }));
+      const row = splitPane.locator(`[data-message-id="${user.login}"]`);
+      await row.hover();
+      await row.getByRole("button", { name: `Mute ${user.login} locally` }).click();
+      await expect(row).toHaveCount(0);
+    }
+
+    await page.locator(".titleBarSettingsBtn").click();
+    const settings = await windowMatching(electronApp, "settings.html");
+    await settings.getByRole("button", { name: "Muted Users", exact: true }).click();
+    const twitchMutes = settings.getByRole("region", { name: "Twitch", exact: true });
+    const unmute = (user) => twitchMutes.getByRole("button", { name: `Unmute ${user.login}`, exact: true });
+    await expect(unmute(second)).toBeVisible();
+    await unmute(first).click();
+    await expect(unmute(first)).toHaveCount(0);
+    await expect(unmute(second)).toBeVisible();
+    await settings.getByRole("button", { name: "Close", exact: true }).click();
+    await expect.poll(() => settings.isClosed()).toBe(true);
+
+    await pushTwitch(electronApp, twitchChat({ ...first, id: "after-unmute-one", text: "After unmute: visible again" }));
+    await pushTwitch(electronApp, twitchChat({ ...second, id: "after-unmute-two", text: "After unmute: still hidden" }));
+    await pushTwitch(electronApp, twitchChat({ id: "mute-sync", text: "After unmute: later chat" }));
+    await expect(splitPane.getByText("After unmute: later chat", { exact: true })).toBeVisible();
+    await expect(splitPane.getByText("After unmute: visible again", { exact: true })).toBeVisible();
+    await expect(splitPane.getByText("After unmute: still hidden", { exact: true })).toHaveCount(0);
+    await expect(splitPane.locator(`[data-message-id="${first.login}"]`)).toHaveCount(0);
+  });
+
+  await test.step("a Twitch reply opens and sends to its retained room thread", async () => {
+    const original = twitchChat({ id: "thread-root", text: "Twitch thread root", login: "thread_starter", userId: "8201" });
+    const first = twitchChat({ id: "thread-first", text: "First thread reply", login: "thread_member", userId: "8202",
+      reply: twitchReplyTo(original) });
+    const followup = twitchChat({ id: "thread-nested", text: "Nested thread reply", reply: twitchReplyTo(first) });
+    await pushTwitch(electronApp, original);
+    await pushTwitch(electronApp, first);
+    await pushTwitch(electronApp, followup);
+    await pushTwitch(electronApp, { ...followup, broadcaster_user_id: SOLO_BROADCASTER, message: { text: "Foreign room reply", fragments: [] } });
+    await page.evaluate((id) => window.__fixtureStore.getState().saveDraftMessage(id, "Draft in the chat pane"), TWITCH_ID);
+    await splitPane.locator('[data-message-id="thread-nested"]').getByRole("button", { name: "Open reply thread" }).click();
+
+    const thread = await windowMatching(electronApp, "replyThread.html");
+    await expect(thread.getByText("Twitch thread root", { exact: true }).first()).toBeVisible();
+    await expect(thread.getByText("First thread reply", { exact: true }).first()).toBeVisible();
+    await expect(thread.getByText("Nested thread reply", { exact: true })).toBeVisible();
+    await expect(thread.getByText("Foreign room reply", { exact: true })).toHaveCount(0);
+
+    const editor = thread.getByRole("textbox", { name: "Twitch message" });
+    await expect(thread.locator(".replyInputContainer")).toHaveAttribute("data-reply-target", "root");
+    await expect(editor).toHaveValue("");
+    await editor.fill("Sent from the Twitch thread");
+    await editor.press("Enter");
+    await expect.poll(async () => (await fakeState(electronApp)).sends.at(-1)).toEqual({
+      broadcasterId: TWITCH_BROADCASTER, accountId: ACCOUNT.id, text: "Sent from the Twitch thread", replyId: original.message_id,
+    });
+    await expect(thread.getByText("Sent from the Twitch thread", { exact: true })).toHaveCount(1);
+    expect(await page.evaluate((id) => window.__fixtureStore.getState().draftMessages.get(id), TWITCH_ID)).toBe("Draft in the chat pane");
+
+    const removeMessage = (id) => pushTwitchEvent(electronApp, {
+      kind: "notification", broadcasterId: TWITCH_BROADCASTER, type: "channel.chat.message_delete",
+      timestamp: new Date().toISOString(), event: { message_id: id },
+    });
+    await removeMessage(original.message_id);
+    await expect(thread.getByText("Twitch thread root", { exact: true })).toHaveCount(0);
+    await expect(thread.locator(".replyInputContainer")).toHaveAttribute("data-reply-target", "anchor");
+    await removeMessage(followup.message_id);
+    await expect(thread.getByText("Nested thread reply", { exact: true })).toHaveCount(0);
+    await expect(editor).toBeDisabled();
+    await thread.getByRole("button", { name: "Close", exact: true }).click();
+    await expect.poll(() => thread.isClosed()).toBe(true);
+  });
+
+  await test.step("signing out invalidates open Twitch user cards and reply threads", async () => {
+    await splitPane.locator('[data-message-id="thread-first"]').getByRole("button", { name: "Open reply thread" }).click();
+    const thread = await windowMatching(electronApp, "replyThread.html");
+    await expect(thread.locator(".replyInputContainer")).toHaveAttribute("data-reply-target", "anchor");
     await pushTwitch(electronApp, twitchChat({ id: "card-logout", text: "Twitch card before logout", userId: "5350" }));
     await splitPane.locator('[data-message-id="card-logout"] .twitchUsername').click();
     const card = await windowMatching(electronApp, "user.html");
     await expect(card.getByText("Twitch card before logout", { exact: true })).toBeVisible();
     await page.evaluate(() => window.app.twitch.logout());
     await expect.poll(() => card.isClosed()).toBe(true);
+    await expect.poll(() => thread.isClosed()).toBe(true);
     await expect(splitPane.getByText("Kick moderation fixture", { exact: true })).toBeVisible();
   });
 });

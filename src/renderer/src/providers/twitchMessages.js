@@ -8,6 +8,8 @@ export const isTwitchId = (id) => typeof id === "string" && id.startsWith(PREFIX
 const messageType = "channel.chat.message";
 const noticeType = "channel.chat.notification";
 const MAX_MODERATION_ENTRIES = 4096;
+// Longest muted-user name main accepts when the list is relayed to Settings (see src/main/services/twitch/ipc.js).
+const MAX_MUTED_NAME = 64;
 
 function isVisible(state, roomId) {
   const anchor = state.pairs.find((pair) => pair.twitchId === roomId && pair.combined)?.kickId;
@@ -15,7 +17,9 @@ function isVisible(state, roomId) {
   return visible(state.currentChatroomId) || state.splitPaneChatrooms.some(visible);
 }
 
-export function twitchMentionType(row, account) {
+// Classifies a live row for the signed-in account: "reply" > "mention" (the account-specific kinds) >
+// "highlight" (a configured phrase, case-insensitive substring like Kick). Pass `phrases` only when alerts apply.
+export function twitchMentionType(row, account, phrases = null) {
   if (row.type === "system" || row.sender.id === twitchId(account.id)) return null;
   if (row.reply?.parent_user_id === account.id) return "reply";
   if (row.fragments.some((fragment) => fragment?.type === "mention" && fragment.mention?.user_id === account.id)) {
@@ -26,7 +30,23 @@ export function twitchMentionType(row, account) {
   const login = account.login.toLowerCase();
   const mentions = row.content.matchAll(/(?:^|[^a-z0-9_])@([a-z0-9_]+)/gi);
   for (const [, name] of mentions) if (name.toLowerCase() === login) return "mention";
-  return null;
+  if (!Array.isArray(phrases) || !phrases.length || !row.content) return null;
+  const content = row.content.toLowerCase();
+  return phrases.some((phrase) => typeof phrase === "string" && phrase && content.includes(phrase.toLowerCase()))
+    ? "highlight"
+    : null;
+}
+
+// The name a sender went by in any open Twitch room, for listing a mute; the bare id when no row is left to ask.
+export function twitchSenderName(state, userId) {
+  for (const [id, rows] of Object.entries(state.messages)) {
+    if (!isTwitchId(id)) continue;
+    for (const { sender } of rows) {
+      const name = sender.id === userId ? sender.displayName || sender.username : "";
+      if (name) return name.slice(0, MAX_MUTED_NAME);
+    }
+  }
+  return userId.slice(PREFIX.length);
 }
 
 const SHARED_NOTICE = "shared_chat_";
@@ -289,7 +309,8 @@ export function createTwitchModeration() {
   const deleted = new Map();
   const cleared = new Map();
   const clearedUsers = new Map();
-  const muted = new Set();
+  // Twitch user id -> the name shown for the mute in Settings.
+  const muted = new Map();
 
   const userCutoff = (roomId, userId) => clearedUsers.get(seenKey(roomId, userId)) ?? -1;
   const cutoff = (roomId, userId) => Math.max(cleared.get(roomId) ?? -1, userCutoff(roomId, userId));
@@ -389,13 +410,21 @@ export function createTwitchModeration() {
       }
       return apply(state);
     },
-    mute(state, userId) {
+    isMuted: (userId) => muted.has(userId),
+    mute(state, userId, username) {
       if (muted.has(userId)) return state;
-      muted.add(userId);
+      muted.set(userId, username);
       return apply(state);
     },
+    // Rows hidden while the user was muted stay hidden: `apply` and `accept` remember them as removed, so a later
+    // history replay cannot bring them back. Only messages arriving after the unmute are shown.
+    unmute: (userId) => muted.delete(userId),
+    mutedUsers: () => Array.from(muted, ([id, username]) => ({ id: id.slice(PREFIX.length), username })),
     accept(state, row) {
-      if (disposition(row)) return null;
+      if (disposition(row)) {
+        if (muted.has(row.sender.id)) rememberMessage(row, REMOVE);
+        return null;
+      }
       if (!row.reply) return row;
       const parent = row.reply;
       const userId = twitchId(parent.parent_user_id);

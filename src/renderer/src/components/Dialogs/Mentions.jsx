@@ -15,7 +15,7 @@ import { isTwitchId } from "../../providers/twitchMessages";
 
 dayjs.extend(relativeTime);
 
-const Mentions = ({ setActiveChatroom, showCloseButton = false, onClose }) => {
+const Mentions = ({ setActiveChatroom, settings, showCloseButton = false, onClose }) => {
   const [selectedChatroom, setSelectedChatroom] = useState("all");
   const {
     mentions,
@@ -153,6 +153,7 @@ const Mentions = ({ setActiveChatroom, showCloseButton = false, onClose }) => {
                         message={mention.message}
                         room={twitchRoom}
                         badges={twitchBadges?.[mention.chatroomId]}
+                        settings={settings}
                         type="dialog"
                       />
                     ) : (

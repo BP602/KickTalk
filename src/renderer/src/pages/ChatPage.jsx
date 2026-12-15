@@ -380,7 +380,7 @@ const ChatPage = () => {
               ) : activeChatroomId === "mentions" ? (
                 <Mentions
                   setActiveChatroom={handleChatroomSwitch}
-                  chatroomId={activeChatroomId}
+                  settings={settings}
                   showCloseButton={splitPaneChatrooms.length > 0}
                   onClose={handleCloseMainPanel}
                 />

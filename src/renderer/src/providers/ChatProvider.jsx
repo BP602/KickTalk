@@ -1590,7 +1590,7 @@ const useChatStore = create((set, get) => ({
 
   // [Notification Sounds & Mentions]
   handleNotification: async (chatroomId, message) => {
-    // Kick account mentions and phrases do not apply to Twitch rows.
+    // The Twitch slice handles live alerts using the Twitch account.
     if (isTwitchRoomId(chatroomId)) return;
     try {
       if (message.is_old && message.type !== "message") return;

@@ -191,6 +191,27 @@ function userStyle(value) {
   return style.badge || style.paint ? style : null;
 }
 
+// The reply thread window validates the same fragments, badges, badge map and emote sets, and the same reply quote.
+export {
+  MAX_BADGES,
+  MAX_FRAGMENTS,
+  MAX_TEXT,
+  NUMERIC_ID,
+  ROOM_ID,
+  SESSION_ID,
+  badge,
+  badgeMap,
+  color,
+  count,
+  emoteSets,
+  fragment,
+  list,
+  login,
+  record,
+  reply as replyQuote,
+  text,
+};
+
 // The session main keeps for an open card and the data its window renders, or null for anything malformed. The
 // account ID stays in main: it only scopes the opener's own subscription.
 export function twitchUserCardOpenPayload(value) {

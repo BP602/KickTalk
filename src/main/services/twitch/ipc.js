@@ -21,6 +21,13 @@ export const TWITCH_CHANNELS = Object.freeze({
   chatSettings: "twitch:chatSettings",
   elevated: "twitch:elevated",
   history: "twitch:history",
+  // Muted users of the signed-in account. The chat window hides their messages, so it publishes the list and carries
+  // out unmute requests; Settings reads the list and asks. See `setMuted`.
+  muted: "twitch:muted",
+  mutedPublish: "twitch:mutedPublish",
+  unmute: "twitch:unmute",
+  mutedChanged: "twitch:mutedChanged",
+  unmuteRequest: "twitch:unmuteRequest",
   statusChanged: "twitch:statusChanged",
   event: "twitch:event",
 });
@@ -32,6 +39,11 @@ const ERROR_CODE = /^[a-z_]{1,32}$/;
 // The user's Twitch room limit is enforced when adding rooms; main enforces only the hard ceiling, so
 // lowering the setting never rejects rooms that are already open.
 const MAX_ROOMS = ROOM_LIMITS.twitch.max;
+// Upper bounds on the relayed mute list; chat filtering itself is not limited by them.
+const MAX_MUTED_USERS = 1000;
+const MAX_MUTED_NAME = 64;
+// The chat window answers an unmute request at once; this only bounds a wait on a window that is gone or stuck.
+const UNMUTE_TIMEOUT_MS = 5_000;
 const MAX_MESSAGE_LENGTH = 500;
 const MAX_MESSAGE_UNITS = MAX_MESSAGE_LENGTH * 2;
 // Twitch chat carries no stream start/end events, and EventSub's stream.online/offline count against a 10-point
@@ -69,6 +81,21 @@ const requireId = (value) => {
   return value;
 };
 const isTime = (value) => value === undefined || (Number.isSafeInteger(value) && value > 0);
+
+const requireMutedUsers = (value) => {
+  if (!Array.isArray(value) || value.length > MAX_MUTED_USERS) throw invalid();
+  const seen = new Set();
+  const users = [];
+  for (const user of value) {
+    if (!isPlainObject(user) || !hasOnly(user, ["id", "username"])) throw invalid();
+    requireId(user.id);
+    if (typeof user.username !== "string" || !user.username || user.username.length > MAX_MUTED_NAME) throw invalid();
+    if (seen.has(user.id)) continue;
+    seen.add(user.id);
+    users.push({ id: user.id, username: user.username });
+  }
+  return users;
+};
 
 // Wraps Helix for one EventSub generation. Once the signed-in account changes, the generation is stale:
 // its pending subscriptions must not be created or removed with the replacement account's token, and
@@ -125,14 +152,17 @@ export function registerTwitchIpc({
   const streamStates = new Map();
 
   const live = (contents) => (contents && !contents.isDestroyed?.() ? contents : null);
+  // Whether the window was trusted and sent to.
   const deliver = (contents, scope, channel, payload) => {
     const target = live(contents);
-    if (!target) return;
+    if (!target) return false;
     try {
       authorize({ sender: target, senderFrame: target.mainFrame }, scope);
       target.send(channel, payload);
+      return true;
     } catch {
       // A window that is closing or no longer showing a trusted page must not receive updates.
+      return false;
     }
   };
 
@@ -146,6 +176,52 @@ export function registerTwitchIpc({
 
   let auth = null;
   let helix = null;
+
+  // Twitch mutes are in memory in the chat window, which is also what filters chat; main only relays them. `muted` is
+  // the list that window last published for the account it belonged to, shown to Settings only while that account is
+  // still signed in. `mutedRevision` never goes back, so Settings can drop a reply that a newer list has overtaken.
+  let muted = { accountId: null, users: [] };
+  let mutedRevision = 0;
+  // userId -> { accountId, promise, finish }: unmute requests sent to the chat window and not yet answered.
+  const pendingUnmutes = new Map();
+
+  const currentAccount = () => auth?.status().account?.id ?? null;
+  const mutedSnapshot = () => {
+    const accountId = currentAccount();
+    return { revision: mutedRevision, accountId, users: muted.accountId === accountId ? muted.users : [] };
+  };
+
+  // An unmute is done once a published list no longer holds the user. `reason` is what a request still waiting on
+  // another account's list reports.
+  const setMuted = (accountId, users, reason = "account_changed") => {
+    muted = { accountId, users };
+    mutedRevision += 1;
+    for (const [userId, request] of pendingUnmutes) {
+      if (request.accountId !== accountId) request.finish({ ok: false, reason });
+      else if (!users.some((user) => user.id === userId)) request.finish({ ok: true });
+    }
+    deliver(getSettingsContents(), "main+settings", TWITCH_CHANNELS.mutedChanged, mutedSnapshot());
+  };
+
+  const requestUnmute = (accountId, userId) => {
+    const waiting = pendingUnmutes.get(userId);
+    if (waiting) return waiting.promise;
+    const request = { accountId };
+    request.promise = new Promise((resolve) => {
+      const timer = setTimeout(() => request.finish({ ok: false, reason: "timeout" }), UNMUTE_TIMEOUT_MS);
+      timer.unref?.();
+      request.finish = (result) => {
+        clearTimeout(timer);
+        pendingUnmutes.delete(userId);
+        resolve(result);
+      };
+    });
+    pendingUnmutes.set(userId, request);
+    if (!deliver(getMainContents(), "main", TWITCH_CHANNELS.unmuteRequest, { accountId, userId })) {
+      request.finish({ ok: false, reason: "unavailable" });
+    }
+    return request.promise;
+  };
 
   const closeEventSub = () => {
     const old = eventSub;
@@ -257,6 +333,7 @@ export function registerTwitchIpc({
   const swapAccount = (accountId) => {
     generation += 1;
     activeAccount = accountId;
+    setMuted(null, []);
     resetModerated();
     streamStates.clear();
     syncStreamPoll();
@@ -407,6 +484,29 @@ export function registerTwitchIpc({
     return true;
   });
 
+  handle(TWITCH_CHANNELS.muted, "main+settings", () => mutedSnapshot());
+
+  handle(TWITCH_CHANNELS.mutedPublish, "main", (payload) => {
+    if (!isPlainObject(payload) || !hasOnly(payload, ["accountId", "users"])) throw invalid();
+    requireId(payload.accountId);
+    const users = requireMutedUsers(payload.users);
+    // A list from before an account swap or sign-out must not be shown for whoever is signed in now.
+    if (payload.accountId !== currentAccount()) return false;
+    setMuted(payload.accountId, users);
+    return true;
+  });
+
+  handle(TWITCH_CHANNELS.unmute, "main+settings", (payload) => {
+    if (!isPlainObject(payload) || !hasOnly(payload, ["accountId", "userId"])) throw invalid();
+    const { accountId, userId } = payload;
+    requireId(accountId);
+    requireId(userId);
+    if (accountId !== currentAccount()) return { ok: false, reason: "account_changed" };
+    // Not on the list: already unmuted, or the chat window reloaded and lost its mutes.
+    if (muted.accountId !== accountId || !muted.users.some((user) => user.id === userId)) return { ok: true };
+    return requestUnmute(accountId, userId);
+  });
+
   handle(TWITCH_CHANNELS.history, "main", async (query) => {
     if (!isPlainObject(query) || !hasOnly(query, ["broadcasterId", "login", "limit", "after", "before"]))
       throw invalid();
@@ -450,6 +550,8 @@ export function registerTwitchIpc({
     },
     // The main renderer is gone or reloading: it re-sends its rooms on boot, so nothing stays subscribed meanwhile.
     releaseRooms: () => {
+      // Its mutes go with it.
+      setMuted(null, [], "unavailable");
       if (!rooms.length) return;
       rooms = [];
       eventSub?.setRooms(rooms);
@@ -459,6 +561,7 @@ export function registerTwitchIpc({
       if (disposed) return;
       disposed = true;
       generation += 1;
+      for (const request of [...pendingUnmutes.values()]) request.finish({ ok: false, reason: "unavailable" });
       resetModerated();
       syncStreamPoll();
       closeEventSub();

@@ -9,6 +9,7 @@ import { isTwitchId, twitchId } from "../../providers/twitchMessages";
 import { ComposerIdentityContext } from "../Chat/composerIdentity";
 import { getTimestampFormat } from "../../utils/ChatUtils";
 import { stvEmoteIndex, useTwitchStvEmotes } from "../../utils/twitchStvEmotes";
+import { openTwitchReplyThread } from "../../utils/twitchReplyThread";
 import { openTwitchUserCard } from "../../utils/twitchUserCard";
 import Emote from "../Cosmetics/Emote";
 import { StvBadges } from "../Cosmetics/Badges";
@@ -209,7 +210,8 @@ export const TwitchBadges = memo(({ badges, badgeMap }) => {
 });
 TwitchBadges.displayName = "TwitchBadges";
 
-const TwitchReplyQuote = ({ reply }) => {
+// `onOpen` makes the quote open the reply's thread; rows outside the chat show it as plain text.
+const TwitchReplyQuote = ({ reply, onOpen }) => {
   if (!reply || typeof reply !== "object") return null;
 
   const name = reply.parent_user_name || reply.parent_user_login;
@@ -217,8 +219,20 @@ const TwitchReplyQuote = ({ reply }) => {
   const body = !deleted && typeof reply.parent_message_body === "string" ? reply.parent_message_body : "";
   if (!name && !body && !deleted) return null;
 
+  const opener = onOpen && {
+    role: "button",
+    tabIndex: 0,
+    "aria-label": "Open reply thread",
+    onClick: onOpen,
+    onKeyDown: (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      onOpen();
+    },
+  };
+
   return (
-    <span className="chatMessageReplyText twitchReplyText">
+    <span className={clsx("chatMessageReplyText twitchReplyText", onOpen && "twitchReplyThreadLink")} {...opener}>
       <ArrowBendUpRightIcon className="chatMessageReplySymbol" size={16} aria-hidden="true" />
       {name && (
         <span className="chatMessageReplyTextSender">
@@ -303,6 +317,14 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
     [message, room, badges, settings],
   );
 
+  // A reply's quote opens its thread from the chat itself, for a reply that Twitch has accepted. Every row outside
+  // the chat (Mentions, search, the card's and the thread's own rows) shows it as plain text.
+  const opensThread = !isDialog && !detached && !!accountId && message?.type === "reply" && (!state || state === "sent");
+  const handleOpenThread = useCallback(
+    () => openTwitchReplyThread({ message, room, badges, settings }),
+    [message, room, badges, settings],
+  );
+
   if (message?.type === "system") {
     return (
       <div
@@ -373,7 +395,9 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
       data-state={state}
     >
       <div className={clsx(message?.type === "reply" && message?.reply && "chatMessageReply")}>
-        {message?.type === "reply" && <TwitchReplyQuote reply={message.reply} />}
+        {message?.type === "reply" && (
+          <TwitchReplyQuote reply={message.reply} onOpen={opensThread ? handleOpenThread : undefined} />
+        )}
 
         <span className="chatMessageContainer">
           <div className="chatMessageUser">

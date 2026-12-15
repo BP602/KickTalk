@@ -44,9 +44,24 @@ const historyEvent = (id, text, timestamp, author = ALICE) => ({
 });
 const page = (events, extra = {}) => ({ ok: true, events, incomplete: false, truncated: false, ...extra });
 
-async function boot({ rooms = [KICK, ORIGIN], account = null, snapshot, limit = 400, stv = null } = {}) {
+// `notifications` is the stored alert setting the renderer mirrors (null: no store bridge). Dates read one second
+// after T1 so rows stamped T1 are fresh live rows; later timestamps are in the future, which Kick also accepts.
+async function boot({
+  rooms = [KICK, ORIGIN],
+  account = null,
+  snapshot,
+  limit = 400,
+  stv = null,
+  notifications = { enabled: true, sound: false },
+} = {}) {
+  if (!vi.isFakeTimers()) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse(T1) + 1000);
+  }
   const statuses = new Set();
   const events = new Set();
+  const updates = new Set();
+  let stored = notifications;
   const bridge = {
     status: vi.fn(() => snapshot ?? Promise.resolve(status(account))),
     onStatus(callback) {
@@ -65,7 +80,29 @@ async function boot({ rooms = [KICK, ORIGIN], account = null, snapshot, limit = 
     send: vi.fn(async () => ({ ok: false, reason: "forbidden" })),
     history: vi.fn(async () => ({ ok: false, reason: "disabled" })),
   };
-  vi.stubGlobal("window", { app: { twitch: bridge, ...(stv && { stv }) } });
+  const play = vi.fn(async () => {});
+  vi.stubGlobal(
+    "Audio",
+    class {
+      play = play;
+    },
+  );
+  vi.stubGlobal("window", {
+    app: {
+      twitch: bridge,
+      ...(stv && { stv }),
+      notificationSounds: { getSoundUrl: vi.fn(async () => "sound://ping") },
+      ...(notifications && {
+        store: {
+          get: vi.fn(async (key) => (key === "notifications" ? stored : undefined)),
+          onUpdate(callback) {
+            updates.add(callback);
+            return () => updates.delete(callback);
+          },
+        },
+      }),
+    },
+  });
   const store = createStore((set, get) => ({
     chatrooms: rooms,
     pairs: [],
@@ -79,7 +116,7 @@ async function boot({ rooms = [KICK, ORIGIN], account = null, snapshot, limit = 
   }));
   const stop = startTwitch(store);
   cleanups.push(stop);
-  await Promise.resolve();
+  for (let tick = 0; tick < 5; tick++) await Promise.resolve();
   const publish = (payload) => {
     for (const callback of events) callback(payload);
   };
@@ -104,6 +141,12 @@ async function boot({ rooms = [KICK, ORIGIN], account = null, snapshot, limit = 
     message,
     notification,
     connection,
+    play,
+    // Mirrors main's `store:set` broadcast; `null` is a `store:delete`, after which the stored default is re-read.
+    notify(value, after = value) {
+      stored = after;
+      for (const callback of updates) callback({ notifications: value });
+    },
     get: store.getState,
     set: store.setState,
     rows: (room = ORIGIN) => store.getState().messages[room.id] || [],
@@ -547,6 +590,105 @@ describe("Twitch chat rows", () => {
     h.login(ACCOUNT);
     h.message(DESTINATION, "unmuted", "hello", { timestamp: T3 });
     expect(h.rows(DESTINATION).map(({ id }) => id)).toEqual(["unmuted"]);
+  });
+});
+
+describe("Twitch alerts", () => {
+  const OWN_MENTION = "hi @viewer";
+  const rowIds = (h, room = ORIGIN) => h.mentions(room).map(({ message }) => message.id);
+  const plays = (h) => settle().then(() => h.play.mock.calls.length);
+
+  it("classifies replies, @mentions and configured phrases like Kick, and plays one sound per alert", async () => {
+    const h = await boot({ account: ACCOUNT, notifications: { enabled: true, sound: true, phrases: ["GG wp"] } });
+    h.message(ORIGIN, "phrase", "that was gg WP indeed");
+    h.message(ORIGIN, "mention", `${OWN_MENTION} gg wp`, { author: BOB });
+    const reply = { parent_user_id: ACCOUNT.id, parent_message_id: "older", parent_message_body: "hello" };
+    h.message(ORIGIN, "reply", "gg wp @viewer", { reply });
+    h.message(ORIGIN, "plain", "nothing to see");
+    expect(h.mentions().map(({ message, type }) => [message.id, type])).toEqual([
+      ["phrase", "highlight"],
+      ["mention", "mention"],
+      ["reply", "reply"],
+    ]);
+    expect(h.rows().map(({ id, isMention }) => [id, isMention])).toEqual([
+      ["phrase", undefined],
+      ["mention", true],
+      ["reply", true],
+      ["plain", undefined],
+    ]);
+    expect(await plays(h)).toBe(3);
+  });
+
+  it("applies the master switch to entries and sound, but keeps the background mention flag", async () => {
+    const h = await boot({ account: ACCOUNT, notifications: { enabled: false, sound: true, phrases: ["gg"] } });
+    h.message(ORIGIN, "off-mention", OWN_MENTION);
+    h.message(ORIGIN, "off-phrase", "gg");
+    expect(h.mentions()).toEqual([]);
+    expect(h.rows()[0].isMention).toBe(true);
+    expect(await plays(h)).toBe(0);
+
+    h.notify({ enabled: true, sound: false, phrases: [] });
+    h.message(ORIGIN, "silent", OWN_MENTION);
+    h.message(ORIGIN, "phrase-gone", "gg");
+    expect(rowIds(h)).toEqual(["silent"]);
+    expect(await plays(h)).toBe(0);
+
+    h.notify({ sound: true, phrases: ["gg"] });
+    h.message(ORIGIN, "on", "gg");
+    expect(rowIds(h)).toEqual(["silent", "on"]);
+    expect(await plays(h)).toBe(1);
+  });
+
+  it("re-reads the stored settings after a reset and has no alerts without a store bridge", async () => {
+    const h = await boot({ account: ACCOUNT, notifications: { enabled: true, sound: true } });
+    h.notify(null, { enabled: false });
+    await settle();
+    h.message(ORIGIN, "reset", OWN_MENTION);
+    expect(h.mentions()).toEqual([]);
+
+    const bare = await boot({ account: ACCOUNT, notifications: null });
+    bare.message(ORIGIN, "bare", OWN_MENTION);
+    expect(bare.mentions()).toEqual([]);
+    expect(bare.rows()[0].isMention).toBe(true);
+    expect(await plays(bare)).toBe(0);
+  });
+
+  it("alerts only for fresh, new rows from others, never for stale, own, echoed, duplicate, muted or deleted ones", async () => {
+    const h = await boot({ account: ACCOUNT, notifications: { enabled: true, sound: true, phrases: ["gg"] } });
+    h.message(ORIGIN, "stale", OWN_MENTION, { timestamp: "2025-12-31T23:59:50.000Z" });
+    h.message(ORIGIN, "own", OWN_MENTION, { author: SELF });
+    expect(h.mentions()).toEqual([]);
+    expect(h.rows()[0].isMention).toBe(true);
+    expect(await plays(h)).toBe(0);
+
+    h.message(ORIGIN, "fresh", "gg", { author: BOB });
+    h.message(ORIGIN, "fresh", "gg", { author: BOB });
+    expect(rowIds(h)).toEqual(["fresh"]);
+    expect(await plays(h)).toBe(1);
+
+    h.get().muteTwitchUser("twitch:13");
+    h.message(ORIGIN, "muted", OWN_MENTION);
+    h.notification(ORIGIN, "message_delete", { message_id: "gone" }, T2);
+    h.message(ORIGIN, "gone", OWN_MENTION, { author: BOB });
+    expect(rowIds(h)).toEqual(["fresh"]);
+    expect(await plays(h)).toBe(1);
+  });
+
+  it("keeps one entry per room for a Shared Chat message but plays its sound once", async () => {
+    const h = await boot({
+      rooms: [ORIGIN, DESTINATION],
+      account: ACCOUNT,
+      notifications: { enabled: true, sound: true },
+    });
+    const shared = { source_broadcaster_user_id: ORIGIN.broadcasterId, source_message_id: "source" };
+    h.message(ORIGIN, "source", OWN_MENTION, shared);
+    h.message(DESTINATION, "copy", OWN_MENTION, shared);
+    expect(rowIds(h)).toEqual(["source"]);
+    expect(rowIds(h, DESTINATION)).toEqual(["copy"]);
+    expect(await plays(h)).toBe(1);
+
+    h.message(DESTINATION, "other", OWN_MENTION, { source_broadcaster_user_id: "55", source_message_id: "other" });
+    expect(await plays(h)).toBe(2);
   });
 });
 

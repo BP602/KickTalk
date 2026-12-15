@@ -94,7 +94,12 @@ beforeEach(async () => {
     send: vi.fn(),
     history: async () => ({ ok: false, reason: "disabled" }),
   };
-  window.app = { twitch: bridge, userDialog: { open: vi.fn() }, reply: { open: vi.fn() } };
+  window.app = {
+    twitch: bridge,
+    userDialog: { open: vi.fn() },
+    reply: { open: vi.fn() },
+    store: { get: async () => ({ enabled: true, sound: false }), onUpdate: () => () => {} },
+  };
   await act(async () => {
     stop = startTwitch(useChatStore);
   });
@@ -451,7 +456,10 @@ it("filters Twitch mentions independently and opens their combined or separate r
     else delete Element.prototype.scrollIntoView;
   });
 
-  twitchChat("mention", "Twitch mention @twitch_viewer", { badges: [VIP] });
+  eventSub("channel.chat.message", {
+    message_id: "mention", ...ALICE, badges: [VIP],
+    message: { text: "Twitch mention @twitch_viewer https://i.imgur.com/alert.png", fragments: [] },
+  }, TWITCH, { timestamp: new Date().toISOString() });
   useChatStore.setState(({ mentions }) => ({
     mentions: {
       ...mentions,
@@ -468,8 +476,10 @@ it("filters Twitch mentions independently and opens their combined or separate r
     },
   }));
   const openRoom = vi.fn();
-  const view = render(<Mentions setActiveChatroom={openRoom} />);
+  const view = render(<Mentions setActiveChatroom={openRoom} settings={{ chatrooms: { linkPreviews: "off" } }} />);
   expect(view.getByText("#Twitch Room (Twitch)")).toBeTruthy();
+  expect(view.container.querySelector('a[href="https://i.imgur.com/alert.png"]')).not.toBeNull();
+  expect(view.container.querySelector(".linkPreview")).toBeNull();
   expect(view.getByText("Kick mention @kick_viewer")).toBeTruthy();
   expect(view.getByRole("img", { name: "vip" }).src).toBe(BADGE_URL);
 
