@@ -56,6 +56,7 @@ const fakeTwitch = (electronApp) => electronApp.evaluate(({ ipcMain, BrowserWind
   const account = { id: '777', login: 'synthetic_account' };
   const status = { configured: true, account: null, pending: false, sessionOnly: false };
   const sends = [];
+  const emoteAssets = { emotes, roomIds: [] };
   const broadcast = (name, data) => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send(`twitch:${name}`, data);
   };
@@ -70,7 +71,11 @@ const fakeTwitch = (electronApp) => electronApp.evaluate(({ ipcMain, BrowserWind
     logout: () => setAccount(null),
     resolve: () => channel,
     badges: () => ({}),
-    emotes: () => emotes,
+    emotes: (_event, broadcasterId) => {
+      emoteAssets.roomIds.push(broadcasterId);
+      if (!emoteAssets.emotes) throw new Error('Synthetic native emote failure');
+      return emoteAssets.emotes;
+    },
     history: () => ({ ok: false, reason: 'disabled' }),
     setRooms: () => {},
     send: (_event, payload) => {
@@ -82,6 +87,7 @@ const fakeTwitch = (electronApp) => electronApp.evaluate(({ ipcMain, BrowserWind
     ipcMain.handle(`twitch:${method}`, (event, ...args) => handler(event, ...args));
   }
   globalThis.__twitchComposerSends = sends;
+  globalThis.__twitchComposerEmoteAssets = emoteAssets;
   globalThis.__pushTwitchEvent = (event) => broadcast('event', event);
 }, { channel: twitchChannel, emotes: EMOTES });
 
@@ -109,10 +115,11 @@ test('the Twitch composer scrolls its emote drawer, completes, suggests and reca
   await expect(page.locator('.chatPageContainer')).toBeVisible();
   await fakeTwitch(electronApp);
   const stvPaths = Object.keys(STV_RESPONSES).map((url) => new URL(url).pathname);
+  const stvResponses = { ...STV_RESPONSES };
   const stv = await startMediaServer(0, (request, response) => {
-    const body = STV_RESPONSES[`https://7tv.io${request.url}`];
+    const body = stvResponses[`https://7tv.io${request.url}`];
     response
-      .writeHead(body ? 200 : 404, { 'content-type': 'application/json', 'access-control-allow-origin': '*' })
+      .writeHead(body === null ? 503 : body ? 200 : 404, { 'content-type': 'application/json', 'access-control-allow-origin': '*' })
       .end(JSON.stringify(body ?? {}));
   });
   stv.unref();
@@ -122,8 +129,13 @@ test('the Twitch composer scrolls its emote drawer, completes, suggests and reca
   await exposeChatStore(page, path.join(REPO, 'out'));
   await page.evaluate((twitch) => {
     window.__fixtureStore.setState({ chatrooms: [twitch], currentChatroomId: twitch.id, pairs: [] });
-    return window.app.twitch.login();
   }, twitchRoom);
+  const openHeaderMenu = () => page.locator('.twitchStreamerInfo .chatStreamerLiveStatus').click({ button: 'right' });
+  await openHeaderMenu();
+  await expect(page.getByRole('menuitem', { name: 'Refresh Twitch Emotes', exact: true })).toBeDisabled();
+  await expect(page.getByRole('menuitem', { name: 'Refresh 7TV Emotes', exact: true })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.app.twitch.login());
   await expect.poll(() => page.evaluate(() => window.__fixtureStore.getState().twitchStatus.account?.id)).toBe('777');
   // Sign-in loads the room's 7TV global and channel sets by Twitch account through the real 7TV client.
   await expect.poll(() => page.evaluate((id) =>
@@ -224,5 +236,46 @@ test('the Twitch composer scrolls its emote drawer, completes, suggests and reca
   await expect(row).toContainText('hello');
   await expect(row).toContainText('there');
   await page.screenshot({ path: path.join(shots, 'message.png') });
+
+  // Refreshes use the selected room; the existing editor sees the new lists without a tab change or losing its draft.
+  const refresh = async (label) => {
+    await openHeaderMenu();
+    await page.getByRole('menuitem', { name: label, exact: true }).click();
+  };
+  await electronApp.evaluate((_, emote) => {
+    globalThis.__twitchComposerEmoteAssets.emotes = [emote];
+  }, { id: '201', name: 'RefreshedTwitch', url: swatch(PALETTE[0]) });
+  const channelUrl = `https://7tv.io/v3/users/twitch/${TWITCH_BROADCASTER}`;
+  stvResponses[channelUrl] = {
+    ...stvResponses[channelUrl],
+    emote_set: { ...stvResponses[channelUrl].emote_set, emotes: [stvEmote('01SYNTHETICNEW', 'RefreshedChannel')] },
+  };
+  await refresh('Refresh Twitch Emotes');
+  await refresh('Refresh 7TV Emotes');
+  await expect(field).toHaveValue('hi @alice_tw ');
+  await page.getByRole('button', { name: 'Emotes', exact: true }).click();
+  await expect(drawer.getByRole('button', { name: 'RefreshedTwitch', exact: true })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: 'RefreshedChannel', exact: true })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: 'Kappa', exact: true })).toHaveCount(0);
+  await expect(drawer.getByRole('button', { name: 'ChannelPog', exact: true })).toHaveCount(0);
+  expect(await electronApp.evaluate(() => globalThis.__twitchComposerEmoteAssets.roomIds))
+    .toEqual([TWITCH_BROADCASTER, TWITCH_BROADCASTER]);
+
+  await field.click();
+  await field.fill('');
+  await field.pressSequentially(':ref');
+  await expect(options.locator('.inputSuggestionInfo > span')).toHaveText(['RefreshedChannel', 'RefreshedTwitch']);
+
+  // Failed requests leave the last working entries available rather than replacing them with an empty list.
+  await electronApp.evaluate(() => { globalThis.__twitchComposerEmoteAssets.emotes = null; });
+  stvResponses[channelUrl] = null;
+  await refresh('Refresh Twitch Emotes');
+  await refresh('Refresh 7TV Emotes');
+  const chat = page.locator('.chatBody');
+  await expect(chat.getByText('Couldn’t refresh Twitch emotes.', { exact: true })).toBeVisible();
+  await expect(chat.getByText('Couldn’t refresh 7TV emotes.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Emotes', exact: true }).click();
+  await expect(drawer.getByRole('button', { name: 'RefreshedTwitch', exact: true })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: 'RefreshedChannel', exact: true })).toBeVisible();
   stv.close();
 });

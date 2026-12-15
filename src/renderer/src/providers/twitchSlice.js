@@ -73,7 +73,7 @@ function omitTwitchRoomData(state, ids, { keepConnection = false, keepDrafts = f
   const matches = ids ? (id) => ids.has(id) : isTwitchId;
   const fields = keepConnection
     ? ["messages", "mentions"]
-    : ["messages", "mentions", "twitchStates", "twitchBadges", "twitchStvEmotes", "twitchChatSettings"];
+    : ["messages", "mentions", "twitchStates", "twitchBadges", "twitchStvEmotes", "twitchEmotes", "twitchChatSettings"];
   for (const field of fields) {
     const entries = state[field];
     let next = entries;
@@ -261,6 +261,93 @@ export function createTwitchSlice(set, get) {
     }
   }
 
+  // One request per room, source and account. A passive load that an explicit refresh joins becomes explicit, so
+  // its outcome is still announced. `run(report)` resolves to the action result and applies the outcome to the store.
+  function shared(transport, lease, source, explicit, run) {
+    const account = transport.account;
+    const joined = lease.loads[source];
+    if (joined && joined.account === account) {
+      joined.explicit ||= explicit;
+      return joined.promise;
+    }
+    const load = { account, explicit };
+    lease.loads[source] = load;
+    load.promise = run(load).finally(() => {
+      if (lease.loads[source] === load) delete lease.loads[source];
+    });
+    return load.promise;
+  }
+
+  const noticeIf = (state, lease, load, content) =>
+    load.explicit ? appendTwitchMessage(state, lease.room, twitchNotice(lease.room.id, content)) : {};
+
+  // The room's own Twitch emotes: cached for the session, shared by the drawer and suggestions. A failure keeps
+  // the last successful list.
+  function fetchNative(transport, lease, explicit) {
+    const id = lease.room.id;
+    return shared(transport, lease, "native", explicit, async (load) => {
+      const { account } = load;
+      set((state) => {
+        const entry = state.twitchEmotes[id];
+        return { twitchEmotes: { ...state.twitchEmotes, [id]: { list: entry?.list ?? null, loading: true, failed: false } } };
+      });
+      let list;
+      try {
+        const result = await transport.bridge.emotes(lease.room.broadcasterId);
+        list = Array.isArray(result) ? result : [];
+      } catch {
+        list = null;
+      }
+      if (!isCurrent(transport, lease, account)) return { ok: false, reason: "stale" };
+      set((state) => {
+        const entry = state.twitchEmotes[id];
+        const next = list
+          ? { list, loading: false, failed: false }
+          : { list: entry?.list ?? null, loading: false, failed: true };
+        const notice = noticeIf(
+          state,
+          lease,
+          load,
+          list ? "Twitch emotes refreshed." : "Couldn’t refresh Twitch emotes.",
+        );
+        return { ...notice, twitchEmotes: { ...state.twitchEmotes, [id]: next } };
+      });
+      return list ? { ok: true } : { ok: false, reason: "failed" };
+    });
+  }
+
+  // Replaces only this room's 7TV sets. Anything that changed them while the request was out (live 7TV events, a
+  // re-hydration) wins: the response is dropped rather than overwriting newer data.
+  function fetchStv(transport, lease, explicit) {
+    const id = lease.room.id;
+    return shared(transport, lease, "7tv", explicit, async (load) => {
+      const { account } = load;
+      const before = get().twitchStvEmotes[id];
+      const version = lease.stvVersion;
+      let produced;
+      try {
+        produced = await transport.stv.getChannelEmotesResult(lease.room.broadcasterId, "twitch");
+      } catch {
+        produced = { emotes: [], failed: true };
+      }
+      if (!isCurrent(transport, lease, account)) return { ok: false, reason: "stale" };
+      if (lease.stvVersion !== version || get().twitchStvEmotes[id] !== before) {
+        set((state) => noticeIf(state, lease, load, "7TV emotes changed during the refresh. Try again."));
+        return { ok: false, reason: "superseded" };
+      }
+      const sets = Array.isArray(produced?.emotes) ? produced.emotes : [];
+      const failed = produced?.failed === true || !Array.isArray(produced?.emotes);
+      // A partial result only seeds a room that has nothing; it never replaces sets that worked.
+      const apply = !failed || (!before?.length && sets.length > 0);
+      if (apply) lease.stvVersion++;
+      set((state) => ({
+        ...noticeIf(state, lease, load, failed ? "Couldn’t refresh 7TV emotes." : "7TV emotes refreshed."),
+        ...(apply && { twitchStvEmotes: { ...state.twitchStvEmotes, [id]: sets } }),
+      }));
+      return failed ? { ok: false, reason: "failed" } : { ok: true };
+    });
+  }
+
   function hydrate(transport, lease) {
     const account = transport.account;
     const revision = ++lease.hydration;
@@ -285,14 +372,17 @@ export function createTwitchSlice(set, get) {
       () => {},
     );
     // 7TV global and channel sets for the Twitch account, as Kick rooms keep theirs in `channel7TVEmotes`.
-    if (transport.stv)
+    if (transport.stv) {
+      const stvVersion = ++lease.stvVersion;
+      const before = get().twitchStvEmotes[id];
       void transport.stv.getChannelEmotes(broadcasterId, "twitch").then(
         (sets) => {
-          if (current() && Array.isArray(sets))
+          if (current() && lease.stvVersion === stvVersion && get().twitchStvEmotes[id] === before && Array.isArray(sets))
             set((state) => ({ twitchStvEmotes: { ...state.twitchStvEmotes, [id]: sets } }));
         },
         () => {},
       );
+    }
   }
 
   function onEvent(transport, message) {
@@ -465,6 +555,28 @@ export function createTwitchSlice(set, get) {
     twitchChatSettings: {},
     twitchBadges: {},
     twitchStvEmotes: {},
+    // Room id -> { list, loading, failed } for the room's own Twitch emotes, for this session only.
+    twitchEmotes: {},
+
+    // Lazy native load (focus, opening the drawer): a cached list is reused, a failure or nothing yet is fetched.
+    async loadTwitchEmotes(roomId) {
+      const transport = active;
+      const lease = transport?.rooms.get(roomId);
+      if (!lease || !transport.account) return { ok: false, reason: "unauthenticated" };
+      if (get().twitchEmotes[roomId]?.list) return { ok: true };
+      return fetchNative(transport, lease, false);
+    },
+
+    // Explicit refresh of one room's emotes from `source` ("native" or "7tv"); always refetches.
+    async refreshTwitchEmotes(roomId, source = "native") {
+      const transport = active;
+      const lease = transport?.rooms.get(roomId);
+      if (!lease || !transport.account) return { ok: false, reason: "unauthenticated" };
+      if (source === "native") return fetchNative(transport, lease, true);
+      if (source !== "7tv" || typeof transport.stv?.getChannelEmotesResult !== "function")
+        return { ok: false, reason: "unavailable" };
+      return fetchStv(transport, lease, true);
+    },
 
     // `stv` is the optional 7TV bridge (`window.app.stv`); without it Twitch rooms load no 7TV emotes.
     _startTwitch(subscribe, bridge, stv = null) {
@@ -545,7 +657,7 @@ export function createTwitchSlice(set, get) {
           if (lease) {
             lease.room = room;
           } else {
-            const next = { room, hydration: 0, sendEpoch: 0, settingsRevision: 0, events: createTwitchRoomEvents(), overlays: {} };
+            const next = { room, hydration: 0, stvVersion: 0, loads: {}, sendEpoch: 0, settingsRevision: 0, events: createTwitchRoomEvents(), overlays: {} };
             transport.rooms.set(id, next);
             added.push(next);
           }

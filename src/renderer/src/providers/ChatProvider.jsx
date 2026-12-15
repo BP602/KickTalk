@@ -1961,9 +1961,11 @@ const useChatStore = create((set, get) => ({
         const { [chatroomId]: ____, ...twitchStates } = state.twitchStates || {};
         const { [chatroomId]: _____, ...twitchBadges } = state.twitchBadges || {};
         const { [chatroomId]: ______, ...twitchStvEmotes } = state.twitchStvEmotes;
+        const { [chatroomId]: _nativeEmotes, ...twitchEmotes } = state.twitchEmotes;
         next.twitchStates = twitchStates;
         next.twitchBadges = twitchBadges;
         next.twitchStvEmotes = twitchStvEmotes;
+        next.twitchEmotes = twitchEmotes;
       }
 
       if (state.draftMessages?.has(chatroomId)) {

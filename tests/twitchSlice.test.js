@@ -79,6 +79,7 @@ async function boot({
     retry: vi.fn(async () => true),
     send: vi.fn(async () => ({ ok: false, reason: "forbidden" })),
     history: vi.fn(async () => ({ ok: false, reason: "disabled" })),
+    emotes: vi.fn(async () => [{ id: "1", name: "Kappa" }]),
   };
   const play = vi.fn(async () => {});
   vi.stubGlobal(
@@ -307,6 +308,166 @@ describe("Twitch store transport", () => {
     h.connection(ORIGIN, "connecting");
     h.message(ORIGIN, "new", "hello");
     expect(h.rows().map(({ id }) => id)).toEqual(["new"]);
+  });
+});
+
+describe("Twitch emote cache and refresh", () => {
+  const notices = (h, room = ORIGIN) => h.rows(room).filter((row) => row.type === "system").map((row) => row.content);
+  const NATIVE = [{ id: "1", name: "Kappa" }];
+
+  it("loads native emotes lazily once per room, shares the cache and retries only after a failure", async () => {
+    const h = await boot({ account: ACCOUNT });
+    await settle();
+    expect(h.bridge.emotes).not.toHaveBeenCalled();
+
+    const [a, b] = await Promise.all([h.get().loadTwitchEmotes(ORIGIN.id), h.get().loadTwitchEmotes(ORIGIN.id)]);
+    expect(a).toEqual({ ok: true });
+    expect(b).toEqual({ ok: true });
+    expect(h.bridge.emotes.mock.calls).toEqual([["42"]]);
+    await h.get().loadTwitchEmotes(ORIGIN.id);
+    expect(h.bridge.emotes).toHaveBeenCalledTimes(1);
+    expect(h.get().twitchEmotes[ORIGIN.id]).toEqual({ list: NATIVE, loading: false, failed: false });
+    expect(notices(h)).toEqual([]);
+
+    h.set({ chatrooms: [KICK, ORIGIN, DESTINATION] });
+    h.bridge.emotes.mockRejectedValueOnce(new Error("raw")).mockResolvedValueOnce([]);
+    expect(await h.get().loadTwitchEmotes(DESTINATION.id)).toEqual({ ok: false, reason: "failed" });
+    expect(h.get().twitchEmotes[DESTINATION.id]).toEqual({ list: null, loading: false, failed: true });
+    expect(notices(h, DESTINATION)).toEqual([]);
+    expect(await h.get().loadTwitchEmotes(DESTINATION.id)).toEqual({ ok: true });
+    expect(h.get().twitchEmotes[DESTINATION.id].list).toEqual([]);
+  });
+
+  it("refreshes explicitly, dedups in flight, keeps the cache on failure and leaves drafts alone", async () => {
+    const h = await boot({ account: ACCOUNT });
+    await settle();
+    await h.get().loadTwitchEmotes(ORIGIN.id);
+    h.set({ draftMessages: new Map([[ORIGIN.id, "typing"]]) });
+
+    const gate = deferred();
+    const fresh = [{ id: "2", name: "Pog" }];
+    h.bridge.emotes.mockReturnValueOnce(gate.promise);
+    const first = h.get().refreshTwitchEmotes(ORIGIN.id);
+    const second = h.get().refreshTwitchEmotes(ORIGIN.id, "native");
+    gate.resolve(fresh);
+    expect(await Promise.all([first, second])).toEqual([{ ok: true }, { ok: true }]);
+    expect(h.bridge.emotes).toHaveBeenCalledTimes(2);
+    expect(h.get().twitchEmotes[ORIGIN.id].list).toBe(fresh);
+    expect(notices(h)).toEqual(["Twitch emotes refreshed."]);
+
+    h.bridge.emotes.mockRejectedValueOnce(new Error("secret"));
+    expect(await h.get().refreshTwitchEmotes(ORIGIN.id)).toEqual({ ok: false, reason: "failed" });
+    expect(h.get().twitchEmotes[ORIGIN.id]).toEqual({ list: fresh, loading: false, failed: true });
+    expect(notices(h)).toEqual(["Twitch emotes refreshed.", "Couldn’t refresh Twitch emotes."]);
+    expect(h.get().draftMessages.get(ORIGIN.id)).toBe("typing");
+    // A kept list is a good cache: passive loads do not refetch it.
+    await h.get().loadTwitchEmotes(ORIGIN.id);
+    expect(h.bridge.emotes).toHaveBeenCalledTimes(3);
+  });
+
+  it("announces a passive load that an explicit refresh joined", async () => {
+    const h = await boot({ account: ACCOUNT });
+    await settle();
+    const gate = deferred();
+    h.bridge.emotes.mockReturnValueOnce(gate.promise);
+    const passive = h.get().loadTwitchEmotes(ORIGIN.id);
+    const explicit = h.get().refreshTwitchEmotes(ORIGIN.id);
+    gate.resolve(NATIVE);
+    await Promise.all([passive, explicit]);
+    expect(h.bridge.emotes).toHaveBeenCalledTimes(1);
+    expect(notices(h)).toEqual(["Twitch emotes refreshed."]);
+  });
+
+  it("drops late native results for a removed or reopened room and a switched account", async () => {
+    const h = await boot({ account: ACCOUNT });
+    await settle();
+    const removed = deferred();
+    h.bridge.emotes.mockReturnValueOnce(removed.promise);
+    const late = h.get().refreshTwitchEmotes(ORIGIN.id);
+    h.set({ chatrooms: [KICK] });
+    h.set({ chatrooms: [KICK, ORIGIN] });
+    removed.resolve(NATIVE);
+    expect(await late).toEqual({ ok: false, reason: "stale" });
+    expect(h.get().twitchEmotes[ORIGIN.id]).toBeUndefined();
+    expect(notices(h)).toEqual([]);
+
+    const old = deferred();
+    h.bridge.emotes.mockReturnValueOnce(old.promise).mockResolvedValueOnce([{ id: "3", name: "New" }]);
+    const stale = h.get().loadTwitchEmotes(ORIGIN.id);
+    h.login(OTHER_ACCOUNT);
+    expect(h.get().twitchEmotes[ORIGIN.id]).toBeUndefined();
+    await h.get().loadTwitchEmotes(ORIGIN.id);
+    old.resolve(NATIVE);
+    expect(await stale).toEqual({ ok: false, reason: "stale" });
+    expect(h.get().twitchEmotes[ORIGIN.id].list).toEqual([{ id: "3", name: "New" }]);
+
+    h.login(null);
+    expect(await h.get().refreshTwitchEmotes(ORIGIN.id)).toEqual({ ok: false, reason: "unauthenticated" });
+    expect(await h.get().loadTwitchEmotes(ORIGIN.id)).toEqual({ ok: false, reason: "unauthenticated" });
+  });
+
+  it("refreshes only the selected room's 7TV sets and preserves them on partial failure", async () => {
+    const old = [{ type: "global", emotes: [{ id: "o", name: "Old" }] }];
+    const fresh = [{ type: "global", emotes: [{ id: "n", name: "New" }] }];
+    const stv = {
+      getChannelEmotes: vi.fn(async () => old),
+      getChannelEmotesResult: vi.fn(),
+    };
+    const h = await boot({ account: ACCOUNT, stv, rooms: [KICK, ORIGIN, DESTINATION] });
+    await settle();
+    const other = h.get().twitchStvEmotes[DESTINATION.id];
+
+    stv.getChannelEmotesResult.mockResolvedValueOnce({ emotes: fresh, failed: false });
+    expect(await h.get().refreshTwitchEmotes(ORIGIN.id, "7tv")).toEqual({ ok: true });
+    expect(stv.getChannelEmotesResult).toHaveBeenCalledWith("42", "twitch");
+    expect(h.get().twitchStvEmotes[ORIGIN.id]).toBe(fresh);
+    expect(h.get().twitchStvEmotes[DESTINATION.id]).toBe(other);
+    expect(h.bridge.emotes).not.toHaveBeenCalled();
+
+    stv.getChannelEmotesResult.mockResolvedValueOnce({ emotes: [{ type: "global", emotes: [] }], failed: true });
+    expect(await h.get().refreshTwitchEmotes(ORIGIN.id, "7tv")).toEqual({ ok: false, reason: "failed" });
+    expect(h.get().twitchStvEmotes[ORIGIN.id]).toBe(fresh);
+    stv.getChannelEmotesResult.mockRejectedValueOnce(new Error("raw"));
+    expect(await h.get().refreshTwitchEmotes(ORIGIN.id, "7tv")).toEqual({ ok: false, reason: "failed" });
+    expect(notices(h)).toEqual(["7TV emotes refreshed.", "Couldn’t refresh 7TV emotes.", "Couldn’t refresh 7TV emotes."]);
+  });
+
+  it("keeps a manual 7TV refresh when an older room hydration completes later", async () => {
+    const initial = deferred();
+    const refreshed = [{ type: "channel", emotes: [{ id: "new", name: "Refreshed" }] }];
+    const stv = {
+      getChannelEmotes: vi.fn(() => initial.promise),
+      getChannelEmotesResult: vi.fn(async () => ({ emotes: refreshed, failed: false })),
+    };
+    const h = await boot({ account: ACCOUNT, stv });
+
+    expect(await h.get().refreshTwitchEmotes(ORIGIN.id, "7tv")).toEqual({ ok: true });
+    initial.resolve([{ type: "channel", emotes: [{ id: "old", name: "Stale" }] }]);
+    await settle();
+    expect(h.get().twitchStvEmotes[ORIGIN.id]).toBe(refreshed);
+  });
+
+  it("drops a 7TV response that a live change or a newer hydration overtook", async () => {
+    const stv = { getChannelEmotes: vi.fn(async () => []), getChannelEmotesResult: vi.fn() };
+    const h = await boot({ account: ACCOUNT, stv });
+    await settle();
+    const gate = deferred();
+    stv.getChannelEmotesResult.mockReturnValueOnce(gate.promise);
+    const pending = h.get().refreshTwitchEmotes(ORIGIN.id, "7tv");
+    const live = [{ type: "channel", emotes: [{ id: "l", name: "Live" }] }];
+    h.set({ twitchStvEmotes: { ...h.get().twitchStvEmotes, [ORIGIN.id]: live } });
+    gate.resolve({ emotes: [], failed: false });
+    expect(await pending).toEqual({ ok: false, reason: "superseded" });
+    expect(h.get().twitchStvEmotes[ORIGIN.id]).toBe(live);
+    expect(notices(h)).toEqual(["7TV emotes changed during the refresh. Try again."]);
+
+    const stale = deferred();
+    stv.getChannelEmotesResult.mockReturnValueOnce(stale.promise);
+    const second = h.get().refreshTwitchEmotes(ORIGIN.id, "7tv");
+    await h.get().retryTwitchConnection(ORIGIN.id);
+    await settle();
+    stale.resolve({ emotes: [{ type: "global", emotes: [] }], failed: false });
+    expect(await second).toEqual({ ok: false, reason: "superseded" });
   });
 });
 

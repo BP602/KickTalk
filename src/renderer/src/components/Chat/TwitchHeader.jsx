@@ -65,6 +65,21 @@ export const PlatformStatuses = ({ kickRoomId, kickChannel, twitchRoomId, twitch
   </div>
 );
 
+export function TwitchEmoteRefreshItems({ roomId, paired = false }) {
+  const signedIn = useChatStore((state) => Boolean(state.twitchStatus?.account));
+  const refresh = useChatStore((state) => state.refreshTwitchEmotes);
+  return (
+    <>
+      <ContextMenuItem disabled={!signedIn} onSelect={() => refresh(roomId, "native")}>
+        Refresh Twitch Emotes
+      </ContextMenuItem>
+      <ContextMenuItem disabled={!signedIn} onSelect={() => refresh(roomId, "7tv")}>
+        {paired ? "Refresh Twitch 7TV Emotes" : "Refresh 7TV Emotes"}
+      </ContextMenuItem>
+    </>
+  );
+}
+
 // A Twitch-only room's header, laid out like the Kick header (StreamerInfo): name and connection, title, actions.
 const TwitchHeader = ({ twitchRoom, settings, onSearch, showCloseButton, closeLabel = "Close split pane", onClose }) => {
   const { buttons, cards } = useTwitchEventCards(twitchRoom, settings);
@@ -116,6 +131,7 @@ const TwitchHeader = ({ twitchRoom, settings, onSearch, showCloseButton, closeLa
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
+        <TwitchEmoteRefreshItems roomId={twitchRoom.id} />
         <ContextMenuItem onSelect={onSearch}>Search</ContextMenuItem>
         {streamLive && <ContextMenuItem onSelect={() => window.open(url, "_blank")}>Open Stream in Browser</ContextMenuItem>}
         {streamLive && streamlink.enabled && (

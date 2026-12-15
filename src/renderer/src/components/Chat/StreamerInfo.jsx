@@ -13,6 +13,7 @@ import Predictions from "./Predictions";
 import { convertDateToHumanReadable } from "../../utils/ChatUtils";
 import StreamerCardImage from "./StreamerCardImage";
 import StreamTitle from "./StreamTitle";
+import { TwitchEmoteRefreshItems } from "./TwitchHeader";
 import { channelUrl } from "./PlatformLogo";
 import {
   ContextMenu,
@@ -247,8 +248,9 @@ const StreamerInfo = memo(
         </ContextMenuTrigger>
 
         <ContextMenuContent>
-          <ContextMenuItem onSelect={handleRefresh7TV}>Refresh 7TV Emotes</ContextMenuItem>
+          <ContextMenuItem onSelect={handleRefresh7TV}>{twitchRoom ? "Refresh Kick 7TV Emotes" : "Refresh 7TV Emotes"}</ContextMenuItem>
           <ContextMenuItem onSelect={handleRefreshKickEmotes}>Refresh Kick Emotes</ContextMenuItem>
+          {twitchRoom && <TwitchEmoteRefreshItems roomId={twitchRoom.id} paired />}
           <ContextMenuItem onSelect={handleSearch}>Search</ContextMenuItem>
           {showCloseButton && (
             <ContextMenuItem onSelect={onClose}>Close Pane</ContextMenuItem>

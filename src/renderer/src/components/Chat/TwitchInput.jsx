@@ -291,12 +291,12 @@ export default function TwitchInput({
   const [showEmotes, setShowEmotes] = useState(false);
   // Native emotes load on first focus or drawer open; a list or failure belongs to the broadcaster it was loaded for.
   const [wantEmotes, setWantEmotes] = useState(false);
-  const [native, setNative] = useState(null);
-  const [failedFor, setFailedFor] = useState(null);
+  const loadEmotes = useChatStore((state) => state.loadTwitchEmotes);
+  const emoteState = useChatStore((state) => state.twitchEmotes?.[id]);
   const [query, setQuery] = useState(null);
   const [selected, setSelected] = useState(0);
-  const nativeList = native?.broadcasterId === broadcasterId ? native.list : null;
-  const emoteError = failedFor === broadcasterId;
+  const nativeList = emoteState?.list ?? null;
+  const emoteError = !nativeList && !!emoteState?.failed;
   const stvSets = useTwitchStvEmotes(id);
 
   useEffect(() => {
@@ -317,21 +317,8 @@ export default function TwitchInput({
   }, [id]);
 
   useEffect(() => {
-    if (!accountId || !wantEmotes || nativeList || emoteError) return undefined;
-    let active = true;
-    async function loadEmotes() {
-      try {
-        const list = await window.app.twitch.emotes(broadcasterId);
-        if (active) setNative({ broadcasterId, list: Array.isArray(list) ? list : EMPTY });
-      } catch {
-        if (active) setFailedFor(broadcasterId);
-      }
-    }
-    loadEmotes();
-    return () => {
-      active = false;
-    };
-  }, [accountId, wantEmotes, nativeList, emoteError, broadcasterId]);
+    if (accountId && wantEmotes) void loadEmotes(id);
+  }, [accountId, wantEmotes, loadEmotes, id]);
 
   // Applies the caret a programmatic edit asked for once the textarea shows the new value.
   useLayoutEffect(() => {
@@ -667,7 +654,7 @@ export default function TwitchInput({
                   if (!showEmotes) {
                     setWantEmotes(true);
                     // Opening the drawer again retries a failed load.
-                    setFailedFor(null);
+                    void loadEmotes(id);
                   }
                   setShowEmotes(!showEmotes);
                 }}>

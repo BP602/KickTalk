@@ -111,6 +111,7 @@ const installTwitchFake = (electronApp, channels) =>
         calls: [],
         sends: [],
         rooms: [],
+        emoteReads: [],
         messages: new Map(),
         echo: 0,
       };
@@ -195,7 +196,10 @@ const installTwitchFake = (electronApp, channels) =>
         return found ?? null;
       });
       handle("badges", () => ({}));
-      handle("emotes", () => []);
+      handle("emotes", (id) => {
+        fake.emoteReads.push(id);
+        return [];
+      });
       handle("chatSettings", () => ({
         emote_mode: false,
         follower_mode: false,
@@ -1432,6 +1436,17 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await expect(kickRow).toHaveClass(/\bdeleted\b/);
     await settings.getByRole("button", { name: "Close", exact: true }).click();
     await expect.poll(() => settings.isClosed()).toBe(true);
+  });
+
+  await test.step("the combined header refreshes the paired Twitch room, not the standalone pane or Kick", async () => {
+    const readEmoteRooms = () => electronApp.evaluate(() => [...globalThis.__ktTwitchFake.emoteReads]);
+    const before = await readEmoteRooms();
+    await splitPane.locator(".chatStreamerInfoContent").click({ button: "right" });
+    for (const name of ["Refresh Kick Emotes", "Refresh Kick 7TV Emotes", "Refresh Twitch 7TV Emotes"]) {
+      await expect(page.getByRole("menuitem", { name, exact: true })).toBeEnabled();
+    }
+    await page.getByRole("menuitem", { name: "Refresh Twitch Emotes", exact: true }).click();
+    await expect.poll(readEmoteRooms).toEqual([...before, TWITCH_BROADCASTER]);
   });
 
   await test.step("Twitch mentions and phrases use the existing alert preferences", async () => {

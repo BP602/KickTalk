@@ -717,6 +717,15 @@ if (process.contextIsolated) {
       // 7TV API
       stv: {
         getChannelEmotes,
+        // Channel and global sets with a plain `failed` flag; never the error. A partial result keeps its sets.
+        getChannelEmotesResult: async (channelId, platform) => {
+          try {
+            const { emotes, failure } = await getChannelEmotesResult(channelId, platform);
+            return { emotes: Array.isArray(emotes) ? emotes : [], failed: !!failure };
+          } catch {
+            return { emotes: [], failed: true };
+          }
+        },
         // The non-empty 7TV personal emote sets of a Kick user; empty when they have none or 7TV is unreachable.
         getUserPersonalEmoteSets: async (kickUserId) => {
           const id = Number(kickUserId);

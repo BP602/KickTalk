@@ -65,6 +65,14 @@ beforeEach(() => {
     pairs: [{ kickId: kickRoom.id, twitchId: twitchRoom.id, combined: true, target: "kick" }],
     twitchStatus: signedIn,
     twitchStvEmotes: {},
+    twitchEmotes: {},
+    // Stands in for the slice action: loads through the bridge into the room-scoped cache.
+    loadTwitchEmotes: async (roomId) => {
+      const list = await emotes(twitchRoom.broadcasterId);
+      useChatStore.setState((state) => ({
+        twitchEmotes: { ...state.twitchEmotes, [roomId]: { list, loading: false, failed: false } },
+      }));
+    },
     sendTwitch,
     sendMessage,
     sendReply,
