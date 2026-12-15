@@ -523,6 +523,10 @@ it("filters Twitch event rows by category without hiding chat clear or AutoMod f
     action: "shared_chat_ban", moderator_user_name: "Mod", source_broadcaster_user_login: "other_room",
     shared_chat_ban: { user_name: "Bob", user_login: "bob" },
   });
+  eventSub("channel.moderate", {
+    action: "timeout", moderator_user_name: "Mod",
+    timeout: { user_name: "Charlie", user_login: "charlie", expires_at: new Date(Date.parse(TIMESTAMP) + 60_000).toISOString() },
+  });
   eventSub("channel.hype_train.begin", { id: "train", level: 1 });
   eventSub("channel.charity_campaign.start", { id: "charity", charity_name: "Test Fund" });
   eventSub("channel.ad_break.begin", { duration_seconds: 30 });
@@ -539,10 +543,24 @@ it("filters Twitch event rows by category without hiding chat clear or AutoMod f
   expect(view.getByText("Alice's messages were removed by a moderator")).toBeTruthy();
   expect(view.getByText("Your message is being held for review")).toBeTruthy();
   expect(view.getByText("Own message")).toBeTruthy();
-  const eventVisibility = Object.fromEntries(
-    ["bans", "timeouts", "hypeTrain", "charity", "ads", "shoutouts", "goalProgress", "rewards"].map((key) => [key, false]),
-  );
-  view.rerender(<Timeline messages={messages} settings={{ ...settings, chatrooms: { eventVisibility } }} />);
+  const setVisibility = (eventVisibility) =>
+    view.rerender(<Timeline messages={messages} settings={{ ...settings, chatrooms: { eventVisibility } }} />);
+  const removal = "Alice's messages were removed by a moderator";
+  const timeout = /^Mod timed out Charlie/;
+
+  setVisibility({ timeouts: false });
+  expect(view.queryByText(timeout)).toBeNull();
+  expect(view.getByText(removal)).toBeTruthy();
+
+  setVisibility({ twitchMessageRemovals: false });
+  expect(view.queryByText(removal)).toBeNull();
+  expect(view.getByText(timeout)).toBeTruthy();
+  expect(view.getByText("Mod banned Bob")).toBeTruthy();
+
+  setVisibility(Object.fromEntries(
+    ["bans", "timeouts", "twitchMessageRemovals", "hypeTrain", "charity", "ads", "shoutouts", "goalProgress", "rewards"]
+      .map((key) => [key, false]),
+  ));
   expect([...view.container.querySelectorAll("[data-platform=twitch]")].map((row) => row.textContent)).toEqual([
     "Chat was cleared by a moderator", "Your message is being held for reviewOwn message",
   ]);

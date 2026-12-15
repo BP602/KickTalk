@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { exposeChatStore, REPO, startMediaServer } from "../scripts/lib/isolated-gui-smoke.mjs";
-import { expect, test } from "./support/fixtures.mjs";
+import { expect, readStore, test, windowMatching } from "./support/fixtures.mjs";
 
 // Mixed Kick + Twitch workflow on synthetic data. The Kick room's realtime registration is stubbed, Playwright
 // fulfills the Add Chatroom fixture requests, and the main process fakes the public twitch:<method> IPC channels
@@ -424,7 +424,7 @@ const expectUsableWidth = (locator, label, min = MIN_TEXT_WIDTH) => {
 test("a paired Kick and Twitch channel mixes, shows both connections, targets, separates, combines, survives a reload and isolates Twitch logout", async ({
   app,
 }) => {
-  const { electronApp, page } = app;
+  const { electronApp, page, profile } = app;
   const mainPane = page.locator("#chatPane-main");
   // shell.openExternal is replaced in main, so opened channel pages are recorded and never reach a browser.
   await electronApp.evaluate(({ shell }) => {
@@ -1229,5 +1229,51 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await expect(cleared).toHaveCount(2);
     await expect(twitchRow).toHaveCount(0);
     await expect(splitPane.getByText("Kick chat after clear", { exact: true })).toBeVisible();
+  });
+
+  await test.step("the message removal notice switch does not undo moderation", async () => {
+    const removeMessages = (login, userId) => pushTwitchEvent(electronApp, {
+      kind: "notification",
+      broadcasterId: TWITCH_BROADCASTER,
+      type: "channel.chat.clear_user_messages",
+      timestamp: new Date().toISOString(),
+      event: {
+        broadcaster_user_id: TWITCH_BROADCASTER,
+        target_user_id: userId,
+        target_user_name: login,
+        target_user_login: login,
+      },
+    });
+    const removed = (login) => splitPane.getByText(`${login}'s messages were removed by a moderator`, { exact: true });
+    const first = splitPane.getByText("First moderation fixture", { exact: true });
+    await pushTwitch(electronApp, twitchChat({ id: "moderated-first", text: "First moderation fixture" }));
+    await expect(first).toBeVisible();
+    await removeMessages("tw_viewer_a", "5101");
+    await expect(removed("tw_viewer_a")).toBeVisible();
+    await expect(first).toHaveCount(0);
+
+    await page.locator(".titleBarSettingsBtn").click();
+    const settings = await windowMatching(electronApp, "settings.html");
+    await settings.getByRole("button", { name: "Chat Events", exact: true }).click();
+    const toggle = settings.getByRole("switch", { name: "Twitch Message Removal Notices" });
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await toggle.press("Space");
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect.poll(() => readStore(profile).chatrooms?.eventVisibility?.twitchMessageRemovals).toBe(false);
+    await expect(removed("tw_viewer_a")).toHaveCount(0);
+
+    const second = splitPane.getByText("Second moderation fixture", { exact: true });
+    await pushTwitch(electronApp, twitchChat({
+      id: "moderated-second", login: "tw_viewer_b", userId: "5102", text: "Second moderation fixture",
+    }));
+    await expect(second).toBeVisible();
+    await removeMessages("tw_viewer_b", "5102");
+    await expect(second).toHaveCount(0);
+    await expect(removed("tw_viewer_b")).toHaveCount(0);
+
+    await toggle.press("Space");
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(removed("tw_viewer_b")).toBeVisible();
+    await expect(second).toHaveCount(0);
   });
 });

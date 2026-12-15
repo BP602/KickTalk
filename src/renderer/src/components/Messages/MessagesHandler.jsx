@@ -38,7 +38,9 @@ const twitchVisibilityKey = (notice) => {
     case "unraid": return "raids";
     case "stream_live":
     case "stream_end": return "streamStatus";
-    case "moderation": return notice.action === "ban" || notice.action === "unban" ? "bans" : "timeouts";
+    case "moderation":
+      if (notice.action === "messages_removed") return "twitchMessageRemovals";
+      return notice.action === "ban" || notice.action === "unban" ? "bans" : "timeouts";
     case "reward": return "rewards";
     case "goal_progress": return "goalProgress";
     case "hype_train": return "hypeTrain";

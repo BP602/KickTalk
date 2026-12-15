@@ -25,8 +25,14 @@ const CHAT_EVENTS = [
     label: "Stream Status",
     info: "Stream online/offline and category change notifications",
   },
-  { key: "timeouts", id: "timeouts", label: "Timeouts", info: "Temporary timeouts, warnings, and message removal notices" },
+  { key: "timeouts", id: "timeouts", label: "Timeouts", info: "Temporary timeouts and warnings" },
   { key: "bans", id: "bans", label: "Bans", info: "Permanent user bans and unbans" },
+  {
+    key: "twitchMessageRemovals",
+    id: "twitch-message-removals",
+    label: "Twitch Message Removal Notices",
+    info: "Show a notice when Twitch removes a user's messages without saying whether they were timed out or banned. Turning this off does not restore removed messages.",
+  },
   { key: "polls", id: "polls", label: "Polls", info: "Channel polls above the chat, with voting on Kick" },
   {
     key: "predictions",
