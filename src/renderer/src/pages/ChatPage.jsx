@@ -25,7 +25,6 @@ import {
   roomIdForKey,
   saveLayout,
   swapPaneKeys,
-  telemetryRoomId,
 } from "../utils/splitPaneLayout";
 
 const NO_PAIRS = [];
@@ -210,8 +209,8 @@ const ChatPage = () => {
     setMentionJump(null);
     const newChatroomId = anchorFor(useChatStore.getState().pairs, requestedChatroomId);
     const switchSpan = startSpan('chatroom.switch', {
-      'chatroom.from': telemetryRoomId(activeChatroomId) || 'none',
-      'chatroom.to': telemetryRoomId(newChatroomId) || 'none',
+      'chatroom.from': activeChatroomId || 'none',
+      'chatroom.to': newChatroomId || 'none',
       'switch.type': newChatroomId === 'mentions' ? 'mentions' : 'chatroom'
     });
     
@@ -248,8 +247,8 @@ const ChatPage = () => {
       
       // Record metrics via IPC
       window.app?.telemetry?.recordChatroomSwitch?.(
-        telemetryRoomId(activeChatroomId),
-        telemetryRoomId(newChatroomId),
+        activeChatroomId,
+        newChatroomId,
         switchDuration
       );
       

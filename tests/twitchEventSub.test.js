@@ -29,6 +29,7 @@ async function startFixture(onSubscribe, onUnsubscribe) {
   const clients = [];
   const urls = [];
   const events = [];
+  const diagnostics = [];
   const subscriptions = [];
   const deleted = [];
   class LoopbackWebSocket extends WebSocket {
@@ -49,6 +50,9 @@ async function startFixture(onSubscribe, onUnsubscribe) {
     emit(event) {
       events.push(event);
       signal();
+    },
+    diagnose(event) {
+      diagnostics.push(event);
     },
     helix: {
       async subscribe(request) {
@@ -86,6 +90,7 @@ async function startFixture(onSubscribe, onUnsubscribe) {
     clients,
     urls,
     events,
+    diagnostics,
     subscriptions,
     deleted,
     until,
@@ -680,5 +685,147 @@ describe("Twitch EventSub", () => {
     await fixture.until(() => notifications().some(({ type }) => type === TYPES[0]), "viewer notification");
     expect(notifications().map(({ type }) => type)).toEqual([TYPES[0]]);
     expect(subscriptionTypes("mod")).toEqual([...TYPES, moderate.type]);
+  });
+
+  describe("diagnostics", () => {
+    it("reports why each socket was lost, with a growing attempt count and no transport detail", async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      fixture = await startFixture();
+      fixture.service.setRooms(["42"]);
+      await fixture.until(() => fixture.sockets.length === 1, "first socket");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(fixture.diagnostics).toEqual([
+        { shards: 1, rooms: 1, reason: "welcome_timeout", shardRooms: 1, attempt: 1 },
+      ]);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      await fixture.until(() => fixture.sockets.length === 2, "second socket");
+      fixture.welcome(1, "second-session", 2);
+      await fixture.connected("42");
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(fixture.diagnostics.at(-1)).toMatchObject({ reason: "keepalive_timeout", attempt: 2 });
+
+      await vi.advanceTimersByTimeAsync(2000);
+      await fixture.until(() => fixture.sockets.length === 3, "third socket");
+      fixture.welcome(2, "third-session", 600);
+      await fixture.connected("42", 2);
+      fixture.sockets[2].terminate();
+      await fixture.until(() => fixture.diagnostics.length === 3, "closed socket diagnostic");
+      expect(fixture.diagnostics.at(-1)).toMatchObject({ reason: "socket_closed", attempt: 3 });
+      expect(JSON.stringify(fixture.diagnostics)).not.toMatch(/ws:|wss:|127\.0\.0\.1|first-session|second-session/);
+    });
+
+    it("resets the attempt count after a session that stayed up", async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      fixture = await startFixture();
+      await welcomeFirst(["42"], 600);
+      await fixture.connected("42");
+      await vi.advanceTimersByTimeAsync(31_000);
+      fixture.sockets[0].terminate();
+      await fixture.until(() => fixture.diagnostics.length === 1, "closed socket diagnostic");
+      expect(fixture.diagnostics[0]).toMatchObject({ reason: "socket_closed", attempt: 1 });
+    });
+
+    it("reports an off-origin reconnect URL without exporting the URL", async () => {
+      fixture = await startFixture();
+      await welcomeFirst(["42"]);
+      await fixture.connected("42");
+      fixture.reconnect(0, "wss://attacker.example/ws?token=secret-token");
+      await fixture.until(() => fixture.diagnostics.length === 1, "bad reconnect diagnostic");
+      expect(fixture.diagnostics[0]).toMatchObject({ reason: "bad_reconnect_url", shardRooms: 1, attempt: 1 });
+      expect(JSON.stringify(fixture.diagnostics)).not.toMatch(/attacker|secret-token/);
+    });
+
+    it("reports a WebSocket constructor failure and a socket error by code only", async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      const diagnostics = [];
+      const make = (WebSocketImpl) =>
+        createEventSub({
+          WebSocketImpl,
+          emit() {},
+          diagnose: (event) => diagnostics.push(event),
+          helix: { subscribe: async () => "id", unsubscribe: async () => {} },
+        });
+      const failing = make(
+        class {
+          constructor(url) {
+            throw new Error(`cannot open ${url} token=secret-token`);
+          }
+        },
+      );
+      failing.setRooms(["42"]);
+      failing.close();
+      expect(diagnostics).toEqual([{ shards: 1, rooms: 1, reason: "ws_construct_failed", shardRooms: 1, attempt: 1 }]);
+
+      diagnostics.length = 0;
+      const sockets = [];
+      const erroring = make(
+        class extends EventEmitter {
+          constructor() {
+            super();
+            sockets.push(this);
+          }
+          close() {}
+          terminate() {}
+        },
+      );
+      erroring.setRooms(["42"]);
+      sockets[0].emit("error", new Error("connect ECONNREFUSED 203.0.113.9:443 secret-token"));
+      erroring.close();
+      expect(diagnostics).toEqual([{ shards: 1, rooms: 1, reason: "socket_error", shardRooms: 1, attempt: 1 }]);
+    });
+
+    it("reports a failed subscription with its HTTP status, a rate limit, a revocation and the room limit", async () => {
+      fixture = await startFixture((sub) => {
+        if (sub.broadcasterId === "1") throw Object.assign(new Error("Too Many Requests body-secret"), { status: 429 });
+        if (sub.broadcasterId === "2") throw Object.assign(new Error("Bad gateway body-secret"), { status: 503 });
+        return sub.id;
+      });
+      await welcomeFirst(["1", "2", "3"]);
+      await fixture.connected("3");
+      await fixture.until(
+        () => ["1", "2"].every((id) => fixture.events.some((event) => event.broadcasterId === id && event.state === "failed")),
+        "failed rooms",
+      );
+      expect(fixture.diagnostics).toContainEqual(
+        expect.objectContaining({ reason: "subscription_limit", broadcasterId: "1", status: 429 }),
+      );
+      expect(fixture.diagnostics).toContainEqual(
+        expect.objectContaining({ reason: "subscription_failed", broadcasterId: "2", status: 503 }),
+      );
+
+      const healthy = roomSubscriptions("3");
+      fixture.chat(0, healthy[2], "revocation", null, "revocation");
+      await fixture.until(() => fixture.diagnostics.some(({ reason }) => reason === "subscription_revoked"), "revocation diagnostic");
+      expect(fixture.diagnostics).toContainEqual(expect.objectContaining({ reason: "subscription_revoked", broadcasterId: "3" }));
+
+      fixture.service.setRooms(roomIds(61));
+      expect(fixture.diagnostics).toContainEqual(expect.objectContaining({ reason: "room_limit", broadcasterId: "61" }));
+      expect(JSON.stringify(fixture.diagnostics)).not.toMatch(/body-secret|Too Many|Bad gateway/);
+    });
+
+    it("keeps the transport running when the diagnostic callback throws", () => {
+      const spy = vi.fn(() => {
+        throw new Error("diagnostics down");
+      });
+      const sockets = [];
+      const service = createEventSub({
+        WebSocketImpl: class extends EventEmitter {
+          constructor() {
+            super();
+            sockets.push(this);
+          }
+          close() {}
+          terminate() {}
+        },
+        emit() {},
+        diagnose: spy,
+        helix: { subscribe: async () => "id", unsubscribe: async () => {} },
+      });
+      service.setRooms(["42"]);
+      expect(() => sockets[0].emit("close")).not.toThrow();
+      expect(spy).toHaveBeenCalledTimes(1);
+      service.close();
+    });
   });
 });

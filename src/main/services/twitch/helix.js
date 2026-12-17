@@ -63,7 +63,7 @@ function exceedsMessageLimit(text) {
 
 // Documented Send Chat Message drop codes passed on as reasons; Twitch's own drop text never leaves main.
 // AutoMod checks (`msg_rejected`) and unknown codes stay `dropped`, which the renderer reconciles with holds.
-const DROP_REASONS = new Set([
+export const DROP_REASONS = new Set([
   "msg_bad_characters",
   "msg_banned",
   "msg_channel_blocked",

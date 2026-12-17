@@ -51,6 +51,10 @@ const HISTORY_LIMIT = 100;
 // for the network to come back (`online`), as Kick's stage retries do.
 const HYDRATE_RETRY_MS = [5_000, 15_000, 45_000, 120_000, 300_000];
 const HYDRATE_PARTS = new Set(["resolve", "history", "badges", "stv"]);
+// Failure codes are the only error detail telemetry sees: a bounded identifier from a result `reason` or a
+// rejection `code`, never a message. Main maps codes it does not know to "other".
+const ERROR_CODE = /^[A-Za-z0-9_.-]{1,40}$/;
+const errorType = (code) => (typeof code === "string" && ERROR_CODE.test(code) ? code : "other");
 const HISTORY_UNAVAILABLE = "Twitch chat history is unavailable.";
 // Expected outcomes that are not failures: the user has not opted in, or the room or account went away.
 const QUIET_HISTORY = new Set(["disabled", "unauthenticated", "room_closed", "account_changed"]);
@@ -233,12 +237,29 @@ export function createTwitchSlice(set, get) {
   }
 
   // Remembers a transient failure of one hydrate part and schedules the next backoff attempt. Once the delays are
-  // spent the part just stays recorded for `online`. Callers have checked the lease is still current.
-  function hydrateFailed(transport, lease, revision, part) {
+  // spent the part just stays recorded for `online`. Callers have checked the lease is still current. Every
+  // failed attempt is reported once; `code` is the failure's bounded code, never its message.
+  function hydrateFailed(transport, lease, revision, part, code) {
     if (lease.hydration !== revision) return;
     const retry = lease.retry;
     retry.failed.add(part);
-    if (retry.timer || retry.attempt >= HYDRATE_RETRY_MS.length) return;
+    // Parts failing in the same round share the attempt number: the round that schedules the next retry counts
+    // as one more attempt, and parts failing while that retry is pending belong to the same round.
+    const scheduling = !retry.timer && retry.attempt < HYDRATE_RETRY_MS.length;
+    try {
+      void globalThis.window?.app?.telemetry
+        ?.recordTwitchHydrateFailure?.({
+          broadcasterId: lease.room.broadcasterId,
+          part,
+          attempt: retry.attempt + (retry.timer ? 0 : 1),
+          exhausted: !retry.timer && !scheduling,
+          errorType: errorType(code),
+        })
+        ?.catch?.(() => {});
+    } catch {
+      // Telemetry never affects hydration.
+    }
+    if (!scheduling) return;
     const account = transport.account;
     retry.timer = setTimeout(() => {
       retry.timer = undefined;
@@ -306,7 +327,8 @@ export function createTwitchSlice(set, get) {
         settled = true;
         if (!current()) return;
         if (!gap) {
-          if (!result?.ok && !QUIET_HISTORY.has(result?.reason)) hydrateFailed(transport, lease, revision, "history");
+          if (!result?.ok && !QUIET_HISTORY.has(result?.reason))
+            hydrateFailed(transport, lease, revision, "history", result?.reason ?? "failed");
           else if (lease.hydration === revision) lease.retry.failed.delete("history");
         }
         set((state) => {
@@ -347,10 +369,10 @@ export function createTwitchSlice(set, get) {
           return next.messages === state.messages ? state : { messages: next.messages };
         });
       },
-      () => {
+      (error) => {
         settled = true;
         if (!current()) return;
-        if (!gap) hydrateFailed(transport, lease, revision, "history");
+        if (!gap) hydrateFailed(transport, lease, revision, "history", error?.code);
         set((state) => {
           if (state.twitchStates[id]?.state === "disconnected") return state;
           if (gap) return editGapNotice(state, id, gap.noticeId, GAP_HISTORY_UNAVAILABLE) ?? state;
@@ -476,8 +498,8 @@ export function createTwitchSlice(set, get) {
     const account = transport.account;
     const { broadcasterId, id } = lease.room;
     const current = () => isCurrent(transport, lease, account) && lease.hydration === revision;
-    const fail = (part) => {
-      if (current()) hydrateFailed(transport, lease, revision, part);
+    const fail = (part, code) => {
+      if (current()) hydrateFailed(transport, lease, revision, part, code);
     };
     // History waits for the lookup so a renamed channel is requested by its current login.
     const lookup = parts.has("resolve")
@@ -485,7 +507,7 @@ export function createTwitchSlice(set, get) {
           (resolved) => {
             if (current() && resolved?.id === broadcasterId) set((state) => patchRoomMetadata(state, id, resolved));
           },
-          () => fail("resolve"),
+          (error) => fail("resolve", error?.code),
         )
       : Promise.resolve();
     if (parts.has("history")) {
@@ -498,7 +520,7 @@ export function createTwitchSlice(set, get) {
         (badges) => {
           if (current()) set((state) => ({ twitchBadges: { ...state.twitchBadges, [id]: badges } }));
         },
-        () => fail("badges"),
+        (error) => fail("badges", error?.code),
       );
     }
     // 7TV global and channel sets for the Twitch account, as Kick rooms keep theirs in `channel7TVEmotes`.
@@ -513,9 +535,9 @@ export function createTwitchSlice(set, get) {
           // A partial result only seeds a room that has nothing; it never replaces sets that worked.
           if (!failed || (!before?.length && sets.length > 0))
             set((state) => ({ twitchStvEmotes: { ...state.twitchStvEmotes, [id]: sets } }));
-          if (failed) fail("stv");
+          if (failed) fail("stv", "failed");
         },
-        () => fail("stv"),
+        (error) => fail("stv", error?.code),
       );
     }
   }

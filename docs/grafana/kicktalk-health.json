@@ -1575,6 +1575,226 @@
     },
     {
       "type": "row",
+      "title": "Twitch",
+      "id": 39,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 48
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Twitch failures",
+      "description": "Every Twitch span that ended with status ERROR, by span name.",
+      "id": 40,
+      "datasource": {
+        "type": "tempo",
+        "uid": "grafanacloud-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "queryType": "traceql",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && (name =~ \"twitch[.].*\" && status = error) } | count_over_time() by (name)",
+          "metricsQueryType": "range",
+          "limit": 20,
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22{%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20%28name%20%3D~%20%5C%22twitch%5B.%5D.%2A%5C%22%20%26%26%20status%20%3D%20error%29%20}%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            },
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0,
+          "noValue": "No failures"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "sum"
+          ],
+          "sortBy": "Sum",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 49
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "EventSub connection states",
+      "description": "Twitch EventSub state changes, by reason.",
+      "id": 41,
+      "datasource": {
+        "type": "tempo",
+        "uid": "grafanacloud-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "queryType": "traceql",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && name = \"twitch.eventsub.state\" } | count_over_time() by (span.twitch.eventsub.reason)",
+          "metricsQueryType": "range",
+          "limit": 20,
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22{%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20name%20%3D%20%5C%22twitch.eventsub.state%5C%22%20}%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            },
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0,
+          "noValue": "No state changes"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "sum"
+          ],
+          "sortBy": "Sum",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 49
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Twitch send failures",
+      "description": "Twitch messages that failed to send, by error type.",
+      "id": 42,
+      "datasource": {
+        "type": "tempo",
+        "uid": "grafanacloud-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "grafanacloud-traces"
+          },
+          "queryType": "traceql",
+          "query": "{ (resource.deployment.environment =~ \"${env}\" || resource.deployment.environment.name =~ \"${env}\") && resource.service.version =~ \"${version}\" && resource.app.session.id =~ \"${session}\" && name = \"twitch.send.failed\" } | count_over_time() by (span.error.type)",
+          "metricsQueryType": "range",
+          "limit": 20,
+          "tableType": "traces",
+          "exemplars": 5
+        }
+      ],
+      "links": [
+        {
+          "title": "Open matching traces in Explore",
+          "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22grafanacloud-traces%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22grafanacloud-traces%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22{%20%28resource.deployment.environment%20%3D~%20%5C%22${env:percentencode}%5C%22%20%7C%7C%20resource.deployment.environment.name%20%3D~%20%5C%22${env:percentencode}%5C%22%29%20%26%26%20resource.service.version%20%3D~%20%5C%22${version:percentencode}%5C%22%20%26%26%20resource.app.session.id%20%3D~%20%5C%22${session:percentencode}%5C%22%20%26%26%20name%20%3D%20%5C%22twitch.send.failed%5C%22%20}%22%2C%22limit%22%3A50%2C%22tableType%22%3A%22traces%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            },
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0,
+          "noValue": "No failures"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "sum"
+          ],
+          "sortBy": "Sum",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 49
+      }
+    },
+    {
+      "type": "row",
       "title": "Media, 7TV and account",
       "id": 26,
       "collapsed": true,
@@ -1582,7 +1802,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 48
+        "y": 57
       },
       "panels": [
         {
@@ -1651,7 +1871,7 @@
             "h": 8,
             "w": 6,
             "x": 0,
-            "y": 49
+            "y": 58
           }
         },
         {
@@ -1720,7 +1940,7 @@
             "h": 8,
             "w": 6,
             "x": 6,
-            "y": 49
+            "y": 58
           }
         },
         {
@@ -1789,7 +2009,7 @@
             "h": 8,
             "w": 6,
             "x": 12,
-            "y": 49
+            "y": 58
           }
         },
         {
@@ -1858,7 +2078,7 @@
             "h": 8,
             "w": 6,
             "x": 18,
-            "y": 49
+            "y": 58
           }
         },
         {
@@ -1927,7 +2147,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 57
+            "y": 66
           }
         },
         {
@@ -1996,7 +2216,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 57
+            "y": 66
           }
         }
       ]
@@ -2010,7 +2230,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 65
+        "y": 74
       },
       "panels": [
         {
@@ -2078,7 +2298,7 @@
             "h": 4,
             "w": 6,
             "x": 0,
-            "y": 66
+            "y": 75
           }
         },
         {
@@ -2146,7 +2366,7 @@
             "h": 4,
             "w": 6,
             "x": 6,
-            "y": 66
+            "y": 75
           }
         },
         {
@@ -2214,7 +2434,7 @@
             "h": 4,
             "w": 6,
             "x": 12,
-            "y": 66
+            "y": 75
           }
         },
         {
@@ -2282,7 +2502,7 @@
             "h": 4,
             "w": 6,
             "x": 18,
-            "y": 66
+            "y": 75
           }
         },
         {
@@ -2351,7 +2571,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 70
+            "y": 79
           }
         }
       ]

@@ -26,9 +26,6 @@ export const anchorFor = (pairs, id) => {
   return (pairs || []).find((pair) => pair.combined && pair.twitchId === id)?.kickId ?? id;
 };
 
-// Telemetry only ever names Kick rooms; a Twitch room reports as a bare platform.
-export const telemetryRoomId = (id) => (isTwitchRoomId(id) ? "twitch" : id);
-
 // Narrowest a pane may get before the pane area scrolls sideways instead.
 export const MIN_PANE_WIDTH_PX = 200;
 

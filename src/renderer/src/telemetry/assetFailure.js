@@ -11,6 +11,10 @@ const classifyHost = (src) => {
   if (hostname === "stream.kick.com") return "kick_stream";
   if (hostname === "images.kick.com") return "kick_images";
   if (hostname === "files.kick.com") return "kick_files";
+  if (hostname === "cdn.7tv.app") return "seventv_cdn";
+  if (hostname === "static-cdn.jtvnw.net" || hostname.endsWith(".jtvnw.net") || hostname.endsWith(".twitchcdn.net")) {
+    return "twitch_cdn";
+  }
   return hostname === "kick.com" || hostname.endsWith(".kick.com") ? "kick" : "other";
 };
 

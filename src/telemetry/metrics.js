@@ -456,8 +456,9 @@ const MetricsHelper = {
   },
 
   // Message metrics
-  recordSendOutcome({ outcome, messageType, duration, cause }) {
-    const attributes = { outcome, message_type: messageType };
+  // `platform` is the only platform label on this metric: "kick" (default) or "twitch".
+  recordSendOutcome({ outcome, messageType, duration, cause, platform = 'kick' }) {
+    const attributes = { outcome, message_type: messageType, platform };
     if (cause !== undefined) attributes.cause = cause;
     messageSendOutcomes.add(1, attributes);
     messageSendTransitionDuration.record(duration, attributes);

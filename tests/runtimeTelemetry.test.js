@@ -229,6 +229,38 @@ describe('runtime telemetry', () => {
     expect(mainWindow.listenerCount('show')).toBe(1);
   });
 
+  it('accepts Twitch and 7TV image hosts and twitch:<id> rooms, and rejects malformed Twitch rooms', () => {
+    const reporter = createRuntimeTelemetry({ tracer, isEnabled: () => enabled, elapsedNow: () => 0 });
+    const base = { role: 'emote_channel_icon', fallback: 'placeholder' };
+    expect(reporter.recordAssetFailure({ ...base, host: 'twitch_cdn', chatroomId: 'twitch:12345' })).toBe(true);
+    expect(reporter.recordAssetFailure({ ...base, host: 'seventv_cdn', chatroomId: 'twitch:12345' })).toBe(true);
+    for (const chatroomId of ['twitch:0', 'twitch:012', 'twitch:', 'twitch:1a', 'twitch:123456789012345678901', 'kick:5']) {
+      expect(reporter.recordAssetFailure({ ...base, host: 'twitch_cdn', chatroomId })).toBe(false);
+    }
+    expect(reporter.recordAssetFailure({ ...base, host: 'twitch_cdn.evil' })).toBe(false);
+    const exported = spans('asset.load_failed').slice(-2);
+    expect(exported.map((span) => [span.attributes['asset.host'], span.attributes['chatroom.id']]))
+      .toEqual([['twitch_cdn', 'twitch:12345'], ['seventv_cdn', 'twitch:12345']]);
+  });
+
+  it('exposes the shared power context and exports only counts and state for Twitch in a problem report', () => {
+    expect(telemetry.powerAttributes()).toEqual(expect.any(Object));
+    const traceId = telemetry.recordProblemReport({
+      symptom: 'chat_stopped',
+      twitch: {
+        signedIn: true, authError: 'token-abc', rooms: 3, ready: 2, reconnecting: 1, failed: 0, shards: 1,
+        msSinceLastNotification: 5000, account: { id: '999', login: 'viewer' },
+      },
+    });
+    expect(traceId).toMatch(/^[0-9a-f]{32}$/);
+    const [span] = spans('app.problem_report');
+    expect(span.attributes).toMatchObject({
+      'twitch.signed_in': true, 'twitch.rooms': 3, 'twitch.ready_rooms': 2, 'twitch.reconnecting_rooms': 1,
+      'twitch.failed_rooms': 0, 'twitch.shards': 1, 'twitch.ms_since_notification': 5000,
+    });
+    expect(JSON.stringify(span.attributes)).not.toMatch(/token-abc|999|viewer/);
+  });
+
   it('feeds error metrics only with fixed categories and honors consent', () => {
     const recorded = [];
     const reporter = createRuntimeTelemetry({

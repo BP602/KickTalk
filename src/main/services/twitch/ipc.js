@@ -135,6 +135,9 @@ export function registerTwitchIpc({
   authOptions,
   // Consent for the third-party history service lives in the persisted settings, never in a renderer request.
   historyEnabled = () => false,
+  // Failure diagnostics (see services/twitchTelemetry.cjs). Handlers receive codes and counts only, and a
+  // failing handler never changes what main does.
+  telemetry = {},
   services = {},
 }) {
   const makeAuth = services.createAuth ?? createTwitchAuth;
@@ -149,6 +152,11 @@ export function registerTwitchIpc({
   let disposed = false;
   let streamTimer = null;
   let streamPolling = false;
+  // Failed Helix Streams polls in a row; only the first and the recovery are reported.
+  let streamFailures = 0;
+  // Per-room EventSub state and the last notification time, for the problem report.
+  const roomStates = new Map();
+  let lastNotificationAt = null;
   // Streamer and moderator events: the user's opt-in, and the channels the account moderates while it is on.
   let elevated = false;
   let moderated = new Set();
@@ -162,6 +170,14 @@ export function registerTwitchIpc({
   let moderatedRun = 0;
   // Last live status sent per room; only changes are sent.
   const streamStates = new Map();
+
+  const diagnose = (name, event) => {
+    try {
+      telemetry?.[name]?.(event);
+    } catch {
+      // Diagnostics must never change Twitch behavior.
+    }
+  };
 
   const live = (contents) => (contents && !contents.isDestroyed?.() ? contents : null);
   // Whether the window was trusted and sent to.
@@ -299,8 +315,15 @@ export function registerTwitchIpc({
     const mine = generation;
     const transport = makeEventSub({
       helix: scopeHelix({ helix, auth, accountId: activeAccount, isCurrent: () => mine === generation && !disposed }),
+      diagnose: (event) => {
+        if (mine === generation && !disposed) diagnose("recordEventSubState", event);
+      },
       emit: (event) => {
         if (mine !== generation || disposed) return;
+        if (event.kind === "state") {
+          if (event.state === "disconnected") roomStates.delete(event.broadcasterId);
+          else roomStates.set(event.broadcasterId, event.state);
+        } else if (event.kind === "notification") lastNotificationAt = Date.now();
         sendEvent(event);
       },
     });
@@ -317,6 +340,10 @@ export function registerTwitchIpc({
       const requested = rooms.slice();
       const streams = await helix.streams(requested);
       if (mine !== generation || disposed) return;
+      if (streamFailures) {
+        diagnose("recordStreamsPoll", { state: "recovered", consecutiveFailures: streamFailures, rooms: requested.length });
+        streamFailures = 0;
+      }
       // A room opened while the request was out was not asked about, so it is not offline; a closed one is gone.
       for (const broadcasterId of requested) {
         if (!rooms.includes(broadcasterId)) continue;
@@ -337,8 +364,11 @@ export function registerTwitchIpc({
         streamStates.set(broadcasterId, next);
         sendEvent({ kind: "stream", broadcasterId, ...next });
       }
-    } catch {
+    } catch (error) {
       // Rooms keep their last known status; the next interval asks again.
+      if (mine === generation && !disposed && ++streamFailures === 1) {
+        diagnose("recordStreamsPoll", { state: "failed", errorType: errorCode(error), consecutiveFailures: 1, rooms: rooms.length });
+      }
     } finally {
       streamPolling = false;
     }
@@ -364,6 +394,9 @@ export function registerTwitchIpc({
     setMuted(null, []);
     resetModerated();
     streamStates.clear();
+    streamFailures = 0;
+    roomStates.clear();
+    lastNotificationAt = null;
     syncStreamPoll();
     const hadTransport = closeEventSub() !== null && rooms.length > 0;
     if (hadTransport) {
@@ -387,7 +420,11 @@ export function registerTwitchIpc({
     syncModerated(changed || !wasWanted);
   };
 
-  auth = makeAuth({ ...authOptions, onChange: onStatus });
+  auth = makeAuth({
+    ...authOptions,
+    onChange: onStatus,
+    onDiagnostic: (event) => diagnose("recordAuthState", event),
+  });
   helix = makeHelix({ auth });
   const initial = auth.status();
   activeAccount = initial.account?.id ?? null;
@@ -537,14 +574,37 @@ export function registerTwitchIpc({
     if (replyId !== undefined && replyId !== null && (typeof replyId !== "string" || !MESSAGE_ID.test(replyId)))
       throw invalid();
 
+    const kind = replyId ? "reply" : "regular";
+    const started = performance.now();
+    diagnose("recordSendOutcome", { outcome: "attempted", messageType: kind, duration: 0 });
+    // A refusal is a rejection; a transport failure or malformed success is uncertain and has no terminal outcome.
+    const settle = (result) => {
+      const duration = (performance.now() - started) / 1000;
+      if (result?.ok === true) {
+        diagnose("recordSendOutcome", { outcome: "api_accepted", messageType: kind, duration });
+        return result;
+      }
+      const uncertain = result?.uncertain === true;
+      diagnose("recordSendFailed", {
+        broadcasterId,
+        kind,
+        errorType: uncertain ? "uncertain" : result?.reason,
+        ...(uncertain && { uncertainReason: result.reason }),
+      });
+      if (!uncertain) {
+        diagnose("recordSendOutcome", { outcome: "rejected", messageType: kind, duration, cause: result?.reason });
+      }
+      return result;
+    };
+
     const current = auth.status().account?.id;
-    if (!current) return { ok: false, reason: "unauthenticated" };
-    if (current !== accountId) return { ok: false, reason: "account_changed" };
-    if (!rooms.includes(broadcasterId)) return { ok: false, reason: "room_closed" };
+    if (!current) return settle({ ok: false, reason: "unauthenticated" });
+    if (current !== accountId) return settle({ ok: false, reason: "account_changed" });
+    if (!rooms.includes(broadcasterId)) return settle({ ok: false, reason: "room_closed" });
     try {
-      return await helix.send({ broadcasterId, accountId, text, ...(replyId ? { replyId } : {}) });
+      return settle(await helix.send({ broadcasterId, accountId, text, ...(replyId ? { replyId } : {}) }));
     } catch (error) {
-      return { ok: false, reason: errorCode(error) };
+      return settle({ ok: false, reason: errorCode(error) });
     }
   });
 
@@ -560,6 +620,7 @@ export function registerTwitchIpc({
     }
     const added = next.filter((id) => !rooms.includes(id));
     rooms = next;
+    diagnose("recordRoomsRestored", { rooms: next.length });
     if (eventSub) eventSub.setRooms(rooms);
     else ensureEventSub();
     syncStreamPoll();
@@ -610,6 +671,9 @@ export function registerTwitchIpc({
     if (!historyEnabled()) return { ok: false, reason: "disabled" };
     if (!auth.status().account) return { ok: false, reason: "unauthenticated" };
     if (!rooms.includes(broadcasterId)) return { ok: false, reason: "room_closed" };
+    // A request bounded by `after` backfills a reconnect gap; the opening load of a room is not reported.
+    const gapFill = after !== undefined;
+    const gapMs = gapFill && before !== undefined ? before - after : undefined;
     try {
       const { events, incomplete, truncated } = await recentMessages.load({
         login: login.toLowerCase(),
@@ -618,14 +682,45 @@ export function registerTwitchIpc({
         after,
         before,
       });
+      if (gapFill) {
+        diagnose("recordHistoryGapFill", {
+          broadcasterId,
+          outcome: incomplete ? "incomplete" : truncated ? "truncated" : "restored",
+          restoredCount: events.length,
+          gapMs,
+        });
+      }
       return { ok: true, events, incomplete, truncated };
     } catch (error) {
+      if (gapFill) diagnose("recordHistoryGapFill", { broadcasterId, outcome: errorCode(error), gapMs });
       return { ok: false, reason: errorCode(error) };
     }
   });
 
   return {
     status: () => auth.status(),
+    // Counts and state for the problem report; no account, channel or message detail.
+    getHealthSummary: () => {
+      const status = auth.status();
+      let ready = 0;
+      let reconnecting = 0;
+      let failed = 0;
+      for (const state of roomStates.values()) {
+        if (state === "connected") ready += 1;
+        else if (state === "reconnecting") reconnecting += 1;
+        else if (state === "failed") failed += 1;
+      }
+      return {
+        signedIn: Boolean(status.account),
+        authError: typeof status.error === "string" && ERROR_CODE.test(status.error) ? status.error : null,
+        rooms: rooms.length,
+        ready,
+        reconnecting,
+        failed,
+        shards: eventSub?.shardCount?.() ?? 0,
+        msSinceLastNotification: lastNotificationAt === null ? null : Math.max(0, Date.now() - lastNotificationAt),
+      };
+    },
     // Lets open rooms load their history as soon as the user opts in, without waiting for a reconnect.
     historySettingChanged: () => {
       if (!disposed && historyEnabled()) sendEvent({ kind: "history" });
@@ -639,13 +734,15 @@ export function registerTwitchIpc({
       return auth.status();
     },
     // The main renderer is gone or reloading: it re-sends its rooms on boot, so nothing stays subscribed meanwhile.
-    releaseRooms: () => {
+    releaseRooms: (reason) => {
       // Drop the relayed snapshot. A new renderer publishes the restored list.
       setMuted(null, [], "unavailable");
       if (!rooms.length) return;
+      const released = rooms.length;
       rooms = [];
       eventSub?.setRooms(rooms);
       syncStreamPoll();
+      diagnose("recordRoomsReleased", { reason, rooms: released });
     },
     dispose: () => {
       if (disposed) return;

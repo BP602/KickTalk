@@ -109,7 +109,7 @@ const DASHBOARD_CONFIG = {
       title: "Message Throughput",
       description: "Send lifecycle transitions and received message rates; acceptance does not assert delivery",
       queries: {
-        send_outcomes_rate: 'sum by (outcome, message_type) (rate(kicktalk_message_send_outcomes_total[5m]))',
+        send_outcomes_rate: 'sum by (outcome, message_type, platform) (rate(kicktalk_message_send_outcomes_total[5m]))',
         messages_received_rate: 'rate(kicktalk_messages_received_total[5m])',
         confirmed_rate: 'sum(rate(kicktalk_message_send_outcomes_total{outcome="confirmed"}[5m]))',
         unconfirmed_rate: 'sum(rate(kicktalk_message_send_outcomes_total{outcome="unconfirmed"}[5m]))'

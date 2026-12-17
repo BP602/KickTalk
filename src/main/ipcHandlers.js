@@ -63,6 +63,7 @@ export function registerMainIpcHandlers({
   metrics,
   performanceSampler,
   runtimeTelemetry,
+  twitchTelemetry,
   isTelemetryEnabled,
   shutdownTelemetry,
   shouldLogDebug,
@@ -163,6 +164,7 @@ export function registerMainIpcHandlers({
       store: twitchStore,
     },
     historyEnabled: () => store.get("twitch.recentMessages") === true,
+    telemetry: twitchTelemetry,
     services: twitchServices,
   });
   app.on("before-quit", () => twitch.dispose());
@@ -770,13 +772,14 @@ export function registerMainIpcHandlers({
     if (typeof symptom !== 'string' || !PROBLEM_SYMPTOMS.has(symptom)) throw new TypeError('Invalid problem symptom');
     const realtime = kickRealtime.getHealthSummary();
     const pipeline = await readChatPipeline();
+    const twitchHealth = twitch.getHealthSummary();
     const telemetryEnabled = isTelemetryEnabled();
-    const traceId = telemetryEnabled ? runtimeTelemetry.recordProblemReport({ symptom, realtime, pipeline }) : null;
+    const traceId = telemetryEnabled ? runtimeTelemetry.recordProblemReport({ symptom, realtime, pipeline, twitch: twitchHealth }) : null;
     return {
       text: createProblemReport({
         symptom, at: new Date(), appVersion, electronVersion: process.versions.electron || 'unknown',
         platform: process.platform, osRelease: os.release(), sessionId: appSessionId, telemetryEnabled,
-        health: telemetryHealth.snapshot(), realtime, pipeline, traceId,
+        health: telemetryHealth.snapshot(), realtime, pipeline, twitch: twitchHealth, traceId,
       }),
     };
   });
@@ -1051,18 +1054,18 @@ export function registerMainIpcHandlers({
     });
 
     const contents = mainWindow.webContents;
-    const onRendererLost = () => {
+    const onRendererLost = (reason) => {
       closeKickThreadFor(contents);
       kickRealtime.close();
-      twitch.releaseRooms();
+      twitch.releaseRooms(reason);
     };
-    contents.once("destroyed", onRendererLost);
-    contents.on("render-process-gone", onRendererLost);
+    contents.once("destroyed", () => onRendererLost("renderer_destroyed"));
+    contents.on("render-process-gone", () => onRendererLost("renderer_gone"));
     // A reload or navigation boots a fresh renderer that sends its rooms again.
     contents.on("did-start-navigation", (details) => {
       if (details?.isMainFrame && !details.isSameDocument) {
         closeKickThreadFor(contents);
-        twitch.releaseRooms();
+        twitch.releaseRooms("navigation");
       }
     });
     // Restores a previously opted-in Twitch session; nothing reaches Twitch without one.
@@ -1695,7 +1698,7 @@ export function registerMainIpcHandlers({
       throw new TypeError('Invalid send outcome payload');
     }
     if (isTelemetryEnabled()) {
-      metrics.recordSendOutcome({ outcome, messageType, duration, ...(cause === undefined ? {} : { cause }) });
+      metrics.recordSendOutcome({ outcome, messageType, duration, platform: 'kick', ...(cause === undefined ? {} : { cause }) });
     }
   });
 
@@ -1726,6 +1729,10 @@ export function registerMainIpcHandlers({
         transport: payload.transport, state: payload.state, attempt: payload.attempt,
         delayMs: payload.delayMs, code: payload.code, reason: payload.reason,
       });
+    }
+    if (payload.kind === 'twitch_hydrate_failure') {
+      const { broadcasterId, part, attempt, exhausted, errorType } = payload;
+      return twitchTelemetry?.recordHydrateFailure({ broadcasterId, part, attempt, exhausted, errorType }) ?? false;
     }
     if (payload.kind === 'stv_route_anomaly') {
       const { result, setKind, matchCount, action } = payload;

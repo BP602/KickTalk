@@ -11,6 +11,20 @@ const SYMPTOMS = {
 };
 const PROBLEM_SYMPTOMS = new Set(Object.keys(SYMPTOMS));
 
+const notificationAge = (ms) => {
+  if (ms === null || ms === undefined) return 'no EventSub notification received yet';
+  const seconds = Math.round(ms / 1000);
+  return seconds < 120 ? `last EventSub notification ${seconds} s ago` : `last EventSub notification ${Math.round(seconds / 60)} min ago`;
+};
+
+// Counts and state only: no account, channel or error text beyond the internal auth error code.
+function twitchLine(twitch) {
+  if (!twitch.signedIn) return `Twitch: signed out${twitch.authError ? ` (auth error: ${twitch.authError})` : ''}`;
+  const shards = `${twitch.shards} EventSub ${twitch.shards === 1 ? 'shard' : 'shards'}`;
+  return `Twitch: signed in; ${twitch.rooms} rooms (${twitch.ready} ready, ${twitch.reconnecting} reconnecting, ` +
+    `${twitch.failed} failed); ${shards}; ${notificationAge(twitch.msSinceLastNotification)}`;
+}
+
 const chatMessageAge = (ms) => {
   if (ms === null) return 'no chat messages received yet';
   const seconds = Math.round(ms / 1000);
@@ -19,7 +33,7 @@ const chatMessageAge = (ms) => {
 
 function createProblemReport({
   symptom, at, appVersion, electronVersion, platform, osRelease, sessionId,
-  telemetryEnabled, health, realtime, pipeline, traceId,
+  telemetryEnabled, health, realtime, pipeline, twitch, traceId,
 }) {
   const exporter = (entry) => (typeof entry?.state === 'string' ? entry.state : 'unknown');
   const trace = traceId || (telemetryEnabled ? 'not sent (telemetry is not active yet)' : 'not sent (telemetry is off)');
@@ -33,6 +47,7 @@ function createProblemReport({
     `Report trace: ${trace}`,
     `Realtime: ${realtime.rooms} rooms (${realtime.ready} ready, ${realtime.reconnecting} reconnecting, ${realtime.failed} failed); ` +
       `gateway ${realtime.gatewayConnected ? 'connected' : 'disconnected'}; ${chatMessageAge(realtime.msSinceLastChatMessage)}`,
+    ...(twitch ? [twitchLine(twitch)] : []),
     `Chat pipeline: ${pipeline ? `${pipeline.stalled} of ${pipeline.rooms} receiving rooms stalled` : 'main window did not answer'}`,
     'This report contains no account names, messages or channel names.',
   ].join('\n');

@@ -71,6 +71,24 @@ test('real SDK collection separates attempt, API acceptance, rejection, confirma
     expect(point.value.count - (previous?.value.count ?? 0)).toBe(1);
     expect(point.value.sum - (previous?.value.sum ?? 0)).toBeCloseTo(transition.duration);
     expect(point.attributes).toEqual({ outcome: transition.outcome, message_type: transition.messageType,
-      ...(transition.cause ? { cause: transition.cause } : {}) });
+      platform: 'kick', ...(transition.cause ? { cause: transition.cause } : {}) });
   }
+});
+
+test('labels Twitch sends with platform=twitch so they never mix into the Kick counts', async () => {
+  const platformCount = (metric, platform, outcome) => (metric?.dataPoints ?? [])
+    .filter(point => point.attributes.platform === platform && point.attributes.outcome === outcome)
+    .reduce((total, point) => total + point.value, 0);
+  const previous = instrument(await collect(), 'kicktalk_message_send_outcomes_total');
+  helper.recordSendOutcome({ outcome: 'attempted', messageType: 'regular', duration: 0, platform: 'twitch' });
+  helper.recordSendOutcome({ outcome: 'rejected', messageType: 'regular', duration: 0.1, cause: 'msg_duplicate', platform: 'twitch' });
+  helper.recordSendOutcome({ outcome: 'attempted', messageType: 'regular', duration: 0 });
+  const current = instrument(await collect(), 'kicktalk_message_send_outcomes_total');
+  expect(platformCount(current, 'twitch', 'attempted') - platformCount(previous, 'twitch', 'attempted')).toBe(1);
+  expect(platformCount(current, 'twitch', 'rejected') - platformCount(previous, 'twitch', 'rejected')).toBe(1);
+  expect(platformCount(current, 'kick', 'attempted') - platformCount(previous, 'kick', 'attempted')).toBe(1);
+  expect(platformCount(current, 'kick', 'rejected') - platformCount(previous, 'kick', 'rejected')).toBe(0);
+  const durations = instrument(await collect(), 'kicktalk_message_send_transition_duration_seconds');
+  const twitchPoint = durations.dataPoints.find(point => point.attributes.platform === 'twitch' && point.attributes.outcome === 'rejected');
+  expect(twitchPoint.attributes).toEqual({ outcome: 'rejected', message_type: 'regular', platform: 'twitch', cause: 'msg_duplicate' });
 });

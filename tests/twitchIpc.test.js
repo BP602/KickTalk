@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 // Exercise the real frame policy and preload bridge without an Electron window or a network socket.
-async function fixture({ twitchServices, savedSession } = {}) {
+async function fixture({ twitchServices, savedSession, twitchTelemetry, historyEnabled = false } = {}) {
   const handlers = new Map();
   const windows = [];
   const app = new EventEmitter();
@@ -88,10 +88,14 @@ async function fixture({ twitchServices, savedSession } = {}) {
       removeHandler: (channel) => handlers.delete(channel),
       on() {},
     },
-    store: { get: (key) => (key === undefined ? {} : undefined) },
+    store: {
+      get: (key) => (key === undefined ? {} : key === "twitch.recentMessages" ? historyEnabled : undefined),
+    },
     shell: { openExternal },
     metrics: { incrementOpenWindows() {} },
+    kickRealtime: { close() {} },
     twitchClientId: clientId,
+    twitchTelemetry,
     twitchServices: {
       createEventSub: (options) => createEventSub({ ...options, WebSocketImpl: socket }),
       ...twitchServices,
@@ -131,6 +135,7 @@ async function fixture({ twitchServices, savedSession } = {}) {
 function controlledAuth() {
   let snapshot = signedOut;
   let onChange;
+  let onDiagnostic;
   const change = (patch) => {
     snapshot = { ...snapshot, ...patch };
     onChange(snapshot);
@@ -144,9 +149,11 @@ function controlledAuth() {
   return {
     createAuth(options) {
       onChange = options.onChange;
+      onDiagnostic = options.onDiagnostic;
       return { status: () => snapshot, login, cancel, logout, setElevated, setModeration, start() {}, dispose() {} };
     },
     setAccount: (account) => change({ account, pending: false }),
+    diagnose: (event) => onDiagnostic(event),
     change,
     login,
     cancel,
@@ -166,6 +173,23 @@ function controlledEventSub() {
       return transport;
     },
   };
+}
+
+// Records each diagnostic the Twitch IPC layer hands to telemetry, in order.
+function recordingTelemetry() {
+  const calls = [];
+  const names = [
+    "recordEventSubState",
+    "recordSendFailed",
+    "recordSendOutcome",
+    "recordAuthState",
+    "recordStreamsPoll",
+    "recordHistoryGapFill",
+    "recordRoomsReleased",
+    "recordRoomsRestored",
+  ];
+  const telemetry = Object.fromEntries(names.map((name) => [name, (event) => calls.push([name, event])]));
+  return { telemetry, calls, named: (name) => calls.filter(([call]) => call === name).map(([, event]) => event) };
 }
 
 it("restricts Twitch requests to the real main and Settings top frames", async () => {
@@ -917,4 +941,256 @@ it("does not contact Twitch on Kick-only startup or signed-out chat requests", a
   expect(fetch).not.toHaveBeenCalled();
   expect(socket).not.toHaveBeenCalled();
   expect(openExternal).not.toHaveBeenCalled();
+});
+
+const openRoom = async (main, auth, ids = [message.broadcasterId]) => {
+  auth.setAccount(account);
+  await main.twitch.setRooms(ids);
+};
+
+it("reports each send as attempted and then accepted or rejected, and an uncertain send as neither", async () => {
+  const auth = controlledAuth();
+  const transport = controlledEventSub();
+  const { telemetry, calls, named } = recordingTelemetry();
+  const send = vi.fn(async () => ({ ok: true, messageId: "sent-id" }));
+  const { main } = await fixture({
+    twitchTelemetry: telemetry,
+    twitchServices: { createAuth: auth.createAuth, createEventSub: transport.createEventSub, createHelix: () => ({ send }) },
+  });
+  await openRoom(main, auth);
+
+  await main.twitch.send(message);
+  expect(named("recordSendOutcome")).toEqual([
+    { outcome: "attempted", messageType: "regular", duration: 0 },
+    { outcome: "api_accepted", messageType: "regular", duration: expect.any(Number) },
+  ]);
+  expect(named("recordSendFailed")).toEqual([]);
+
+  calls.length = 0;
+  send.mockResolvedValueOnce({ ok: false, reason: "msg_duplicate" });
+  await main.twitch.send({ ...message, replyId: "parent-id" });
+  expect(named("recordSendOutcome")).toEqual([
+    { outcome: "attempted", messageType: "reply", duration: 0 },
+    { outcome: "rejected", messageType: "reply", duration: expect.any(Number), cause: "msg_duplicate" },
+  ]);
+  expect(named("recordSendFailed")).toEqual([
+    { broadcasterId: "201", kind: "reply", errorType: "msg_duplicate" },
+  ]);
+
+  calls.length = 0;
+  send.mockResolvedValueOnce({ ok: false, reason: "timeout", uncertain: true });
+  await main.twitch.send(message);
+  expect(named("recordSendOutcome")).toEqual([{ outcome: "attempted", messageType: "regular", duration: 0 }]);
+  expect(named("recordSendFailed")).toEqual([
+    { broadcasterId: "201", kind: "regular", errorType: "uncertain", uncertainReason: "timeout" },
+  ]);
+
+  calls.length = 0;
+  send.mockRejectedValueOnce(Object.assign(new Error("secret upstream text"), { code: "forbidden" }));
+  await main.twitch.send(message);
+  expect(named("recordSendOutcome")[1]).toMatchObject({ outcome: "rejected", cause: "forbidden" });
+
+  calls.length = 0;
+  await main.twitch.send({ ...message, broadcasterId: "999" });
+  await main.twitch.send({ ...message, accountId: replacement.id });
+  expect(named("recordSendOutcome").filter(({ outcome }) => outcome === "rejected").map(({ cause }) => cause)).toEqual([
+    "room_closed",
+    "account_changed",
+  ]);
+  expect(JSON.stringify(calls)).not.toMatch(/hello|secret upstream|first_user|"101"/);
+});
+
+it("does not report an invalid send request", async () => {
+  const auth = controlledAuth();
+  const { telemetry, calls } = recordingTelemetry();
+  const { main } = await fixture({
+    twitchTelemetry: telemetry,
+    twitchServices: { createAuth: auth.createAuth, createEventSub: controlledEventSub().createEventSub, createHelix: () => ({}) },
+  });
+  await expect(main.twitch.send({ ...message, text: " " })).rejects.toThrow(invalidError);
+  await expect(main.twitch.send(null)).rejects.toThrow(invalidError);
+  expect(calls).toEqual([]);
+});
+
+it("keeps a send working when a telemetry hook throws", async () => {
+  const auth = controlledAuth();
+  const transport = controlledEventSub();
+  const throwing = new Proxy({}, { get: () => () => { throw new Error("telemetry down"); } });
+  const send = vi.fn(async () => ({ ok: false, reason: "msg_banned" }));
+  const { main } = await fixture({
+    twitchTelemetry: throwing,
+    twitchServices: { createAuth: auth.createAuth, createEventSub: transport.createEventSub, createHelix: () => ({ send }) },
+  });
+  await openRoom(main, auth);
+  await expect(main.twitch.send(message)).resolves.toEqual({ ok: false, reason: "msg_banned" });
+  transport.transports[0].diagnose({ reason: "socket_closed" });
+});
+
+it("hands auth and EventSub diagnostics to telemetry for the current generation only", async () => {
+  const auth = controlledAuth();
+  const transport = controlledEventSub();
+  const { telemetry, named } = recordingTelemetry();
+  const { main } = await fixture({
+    twitchTelemetry: telemetry,
+    twitchServices: { createAuth: auth.createAuth, createEventSub: transport.createEventSub, createHelix: () => ({}) },
+  });
+  auth.diagnose({ phase: "login", outcome: "denied" });
+  expect(named("recordAuthState")).toEqual([{ phase: "login", outcome: "denied" }]);
+
+  await openRoom(main, auth);
+  const [old] = transport.transports;
+  old.diagnose({ reason: "socket_closed", shards: 1 });
+  auth.setAccount(replacement);
+  old.diagnose({ reason: "keepalive_timeout", shards: 1 });
+  transport.transports.at(-1).diagnose({ reason: "welcome_timeout", shards: 1 });
+  expect(named("recordEventSubState").map(({ reason }) => reason)).toEqual(["socket_closed", "welcome_timeout"]);
+});
+
+it("reports a failed live-status poll once, and its recovery once, not every failed minute", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  onTestFinished(() => vi.useRealTimers());
+  const auth = controlledAuth();
+  const transport = controlledEventSub();
+  const { telemetry, named } = recordingTelemetry();
+  const streams = vi.fn(async () => new Map());
+  const { main } = await fixture({
+    twitchTelemetry: telemetry,
+    twitchServices: { createAuth: auth.createAuth, createEventSub: transport.createEventSub, createHelix: () => ({ streams }) },
+  });
+  const minute = async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+    await new Promise((done) => setImmediate(done));
+  };
+  await openRoom(main, auth, ["201", "202"]);
+  await minute();
+  expect(named("recordStreamsPoll")).toEqual([]);
+
+  streams.mockRejectedValue(Object.assign(new Error("secret body"), { code: "network" }));
+  await minute();
+  await minute();
+  await minute();
+  expect(named("recordStreamsPoll")).toEqual([
+    { state: "failed", errorType: "network", consecutiveFailures: 1, rooms: 2 },
+  ]);
+
+  streams.mockResolvedValue(new Map());
+  await minute();
+  await minute();
+  expect(named("recordStreamsPoll")).toEqual([
+    { state: "failed", errorType: "network", consecutiveFailures: 1, rooms: 2 },
+    { state: "recovered", consecutiveFailures: 3, rooms: 2 },
+  ]);
+  expect(JSON.stringify(named("recordStreamsPoll"))).not.toMatch(/secret body/);
+});
+
+it("reports a history load as a gap fill only when it is bounded by an earlier message", async () => {
+  const auth = controlledAuth();
+  const transport = controlledEventSub();
+  const { telemetry, named, calls } = recordingTelemetry();
+  const load = vi.fn(async () => ({ events: [{ id: "a" }, { id: "b" }], incomplete: false, truncated: false }));
+  const { main } = await fixture({
+    historyEnabled: true,
+    twitchTelemetry: telemetry,
+    twitchServices: {
+      createAuth: auth.createAuth,
+      createEventSub: transport.createEventSub,
+      createHelix: () => ({}),
+      createRecentMessages: () => ({ load }),
+    },
+  });
+  const query = { broadcasterId: "201", login: "a_room", limit: 100 };
+  await expect(main.twitch.history(query)).resolves.toMatchObject({ ok: false, reason: "unauthenticated" });
+  await openRoom(main, auth);
+
+  await main.twitch.history(query);
+  expect(named("recordHistoryGapFill")).toEqual([]);
+
+  await main.twitch.history({ ...query, after: 1_000, before: 31_000 });
+  expect(named("recordHistoryGapFill")).toEqual([
+    { broadcasterId: "201", outcome: "restored", restoredCount: 2, gapMs: 30_000 },
+  ]);
+
+  load.mockResolvedValueOnce({ events: [{ id: "a" }], incomplete: true, truncated: true });
+  await main.twitch.history({ ...query, after: 1_000 });
+  expect(named("recordHistoryGapFill").at(-1)).toEqual({
+    broadcasterId: "201",
+    outcome: "incomplete",
+    restoredCount: 1,
+    gapMs: undefined,
+  });
+
+  load.mockResolvedValueOnce({ events: Array(3).fill({ id: "a" }), incomplete: false, truncated: true });
+  await main.twitch.history({ ...query, after: 1_000 });
+  expect(named("recordHistoryGapFill").at(-1)).toMatchObject({ outcome: "truncated", restoredCount: 3 });
+
+  load.mockRejectedValueOnce(Object.assign(new Error("https://recent-messages.example/secret"), { code: "timeout" }));
+  await main.twitch.history({ ...query, after: 1_000, before: 2_000 });
+  expect(named("recordHistoryGapFill").at(-1)).toEqual({ broadcasterId: "201", outcome: "timeout", gapMs: 1_000 });
+
+  // A closed room, or history switched off, is a refusal rather than a failed gap fill.
+  const before = named("recordHistoryGapFill").length;
+  await main.twitch.history({ ...query, broadcasterId: "999", after: 1_000 });
+  expect(named("recordHistoryGapFill")).toHaveLength(before);
+  expect(JSON.stringify(calls)).not.toMatch(/a_room|recent-messages|secret/);
+});
+
+it("reports rooms released by a navigation or a lost renderer, and the first room list after it", async () => {
+  const auth = controlledAuth();
+  const transport = controlledEventSub();
+  const { telemetry, named } = recordingTelemetry();
+  const { main } = await fixture({
+    twitchTelemetry: telemetry,
+    twitchServices: { createAuth: auth.createAuth, createEventSub: transport.createEventSub, createHelix: () => ({}) },
+  });
+  await openRoom(main, auth, ["201", "202"]);
+
+  main.webContents.emit("did-start-navigation", { isMainFrame: false, isSameDocument: false });
+  main.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
+  expect(named("recordRoomsReleased")).toEqual([]);
+
+  main.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  main.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  expect(named("recordRoomsReleased")).toEqual([{ reason: "navigation", rooms: 2 }]);
+
+  await main.twitch.setRooms(["201", "202", "203"]);
+  expect(named("recordRoomsRestored").at(-1)).toEqual({ rooms: 3 });
+  main.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+  expect(named("recordRoomsReleased").at(-1)).toEqual({ reason: "renderer_gone", rooms: 3 });
+
+  await main.twitch.setRooms(["201"]);
+  main.webContents.emit("destroyed");
+  expect(named("recordRoomsReleased").at(-1)).toEqual({ reason: "renderer_destroyed", rooms: 1 });
+});
+
+it("summarizes room health with counts only, and never the account, channel or auth detail", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => vi.useRealTimers());
+  const auth = controlledAuth();
+  const transport = controlledEventSub();
+  const { api, main } = await fixture({
+    twitchServices: { createAuth: auth.createAuth, createEventSub: transport.createEventSub, createHelix: () => ({}) },
+  });
+  expect(api.twitch.getHealthSummary()).toEqual({
+    signedIn: false, authError: null, rooms: 0, ready: 0, reconnecting: 0, failed: 0, shards: 0, msSinceLastNotification: null,
+  });
+
+  await openRoom(main, auth, ["201", "202", "203", "204"]);
+  const [current] = transport.transports;
+  current.shardCount = () => 2;
+  for (const [broadcasterId, state] of [["201", "connected"], ["202", "reconnecting"], ["203", "failed"], ["204", "connected"]]) {
+    current.emit({ kind: "state", broadcasterId, state });
+  }
+  current.emit({ kind: "state", broadcasterId: "204", state: "disconnected" });
+  current.emit({ kind: "notification", broadcasterId: "201", type: "channel.chat.message", event: { message: { text: "hi" } } });
+  vi.advanceTimersByTime(4_500);
+  const summary = api.twitch.getHealthSummary();
+  expect(summary).toEqual({
+    signedIn: true, authError: null, rooms: 4, ready: 1, reconnecting: 1, failed: 1, shards: 2, msSinceLastNotification: 4_500,
+  });
+  expect(JSON.stringify(summary)).not.toMatch(/first_user|"101"|201|hi/);
+
+  auth.change({ account: null, error: "session_expired" });
+  expect(api.twitch.getHealthSummary()).toMatchObject({ signedIn: false, authError: "session_expired" });
+  auth.change({ error: "Bad token: abc123!" });
+  expect(api.twitch.getHealthSummary().authError).toBeNull();
 });

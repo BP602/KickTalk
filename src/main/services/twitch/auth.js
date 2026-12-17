@@ -62,6 +62,8 @@ export function createTwitchAuth({
   safeStorage,
   store,
   onChange,
+  // Receives `{ phase, outcome, status?, recovered? }`: an auth code or "ok", never an account, token or message.
+  onDiagnostic,
   fetch: fetchImpl = globalThis.fetch,
   platform = process.platform,
   loginTimeoutMs = 5 * 60 * 1000,
@@ -81,6 +83,26 @@ export function createTwitchAuth({
   let checking;
   let refreshing;
   let lastStatus;
+  // Phases whose last background attempt failed, so only the recovery is reported. Errors a phase already
+  // reported are not reported again by the phase that awaited it.
+  const failing = new Set();
+  const reported = new WeakSet();
+
+  function diagnose(phase, outcome, status) {
+    try {
+      if (outcome === "ok") {
+        const recovered = failing.delete(phase);
+        if ((phase === "validate" || phase === "refresh") && !recovered) return;
+        if (phase === "login" || phase === "upgrade") failing.clear();
+        onDiagnostic?.({ phase, outcome, ...(recovered && { recovered: true }) });
+        return;
+      }
+      failing.add(phase);
+      onDiagnostic?.({ phase, outcome: typeof outcome === "string" ? outcome : "other", ...(status && { status }) });
+    } catch {
+      // Diagnostics must not change an auth transition.
+    }
+  }
 
   function secureStorage() {
     try {
@@ -323,6 +345,15 @@ export function createTwitchAuth({
     const run = rotate(target).finally(() => {
       if (refreshing?.run === run) refreshing = undefined;
     });
+    // Attached before any caller awaits `run`, so a refresh failure is reported here and not again as a validation failure.
+    run.then(
+      () => diagnose("refresh", "ok"),
+      (cause) => {
+        if (cause && typeof cause === "object") reported.add(cause);
+        // A logout racing the rotation is not a refresh fault.
+        if (cause?.code !== "not_signed_in") diagnose("refresh", cause?.code, cause?.status);
+      },
+    );
     refreshing = { target, run };
     return run;
   }
@@ -348,11 +379,13 @@ export function createTwitchAuth({
     if (problem) {
       const rejected = clearSession(problem);
       emit();
+      diagnose("validate", problem);
       await revoke(rejected);
       return;
     }
     updateIdentity(target, identity);
     emit();
+    diagnose("validate", "ok");
   }
 
   function validateSession() {
@@ -360,7 +393,10 @@ export function createTwitchAuth({
     if (!target || disposed) return;
     if (checking?.target === target) return checking.run;
     const run = check(target)
-      .catch(() => undefined)
+      .catch((cause) => {
+        // The failure is not surfaced to callers, so record it; the unverified session retries below.
+        if (!reported.has(cause)) diagnose("validate", cause?.code, cause?.status);
+      })
       .finally(() => {
         if (checking?.run === run) checking = undefined;
         retryValidation(target);
@@ -419,7 +455,10 @@ export function createTwitchAuth({
   }
 
   function failAttempt(target, reason) {
-    if (finishAttempt(target, reason)) emit();
+    if (!finishAttempt(target, reason)) return;
+    emit();
+    // A cancel passes no reason and is not a failure.
+    if (reason) diagnose(target.upgradeSession ? "upgrade" : "login", reason);
   }
 
   async function exchange(target, code) {
@@ -457,6 +496,7 @@ export function createTwitchAuth({
         }
       }
       if (!finishAttempt(target)) return discard(tokens.accessToken);
+      diagnose(upgradeSession ? "upgrade" : "login", "ok");
       // Same-account re-login shares a grant; only retire the old token for a different account.
       const replaced = session && session.account.id !== identity.user_id ? session.accessToken : undefined;
       // An upgrade keeps the other opt-in as it stands now, so turning it off meanwhile is respected.
@@ -515,6 +555,7 @@ export function createTwitchAuth({
     if (!configured) {
       error = "not_configured";
       emit();
+      diagnose(upgradeSession ? "upgrade" : "login", "not_configured");
       return status();
     }
 

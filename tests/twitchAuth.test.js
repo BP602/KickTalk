@@ -881,3 +881,150 @@ describe("Twitch session security", () => {
     expect(values.size).toBe(0);
   });
 });
+
+describe("Twitch auth diagnostics", () => {
+  const withEvents = (options = {}) => {
+    const events = [];
+    return { events, ...fixture({ onDiagnostic: (event) => events.push(event), ...options }) };
+  };
+  const secrets = /access-|refresh-|callback-code|example|123|public-client|localhost|state=|private detail/;
+
+  it("reports a successful login by code only, with no account, token or OAuth value", async () => {
+    const { events, signIn } = withEvents();
+    await signIn();
+    expect(events).toEqual([{ phase: "login", outcome: "ok" }]);
+    expect(JSON.stringify(events)).not.toMatch(secrets);
+  });
+
+  it("reports a denied login, a busy port, a failed browser launch and a timeout, but not a user cancel", async () => {
+    vi.useFakeTimers();
+    const denied = withEvents();
+    const query = await denied.begin();
+    dispatch({ state: query.get("state"), error: "access_denied", error_description: "private detail" });
+    expect(denied.events).toEqual([{ phase: "login", outcome: "denied" }]);
+
+    const cancelled = withEvents();
+    await cancelled.begin();
+    await cancelled.auth.cancel();
+    expect(cancelled.events).toEqual([]);
+
+    http.portBusy = true;
+    const busy = withEvents();
+    await busy.auth.login();
+    expect(busy.events).toEqual([{ phase: "login", outcome: "port_in_use" }]);
+    http.portBusy = false;
+
+    const browser = withEvents();
+    browser.openExternal.mockRejectedValue(new Error("not public"));
+    await browser.auth.login();
+    expect(browser.events).toEqual([{ phase: "login", outcome: "browser_failed" }]);
+
+    const slow = withEvents();
+    await slow.begin();
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    expect(slow.events).toEqual([{ phase: "login", outcome: "timeout" }]);
+    for (const { events } of [denied, cancelled, busy, browser, slow]) {
+      expect(JSON.stringify(events)).not.toMatch(secrets);
+    }
+  });
+
+  it("reports a failed code exchange by code only", async () => {
+    const { events, begin, fetch, whenStatus } = withEvents();
+    const params = await begin();
+    fetch.mockResolvedValueOnce(response({ message: "bad code callback-code" }, 400));
+    dispatch({ state: params.get("state"), code: "callback-code" });
+    await whenStatus((status) => status.error === "exchange_failed");
+    expect(events).toEqual([{ phase: "login", outcome: "exchange_failed" }]);
+    expect(JSON.stringify(events)).not.toMatch(/bad code|callback-code/);
+  });
+
+  it("reports a startup validation failure each time it fails and one recovery when it succeeds", async () => {
+    const saved = storage();
+    const first = fixture(saved);
+    await first.signIn();
+    first.auth.dispose();
+    vi.useFakeTimers();
+    const { auth, fetch, events } = withEvents(saved);
+    fetch.mockResolvedValueOnce(response(null, 503)).mockResolvedValueOnce(response(null, 503));
+    await auth.start();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(auth.status().account).toMatchObject({ id: "123" });
+    expect(events).toEqual([
+      { phase: "validate", outcome: "network", status: 503 },
+      { phase: "validate", outcome: "network", status: 503 },
+      { phase: "validate", outcome: "ok", recovered: true },
+    ]);
+    // A later healthy hourly validation is silent.
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(events).toHaveLength(3);
+  });
+
+  it("reports a session Twitch invalidated, as a validation failure with the identity problem", async () => {
+    vi.useFakeTimers();
+    const { auth, signIn, fetch, events } = withEvents();
+    await signIn();
+    events.length = 0;
+    fetch.mockResolvedValueOnce(response(identity({ client_id: "someone-elses-client" })));
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(auth.status()).toMatchObject({ account: null });
+    expect(events).toEqual([{ phase: "validate", outcome: "client_mismatch" }]);
+    expect(JSON.stringify(events)).not.toMatch(/someone-elses-client/);
+  });
+
+  it("reports a refresh failure once, not again as the validation that follows", async () => {
+    const { auth, signIn, fetch, events } = withEvents();
+    await signIn();
+    events.length = 0;
+    fetch.mockResolvedValueOnce(response(tokens("rotated"))).mockResolvedValueOnce(response(null, 503));
+    await expect(auth.refresh()).rejects.toMatchObject({ code: "network" });
+    expect(events).toEqual([{ phase: "refresh", outcome: "network", status: 503 }]);
+  });
+
+  it("reports an expired refresh token as a refresh failure", async () => {
+    const { auth, signIn, fetch, events } = withEvents();
+    await signIn();
+    events.length = 0;
+    fetch.mockResolvedValueOnce(response(null, 401));
+    await expect(auth.refresh()).rejects.toMatchObject({ code: "session_expired" });
+    expect(events).toEqual([{ phase: "refresh", outcome: "session_expired", status: 401 }]);
+  });
+
+  it("reports a temporary refresh failure and then one recovery, and stays silent for healthy refreshes", async () => {
+    const { auth, signIn, fetch, events } = withEvents();
+    await signIn();
+    events.length = 0;
+    fetch.mockResolvedValueOnce(response(null, 503));
+    await expect(auth.refresh()).rejects.toMatchObject({ code: "network" });
+    fetch.mockResolvedValueOnce(response(tokens("next"))).mockResolvedValueOnce(response(identity()));
+    await auth.refresh();
+    fetch.mockResolvedValueOnce(response(tokens("again"))).mockResolvedValueOnce(response(identity()));
+    await auth.refresh();
+    expect(events).toEqual([
+      { phase: "refresh", outcome: "network", status: 503 },
+      { phase: "refresh", outcome: "ok", recovered: true },
+    ]);
+  });
+
+  it("does not report a refresh that a logout interrupted", async () => {
+    const { auth, signIn, fetch, events } = withEvents();
+    await signIn();
+    events.length = 0;
+    const exchange = deferred();
+    fetch.mockReturnValueOnce(exchange.promise);
+    const refreshing = auth.refresh();
+    await auth.logout();
+    exchange.resolve(response(tokens("late")));
+    await expect(refreshing).rejects.toMatchObject({ code: "not_signed_in" });
+    expect(events).toEqual([]);
+  });
+
+  it("is not affected by a throwing diagnostic callback", async () => {
+    const { auth, signIn } = fixture({
+      onDiagnostic: () => {
+        throw new Error("diagnostics down");
+      },
+    });
+    await signIn();
+    expect(auth.status().account).toMatchObject({ id: "123" });
+  });
+});

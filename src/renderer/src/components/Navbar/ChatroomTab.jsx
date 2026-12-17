@@ -114,7 +114,7 @@ const ChatroomTab = memo(
     const avatar = showAvatar && (preferTwitchAvatar
       ? renderAvatar(twitchChild, renderAvatar(chatroom))
       : renderAvatar(chatroom, renderAvatar(twitchChild)));
-    // Twitch ids carry the channel, so only the Kick id ever reaches an element id or telemetry.
+    // Room ids can hold ":", which an element id may not.
     const domId = String(chatroom.id).replace(/[^\w-]/g, "-");
 
     // A combined tab counts the unread messages of both rooms.

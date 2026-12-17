@@ -339,6 +339,26 @@ describe('signed-out preload session validation', () => {
     expect(hoisted.exposed.preload.isReady()).toBe(true);
   });
 
+  it('forwards a Twitch hydrate failure to main as a runtime event with only the diagnostic fields', async () => {
+    seedLocalStorage();
+    await loadPreload();
+    hoisted.invoke.mockClear();
+    await hoisted.exposed.app.telemetry.recordTwitchHydrateFailure({
+      broadcasterId: '12345',
+      part: 'badges',
+      attempt: 2,
+      exhausted: false,
+      errorType: 'network',
+      message: 'chatter said hi',
+      login: 'some_chatter',
+    });
+    const events = hoisted.invoke.mock.calls.filter(([channel]) => channel === 'telemetry:runtime-event').map(([, payload]) => payload);
+    expect(events).toEqual([
+      { kind: 'twitch_hydrate_failure', broadcasterId: '12345', part: 'badges', attempt: 2, exhausted: false, errorType: 'network' },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/chatter|some_chatter/);
+  });
+
   it('reports synchronous and rejected ready callbacks even after initialization without leaking errors', async () => {
     seedLocalStorage();
     await loadPreload();

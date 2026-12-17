@@ -934,6 +934,9 @@ if (process.contextIsolated) {
           reportRuntimeEvent({ kind: 'transport', transport, state, attempt, delayMs, code, reason }),
         recordStvRouteAnomaly: ({ result, setKind, matchCount, action } = {}) =>
           reportRuntimeEvent({ kind: 'stv_route_anomaly', result, setKind, matchCount, action }),
+        // A Twitch room part that failed to load. Main validates every field and drops anything else.
+        recordTwitchHydrateFailure: ({ broadcasterId, part, attempt, exhausted, errorType } = {}) =>
+          reportRuntimeEvent({ kind: 'twitch_hydrate_failure', broadcasterId, part, attempt, exhausted, errorType }),
         recordError: (error, context) =>
           ipcRenderer.invoke("telemetry:recordError", { error, context }),
         recordRendererSnapshot: (snapshot) =>

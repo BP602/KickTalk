@@ -17,7 +17,7 @@ const TRANSPORT_STATES = new Set(['retry_scheduled', 'stopped', 'recovered']);
 const TRANSPORT_REASONS = new Set(['invalid_payload', 'no_rooms', 'manual_close']);
 const EXIT_REASONS = new Set(['clean-exit', 'abnormal-exit', 'killed', 'crashed', 'oom', 'launch-failed', 'integrity-failure', 'memory-eviction']);
 const ASSET_ROLES = new Set(['stream_thumbnail', 'channel_banner', 'tab_avatar', 'emote_channel_icon', 'user_profile']);
-const ASSET_HOSTS = new Set(['kick_stream', 'kick_images', 'kick_files', 'kick', 'other']);
+const ASSET_HOSTS = new Set(['kick_stream', 'kick_images', 'kick_files', 'kick', 'twitch_cdn', 'seventv_cdn', 'other']);
 const ASSET_FALLBACKS = new Set(['alternate_loaded', 'alternate_pending', 'placeholder', 'hidden']);
 const ASSET_REPORT_LIMIT = 10;
 const ASSET_REPEAT_MS = 60_000;
@@ -30,7 +30,10 @@ const errorType = (name) => ERROR_TYPES.has(name) ? name : 'Error';
 const exitReason = (reason) => EXIT_REASONS.has(reason) ? reason : 'unknown';
 const httpStatus = (status) => Number.isInteger(status) && status >= 100 && status <= 599;
 const nonNegativeInteger = (value) => Number.isSafeInteger(value) && value >= 0;
+const TWITCH_ROOM_ID = /^twitch:[1-9]\d{0,19}$/;
 const parsePublicRoomId = (id) => {
+  // Twitch rooms are `twitch:<broadcasterId>` strings; Kick rooms are positive integers.
+  if (typeof id === 'string' && TWITCH_ROOM_ID.test(id)) return id;
   const room = typeof id === 'string' && /^[1-9]\d{0,15}$/.test(id) ? Number(id) : id;
   return Number.isSafeInteger(room) && room > 0 ? room : undefined;
 };
@@ -205,7 +208,7 @@ function createRuntimeTelemetry(options = {}) {
   };
 
   // One span per user-requested problem report; returns its trace ID only when it will be exported.
-  const recordProblemReport = ({ symptom, realtime, pipeline } = {}) => {
+  const recordProblemReport = ({ symptom, realtime, pipeline, twitch } = {}) => {
     if (!PROBLEM_SYMPTOMS.has(symptom)) return null;
     const attributes = { ...powerAttributes(), 'problem.symptom': symptom };
     const counts = [
@@ -216,12 +219,22 @@ function createRuntimeTelemetry(options = {}) {
     ];
     for (const [key, value] of counts) if (Number.isSafeInteger(value) && value >= 0) attributes[key] = value;
     if (typeof realtime?.gatewayConnected === 'boolean') attributes['realtime.gateway_connected'] = realtime.gatewayConnected;
+    // Twitch health is counts and state only; account, channel names and auth error text never become attributes.
+    const twitchCounts = [
+      ['twitch.rooms', twitch?.rooms], ['twitch.ready_rooms', twitch?.ready],
+      ['twitch.reconnecting_rooms', twitch?.reconnecting], ['twitch.failed_rooms', twitch?.failed],
+      ['twitch.shards', twitch?.shards], ['twitch.ms_since_notification', twitch?.msSinceLastNotification],
+    ];
+    for (const [key, value] of twitchCounts) if (Number.isSafeInteger(value) && value >= 0) attributes[key] = value;
+    if (typeof twitch?.signedIn === 'boolean') attributes['twitch.signed_in'] = twitch.signedIn;
     const context = emit('app.problem_report', attributes)?.spanContext();
     const traceId = context?.traceId;
     return context && (context.traceFlags & 1) && /^[0-9a-f]{32}$/.test(traceId) && !/^0+$/.test(traceId) ? traceId : null;
   };
 
   return {
+    // Shared with Twitch diagnostics so suspend/resume is tracked once.
+    powerAttributes,
     recordFailure,
     recordAuth,
     recordTransport,

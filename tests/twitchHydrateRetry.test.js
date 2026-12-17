@@ -62,7 +62,10 @@ async function boot({ rooms = [ORIGIN] } = {}) {
     getChannelEmotesResult: result,
     getChannelEmotes: vi.fn(async (...args) => (await result(...args)).emotes),
   };
-  const win = Object.assign(new EventTarget(), { app: { twitch: bridge, stv } });
+  const recordFailure = vi.fn(async () => true);
+  const win = Object.assign(new EventTarget(), {
+    app: { twitch: bridge, stv, telemetry: { recordTwitchHydrateFailure: recordFailure } },
+  });
   vi.stubGlobal("window", win);
   const store = createStore((set, get) => ({
     chatrooms: rooms,
@@ -82,6 +85,7 @@ async function boot({ rooms = [ORIGIN] } = {}) {
     store,
     bridge,
     stv: result,
+    recordFailure,
     stop,
     get: store.getState,
     set: store.setState,
@@ -147,6 +151,61 @@ describe("Twitch hydrate retry", () => {
     }
     expect(h.bridge.resolve).toHaveBeenCalledTimes(1);
     expect(h.stv).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports each failed attempt once, ends the ladder as exhausted, and sends only bounded codes", async () => {
+    const h = await boot();
+    h.bridge.badges.mockRejectedValue(Object.assign(new Error("token abc123 for viewer"), { code: "ECONNRESET" }));
+    await h.get().retryTwitchConnection(ID);
+    await h.elapse(0);
+    for (const delay of [5_000, 15_000, 45_000, 120_000, 300_000]) await h.elapse(delay);
+    await h.elapse(600_000);
+    const payloads = h.recordFailure.mock.calls.map(([payload]) => payload);
+    expect(payloads).toEqual(
+      [1, 2, 3, 4, 5, 6].map((attempt) => ({
+        broadcasterId: "42",
+        part: "badges",
+        attempt,
+        exhausted: attempt === 6,
+        errorType: "ECONNRESET",
+      })),
+    );
+    expect(JSON.stringify(payloads)).not.toMatch(/token|abc123|viewer|twitch:/);
+  });
+
+  it("numbers parts that fail in the same round alike and codes rejections without a code as other", async () => {
+    const h = await boot();
+    h.bridge.badges.mockRejectedValue(new Error("no code"));
+    h.stv.mockRejectedValue(new Error("no code"));
+    await h.get().retryTwitchConnection(ID);
+    await h.elapse(0);
+    expect(h.recordFailure.mock.calls.map(([p]) => [p.part, p.attempt, p.exhausted, p.errorType]).sort()).toEqual([
+      ["badges", 1, false, "other"],
+      ["stv", 1, false, "other"],
+    ]);
+    h.recordFailure.mockClear();
+    await h.elapse(5_000);
+    expect(h.recordFailure.mock.calls.map(([p]) => [p.part, p.attempt]).sort()).toEqual([["badges", 2], ["stv", 2]]);
+  });
+
+  it("reports a failed history result by its reason but not an expected outcome, and survives a failing telemetry call", async () => {
+    const h = await boot();
+    h.recordFailure.mockRejectedValue(new Error("ipc down"));
+    h.bridge.history.mockResolvedValueOnce({ ok: false, reason: "disabled" });
+    await h.get().retryTwitchConnection(ID);
+    await h.elapse(0);
+    expect(h.recordFailure).not.toHaveBeenCalled();
+    h.bridge.history.mockResolvedValueOnce({ ok: false, reason: "twitch_failed" });
+    await h.get().retryTwitchConnection(ID);
+    await h.elapse(0);
+    expect(h.recordFailure.mock.calls.map(([p]) => [p.part, p.errorType])).toEqual([["history", "twitch_failed"]]);
+    h.recordFailure.mockImplementation(() => {
+      throw new Error("sync");
+    });
+    h.bridge.history.mockRejectedValueOnce(OFFLINE);
+    await h.get().retryTwitchConnection(ID);
+    await h.elapse(0);
+    expect(h.notices()).toHaveLength(1);
   });
 
   it("treats a partial 7TV result as failed: seeds an empty room, retries, and never replaces sets that worked", async () => {

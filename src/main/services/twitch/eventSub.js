@@ -28,7 +28,9 @@ function reconnectUrl(value) {
   return null;
 }
 
-export function createEventSub({ helix, emit, WebSocketImpl = WebSocket }) {
+// `diagnose` receives bounded transport diagnostics (reason codes, counts, a status); it never sees payloads,
+// URLs or error text, and a failing callback never affects the transport.
+export function createEventSub({ helix, emit, diagnose, WebSocketImpl = WebSocket }) {
   const rooms = new Map();
   const shards = new Set();
   const seen = new Set();
@@ -37,6 +39,14 @@ export function createEventSub({ helix, emit, WebSocketImpl = WebSocket }) {
   let closed = false;
   let joinTimer;
   let inFlight = 0;
+
+  function report(event) {
+    try {
+      diagnose?.({ shards: shards.size, rooms: rooms.size, ...event });
+    } catch {
+      // A diagnostic failure must not change reconnect behavior.
+    }
+  }
 
   function state(room, value, reason, gap = false) {
     if (room.state === value && room.reason === reason && !gap) return;
@@ -60,7 +70,7 @@ export function createEventSub({ helix, emit, WebSocketImpl = WebSocket }) {
   }
 
   function addShard() {
-    const shard = { rooms: new Set(), backoff: 1000 };
+    const shard = { rooms: new Set(), backoff: 1000, attempts: 0 };
     shards.add(shard);
     return shard;
   }
@@ -170,7 +180,7 @@ export function createEventSub({ helix, emit, WebSocketImpl = WebSocket }) {
     dropSession(shard);
   }
 
-  function loseSocket(link) {
+  function loseSocket(link, reason) {
     const { shard } = link;
     if (link !== shard.primary && link !== shard.handoff) return;
     const lost = shard.session;
@@ -180,7 +190,12 @@ export function createEventSub({ helix, emit, WebSocketImpl = WebSocket }) {
       pump();
       return;
     }
-    if (lost && Date.now() - lost.opened >= STABLE_SESSION_MS) shard.backoff = 1000;
+    if (lost && Date.now() - lost.opened >= STABLE_SESSION_MS) {
+      shard.backoff = 1000;
+      shard.attempts = 0;
+    }
+    shard.attempts += 1;
+    report({ reason, shardRooms: shard.rooms.size, attempt: shard.attempts });
     for (const room of shard.rooms) {
       const join = lost?.joins.get(room.id);
       reconnecting(room, join?.cancelled ? undefined : join, "connection-lost");
@@ -194,7 +209,8 @@ export function createEventSub({ helix, emit, WebSocketImpl = WebSocket }) {
 
   function watch(link, duration) {
     clearTimeout(link.timer);
-    link.timer = setTimeout(() => loseSocket(link), duration);
+    // A link with no keepalive timeout never received its welcome.
+    link.timer = setTimeout(() => loseSocket(link, link.keepalive ? "keepalive_timeout" : "welcome_timeout"), duration);
   }
 
   function openSocket(shard, url, replacing = false) {
@@ -215,11 +231,11 @@ export function createEventSub({ helix, emit, WebSocketImpl = WebSocket }) {
         perMessageDeflate: false,
       });
     } catch {
-      loseSocket(link);
+      loseSocket(link, "ws_construct_failed");
       return;
     }
-    link.socket.on("error", () => loseSocket(link));
-    link.socket.on("close", () => loseSocket(link));
+    link.socket.on("error", () => loseSocket(link, "socket_error"));
+    link.socket.on("close", () => loseSocket(link, "socket_closed"));
     link.socket.on("message", (data, binary) => {
       if (!binary && (link === shard.primary || link === shard.handoff)) receive(link, data);
     });
@@ -288,7 +304,7 @@ export function createEventSub({ helix, emit, WebSocketImpl = WebSocket }) {
       if (shard.handoff) return;
       const url = reconnectUrl(payload?.session?.reconnect_url);
       if (!url) {
-        loseSocket(link);
+        loseSocket(link, "bad_reconnect_url");
         return;
       }
       watch(link, link.keepalive);
@@ -322,10 +338,11 @@ export function createEventSub({ helix, emit, WebSocketImpl = WebSocket }) {
     }
   }
 
-  function failRoom(owner, join, reason) {
+  function failRoom(owner, join, reason, status) {
     join.room.failure = reason;
     assign(join.room, undefined);
     state(join.room, "failed", reason);
+    report({ reason: reason.replaceAll("-", "_"), broadcasterId: join.room.id, status });
     cancelJoin(owner, join);
   }
 
@@ -472,7 +489,7 @@ export function createEventSub({ helix, emit, WebSocketImpl = WebSocket }) {
       }
     } catch (error) {
       if (live(owner) && !join.cancelled) {
-        failRoom(owner, join, error?.status === 429 ? "subscription-limit" : "subscription-failed");
+        failRoom(owner, join, error?.status === 429 ? "subscription-limit" : "subscription-failed", error?.status);
       }
     } finally {
       join.provisioning = false;
@@ -571,7 +588,10 @@ export function createEventSub({ helix, emit, WebSocketImpl = WebSocket }) {
         }
         room.admitted = admitted;
         if (admitted) state(room, "connecting");
-        else state(room, "failed", "room-limit");
+        else {
+          state(room, "failed", "room-limit");
+          report({ reason: "room_limit", broadcasterId: room.id });
+        }
       }
       pump();
     },
@@ -582,6 +602,8 @@ export function createEventSub({ helix, emit, WebSocketImpl = WebSocket }) {
       for (const { session } of shards) if (session) reconcile(session);
       pump();
     },
+    // Open EventSub sockets, for the problem report.
+    shardCount: () => shards.size,
     retry(id) {
       const room = rooms.get(id);
       if (closed || !room?.admitted || !room.failure) return;

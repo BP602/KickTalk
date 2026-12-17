@@ -54,6 +54,7 @@ if (app.isPackaged && process.platform === "win32") {
 import { KickRealtimeController } from "./services/kickRealtime.cjs";
 import { createKickRealtimeTelemetry } from "./services/kickRealtimeTelemetry.cjs";
 import { createRuntimeTelemetry } from "./services/runtimeTelemetry.cjs";
+import { createTwitchTelemetry } from "./services/twitchTelemetry.cjs";
 import { createRealtimeSessionProvider } from "./services/kickRealtimeSession.cjs";
 import { telemetryHealth, createConsentExporter, configurationReason } from "./services/telemetryHealth.cjs";
 const appVersion = app.getVersion();
@@ -371,6 +372,14 @@ const runtimeTelemetry = createRuntimeTelemetry({
   }),
 });
 
+// Twitch failure diagnostics share consent, power context and the session identity with runtime telemetry.
+const twitchTelemetry = createTwitchTelemetry({
+  isEnabled: isTelemetryEnabled,
+  sessionId: appSessionId,
+  powerAttributes: runtimeTelemetry.powerAttributes,
+  recordSendOutcome: metrics.recordSendOutcome,
+});
+
 ipcMain.setMaxListeners(100);
 
 // Window state and the IPC handlers live in ipcHandlers.js. Electron objects and telemetry are injected here.
@@ -394,6 +403,7 @@ mainIpc = registerMainIpcHandlers({
   metrics,
   performanceSampler,
   runtimeTelemetry,
+  twitchTelemetry,
   isTelemetryEnabled,
   shutdownTelemetry,
   shouldLogDebug,

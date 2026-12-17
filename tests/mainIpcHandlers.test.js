@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import { TracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace';
 
 const { createRuntimeTelemetry } = createRequire(import.meta.url)('../src/main/services/runtimeTelemetry.cjs');
+const { createTwitchTelemetry } = createRequire(import.meta.url)('../src/main/services/twitchTelemetry.cjs');
 const diagnosticExporter = new InMemorySpanExporter();
 const diagnosticTracer = new TracerProvider({
   spanProcessors: [new SimpleSpanProcessor({ exporter: diagnosticExporter })],
@@ -193,6 +194,10 @@ const createHarness = (options = {}) => {
     runtimeTelemetry: createRuntimeTelemetry({
       tracer: diagnosticTracer, isEnabled: () => telemetry.enabled, sessionId: 'synthetic-process-session',
       elapsedNow: options.elapsedNow,
+    }),
+    twitchTelemetry: createTwitchTelemetry({
+      tracer: diagnosticTracer, isEnabled: () => telemetry.enabled, sessionId: 'synthetic-process-session',
+      elapsedNow: options.elapsedNow, recordSendOutcome: metrics.recordSendOutcome,
     }),
     isTelemetryEnabled: () => telemetry.enabled,
     shutdownTelemetry: null,
@@ -554,7 +559,7 @@ describe('main IPC handlers', () => {
       const event = mainRendererEvent(h.instances[0]);
 
       h.invokeFrom('telemetry:recordSendOutcome', event, valid);
-      expect(h.metrics.recordSendOutcome).toHaveBeenCalledWith(valid);
+      expect(h.metrics.recordSendOutcome).toHaveBeenCalledWith({ ...valid, platform: 'kick' });
 
       h.telemetry.enabled = false;
       h.invokeFrom('telemetry:recordSendOutcome', event, { outcome: 'confirmed', messageType: 'reply', duration: 0.75 });
@@ -838,6 +843,54 @@ describe('main IPC handlers', () => {
     });
   });
 
+  describe('Twitch hydrate diagnostics', () => {
+    const channel = 'telemetry:runtime-event';
+    const hydrate = { kind: 'twitch_hydrate_failure', broadcasterId: '12345', part: 'history', attempt: 2, exhausted: false, errorType: 'timeout' };
+
+    it('exports only the room, part and bounded codes, and honors sender validation and consent', () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const event = mainRendererEvent(h.instances[0]);
+      expect(h.invokeFrom(channel, event, hydrate)).toBe(false);
+      expect(() => h.invokeFrom(channel, foreignEvent(), hydrate)).toThrow('restricted');
+      h.telemetry.enabled = true;
+      expect(h.invokeFrom(channel, event, {
+        ...hydrate, login: 'streamer', accountId: '999', text: 'hello', errorType: 'Error: token abc123',
+      })).toBe(true);
+      const [span] = diagnosticExporter.getFinishedSpans();
+      expect(span.name).toBe('twitch.room.hydrate_failed');
+      expect(span.attributes).toMatchObject({
+        'chat.platform': 'twitch', 'chatroom.id': 'twitch:12345', 'twitch.hydrate.part': 'history',
+        'twitch.hydrate.attempt': 2, 'twitch.hydrate.exhausted': false, 'error.type': 'other',
+      });
+      expect(JSON.stringify(span.attributes)).not.toMatch(/streamer|999|hello|abc123/);
+    });
+
+    it('rejects an invalid payload without a span', () => {
+      const h = createHarness({ telemetryEnabled: true });
+      h.api.createWindow();
+      const event = mainRendererEvent(h.instances[0]);
+      for (const payload of [
+        { ...hydrate, broadcasterId: 'streamer' }, { ...hydrate, broadcasterId: '0' }, { ...hydrate, broadcasterId: 12345 },
+        { ...hydrate, part: 'chat' }, { ...hydrate, attempt: 0 }, { ...hydrate, attempt: '2' },
+        { ...hydrate, exhausted: 'yes' }, { ...hydrate, broadcasterId: undefined },
+      ]) expect(h.invokeFrom(channel, event, payload)).toBe(false);
+      expect(diagnosticExporter.getFinishedSpans()).toEqual([]);
+    });
+
+    it('coalesces the same room, part and exhaustion inside one minute', () => {
+      let elapsed = 0;
+      const h = createHarness({ telemetryEnabled: true, elapsedNow: () => elapsed });
+      h.api.createWindow();
+      const event = mainRendererEvent(h.instances[0]);
+      expect(h.invokeFrom(channel, event, hydrate)).toBe(true);
+      expect(h.invokeFrom(channel, event, { ...hydrate, attempt: 3 })).toBe(false);
+      expect(h.invokeFrom(channel, event, { ...hydrate, exhausted: true })).toBe(true);
+      elapsed = 60_000;
+      expect(h.invokeFrom(channel, event, hydrate)).toBe(true);
+    });
+  });
+
   describe('problem report', () => {
     it('reports the session, connection counts and the exported report trace when telemetry is on', async () => {
       const h = createHarness({ telemetryEnabled: true });
@@ -863,6 +916,8 @@ describe('main IPC handlers', () => {
       expect(text).toContain(`Report trace: ${spans[0].spanContext().traceId}`);
       expect(text).toContain('Realtime: 2 rooms (1 ready, 1 reconnecting, 0 failed); gateway connected; last chat message 4 s ago');
       expect(text).toContain('Chat pipeline: 1 of 2 receiving rooms stalled');
+      expect(spans[0].attributes).toMatchObject({ 'twitch.signed_in': false, 'twitch.rooms': 0 });
+      expect(text).toContain('Twitch: signed out');
     });
 
     it('still creates the local report with telemetry off, without exporting or trusting a malformed snapshot', async () => {
