@@ -109,8 +109,19 @@ it('accepts a well-formed card and keeps the account in the session instead of t
     userStyle: null,
     emoteSets: [],
     logs: [row('a')],
+    canMute: true,
+    canModerate: false,
+    muted: false,
     cords: [10, 20],
   });
+});
+
+it('offers moderation only when the opener allows it and the sender is not the account itself', () => {
+  expect(twitchUserCardOpenPayload(open({ canModerate: true })).data.canModerate).toBe(true);
+  for (const canModerate of [undefined, false, 'yes', 1, {}]) {
+    expect(twitchUserCardOpenPayload(open({ canModerate })).data.canModerate).toBe(false);
+  }
+  expect(twitchUserCardOpenPayload(open({ canModerate: true, accountId: '13' })).data.canModerate).toBe(false);
 });
 
 it.each([
@@ -143,7 +154,9 @@ it('drops rows that are not the session sender\'s sent messages and strips every
     sender: { ...sender(), email: 'a@example.test', identity: { color: '#123456', badges: [{ x: 1 }] } },
     fragments: [{ type: 'text', text: 'hi ', cheermote: null, emote: null, href: 'javascript:alert(1)' },
       { type: 'emote', text: 'Kappa', emote: { id: '25', owner_id: 'x' } },
-      { type: 'emote', text: 'bad', emote: { id: '../other' } }],
+      { type: 'emote', text: 'bad', emote: { id: '../other' } },
+      { type: 'gif', text: '[Wave]', gif: { url: 'https://media4.giphy.com/media/fixture/giphy.gif?cid=one&ct=g', other: 'secret-token' } },
+      { type: 'gif', text: '[Unsupported]', gif: { url: 'https://example.test/image.gif' } }],
     badges: [{ set_id: 'vip', id: '1', info: 'x' }, { set_id: '', id: '1' }, null],
     cheerBits: 100,
     rewardTitle: 'Hydrate',
@@ -182,6 +195,8 @@ it('drops rows that are not the session sender\'s sent messages and strips every
       { type: 'text', text: 'hi ' },
       { type: 'emote', text: 'Kappa', emote: { id: '25' } },
       { type: 'emote', text: 'bad' },
+      { type: 'gif', text: '[Wave]', gif: { url: 'https://media4.giphy.com/media/fixture/giphy.gif?cid=one&ct=g' } },
+      { type: 'gif', text: '[Unsupported]' },
     ],
     badges: [{ set_id: 'vip', id: '1' }],
     reply: null,

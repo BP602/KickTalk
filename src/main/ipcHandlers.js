@@ -7,7 +7,7 @@ import { spawn, spawnSync } from "child_process";
 import { join, basename } from "path";
 import { pathToFileURL } from "node:url";
 import { forwardReplyOpen } from "./replyOpen";
-import { applyChattersUpdate, chattersOpenPayload, chattersUpdatePayload } from "./services/chattersPayload.js";
+import { applyChattersUpdate, chattersOpenPayload, relayChattersTwitchUser, chattersUpdatePayload } from "./services/chattersPayload.js";
 import { twitchUserCardLogs, twitchUserCardOpenPayload } from "./services/twitchUserCardPayload.js";
 import {
   twitchReplyThreadOpenPayload,
@@ -16,6 +16,7 @@ import {
   twitchReplyThreadUpdate,
 } from "./services/twitchReplyThreadPayload.js";
 import { registerTwitchIpc } from "./services/twitch/ipc.js";
+import { validModerationAction } from "./services/twitch/helix.js";
 import { createLiveNotifier } from "./services/liveNotification.cjs";
 import { createLinkPreviewFetcher } from "./services/linkPreview.cjs";
 import { buildStreamlinkArgs } from "./services/streamlinkArgs.cjs";
@@ -73,15 +74,10 @@ export function registerMainIpcHandlers({
   iconPath,
   mainDir,
 }) {
-  // The frame must be the top frame of the given window and show the page that window was loaded with.
-  const isTrustedFrame = (event, win, page) => {
-    if (!win || win.isDestroyed() || event?.sender !== win.webContents ||
-        event.senderFrame !== win.webContents.mainFrame) {
-      return false;
-    }
+  const isTrustedPage = (frame, page) => {
     let rendererUrl;
     try {
-      rendererUrl = new URL(event.senderFrame.url);
+      rendererUrl = new URL(frame.url);
     } catch {
       return false;
     }
@@ -93,6 +89,11 @@ export function registerMainIpcHandlers({
     return rendererUrl.protocol === "file:" && rendererUrl.host === "" &&
       rendererUrl.pathname === pathToFileURL(join(mainDir, "../renderer", page)).pathname;
   };
+
+  // The frame must be the top frame of the given window and show the page that window was loaded with.
+  const isTrustedFrame = (event, win, page) =>
+    win && !win.isDestroyed() && event?.sender === win.webContents &&
+    event.senderFrame === win.webContents.mainFrame && isTrustedPage(event.senderFrame, page);
 
   const requireMainRendererSender = (event) => {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
@@ -129,7 +130,7 @@ export function registerMainIpcHandlers({
 
   let tray = null;
   let dialogInfo = null;
-  let replyThreadInfo = null;
+  let kickThreadSession = null;
 
   let mainWindow = null;
   let userDialog = null;
@@ -907,8 +908,13 @@ export function registerMainIpcHandlers({
       chatroomReplyThreads.delete(oldestKey);
     }
 
-    if (replyThreadDialog && replyThreadInfo?.originalMessageId === key) {
+    const thread = kickThreadSession;
+    if (thread?.originalMessageId === key && String(thread.chatroomId) === String(chatroomId) &&
+        replyThreadDialog && !replyThreadDialog.isDestroyed() &&
+        isTrustedPage(replyThreadDialog.webContents.mainFrame, "replyThread.html")) {
       replyThreadDialog.webContents.send("replyLogs:updated", {
+        chatroomId: thread.chatroomId,
+        sessionId: thread.id,
         originalMessageId: key,
         messages: replyThreadLogs,
       });
@@ -1044,11 +1050,20 @@ export function registerMainIpcHandlers({
       },
     });
 
-    mainWindow.webContents.once("destroyed", () => { kickRealtime.close(); twitch.releaseRooms(); });
-    mainWindow.webContents.on("render-process-gone", () => { kickRealtime.close(); twitch.releaseRooms(); });
+    const contents = mainWindow.webContents;
+    const onRendererLost = () => {
+      closeKickThreadFor(contents);
+      kickRealtime.close();
+      twitch.releaseRooms();
+    };
+    contents.once("destroyed", onRendererLost);
+    contents.on("render-process-gone", onRendererLost);
     // A reload or navigation boots a fresh renderer that sends its rooms again.
-    mainWindow.webContents.on("did-start-navigation", (details) => {
-      if (details?.isMainFrame && !details.isSameDocument) twitch.releaseRooms();
+    contents.on("did-start-navigation", (details) => {
+      if (details?.isMainFrame && !details.isSameDocument) {
+        closeKickThreadFor(contents);
+        twitch.releaseRooms();
+      }
     });
     // Restores a previously opted-in Twitch session; nothing reaches Twitch without one.
     void twitch.start();
@@ -1303,9 +1318,29 @@ export function registerMainIpcHandlers({
   // while the window shows it; main validates and relays, and never reads or stores the rows itself.
   let userCardOpener = null;
   let userCardSession = null;
+  let userCardMuteRequest = null;
+  let userCardModerateRequest = null;
   let pendingUserDialogData = null;
 
+  const finishUserCardMute = (ok) => {
+    if (!userCardMuteRequest) return;
+    const { timer, resolve } = userCardMuteRequest;
+    userCardMuteRequest = null;
+    clearTimeout(timer);
+    resolve(ok);
+  };
+
+  const finishUserCardModerate = (result) => {
+    if (!userCardModerateRequest) return;
+    const { timer, resolve } = userCardModerateRequest;
+    userCardModerateRequest = null;
+    clearTimeout(timer);
+    resolve(result);
+  };
+
   const endUserCardSession = () => {
+    finishUserCardMute(false);
+    finishUserCardModerate({ ok: false, reason: "room_closed" });
     if (userCardOpener && !userCardOpener.isDestroyed()) userCardOpener.send("userDialog:closed", userCardSession.id);
     userCardOpener = null;
     userCardSession = null;
@@ -1419,10 +1454,72 @@ export function registerMainIpcHandlers({
 
   ipcMain.on("userDialog:update", (e, payload) => {
     if (!userCardOpenerEvent(e, payload)) return;
-    const logs = twitchUserCardLogs(payload.logs, userCardSession);
-    if (!logs) return;
-    if (pendingUserDialogData) pendingUserDialogData.logs = logs;
-    else userDialog.webContents.send("userDialog:update", { sessionId: userCardSession.id, logs });
+    const update = {};
+    if (payload.logs !== undefined) {
+      const logs = twitchUserCardLogs(payload.logs, userCardSession);
+      if (!logs) return;
+      update.logs = logs;
+    }
+    if (typeof payload.muted === "boolean") update.muted = payload.muted;
+    if (update.logs === undefined && update.muted === undefined) return;
+    if (pendingUserDialogData) Object.assign(pendingUserDialogData, update);
+    else userDialog.webContents.send("userDialog:update", { sessionId: userCardSession.id, ...update });
+  });
+
+  // Like the logs, Twitch mutes belong to the opener's current account. The card sends only its session and desired state.
+  ipcMain.handle("userDialog:setTwitchMuted", (e, payload) => {
+    if (!isTrustedFrame(e, userDialog, "user.html")) throw new Error("Invalid user dialog sender");
+    const session = userCardSession;
+    if (!session || payload?.sessionId !== session.id || typeof payload.muted !== "boolean" ||
+        session.senderId === `twitch:${session.accountId}` || userCardMuteRequest || userCardOpener.isDestroyed()) return false;
+    return new Promise((resolve) => {
+      const requestId = randomUUID();
+      const timer = setTimeout(() => finishUserCardMute(false), 5000);
+      timer.unref?.();
+      userCardMuteRequest = { requestId, resolve, timer };
+      userCardOpener.send("userDialog:twitchMuteRequest", { sessionId: session.id, requestId, muted: payload.muted });
+    });
+  });
+
+  ipcMain.on("userDialog:twitchMuteResult", (e, payload) => {
+    if (!userCardOpenerEvent(e, payload) || !userCardMuteRequest || payload.requestId !== userCardMuteRequest.requestId) return;
+    finishUserCardMute(payload.ok === true);
+  });
+
+  // Time out, ban or unban the card's sender. Like the mute, the card names only its session and the action; the
+  // opener's chat window checks that the account may moderate the room and performs it through the Twitch bridge.
+  ipcMain.handle("userDialog:twitchModerate", (e, payload) => {
+    if (!isTrustedFrame(e, userDialog, "user.html")) throw new Error("Invalid user dialog sender");
+    const session = userCardSession;
+    const invalidRequest = { ok: false, reason: "invalid_request" };
+    if (!session || payload?.sessionId !== session.id || userCardOpener.isDestroyed()) return invalidRequest;
+    const { action, duration, reason } = payload;
+    if (!["timeout", "ban", "unban"].includes(action) ||
+        !validModerationAction({
+          action,
+          accountId: session.accountId,
+          userId: session.senderId.replace(/^twitch:/, ""),
+          duration,
+          reason,
+        })) return invalidRequest;
+    if (userCardModerateRequest) return { ok: false, reason: "busy" };
+    return new Promise((resolve) => {
+      const requestId = randomUUID();
+      // A Twitch request may take up to its own 10 s timeout.
+      const timer = setTimeout(() => finishUserCardModerate({ ok: false, reason: "uncertain" }), 15_000);
+      timer.unref?.();
+      userCardModerateRequest = { requestId, resolve, timer };
+      userCardOpener.send("userDialog:twitchModerateRequest", { sessionId: session.id, requestId, action, duration, reason });
+    });
+  });
+
+  ipcMain.on("userDialog:twitchModerateResult", (e, payload) => {
+    if (!userCardOpenerEvent(e, payload) || !userCardModerateRequest || payload.requestId !== userCardModerateRequest.requestId) return;
+    finishUserCardModerate(
+      payload.ok === true
+        ? { ok: true }
+        : { ok: false, reason: typeof payload.reason === "string" && /^[a-z_]{1,32}$/.test(payload.reason) ? payload.reason : "rejected" },
+    );
   });
 
   ipcMain.on("userDialog:invalidate", (e, payload) => {
@@ -1616,7 +1713,10 @@ export function registerMainIpcHandlers({
     requireMainRendererSender(event);
     if (!isTelemetryEnabled() || !payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
     if (payload.kind === 'failure') {
-      return runtimeTelemetry.recordFailure({ source: payload.source, errorType: payload.errorType });
+      return runtimeTelemetry.recordFailure({
+        source: payload.source, errorType: payload.errorType,
+        hmrUpdates: payload.hmrUpdates, hmrMsSinceUpdate: payload.hmrMsSinceUpdate,
+      });
     }
     if (payload.kind === 'auth') {
       return runtimeTelemetry.recordAuth({ outcome: payload.outcome, failureType: payload.failureType, status: payload.status });
@@ -1643,13 +1743,6 @@ export function registerMainIpcHandlers({
       : pathToFileURL(join(mainDir, '../renderer', page));
     return actual?.protocol === expected.protocol && actual.host === expected.host && actual.pathname === expected.pathname;
   };
-
-  ipcMain.handle("telemetry:detached-reply-timeout", (event, payload) => {
-    if (!isDetachedDialogSender(event, replyThreadDialog, 'replyThread.html')) {
-      throw new Error('Invalid detached reply telemetry sender');
-    }
-    return runtimeTelemetry.recordDetachedReplyTimeout(payload);
-  });
 
   ipcMain.handle("telemetry:asset-load-failed", (event, payload) => {
     if (mainWindow && event.sender === mainWindow.webContents) {
@@ -1981,6 +2074,19 @@ export function registerMainIpcHandlers({
     return true;
   });
 
+  // The Chatters window cannot build a Twitch card; the opener's renderer holds the rows it needs.
+  ipcMain.on("chattersDialog:openTwitchUser", (e, payload) => {
+    relayChattersTwitchUser(
+      {
+        fromDialog: isTrustedFrame(e, chattersDialog, "chatters.html"),
+        session: chattersDialogSession,
+        opener: chattersDialogOpener && !chattersDialogOpener.isDestroyed() ? chattersDialogOpener : null,
+        payload,
+      },
+      (opener, request) => opener.send("chattersDialog:twitchUser", request),
+    );
+  });
+
   ipcMain.handle("chattersDialog:close", (e) => {
     if (isTrustedFrame(e, chattersDialog, "chatters.html")) chattersDialog.close();
   });
@@ -2084,15 +2190,64 @@ export function registerMainIpcHandlers({
     forwardReplyOpen(payload?.data, (reply) => mainWindow.webContents.send("reply:data", reply));
   });
 
-  // Reply Thread Dialog Handler. A Twitch thread is a session the main window opens and keeps updated from its own
-  // chat rows while the window shows it, and the replies composed in it go out through that window's own chat store.
-  // Main validates and relays; it never reads or stores the rows, and the Kick reply logs are not involved.
+  // A reply composed in the detached window goes through the main renderer's chat store.
+  // Twitch also uses its own live thread rows, without touching Kick's reply logs.
   let twitchThreadOpener = null;
   let twitchThreadSession = null;
   let twitchThreadSend = null;
   let pendingReplyThreadData = null;
   // The send itself times out after 10 seconds; this only bounds a main window that never answers.
   const TWITCH_THREAD_SEND_TIMEOUT = 45_000;
+  // Leave time for the main renderer's 30-second confirmation deadline to answer first.
+  const KICK_THREAD_SEND_TIMEOUT = 45_000;
+  const kickFailure = (code = "UNKNOWN_SEND_ERROR") => ({ ok: false, code });
+
+  const isKickId = (id) => {
+    if (typeof id === "string" && /^[1-9]\d{0,15}$/.test(id)) id = Number(id);
+    return Number.isSafeInteger(id) && id > 0;
+  };
+
+  // Historical replies can still name their root even when it isn't in the main window's current scrollback.
+  const kickThreadTarget = ({ chatroomId, originalMessageId, messages }) => {
+    if (!Array.isArray(messages)) return null;
+    let target = null;
+    for (const row of messages) {
+      if (row?.chatroom_id != null && String(row.chatroom_id) !== String(chatroomId)) continue;
+      if (row?.id === originalMessageId && row.deleted) return null;
+      const root = row?.metadata?.original_message;
+      if (root?.id !== originalMessageId) continue;
+      if (root.deleted) return null;
+      const username = row.metadata.original_sender?.username;
+      if (!target && typeof root.content === "string" && typeof username === "string" && username.trim()) {
+        target = {
+          original_message: { id: root.id, content: root.content },
+          original_sender: { username },
+        };
+      }
+    }
+    return target;
+  };
+
+  const settleKickThreadSend = (thread, result) => {
+    const send = thread.send;
+    if (!send) return;
+    thread.send = null;
+    clearTimeout(send.timer);
+    send.resolve(result);
+  };
+
+  const endKickThreadSession = () => {
+    const thread = kickThreadSession;
+    kickThreadSession = null;
+    // Once dispatched the old renderer may have sent the reply, even if it can't report the outcome.
+    if (thread?.send) settleKickThreadSend(thread, kickFailure("SEND_TIMEOUT"));
+  };
+
+  const closeKickThreadFor = (contents) => {
+    if (kickThreadSession?.opener !== contents) return;
+    endKickThreadSession();
+    if (replyThreadDialog && !replyThreadDialog.isDestroyed()) replyThreadDialog.close();
+  };
 
   const settleTwitchThreadSend = (result) => {
     const send = twitchThreadSend;
@@ -2127,25 +2282,42 @@ export function registerMainIpcHandlers({
     session.detach = () => opener.removeListener("did-start-navigation", onNavigate);
   };
 
-  ipcMain.handle("replyThreadDialog:open", (e, { data }) => {
-    let dialogData = data;
+  ipcMain.handle("replyThreadDialog:open", (e, { data } = {}) => {
+    let dialogData;
     const twitch = data?.platform === "twitch";
     if (twitch) {
       if (!isTrustedFrame(e, mainWindow, "index.html")) return false;
       const thread = twitchReplyThreadOpenPayload(data);
       if (!thread) return false;
+      endKickThreadSession();
       endTwitchThreadSession();
       twitchThreadOpener = e.sender;
       twitchThreadSession = thread.session;
       watchTwitchThreadOpener(e.sender, thread.session);
       dialogData = thread.data;
-      replyThreadInfo = null;
     } else {
+      if (!mainWindow || mainWindow.isDestroyed() || !data ||
+          (data.platform !== undefined && data.platform !== "kick") ||
+          !isKickId(data.chatroomId) || typeof data.originalMessageId !== "string" ||
+          !data.originalMessageId.trim() || data.originalMessageId.length > 128) return false;
+      const fromUserCard = isTrustedFrame(e, userDialog, "user.html") &&
+        String(dialogInfo?.chatroomId) === String(data.chatroomId);
+      if (!fromUserCard && !isTrustedFrame(e, mainWindow, "index.html")) return false;
+
+      endKickThreadSession();
       endTwitchThreadSession();
-      replyThreadInfo = {
+      const sessionId = randomUUID();
+      kickThreadSession = {
+        id: sessionId,
+        opener: mainWindow.webContents,
+        openerFrame: mainWindow.webContents.mainFrame,
         chatroomId: data.chatroomId,
+        accountId: isKickId(data.accountId) ? data.accountId : null,
         originalMessageId: data.originalMessageId,
+        metadata: kickThreadTarget(data),
+        send: null,
       };
+      dialogData = { ...data, sessionId };
     }
     const opened = twitch ? true : undefined;
     // Until the window is first shown, the latest data waits for it instead of reaching a page that is still loading.
@@ -2203,6 +2375,7 @@ export function registerMainIpcHandlers({
 
     replyThreadDialog.on("closed", () => {
       pendingReplyThreadData = null;
+      endKickThreadSession();
       endTwitchThreadSession();
       allWindows.delete(replyThreadDialog);
       replyThreadDialog = null;
@@ -2211,13 +2384,66 @@ export function registerMainIpcHandlers({
     return opened;
   });
 
-  ipcMain.handle("replyThreadDialog:close", () => {
+  ipcMain.handle("replyThreadDialog:close", (e) => {
+    if (!isTrustedFrame(e, replyThreadDialog, "replyThread.html")) return;
+    endKickThreadSession();
     try {
-      if (replyThreadDialog) {
-        replyThreadDialog.close();
-      }
+      replyThreadDialog.close();
     } catch (error) {
       console.error("[Reply Thread Dialog]: Error closing dialog:", error);
+    }
+  });
+
+  ipcMain.handle("replyThreadDialog:kick-send", (e, payload) => {
+    if (!isTrustedFrame(e, replyThreadDialog, "replyThread.html")) throw new Error("Invalid reply thread sender");
+    const thread = kickThreadSession;
+    if (!thread || payload?.sessionId !== thread.id || !thread.metadata || thread.send ||
+        mainWindow?.isDestroyed() || thread.opener !== mainWindow?.webContents || thread.opener.isDestroyed() ||
+        thread.openerFrame !== thread.opener.mainFrame || !isTrustedPage(thread.openerFrame, "index.html")) {
+      return kickFailure();
+    }
+    if (thread.accountId == null) return kickFailure("Unauthorized");
+    const input = payload.text;
+    if (typeof input !== "string" || input.length > 1000) return kickFailure();
+    let length = 0;
+    for (const _ of input) {
+      if (++length > 500) return kickFailure();
+    }
+    const text = input.trim();
+    if (!text) return kickFailure();
+
+    return new Promise((resolve) => {
+      const requestId = randomUUID();
+      const timer = setTimeout(() => settleKickThreadSend(thread, kickFailure("SEND_TIMEOUT")), KICK_THREAD_SEND_TIMEOUT);
+      thread.send = { requestId, timer, resolve };
+      try {
+        thread.opener.send("replyThreadDialog:kick-send-request", {
+          sessionId: thread.id,
+          requestId,
+          chatroomId: thread.chatroomId,
+          accountId: thread.accountId,
+          metadata: thread.metadata,
+          text,
+        });
+      } catch {
+        settleKickThreadSend(thread, kickFailure("SEND_TIMEOUT"));
+      }
+    });
+  });
+
+  ipcMain.on("replyThreadDialog:kick-send-result", (e, payload) => {
+    const thread = kickThreadSession;
+    if (!thread?.send || payload?.sessionId !== thread.id || payload.requestId !== thread.send.requestId ||
+        e?.sender !== thread.opener || e.senderFrame !== thread.openerFrame ||
+        !isTrustedFrame(e, mainWindow, "index.html")) return;
+    const result = payload.result;
+    if (result?.ok === true) {
+      settleKickThreadSend(thread, { ok: true });
+    } else {
+      const code = result?.code;
+      const safe = result?.ok === false && typeof code === "string" &&
+        (code === "SEND_TIMEOUT" || Object.hasOwn(CHAT_ERROR_CODES, code));
+      settleKickThreadSend(thread, kickFailure(safe ? code : undefined));
     }
   });
 

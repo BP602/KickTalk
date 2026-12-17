@@ -78,6 +78,8 @@ export const playNotificationAudio = async (settings) => {
 // Resolves an id received over IPC (always a string) to the id the chatroom is stored under.
 export const findChatroomId = (chatrooms, id) => (chatrooms || []).find((room) => String(room.id) === String(id))?.id;
 
+const hasLivestreamId = (livestream) => livestream?.id !== undefined && livestream?.id !== null;
+
 /**
  * Whether a live push event is an offline-to-live transition worth announcing.
  * Initial fetches never reach this check; they update room state without a push event. A Twitch room must
@@ -92,8 +94,13 @@ export const findChatroomId = (chatrooms, id) => (chatrooms || []).find((room) =
  */
 export const isWentLiveTransition = ({ previousRoom, livestream, lastNotifiedId, partnerLive = false, now }) => {
   if (!previousRoom || partnerLive) return false;
-  if (previousRoom.platform === "twitch" ? previousRoom.live !== false : previousRoom.isStreamerLive === true) return false;
-  if (livestream?.id === undefined || livestream?.id === null) return false;
+  // Kick publishes each go-live twice, one copy without the broadcast id. That copy marks the room live but
+  // cannot be announced, so a Kick room only counts as already live once its broadcast is known.
+  const alreadyLive =
+    previousRoom.platform === "twitch"
+      ? previousRoom.live !== false
+      : previousRoom.isStreamerLive === true && hasLivestreamId(previousRoom.streamerData?.livestream);
+  if (alreadyLive || !hasLivestreamId(livestream)) return false;
   if (lastNotifiedId !== undefined && String(lastNotifiedId) === String(livestream.id)) return false;
 
   const startedAt = Date.parse(livestream.created_at);

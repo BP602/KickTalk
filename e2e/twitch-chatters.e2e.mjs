@@ -104,8 +104,11 @@ test('one Chatters window follows both providers and clears Twitch on sign-out o
   const twitchRows = dialog.locator('#chatters-twitch .chatterListItem');
   const search = dialog.locator('#chatters-search');
   await expect(kickRows).toHaveText([/shared_name/]);
-  await expect(twitchRows).toHaveText(['shared_name']);
-  await expect(twitchRows.getByRole('button').or(twitchRows.getByRole('link'))).toHaveCount(0);
+  await expect(twitchRows).toHaveText([/^shared_name/]);
+  await twitchRows.first().click();
+  const card = await windowMatching(electronApp, 'user.html');
+  await expect(card.getByText('synthetic chat text', { exact: true })).toBeVisible();
+  await card.close();
   await expect(dialog.getByText('People seen in recent retained Twitch messages, not a viewer list.')).toBeVisible();
   const stats = dialog.locator('.chattersStats');
   const twitchCount = stats.locator('.chattersStat', { hasText: 'Twitch watching' }).locator('dd');
@@ -132,7 +135,7 @@ test('one Chatters window follows both providers and clears Twitch on sign-out o
 
   await search.fill('SHARED_NAME');
   await expect(kickRows).toHaveText([/shared_name/]);
-  await expect(twitchRows).toHaveText(['shared_name']);
+  await expect(twitchRows).toHaveText([/^shared_name/]);
   await search.fill('new');
   await expect(dialog.getByText('No matches', { exact: true })).toHaveCount(2);
   await page.evaluate((id) => window.__fixtureStore.getState().addChatter(id, {
@@ -146,7 +149,7 @@ test('one Chatters window follows both providers and clears Twitch on sign-out o
   await expect(twitchRows).toHaveText([/Twitch New/]);
   await search.fill('');
   await expect(kickRows).toHaveText([/shared_name/, /new_kick/]);
-  await expect(twitchRows).toHaveText(['shared_name', /Twitch New/]);
+  await expect(twitchRows).toHaveText([/^shared_name/, /Twitch New/]);
   const shots = path.join(REPO, '.scratch', 'twitch');
   mkdirSync(shots, { recursive: true });
   await dialog.screenshot({ path: path.join(shots, 'combined-chatters.png') });
@@ -161,7 +164,7 @@ test('one Chatters window follows both providers and clears Twitch on sign-out o
   await expect.poll(() => page.evaluate(() => window.__fixtureStore.getState().twitchStatus.account?.id)).toBe('777');
   await expect(dialog.getByText('Nobody has chatted in recent Twitch messages.')).toBeVisible();
   await pushChat(electronApp, 'tw-after-login', '13', 'after_login');
-  await expect(twitchRows).toHaveText(['after_login']);
+  await expect(twitchRows).toHaveText([/^after_login/]);
 
   await page.evaluate(({ kickId, twitchId }) => {
     window.__fixtureStore.getState().setPair(kickId, twitchId, false);
@@ -172,7 +175,7 @@ test('one Chatters window follows both providers and clears Twitch on sign-out o
   await expect(stats.locator('dt')).toHaveText(['Watching']);
   await expect(stats.locator('dd')).toHaveText(['7']);
   await expect(kickRows).toHaveCount(0);
-  await expect(twitchRows).toHaveText(['after_login']);
+  await expect(twitchRows).toHaveText([/^after_login/]);
   expect(electronApp.windows().filter((win) => win.url().includes('chatters.html'))).toEqual([dialog]);
 
   await tabs.filter({ hasText: 'kick_chatters' }).click();

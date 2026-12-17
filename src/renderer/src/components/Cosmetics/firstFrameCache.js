@@ -1,7 +1,10 @@
+import { getNetworkEpoch } from "../../utils/networkRecovery";
+
 // First-frame snapshots are shared across occurrences. Mounted consumers retain their URL; only unused entries
 // are eligible for LRU eviction. The idle cache and simultaneous decodes are bounded independently.
+// A failed decode is shared until `getEpoch()` changes (the network came back), then decoded again.
 export const createFirstFrameCache = ({
-  decodeFirstFrame, limit = 256, concurrency = 4, revoke = (src) => URL.revokeObjectURL(src),
+  decodeFirstFrame, limit = 256, concurrency = 4, revoke = (src) => URL.revokeObjectURL(src), getEpoch = () => 0,
 }) => {
   const entries = new Map();
   const queued = [];
@@ -26,7 +29,10 @@ export const createFirstFrameCache = ({
       decoding += 1;
       Promise.resolve().then(() => decodeFirstFrame(entry.url)).then(
         (src) => entry.resolve({ src }),
-        () => entry.resolve({ failed: true }),
+        () => {
+          entry.failed = true;
+          entry.resolve({ failed: true });
+        },
       ).finally(() => {
         decoding -= 1;
         pump();
@@ -36,10 +42,17 @@ export const createFirstFrameCache = ({
 
   const request = (url) => {
     let entry = entries.get(url);
-    if (entry) {
+    if (entry?.failed && entry.epoch !== getEpoch()) {
+      // Keep the consumers that still hold the URL.
+      const { users } = entry;
+      entries.delete(url);
+      entry = { url, users, epoch: getEpoch() };
+      entry.promise = new Promise((resolve) => { entry.resolve = resolve; });
+      queued.push(entry);
+    } else if (entry) {
       entries.delete(url);
     } else {
-      entry = { url, users: 0 };
+      entry = { url, users: 0, epoch: getEpoch() };
       entry.promise = new Promise((resolve) => { entry.resolve = resolve; });
       queued.push(entry);
     }
@@ -83,4 +96,4 @@ export const decodeFirstFrame = async (url) => {
   }
 };
 
-export const firstFrameCache = createFirstFrameCache({ decodeFirstFrame });
+export const firstFrameCache = createFirstFrameCache({ decodeFirstFrame, getEpoch: getNetworkEpoch });

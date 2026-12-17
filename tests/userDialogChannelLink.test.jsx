@@ -8,6 +8,7 @@ vi.mock('../src/renderer/src/components/Messages/Message', () => ({ default: () 
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   delete window.app;
   vi.unstubAllGlobals();
 });
@@ -40,4 +41,84 @@ it.each([
   fireEvent.click(screen.getByRole('button', { name: 'Open channel' }));
 
   expect(open.mock.calls).toEqual([[url, '_blank', 'noopener,noreferrer']]);
+});
+
+function renderKickCard(accountId = '9') {
+  let onData;
+  let onReady;
+  const kick = { getSilenceUser: vi.fn(), getUnsilenceUser: vi.fn() };
+  vi.stubGlobal('preload', {
+    onReady: (callback) => {
+      onReady = callback;
+      return () => { onReady = undefined; };
+    },
+  });
+  window.app = {
+    auth: { getKickAccountId: () => accountId },
+    kick,
+    logs: { get: async () => [], onUpdate: () => () => {} },
+    userDialog: {
+      onData: (callback) => {
+        onData = callback;
+        return () => {};
+      },
+      pin: async () => {},
+    },
+  };
+  render(<User />);
+  return {
+    kick,
+    identify: (id) => act(() => {
+      accountId = id;
+      onReady();
+    }),
+    open: (sender) => act(async () => onData({ sender, fetchedUser: sender, chatroomId: 1 })),
+  };
+}
+
+it('uses Kick account mute and unmute from the sender card, preserving state until confirmation', async () => {
+  const { kick, open } = renderKickCard();
+  const mute = Promise.withResolvers();
+  kick.getSilenceUser.mockReturnValue(mute.promise);
+  kick.getUnsilenceUser.mockResolvedValueOnce({ status: 500, data: 'private transport payload' })
+    .mockResolvedValueOnce({ status: 204 });
+  await open({ id: 42, username: 'fixture_guest' });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Mute', exact: true }));
+  expect(screen.getByRole('button', { name: 'Muting…' }).disabled).toBe(true);
+  expect(kick.getSilenceUser).toHaveBeenCalledExactlyOnceWith(42);
+  expect(localStorage.getItem('silencedUsers')).toBeNull();
+  await act(async () => mute.resolve({ status: 204 }));
+  expect(JSON.parse(localStorage.getItem('silencedUsers'))).toEqual({
+    data: [{ id: 42, username: 'fixture_guest' }],
+  });
+
+  const unmute = () => fireEvent.click(screen.getByRole('button', { name: 'Unmute', exact: true }));
+  await act(async () => unmute());
+  expect(screen.getByRole('alert').textContent).toBe("Couldn't unmute this user. Try again.");
+  expect(screen.getByRole('button', { name: 'Unmute', exact: true }).disabled).toBe(false);
+
+  await act(async () => unmute());
+  expect(screen.getByRole('button', { name: 'Mute', exact: true }).disabled).toBe(false);
+  expect(JSON.parse(localStorage.getItem('silencedUsers'))).toEqual({ data: [] });
+});
+
+it('tracks another window’s mute and enables it only after confirming a non-self account', async () => {
+  const { kick, identify, open } = renderKickCard(null);
+  const guest = { id: 42, username: 'fixture_guest' };
+  await open(guest);
+  expect(screen.getByRole('button', { name: 'Mute', exact: true }).disabled).toBe(true);
+
+  identify('9');
+  expect(screen.getByRole('button', { name: 'Mute', exact: true }).disabled).toBe(false);
+  act(() => {
+    localStorage.setItem('silencedUsers', JSON.stringify({ data: [guest] }));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'silencedUsers' }));
+  });
+  expect(screen.getByRole('button', { name: 'Unmute', exact: true }).disabled).toBe(false);
+
+  await open({ id: 9, username: 'fixture_self' });
+  expect(screen.getByRole('button', { name: 'Mute', exact: true }).disabled).toBe(true);
+  expect(kick.getSilenceUser).not.toHaveBeenCalled();
+  expect(kick.getUnsilenceUser).not.toHaveBeenCalled();
 });

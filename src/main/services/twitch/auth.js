@@ -8,12 +8,20 @@ const HOUR = 60 * 60 * 1000;
 const SECURE_LINUX_BACKENDS = new Set(["gnome_libsecret", "kwallet", "kwallet5", "kwallet6"]);
 
 export const TWITCH_SCOPES = Object.freeze(["user:read:chat", "user:write:chat"]);
+// Requested only by the "Moderation actions" opt-in, never by the normal sign-in. `user:read:moderated_channels`
+// (Get Moderated Channels) is shared with ELEVATED_SCOPES; a combined request lists it once.
+export const MODERATION_SCOPES = Object.freeze([
+  "moderator:manage:banned_users",
+  "moderator:manage:chat_messages",
+  "user:read:moderated_channels",
+]);
 
 const authError = (code, status) => Object.assign(new Error(code), { code, status });
 const nonempty = (value) => typeof value === "string" && value.length > 0;
 const userId = (value) => typeof value === "string" && /^[1-9]\d*$/.test(value);
 const hasScopes = (scopes) => Array.isArray(scopes) && TWITCH_SCOPES.every((scope) => scopes.includes(scope));
 const hasElevatedScopes = (scopes) => Array.isArray(scopes) && ELEVATED_SCOPES.every((scope) => scopes.includes(scope));
+const hasModerationScopes = (scopes) => Array.isArray(scopes) && MODERATION_SCOPES.every((scope) => scopes.includes(scope));
 
 function loopbackRedirect(uri) {
   try {
@@ -58,6 +66,7 @@ export function createTwitchAuth({
   platform = process.platform,
   loginTimeoutMs = 5 * 60 * 1000,
   validateIntervalMs = HOUR,
+  validateRetryMs = 30_000,
 }) {
   const redirect = loopbackRedirect(redirectUri);
   const configured = nonempty(clientId) && Boolean(redirect);
@@ -68,6 +77,7 @@ export function createTwitchAuth({
   let attempt = null;
   let error;
   let validationTimer;
+  let retryTimer;
   let checking;
   let refreshing;
   let lastStatus;
@@ -90,6 +100,9 @@ export function createTwitchAuth({
       pending: Boolean(attempt),
       // The user's opt-in to streamer and moderator events, effective only while Twitch has granted every scope for it.
       elevated: !disposed && Boolean(session?.verified && session.elevated && session.elevatedGranted),
+      // The user's opt-in to moderation actions, effective only while Twitch has granted every scope for it.
+      moderation: !disposed && Boolean(session?.verified && session.moderation && session.moderationGranted),
+      moderationGranted: !disposed && Boolean(session?.verified && session.moderationGranted),
       sessionOnly: storageFailed || !secureStorage(),
       ...(error ? { error } : {}),
     };
@@ -116,13 +129,21 @@ export function createTwitchAuth({
     }
   }
 
-  function saveSession({ accessToken, refreshToken, expiresAt, account, elevated }) {
+  function saveSession({ accessToken, refreshToken, expiresAt, account, elevated, moderation }) {
     if (!secureStorage()) {
       eraseSession();
       return;
     }
     try {
-      const secret = JSON.stringify({ clientId, accessToken, refreshToken, expiresAt, account, elevated: elevated === true });
+      const secret = JSON.stringify({
+        clientId,
+        accessToken,
+        refreshToken,
+        expiresAt,
+        account,
+        elevated: elevated === true,
+        moderation: moderation === true,
+      });
       store.set(SESSION_KEY, safeStorage.encryptString(secret).toString("base64"));
       storageFailed = false;
     } catch {
@@ -145,7 +166,7 @@ export function createTwitchAuth({
         userId(saved.account?.id) &&
         nonempty(saved.account.login)
       ) {
-        return { ...saved, elevated: saved.elevated === true, verified: false };
+        return { ...saved, elevated: saved.elevated === true, moderation: saved.moderation === true, verified: false };
       }
     } catch {
       // A stale or unreadable ciphertext must not be used to contact Twitch.
@@ -209,6 +230,7 @@ export function createTwitchAuth({
       target.expiresAt = Date.now() + identity.expires_in * 1000;
     }
     target.elevatedGranted = hasElevatedScopes(identity.scopes);
+    target.moderationGranted = hasModerationScopes(identity.scopes);
     target.verified = true;
     saveSession(target);
   }
@@ -233,6 +255,7 @@ export function createTwitchAuth({
     session = null;
     error = reason;
     clearInterval(validationTimer);
+    clearTimeout(retryTimer);
     eraseSession();
     return token;
   }
@@ -257,7 +280,7 @@ export function createTwitchAuth({
     }
 
     if (disposed) {
-      saveSession({ ...tokens, account: target.account, elevated: target.elevated });
+      saveSession({ ...tokens, account: target.account, elevated: target.elevated, moderation: target.moderation });
       return status();
     }
 
@@ -272,6 +295,7 @@ export function createTwitchAuth({
         Object.assign(target, tokens, { verified: false });
         saveSession(target);
         emit();
+        retryValidation(target);
       }
       throw cause;
     }
@@ -339,13 +363,23 @@ export function createTwitchAuth({
       .catch(() => undefined)
       .finally(() => {
         if (checking?.run === run) checking = undefined;
+        retryValidation(target);
       });
     checking = { target, run };
     return run;
   }
 
+  // An unverified session reads as signed out, so a temporary validation failure must not wait for the hourly check.
+  function retryValidation(target) {
+    clearTimeout(retryTimer);
+    if (session !== target || disposed || target.verified) return;
+    retryTimer = setTimeout(validateSession, validateRetryMs);
+    retryTimer.unref?.();
+  }
+
   function scheduleValidation() {
     clearInterval(validationTimer);
+    clearTimeout(retryTimer);
     validationTimer = setInterval(validateSession, validateIntervalMs);
     validationTimer.unref?.();
   }
@@ -412,12 +446,23 @@ export function createTwitchAuth({
       if (problem) throw authError(problem);
       if (upgradeSession) {
         if (session !== upgradeSession) throw authError("not_signed_in");
-        if (!hasElevatedScopes(identity.scopes)) throw authError("elevated_scope_missing");
+        // A partial grant must not replace a token that still powers the other opt-in.
+        if ((target.upgrade === "elevated" || (upgradeSession.elevated && upgradeSession.elevatedGranted)) &&
+            !hasElevatedScopes(identity.scopes)) {
+          throw authError("elevated_scope_missing");
+        }
+        if ((target.upgrade === "moderation" || (upgradeSession.moderation && upgradeSession.moderationGranted)) &&
+            !hasModerationScopes(identity.scopes)) {
+          throw authError("moderation_scope_missing");
+        }
       }
       if (!finishAttempt(target)) return discard(tokens.accessToken);
       // Same-account re-login shares a grant; only retire the old token for a different account.
       const replaced = session && session.account.id !== identity.user_id ? session.accessToken : undefined;
-      session = { ...tokens, elevated: target.elevated };
+      // An upgrade keeps the other opt-in as it stands now, so turning it off meanwhile is respected.
+      const optedIn = (name) =>
+        upgradeSession ? target.upgrade === name || upgradeSession[name] === true : target[name];
+      session = { ...tokens, elevated: optedIn("elevated"), moderation: optedIn("moderation") };
       updateIdentity(session, identity);
       scheduleValidation();
       emit();
@@ -462,9 +507,10 @@ export function createTwitchAuth({
     void exchange(target, codes[0]);
   }
 
-  // An upgrade re-prompts consent for the signed-in account. A plain login asks for the elevated scopes
-  // while the opt-in is on, so signing in again never silently drops it.
-  async function beginLogin(upgradeSession) {
+  // An upgrade (`"elevated"` or `"moderation"`) re-prompts consent for the signed-in account. Every request asks
+  // for the union of the opt-ins that are on, so enabling one never drops the other, and a plain login keeps
+  // asking for them while they are on.
+  async function beginLogin(upgradeSession, upgrade) {
     if (disposed || attempt) return status();
     if (!configured) {
       error = "not_configured";
@@ -477,7 +523,9 @@ export function createTwitchAuth({
       verifier: randomBytes(64).toString("base64url"),
       used: false,
       upgradeSession,
-      elevated: Boolean(upgradeSession) || session?.elevated === true,
+      upgrade,
+      elevated: upgrade === "elevated" || session?.elevated === true,
+      moderation: upgrade === "moderation" || session?.moderation === true,
     };
     attempt = target;
     error = undefined;
@@ -512,7 +560,13 @@ export function createTwitchAuth({
       client_id: clientId,
       redirect_uri: redirectUri,
       response_type: "code",
-      scope: [...TWITCH_SCOPES, ...(target.elevated ? ELEVATED_SCOPES : [])].join(" "),
+      scope: [
+        ...new Set([
+          ...TWITCH_SCOPES,
+          ...(target.elevated ? ELEVATED_SCOPES : []),
+          ...(target.moderation ? MODERATION_SCOPES : []),
+        ]),
+      ].join(" "),
       state: target.state,
       code_challenge: createHash("sha256").update(target.verifier).digest("base64url"),
       code_challenge_method: "S256",
@@ -528,12 +582,14 @@ export function createTwitchAuth({
 
   const login = () => beginLogin();
 
-  async function setElevated(enabled) {
+  // Turns one opt-in ("elevated" or "moderation") on or off. Turning on opens Twitch's consent page only when
+  // the current token lacks the scopes; turning off never contacts Twitch.
+  async function setOptIn(name, enabled) {
     if (disposed) return status();
     if (enabled !== true) {
-      if (attempt?.upgradeSession) failAttempt(attempt);
-      if (session?.elevated) {
-        session.elevated = false;
+      if (attempt?.upgrade === name) failAttempt(attempt);
+      if (session?.[name]) {
+        session[name] = false;
         saveSession(session);
         emit();
       }
@@ -544,15 +600,20 @@ export function createTwitchAuth({
       emit();
       return status();
     }
-    if (session.elevatedGranted) {
-      session.elevated = true;
+    // A login in flight decides the session's scopes; a flag flipped meanwhile would not match its token.
+    if (attempt) return status();
+    if (session[`${name}Granted`]) {
+      session[name] = true;
       error = undefined;
       saveSession(session);
       emit();
       return status();
     }
-    return beginLogin(session);
+    return beginLogin(session, name);
   }
+
+  const setElevated = (enabled) => setOptIn("elevated", enabled);
+  const setModeration = (enabled) => setOptIn("moderation", enabled);
 
   function cancel() {
     if (attempt) failAttempt(attempt);
@@ -571,7 +632,8 @@ export function createTwitchAuth({
     disposed = true;
     if (attempt) finishAttempt(attempt);
     clearInterval(validationTimer);
+    clearTimeout(retryTimer);
   }
 
-  return { start, login, setElevated, cancel, logout, status, credentials, refresh, dispose };
+  return { start, login, setElevated, setModeration, cancel, logout, status, credentials, refresh, dispose };
 }

@@ -64,29 +64,44 @@ export const test = base.extend({
       HTTPS_PROXY: 'http://127.0.0.1:9',
       NO_PROXY: '127.0.0.1,localhost,::1',
     };
-    const electronApp = await electron.launch({
-      executablePath: ELECTRON,
-      args: [ENTRY, `--user-data-dir=${profile}`, ...display.args],
-      cwd: dir,
-      env,
-      timeout: 60000,
-    });
-    const child = electronApp.process();
-    const log = createWriteStream(path.join(dir, 'app.log'));
-    child.stdout?.pipe(log);
-    child.stderr?.pipe(log);
-    child.once('exit', (code, signal) => log.write(`\n[exit] code=${code} signal=${signal}\n`));
-    let teardown;
-    try {
+    let stopApp;
+    const stop = async () => {
+      const cleanup = stopApp;
+      stopApp = undefined;
+      await cleanup?.();
+    };
+    const launch = async () => {
+      const electronApp = await electron.launch({
+        executablePath: ELECTRON,
+        args: [ENTRY, `--user-data-dir=${profile}`, ...display.args],
+        cwd: dir,
+        env,
+        timeout: 60000,
+      });
+      const child = electronApp.process();
+      const log = createWriteStream(path.join(dir, 'app.log'), { flags: 'a' });
+      child.stdout?.pipe(log);
+      child.stderr?.pipe(log);
+      child.once('exit', (code, signal) => log.write(`\n[exit] code=${code} signal=${signal}\n`));
+      stopApp = async () => {
+        await electronApp.close().catch(() => {});
+        const teardown = await terminateProcessGroup(child);
+        log.end();
+        if (!teardown.groupGone) throw new Error(`app process group still alive after close (signals: ${teardown.signals.join(',') || 'none'})`);
+      };
       const page = await electronApp.firstWindow();
       await showIfHidden(electronApp, 'index.html');
       await page.waitForLoadState('domcontentloaded');
-      await use({ electronApp, page, profile });
+      return { electronApp, page };
+    };
+    const restart = async () => {
+      await stop();
+      return launch();
+    };
+    try {
+      await use({ ...await launch(), profile, restart });
     } finally {
-      await electronApp.close().catch(() => {});
-      teardown = await terminateProcessGroup(child);
-      log.end();
+      await stop();
     }
-    if (!teardown.groupGone) throw new Error(`app process group still alive after close (signals: ${teardown.signals.join(',') || 'none'})`);
   },
 });

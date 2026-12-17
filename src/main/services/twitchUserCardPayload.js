@@ -2,6 +2,8 @@
 // the opener already holds in memory; main never fetches or stores them. Everything is copied field by field, so a
 // row can neither carry extra data into the dialog nor name another platform, room or sender than its session.
 
+import { twitchGifUrl } from "../../../utils/twitchChatGif.js";
+
 const record = (value) => value != null && typeof value === "object" && !Array.isArray(value);
 const text = (value, max, min = 0) => typeof value === "string" && value.length >= min && value.length <= max;
 const count = (value, max) => Number.isSafeInteger(value) && value >= 0 && value <= max;
@@ -40,6 +42,10 @@ function fragment(value) {
   const copy = { type: value.type, text: text(value.text, MAX_TEXT) ? value.text : "" };
   if (record(value.emote) && typeof value.emote.id === "string" && EMOTE_ID.test(value.emote.id)) {
     copy.emote = { id: value.emote.id };
+  }
+  if (value.type === "gif") {
+    const url = twitchGifUrl(value.gif?.url);
+    if (url) copy.gif = { url };
   }
   return copy;
 }
@@ -248,6 +254,9 @@ export function twitchUserCardOpenPayload(value) {
       userStyle: userStyle(value.userStyle),
       emoteSets: emoteSets(value.emoteSets),
       logs,
+      canMute: sender.id !== `twitch:${accountId}`,
+      canModerate: value.canModerate === true && sender.id !== `twitch:${accountId}`,
+      muted: value.muted === true,
       cords,
     },
   };

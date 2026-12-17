@@ -1,8 +1,8 @@
 import "@assets/styles/components/Chat/TwitchMessage.scss";
-import { Fragment, memo, useCallback, useContext, useMemo } from "react";
+import { Fragment, memo, useCallback, useContext, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { useShallow } from "zustand/shallow";
-import { ArrowBendUpLeftIcon, ArrowBendUpRightIcon, CopyIcon, EyeSlashIcon } from "@phosphor-icons/react";
+import { ArrowBendUpLeftIcon, ArrowBendUpRightIcon, ArrowClockwiseIcon, CopyIcon, EyeSlashIcon, PencilSimpleIcon, PushPinIcon } from "@phosphor-icons/react";
 import useChatStore from "../../providers/ChatProvider";
 import useCosmeticsStore from "../../providers/CosmeticsProvider";
 import { isTwitchId, twitchId } from "../../providers/twitchMessages";
@@ -11,11 +11,31 @@ import { getTimestampFormat } from "../../utils/ChatUtils";
 import { stvEmoteIndex, useTwitchStvEmotes } from "../../utils/twitchStvEmotes";
 import { openTwitchReplyThread } from "../../utils/twitchReplyThread";
 import { openTwitchUserCard } from "../../utils/twitchUserCard";
+import { useTwitchModeration } from "../../utils/useTwitchModeration";
+import { TIMEOUT_PRESETS } from "../../utils/timeoutPresets";
 import Emote from "../Cosmetics/Emote";
+import EmoteTooltip from "../Cosmetics/EmoteTooltip";
+import BadgeTooltip from "../Cosmetics/BadgeTooltip";
 import { StvBadges } from "../Cosmetics/Badges";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from "../Shared/ContextMenu";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../Shared/Tooltip";
+import { SentTime } from "./RegularMessage";
+import ModActionsView from "./ModActionsView";
 import TwitchEventMessage from "./TwitchEventMessage";
 import SystemMessage from "./SystemMessage";
 import LinkPreviews from "./LinkPreviews";
+import TwitchChatGif from "./TwitchChatGif";
+import { twitchGifUrl } from "../../../../../utils/twitchChatGif.js";
+import { needsTwitchMessageEdit, twitchFailureReasonText } from "../../utils/twitchSendFailures";
 
 // Twitch rows use native fragments, badges, colors and reply quotes, plus separately resolved 7TV assets.
 
@@ -26,6 +46,8 @@ const URL_PATTERN = /https?:\/\/[^\s<>"']+/gi;
 const TRAILING_PUNCTUATION = /[.,!?;:)\]]+$/;
 const WHITESPACE_SPLIT = /(\s+)/;
 const NO_STV_SETS = [];
+const NO_ITEMS = [];
+const STV_RESOLUTIONS = ["1x", "2x", "4x"];
 const MESSAGE_LABELS = {
   channel_points_highlighted: "Highlighted with channel points",
   channel_points_sub_only: "Sub-only message (channel points)",
@@ -78,6 +100,148 @@ export const isTwitchHighlighted = (message, notifications, ownSenderId) => {
   );
 };
 
+const openUrl = (url) => window.open(url, "_blank");
+const copyText = (text) => navigator.clipboard?.writeText(text);
+
+/**
+ * The right-click menu of a Twitch chat row, as sections of entries (a separator sits between sections). An entry is
+ * `{ id, label, onSelect }`, or `{ id, label, sections }` for a submenu. `actions` holds only the actions that apply to
+ * this row: `copy`, `reply`, `openCard`, `openProfile` and `toggleMute`; an absent one is not offered. `emote` is the
+ * emote under the pointer (`{ type: "stv" | "twitch", id }`) or null.
+ *
+ * Extension point for moderation (pin, delete message, timeout, ban): pass `canModerate` and `moderationItems` (a list of
+ * entries). Its items form their own section between the emote links and the user section, as in the Kick menu, and
+ * appear only when `canModerate` is true.
+ */
+export const twitchMenuSections = ({ actions, emote, muted = false, canModerate = false, moderationItems = NO_ITEMS }) => {
+  const stvLinks = (act) => [
+    [{ id: "page", label: "7TV Link", onSelect: () => act(`https://7tv.app/emotes/${emote.id}`) }],
+    STV_RESOLUTIONS.map((resolution) => ({
+      id: resolution,
+      label: `${resolution} Link`,
+      onSelect: () => act(`https://cdn.7tv.app/emote/${emote.id}/${resolution}.webp`),
+    })),
+  ];
+  const emoteEntries = !emote
+    ? NO_ITEMS
+    : emote.type === "stv"
+      ? [
+          { id: "stv-open", label: "Open Emote Links", sections: stvLinks(openUrl) },
+          { id: "stv-copy", label: "Copy Emote Links", sections: stvLinks(copyText) },
+        ]
+      : [{ id: "twitch-emote", label: "Open Twitch Emote", onSelect: () => openUrl(emoteUrl(emote.id, "3.0")) }];
+
+  return [
+    [
+      actions.copy && { id: "copy", label: "Copy Message", onSelect: actions.copy },
+      actions.reply && { id: "reply", label: "Reply to Message", onSelect: actions.reply },
+    ],
+    emoteEntries,
+    canModerate ? moderationItems : NO_ITEMS,
+    [
+      actions.openCard && { id: "card", label: "Open User Card", onSelect: actions.openCard },
+      actions.openProfile && { id: "profile", label: "View Profile on Twitch", onSelect: actions.openProfile },
+      actions.toggleMute && {
+        id: "mute",
+        label: muted ? "Unmute User" : "Mute User",
+        onSelect: actions.toggleMute,
+      },
+    ],
+  ]
+    .map((entries) => entries.filter(Boolean))
+    .filter((entries) => entries.length);
+};
+
+const MenuSections = ({ sections }) =>
+  sections.map((entries, index) => (
+    <Fragment key={index}>
+      {index > 0 && <ContextMenuSeparator />}
+      {entries.map((entry) =>
+        entry.sections ? (
+          <ContextMenuSub key={entry.id}>
+            <ContextMenuSubTrigger>{entry.label}</ContextMenuSubTrigger>
+            <ContextMenuSubContent>
+              <MenuSections sections={entry.sections} />
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        ) : (
+          <ContextMenuItem key={entry.id} onSelect={entry.onSelect}>
+            {entry.label}
+          </ContextMenuItem>
+        ),
+      )}
+    </Fragment>
+  ));
+
+// Mounted only while the menu is open, so closed rows build no entries.
+const TwitchRowMenu = ({ menu }) => <MenuSections sections={twitchMenuSections(menu)} />;
+
+// The emote under a right-click: 7TV emotes and native Twitch emotes carry their kind and ID on the image.
+const emoteAt = (target) => {
+  const image =
+    target instanceof Element
+      ? (target.closest("img[data-emote-id]") ??
+        target.closest(".chatroomEmote, .chatroomEmoteWrapper, .twitchEmoteWrapper")?.querySelector("img[data-emote-id]"))
+      : null;
+  const { emoteType: type, emoteId: id } = image?.dataset ?? {};
+  return (type === "stv" || type === "twitch") && typeof id === "string" && EMOTE_ID_PATTERN.test(id) ? { type, id } : null;
+};
+
+// Pointer state of a hover card; the card is placed at the pointer.
+const useHoverCard = () => {
+  const [open, setOpen] = useState(false);
+  const [point, setPoint] = useState({ x: null, y: null });
+  const handlers = useMemo(
+    () => ({
+      onMouseEnter: (event) => {
+        setPoint({ x: event.clientX, y: event.clientY });
+        setOpen(true);
+      },
+      onMouseMove: (event) => setPoint({ x: event.clientX, y: event.clientY }),
+      onMouseLeave: () => setOpen(false),
+    }),
+    [],
+  );
+  return { open, point, handlers };
+};
+
+// `tooltip` shows the shared hover card; windows without the chat styles keep a native title.
+const TwitchEmote = memo(({ id, name, tooltip }) => {
+  const hover = useHoverCard();
+  const info = useMemo(() => ({ id, name, platform: "twitch", src: emoteUrl(id, "3.0") }), [id, name]);
+  return (
+    <>
+      {tooltip && <EmoteTooltip type="twitch" showEmoteInfo={hover.open} mousePos={hover.point} emoteInfo={info} />}
+      <span className="twitchEmoteWrapper" {...(tooltip ? hover.handlers : undefined)}>
+        <img
+          className="twitchEmote"
+          src={emoteUrl(id, "1.0")}
+          srcSet={`${emoteUrl(id, "1.0")} 1x, ${emoteUrl(id, "2.0")} 2x, ${emoteUrl(id, "3.0")} 3x`}
+          alt={name}
+          title={tooltip ? undefined : name}
+          data-emote-type="twitch"
+          data-emote-id={id}
+          loading="lazy"
+          draggable={false}
+        />
+      </span>
+    </>
+  );
+});
+TwitchEmote.displayName = "TwitchEmote";
+
+const TwitchBadge = memo(({ url, title, tooltip }) => {
+  const hover = useHoverCard();
+  const info = useMemo(() => ({ src: url, title, platform: "Twitch" }), [url, title]);
+  return (
+    <div className="chatroomBadge" {...(tooltip ? hover.handlers : undefined)}>
+      {tooltip && <BadgeTooltip showBadgeInfo={hover.open} mousePos={hover.point} badgeInfo={info} />}
+      <img className="chatroomBadgeIcon" src={url} alt={title} title={tooltip ? undefined : title} />
+    </div>
+  );
+});
+TwitchBadge.displayName = "TwitchBadge";
+
 const TextWithLinks = ({ text }) => {
   const parts = [];
   let last = 0;
@@ -107,7 +271,7 @@ const TextWithLinks = ({ text }) => {
  * emote, see utils/twitchStvEmotes) turns 7TV emote names in text fragments into emotes. A zero-width 7TV emote
  * overlays the 7TV emote before it, as in Kick rows: whitespace between them keeps the pairing, other content ends it.
  */
-export const TwitchFragments = memo(({ message, stvEmotes = null }) => {
+export const TwitchFragments = memo(({ message, stvEmotes = null, showGifs = true, tooltip = true }) => {
   const fragments =
     Array.isArray(message?.fragments) && message.fragments.length
       ? message.fragments
@@ -133,19 +297,7 @@ export const TwitchFragments = memo(({ message, stvEmotes = null }) => {
 
     const id = fragment?.emote?.id;
     if (fragment?.type === "emote" && typeof id === "string" && EMOTE_ID_PATTERN.test(id)) {
-      pushNode(
-        <span key={`n${index}`} className="twitchEmoteWrapper">
-          <img
-            className="twitchEmote"
-            src={emoteUrl(id, "1.0")}
-            srcSet={`${emoteUrl(id, "1.0")} 1x, ${emoteUrl(id, "2.0")} 2x, ${emoteUrl(id, "3.0")} 3x`}
-            alt={text}
-            title={text}
-            loading="lazy"
-            draggable={false}
-          />
-        </span>,
-      );
+      pushNode(<TwitchEmote key={`n${index}`} id={id} name={text} tooltip={tooltip} />);
       return;
     }
 
@@ -164,6 +316,15 @@ export const TwitchFragments = memo(({ message, stvEmotes = null }) => {
           {text}
         </span>,
       );
+      return;
+    }
+
+    if (fragment?.type === "gif") {
+      const caption = text.trim() || "GIF";
+      const url = showGifs ? twitchGifUrl(fragment.gif?.url) : null;
+      pushNode(url
+        ? <TwitchChatGif key={`${index}:${url}`} url={url} caption={caption} />
+        : <span key={`n${index}`}>{caption}</span>);
       return;
     }
 
@@ -195,18 +356,15 @@ export const TwitchFragments = memo(({ message, stvEmotes = null }) => {
 });
 TwitchFragments.displayName = "TwitchFragments";
 
-export const TwitchBadges = memo(({ badges, badgeMap }) => {
+// The hover card is opt-in: windows that do not load the chat message styles (the user card) show a native title.
+export const TwitchBadges = memo(({ badges, badgeMap, tooltip = false }) => {
   if (!Array.isArray(badges) || !badges.length || !badgeMap) return null;
 
   return badges.map((badge, index) => {
     const url = badgeMap[`${badge?.set_id}/${badge?.id}`];
     if (typeof url !== "string" || !url.startsWith("https://")) return null;
     const title = String(badge.set_id).replace(/[_-]+/g, " ");
-    return (
-      <div className="chatroomBadge" key={`${badge.set_id}/${badge.id}/${index}`}>
-        <img className="chatroomBadgeIcon" src={url} alt={title} title={title} />
-      </div>
-    );
+    return <TwitchBadge key={`${badge.set_id}/${badge.id}/${index}`} url={url} title={title} tooltip={tooltip} />;
   });
 });
 TwitchBadges.displayName = "TwitchBadges";
@@ -256,11 +414,20 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
   const composerId = useContext(ComposerIdentityContext);
   const accountId = useChatStore((state) => state.twitchStatus?.account?.id);
   const muteTwitchUser = useChatStore((state) => state.muteTwitchUser);
+  const unmuteTwitchUser = useChatStore((state) => state.unmuteTwitchUser);
+  const retryTwitchMessage = useChatStore((state) => state.retryTwitchMessage);
+  const [rightClickedEmote, setRightClickedEmote] = useState(null);
+  const menuPoint = useRef([0, 0]);
   const roomStvSets = useTwitchStvEmotes(detached ? undefined : message?.chatroom_id);
   const stvSets = detached ? (Array.isArray(detached.emoteSets) ? detached.emoteSets : NO_STV_SETS) : roomStvSets;
   const stvEmotes = settings?.sevenTV?.emotes === false ? null : stvEmoteIndex(stvSets);
 
   const sender = message?.sender;
+  const muted = useChatStore(
+    (state) => !detached && !!sender?.id && !!state.twitchMutedUsers?.some((user) => twitchId(user.id) === sender.id),
+  );
+  const mayModerate = useChatStore((state) => !detached && type !== "dialog" && state.canModerateTwitch?.(message?.chatroom_id) === true);
+  const moderation = useTwitchModeration(message?.chatroom_id, sender?.id, message?.id);
   const name = sender?.displayName || sender?.username || "";
   const ownSenderId = accountId && !detached ? twitchId(accountId) : null;
   const isOwn = !!ownSenderId && sender?.id === ownSenderId;
@@ -306,6 +473,21 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
     if (sender?.id) muteTwitchUser?.(sender.id);
   }, [muteTwitchUser, sender?.id]);
 
+  const handleUnmute = useCallback(() => {
+    if (sender?.id) unmuteTwitchUser?.(sender.id);
+  }, [unmuteTwitchUser, sender?.id]);
+
+  // An uncertain send may already have landed. Only the originating chat pane can open an editor.
+  const failed = state === "failed" && !detached && !!message?.id;
+  const needsEdit = failed && needsTwitchMessageEdit(message.failureReason);
+  const canRetry = failed && !needsEdit;
+  const handleEdit = () => {
+    window.dispatchEvent(new CustomEvent("twitch:edit", { detail: { message, composerId } }));
+  };
+  const handleRetry = useCallback(() => {
+    void retryTwitchMessage?.(message.chatroom_id, message.id);
+  }, [retryTwitchMessage, message?.chatroom_id, message?.id]);
+
   // The sender's card opens on a plain primary click in the chat itself. A modified or middle click keeps the link's
   // own meaning, and so does every row outside the chat (Mentions, search, the card's own rows).
   const opensCard = !isDialog && !detached && !!accountId && !!sender?.id;
@@ -326,6 +508,71 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
     [message, room, badges, settings],
   );
 
+  // The right-click menu belongs to the chat itself; removed rows have none, as in Kick. A row that is still
+  // sending or did not send offers no reply, card or mute, only what still makes sense.
+  const hasMenu = !isDialog && !detached && !message?.deleted;
+  const sent = !state || state === "sent";
+  const handleOpenCard = useCallback(
+    () => openTwitchUserCard({ message, room, badges, settings, point: menuPoint.current }),
+    [message, room, badges, settings],
+  );
+  const handleOpenProfile = useCallback(() => window.open(profileUrl, "_blank"), [profileUrl]);
+  const handleContextMenu = useCallback((event) => {
+    menuPoint.current = [event.clientX, event.clientY];
+    setRightClickedEmote(emoteAt(event.target));
+  }, []);
+  const canMute = !!accountId && !isOwn && !!sender?.id && sent;
+
+  // Moderating needs the account's right in this room and a sent message from someone else, never the broadcaster.
+  // A message shared in from another channel cannot be deleted from here.
+  const modTarget = mayModerate && sent && !isOwn && !!sender?.id && sender.id !== message?.chatroom_id;
+  const quickModTools = mayModerate && !isOwn && !!sender?.id && sender.id !== message?.chatroom_id && !!settings?.moderation?.quickModTools;
+  const canDelete = modTarget && !!message?.id && !showSource;
+  // As on Kick, a moderator may pin any sent message of this room, their own and the broadcaster's included.
+  const canPin = mayModerate && sent && !!message?.id && !message.deleted && !showSource;
+  const runModeration = moderation.run;
+  const handlePin = useCallback(() => void runModeration("pin"), [runModeration]);
+  const moderationItems = useMemo(
+    () =>
+      [
+        canPin && { id: "pin", label: "Pin Message", onSelect: handlePin },
+        canDelete && { id: "delete", label: "Delete Message", onSelect: () => void runModeration("delete") },
+        modTarget && {
+          id: "timeout",
+          label: "Timeout User",
+          sections: [
+            TIMEOUT_PRESETS.map(({ label, minutes }) => ({
+              id: label,
+              label,
+              onSelect: () => void runModeration("timeout", minutes),
+            })),
+          ],
+        },
+        modTarget && { id: "ban", label: "Ban User", onSelect: () => void runModeration("ban") },
+      ].filter(Boolean),
+    [canPin, handlePin, modTarget, canDelete, runModeration],
+  );
+  const menu = useMemo(
+    () => ({
+      actions: {
+        copy: message?.content ? handleCopy : undefined,
+        reply: canReply ? handleReply : undefined,
+        openCard: opensCard && sent ? handleOpenCard : undefined,
+        openProfile: profileUrl ? handleOpenProfile : undefined,
+        toggleMute: canMute ? (muted ? handleUnmute : handleMute) : undefined,
+      },
+      emote: rightClickedEmote,
+      muted,
+      canModerate: moderationItems.length > 0,
+      moderationItems,
+    }),
+    [
+      message?.content, handleCopy, canReply, handleReply, opensCard, sent, handleOpenCard, profileUrl,
+      handleOpenProfile, canMute, muted, handleUnmute, handleMute, rightClickedEmote, moderationItems,
+    ],
+  );
+
+  const showGifs = settings?.general?.animateEmotes !== false && !message?.deleted;
   if (message?.type === "system") {
     return (
       <div
@@ -333,7 +580,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
         data-message-id={message.id}
         data-platform="twitch">
         {message.notice ? (
-          <TwitchEventMessage message={message} room={room} stvEmotes={stvEmotes} eventVisibility={settings?.chatrooms?.eventVisibility} />
+          <TwitchEventMessage message={message} room={room} stvEmotes={stvEmotes} showGifs={showGifs} eventVisibility={settings?.chatrooms?.eventVisibility} />
         ) : (
           <SystemMessage pending={message.gapPending ?? message.emoteRefreshPending}>{message.content}</SystemMessage>
         )}
@@ -343,7 +590,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
 
   const usernameClass = clsx("chatMessageUsername twitchUsername", paint && "chatMessageUsernamePaint");
   const usernameStyle = paint ? { backgroundImage: paint.backgroundImage, filter: paint.shadows } : color ? { color } : undefined;
-  const usernameNode = profileUrl ? (
+  const rawUsernameNode = profileUrl ? (
     <a
       className={usernameClass}
       href={profileUrl}
@@ -353,13 +600,26 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
       {...(opensCard && {
         onClick: handleUsernameClick,
         "aria-haspopup": "dialog",
-        title: `Recent messages from ${name}`,
       })}>
       <span>{name}</span>
     </a>
   ) : (
     <span className={usernameClass} style={usernameStyle}><span>{name}</span></span>
   );
+  // The exact sent time and its age, as on Kick rows. Rows outside the chat show a timestamp instead.
+  const usernameNode =
+    !isDialog && message?.created_at ? (
+      <TooltipProvider delayDuration={300} disableHoverableContent>
+        <Tooltip>
+          <TooltipTrigger asChild>{rawUsernameNode}</TooltipTrigger>
+          <TooltipContent side="top" sideOffset={5}>
+            <SentTime createdAt={message.created_at} timestampFormat={timestampFormat} />
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    ) : (
+      rawUsernameNode
+    );
 
   const visibility = settings?.chatrooms?.eventVisibility;
   const showRewards = visibility?.rewards !== false;
@@ -373,13 +633,15 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
   const failureText =
     state === "uncertain"
       ? "Twitch did not confirm this message. It may have been sent."
-      : "Twitch could not send this message. You can copy it.";
+      : twitchFailureReasonText(message?.failureReason) ??
+        `Twitch could not send this message. You can ${canRetry ? "retry or copy" : "copy"} it.`;
 
-  return (
+  const row = (
     <div
       className={clsx(
         "chatMessageItem",
         "twitchMessageItem",
+        message?.is_old && "old",
         message?.deleted && "deleted",
         highlighted && "highlighted",
         pointsHighlighted && "twitchPointsHighlighted",
@@ -403,9 +665,17 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
         <span className="chatMessageContainer">
           <div className="chatMessageUser">
             {timestampFormat !== "disabled" && timestamp && <span className="chatMessageTimestamp">{timestamp}</span>}
+            {quickModTools && (
+              <ModActionsView username={name} feedback={moderation.feedback} run={moderation.run} showFeedback={false} />
+            )}
+            {moderation.feedback && (
+              <span className="kickModerationFeedback" role={moderation.feedback.phase === "error" ? "alert" : "status"}>
+                {moderation.feedback.text}
+              </span>
+            )}
 
             <div className="chatMessageBadges">
-              <TwitchBadges badges={message?.badges} badgeMap={badges} />
+              <TwitchBadges badges={message?.badges} badgeMap={badges} tooltip={!isDialog} />
               {badge?.url && <StvBadges badge={badge} />}
             </div>
 
@@ -420,9 +690,9 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
           {messageLabel && <span className="twitchMessageTag">{messageLabel}</span>}
           {cheerBits > 0 && <span className="twitchMessageTag">{`${cheerBits.toLocaleString()} ${cheerBits === 1 ? "Bit" : "Bits"}`}</span>}
           <div className="chatMessageContent">
-            <TwitchFragments message={message} stvEmotes={stvEmotes} />
+            <TwitchFragments message={message} stvEmotes={stvEmotes} showGifs={showGifs} tooltip={!isDialog} />
           </div>
-          {!message?.deleted && (!state || state === "sent") && (
+          {(!state || state === "sent") && (
             <LinkPreviews content={message?.content} mode={settings?.chatrooms?.linkPreviews} />
           )}
           {state === "pending" && (
@@ -436,6 +706,18 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
                 {failureText}
               </span>
               <div className="chatMessageActions">
+                {needsEdit && !isDialog && isOwn && (
+                  <button onClick={handleEdit} className="chatMessageActionButton">
+                    <PencilSimpleIcon weight="fill" size={16} aria-hidden="true" />
+                    <span>Edit message</span>
+                  </button>
+                )}
+                {canRetry && (
+                  <button onClick={handleRetry} className="chatMessageActionButton" aria-label="Retry sending message">
+                    <ArrowClockwiseIcon weight="fill" size={16} aria-hidden="true" />
+                    <span>Retry</span>
+                  </button>
+                )}
                 <button onClick={handleCopy} className="chatMessageActionButton" aria-label="Copy message">
                   <CopyIcon weight="fill" size={16} aria-hidden="true" />
                 </button>
@@ -444,6 +726,11 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
           ) : (
             !isDialog && (
               <div className="chatMessageActions">
+                {canPin && (
+                  <button onClick={handlePin} className="chatMessageActionButton" aria-label="Pin Message">
+                    <PushPinIcon weight="fill" size={16} aria-hidden="true" />
+                  </button>
+                )}
                 {canReply && (
                   <button onClick={handleReply} className="chatMessageActionButton" aria-label={`Reply to ${name}`}>
                     <ArrowBendUpLeftIcon weight="fill" size={16} aria-hidden="true" />
@@ -452,7 +739,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
                 <button onClick={handleCopy} className="chatMessageActionButton" aria-label="Copy Message">
                   <CopyIcon weight="fill" size={16} aria-hidden="true" />
                 </button>
-                {accountId && !isOwn && sender?.id && (
+                {accountId && !isOwn && sender?.id && !message.deleted && (
                   <button
                     onClick={handleMute}
                     className="chatMessageActionButton"
@@ -468,6 +755,18 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
         </span>
       </div>
     </div>
+  );
+
+  if (!hasMenu) return row;
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild onContextMenu={handleContextMenu}>
+        {row}
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <TwitchRowMenu menu={menu} />
+      </ContextMenuContent>
+    </ContextMenu>
   );
 });
 TwitchMessage.displayName = "TwitchMessage";

@@ -3,6 +3,9 @@ import clsx from "clsx";
 import dayjs from "dayjs";
 import EmoteImage from "./EmoteImage";
 
+const PLATFORM_LABELS = { "7tv": "7TV", twitch: "Twitch" };
+
+// `type="twitch"` is a native Twitch emote: `emoteInfo.src` is its image and `emoteInfo.platform` is "twitch".
 const EmoteTooltip = memo(({ showEmoteInfo, mousePos, emoteInfo, type, overlaidEmotes = [] }) => {
   const emoteTooltipRef = useRef(null);
   const [position, setPosition] = useState({ top: 0, left: 0 });
@@ -67,18 +70,31 @@ const EmoteTooltip = memo(({ showEmoteInfo, mousePos, emoteInfo, type, overlaidE
       }}
       className={clsx("tooltipItem", showEmoteInfo && emoteTooltipRef.current ? "emoteTooltip" : "")}>
       <div style={{ position: "relative", display: "flex" }}>
-        <EmoteImage
-          type={type}
-          id={emoteInfo.id}
-          file={emoteInfo.file}
-          className={type === "stv" ? "stvEmote emote " : "kickEmote emote "}
-          width={"100%"}
-          height={64}
-          loading="lazy"
-          fetchpriority="low"
-          decoding="async"
-          onLoad={handleImageLoad}
-        />
+        {type === "twitch" ? (
+          <img
+            className="kickEmote emote"
+            src={emoteInfo.src}
+            alt={emoteInfo.name}
+            width={"100%"}
+            height={64}
+            loading="lazy"
+            decoding="async"
+            onLoad={handleImageLoad}
+          />
+        ) : (
+          <EmoteImage
+            type={type}
+            id={emoteInfo.id}
+            file={emoteInfo.file}
+            className={type === "stv" ? "stvEmote emote " : "kickEmote emote "}
+            width={"100%"}
+            height={64}
+            loading="lazy"
+            fetchpriority="low"
+            decoding="async"
+            onLoad={handleImageLoad}
+          />
+        )}
       </div>
 
       {isImageLoaded && (
@@ -87,7 +103,7 @@ const EmoteTooltip = memo(({ showEmoteInfo, mousePos, emoteInfo, type, overlaidE
             <span>{emoteInfo?.name}</span>
             <p>
               {emoteInfo?.alias && <span>Alias of {emoteInfo.alias}</span>}
-              <span className="emoteTooltipPlatform">{emoteInfo?.platform === "7tv" ? "7TV" : "Kick"}</span>
+              <span className="emoteTooltipPlatform">{PLATFORM_LABELS[emoteInfo?.platform] ?? "Kick"}</span>
             </p>
           </div>
 

@@ -63,6 +63,19 @@
   );
 }
 
+.mentionJumpTarget {
+  position: relative;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    box-shadow: inset 0 0 0 2px var(--cds-focus);
+    pointer-events: none;
+  }
+}
+
 // Keeps the oldest loaded message clear of the overlaid header when scrolled to the top.
 .chatHeaderSpacer {
   height: var(--chat-header-height);

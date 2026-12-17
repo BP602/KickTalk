@@ -1,4 +1,5 @@
 import "@assets/styles/components/ErrorBoundary.scss";
+import { recordRuntimeFailure } from "../telemetry/runtimeFailures";
 import { Component } from "react";
 import { Button, IconButton } from "@carbon/react";
 
@@ -21,7 +22,7 @@ class ErrorBoundary extends Component {
   componentDidCatch(error, errorInfo) {
     this.setState({ error, errorInfo });
     console.error("Error caught by ErrorBoundary:", error, errorInfo);
-    window.app?.telemetry?.recordRuntimeFailure?.('react_render', error?.name)?.catch?.(() => {});
+    recordRuntimeFailure('react_render', error);
   }
 
   handleShowDialog = () => {

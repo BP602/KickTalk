@@ -26,6 +26,7 @@ const Settings = () => {
   const [settingsData, setSettingsData] = useState(null);
   const [liveRooms, setLiveRooms] = useState([]);
   const [kickAccount, setKickAccount] = useState(null);
+  const [kickUnavailable, setKickUnavailable] = useState(false);
   const [appInfo, setAppInfo] = useState(null);
 
   useEffect(() => {
@@ -47,7 +48,10 @@ const Settings = () => {
           ),
         );
       }
-      if (Object.hasOwn(data ?? {}, "userData")) setKickAccount(data.userData);
+      if (Object.hasOwn(data ?? {}, "userData")) {
+        setKickAccount(data.userData);
+        setKickUnavailable(data.kickUnavailable === true);
+      }
       if (JSON.stringify(data?.settings) !== JSON.stringify(settingsData)) {
         setSettingsData(data?.settings);
       }
@@ -75,7 +79,14 @@ const Settings = () => {
 
   const pages = {
     general: <GeneralSection settingsData={settingsData} onChange={changeSetting} />,
-    accounts: <AccountsSection kickAccount={kickAccount} settingsData={settingsData} onChange={changeSetting} />,
+    accounts: (
+      <AccountsSection
+        kickAccount={kickAccount}
+        kickUnavailable={kickUnavailable}
+        settingsData={settingsData}
+        onChange={changeSetting}
+      />
+    ),
     tabs: <TabsSection settingsData={settingsData} onChange={changeSetting} />,
     externalPlayers: <ExternalPlayersSection settingsData={settingsData} onChange={changeSetting} />,
     appearance: <AppearanceSection settingsData={settingsData} onChange={changeSetting} />,

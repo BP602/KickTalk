@@ -1,18 +1,19 @@
-import { memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { MessageParser } from "../../utils/MessageParser";
 import { KickBadges, KickTalkBadges, StvBadges } from "../Cosmetics/Badges";
 import { formatTimeAgo, getTimestampFormat } from "../../utils/ChatUtils";
-import { CopyIcon, ArrowBendUpLeft, PushPinIcon, ArrowClockwiseIcon } from "@phosphor-icons/react";
+import { CopyIcon, ArrowBendUpLeft, PushPinIcon, ArrowClockwiseIcon, EyeSlashIcon } from "@phosphor-icons/react";
 import clsx from "clsx";
 import ModActions from "./ModActions";
 import useChatStore from "../../providers/ChatProvider";
 import { ComposerIdentityContext } from "../Chat/composerIdentity";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../Shared/Tooltip";
 import LinkPreviews from "./LinkPreviews";
+import { useKickMuteAction } from "../../utils/useKickMuteAction";
 
 // Mounted only while the tooltip is open, so nothing ticks for the rest of the list.
 // Uses the chat timestamp setting; when timestamps are hidden it falls back to "h:mm a".
-const SentTime = ({ createdAt, timestampFormat }) => {
+export const SentTime = ({ createdAt, timestampFormat }) => {
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
@@ -25,6 +26,95 @@ const SentTime = ({ createdAt, timestampFormat }) => {
     <p>
       {getTimestampFormat(createdAt, format)} · {formatTimeAgo(createdAt, now)}
     </p>
+  );
+};
+
+// Mounted only for failed optimistic rows. A timed-out send may already be visible in chat, so resending it first
+// needs an explicit confirmation; the parent keys this by tempId + failureCode so any row change drops a pending one.
+const FailedMessageActions = ({ message, chatroomId, onCopy }) => {
+  const [confirming, setConfirming] = useState(false);
+  const sent = useRef(false);
+  const retryRef = useRef(null);
+  const cancelRef = useRef(null);
+  const refocusRetry = useRef(false);
+  const warningId = useId();
+  const uncertain = message.failureCode === "SEND_TIMEOUT";
+
+  useEffect(() => {
+    if (confirming) cancelRef.current?.focus();
+    else if (refocusRetry.current) {
+      refocusRetry.current = false;
+      retryRef.current?.focus();
+    }
+  }, [confirming]);
+
+  const resend = useCallback(
+    (event) => {
+      // The second click of a double click can land on the button that replaced Retry; it is not a confirmation.
+      if (event?.detail > 1) return;
+      // A repeated click, or one after the row stopped being a failed one, must not send again.
+      if (sent.current || !message.isOptimistic || message.state !== "failed" || !message.tempId) return;
+      sent.current = true;
+      useChatStore.getState().retryFailedMessage(chatroomId, message.tempId);
+    },
+    [message.isOptimistic, message.state, message.tempId, chatroomId],
+  );
+
+  const cancel = useCallback(() => {
+    refocusRetry.current = true;
+    setConfirming(false);
+  }, []);
+
+  return (
+    <>
+      {confirming && (
+        <span className="chatMessageRetryConfirm" role="alert" id={warningId}>
+          This message may already be visible. Send again?
+        </span>
+      )}
+      <div className="chatMessageActions">
+        {confirming ? (
+          <>
+            <button onClick={resend} className="chatMessageActionButton" type="button" aria-describedby={warningId}>
+              <span>Send again</span>
+            </button>
+            <button ref={cancelRef} onClick={cancel} className="chatMessageActionButton" type="button">
+              <span>Cancel</span>
+            </button>
+          </>
+        ) : (
+          <button
+            ref={retryRef}
+            onClick={uncertain ? () => setConfirming(true) : resend}
+            className="chatMessageActionButton"
+            aria-label="Retry sending message">
+            <ArrowClockwiseIcon weight="fill" size={16} aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        )}
+        <button onClick={onCopy} className="chatMessageActionButton" aria-label="Copy message">
+          <CopyIcon weight="fill" size={16} aria-hidden="true" />
+        </button>
+      </div>
+    </>
+  );
+};
+
+const KickMessageMute = ({ sender }) => {
+  const { pending, error, run } = useKickMuteAction(sender);
+  return (
+    <>
+      <button
+        type="button"
+        className="chatMessageActionButton"
+        aria-label={pending !== null ? `Muting ${sender.username}…` : `Mute ${sender.username}`}
+        aria-disabled={pending !== null || undefined}
+        title="Mute this user on your Kick account"
+        onClick={() => void run(true)}>
+        <EyeSlashIcon weight="fill" size={16} aria-hidden="true" />
+      </button>
+      {error && <span className="kickModerationFeedback" role="alert">{error}</span>}
+    </>
   );
 };
 
@@ -44,9 +134,16 @@ const RegularMessage = memo(
     userChatroomInfo,
     isSearch = false,
     settings,
+    menuFeedback,
   }) => {
     const getPinMessage = useChatStore((state) => state.getPinMessage);
     const composerId = useContext(ComposerIdentityContext);
+    const cachedKickId = useChatStore((state) => state.currentUser?.id);
+    const liveChat = composerId != null && !type && !isSearch &&
+      (message.type === "message" || message.type === "reply") && !message.deleted &&
+      !message.isOptimistic && !message.state && message.sender?.id != null;
+    const kickId = liveChat ? (cachedKickId ?? window.app.auth?.getKickAccountId?.()) : null;
+    const canMute = kickId != null && String(kickId) !== String(message.sender.id);
 
     const canModerate = useMemo(
       () => userChatroomInfo?.is_broadcaster || userChatroomInfo?.is_moderator || userChatroomInfo?.is_super_admin,
@@ -83,12 +180,6 @@ const RegularMessage = memo(
 
       getPinMessage(chatroomId, data);
     }, [message?.id, message?.chatroom_id, message?.content, message?.sender, chatroomName, getPinMessage, chatroomId]);
-
-    const handleRetryMessage = useCallback(() => {
-      if (message.isOptimistic && message.state === "failed" && message.tempId) {
-        useChatStore.getState().retryFailedMessage(chatroomId, message.tempId);
-      }
-    }, [message.isOptimistic, message.state, message.tempId, chatroomId]);
 
     const usernameStyle = useMemo(() => {
       if (userStyle?.paint) {
@@ -156,6 +247,11 @@ const RegularMessage = memo(
             </span>
           )}
           {shouldShowModActions && <ModActions chatroomName={chatroomName} message={message} />}
+          {menuFeedback?.map(({ phase, text }, index) => (
+            <span key={index} className="kickModerationFeedback" role={phase === "error" ? "alert" : "status"}>
+              {text}
+            </span>
+          ))}
 
           {!isDialog && (
             <div className="chatMessageBadges">
@@ -182,7 +278,7 @@ const RegularMessage = memo(
 
         <div className="chatMessageContent">{messageContent}</div>
 
-        {!message.deleted && <LinkPreviews content={message.content} mode={settings?.chatrooms?.linkPreviews} />}
+        <LinkPreviews content={message.content} mode={settings?.chatrooms?.linkPreviews} />
 
         {message.isOptimistic && message.state === "failed" ? (
           <div className="chatMessageFailure">
@@ -191,15 +287,12 @@ const RegularMessage = memo(
                 ? message.failureReason
                 : "Message could not be sent. You can retry or copy your message."}
             </span>
-            <div className="chatMessageActions">
-              <button onClick={handleRetryMessage} className="chatMessageActionButton" aria-label="Retry sending message">
-                <ArrowClockwiseIcon weight="fill" size={16} aria-hidden="true" />
-                <span>Retry</span>
-              </button>
-              <button onClick={handleCopyMessage} className="chatMessageActionButton" aria-label="Copy message">
-                <CopyIcon weight="fill" size={16} aria-hidden="true" />
-              </button>
-            </div>
+            <FailedMessageActions
+              key={`${message.tempId}:${message.failureCode ?? ""}`}
+              message={message}
+              chatroomId={chatroomId}
+              onCopy={handleCopyMessage}
+            />
           </div>
         ) : (
           <div className="chatMessageActions">
@@ -218,6 +311,8 @@ const RegularMessage = memo(
               <button onClick={handleCopyMessage} className="chatMessageActionButton">
                 <CopyIcon weight="fill" size={16} aria-label="Copy Message" />
               </button>
+
+              {canMute && <KickMessageMute sender={message.sender} />}
           </div>
         )}
       </span>
@@ -233,7 +328,9 @@ const RegularMessage = memo(
       prevProps.donatorBadges === nextProps.donatorBadges &&
       prevProps.subscriberBadges === nextProps.subscriberBadges &&
       prevProps.type === nextProps.type &&
-      prevProps.settings === nextProps.settings
+      prevProps.isSearch === nextProps.isSearch &&
+      prevProps.settings === nextProps.settings &&
+      prevProps.menuFeedback === nextProps.menuFeedback
     );
   },
 );

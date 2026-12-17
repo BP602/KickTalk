@@ -59,8 +59,10 @@ const reportRuntimeEvent = (event) => {
     return Promise.resolve(false);
   }
 };
-const reportRuntimeFailure = (source, errorName) => reportRuntimeEvent({
+// `hmr` comes only from a dev-server renderer (see renderer telemetry/runtimeFailures.js); main validates the numbers.
+const reportRuntimeFailure = (source, errorName, hmr) => reportRuntimeEvent({
   kind: 'failure', source, errorType: runtimeErrorTypes.has(errorName) ? errorName : 'Error',
+  ...(hmr ? { hmrUpdates: hmr.updates, hmrMsSinceUpdate: hmr.msSinceUpdate } : {}),
 });
 
 try {
@@ -69,11 +71,12 @@ try {
   });
 
 // Get Silenced users and save the in local storage
+// Resolves true when the list was saved or there is nothing to fetch, false when it should be retried.
 const saveSilencedUsers = async (sessionCookie, kickSession) => {
   try {
     if (!sessionCookie || !kickSession) {
       console.log("[Silenced Users]: No session tokens available, skipping fetch");
-      return;
+      return true;
     }
 
     const response = await getSilencedUsers(sessionCookie, kickSession);
@@ -81,10 +84,58 @@ const saveSilencedUsers = async (sessionCookie, kickSession) => {
       const silencedUsers = response.data;
       localStorage.setItem("silencedUsers", JSON.stringify(silencedUsers));
       console.log("[Silenced Users]: Successfully loaded and saved to storage");
+      return true;
     }
+    return false;
   } catch (error) {
     console.error("[Silenced Users]: Error fetching silenced users:", error);
+    // A refusal won't change on retry; timeouts, rate limits, 5xx and network errors may.
+    const status = error?.response?.status;
+    return status >= 400 && status < 500 && status !== 408 && status !== 429;
   }
+};
+
+// Backoff for startup loads that fail transiently (e.g. reload right after waking with the network down).
+const LOAD_RETRY_MS = [5_000, 15_000, 30_000, 60_000, 120_000];
+// Runs task() on a backoff and immediately on window `online` until it resolves true.
+const createLoadRetry = (task) => {
+  let timer = null;
+  let attempt = 0;
+  let active = false;
+  let running = false;
+  const stop = () => {
+    active = false;
+    clearTimeout(timer);
+    timer = null;
+    if (typeof window !== "undefined") window.removeEventListener?.("online", run);
+  };
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(run, LOAD_RETRY_MS[Math.min(attempt++, LOAD_RETRY_MS.length - 1)]);
+  };
+  async function run() {
+    if (!active || running) return;
+    running = true;
+    clearTimeout(timer);
+    let done = false;
+    try {
+      done = await task();
+    } catch (error) {
+      console.error("[Preload]: Retry failed:", error);
+    }
+    running = false;
+    if (!active) return;
+    if (done) stop();
+    else arm();
+  }
+  return {
+    start() {
+      if (active) return;
+      active = true;
+      if (typeof window !== "undefined") window.addEventListener?.("online", run);
+      arm();
+    },
+  };
 };
 const retrieveToken = (token_name) => {
   return authStore.get(token_name);
@@ -94,9 +145,37 @@ const authSession = {
   token: retrieveToken("SESSION_TOKEN"),
   session: retrieveToken("KICK_SESSION"),
 };
+let kickAccountId = null;
+const kickAccountIdListeners = new Set();
+// 'valid' | 'unavailable' (transient, retried) | 'definitive' (no tokens, no identity, 401/403)
+let validationOutcome = "definitive";
+// Kick user id whose 7TV profile still needs fetching, or null.
+let pendingStvUserId = null;
+
+// Resolves true when the 7TV profile was stored or absent, false when it failed and should be retried.
+const loadStvProfile = async (kickUserId) => {
+  try {
+    const stvData = await getUserStvProfile(kickUserId);
+    console.log("[Session Validation]: STV Data:", stvData);
+    // getUserStvProfile resolves undefined when the request failed and null when there is no 7TV account.
+    if (stvData === undefined) return false;
+    const personalEmoteSets = stvData?.emoteSets?.filter((set) => set.type === "personal");
+    if (stvData) {
+      localStorage.setItem("stvId", stvData.user_id);
+      localStorage.setItem("stvPersonalEmoteSets", JSON.stringify(personalEmoteSets));
+      console.log("[Session Validation]: Updated stvId and stvPersonalEmoteSets");
+    }
+    return true;
+  } catch (stvError) {
+    console.warn("[Session Validation]: Failed to get STV ID:", stvError);
+    return false;
+  }
+};
 
 // Validate Session Token by Fetching User Data
 const validateSessionToken = async () => {
+  kickAccountId = null;
+  validationOutcome = "definitive";
   if (!authSession.token || !authSession.session) {
     console.log("[Session Validation]: No session tokens available");
     authStore.clear();
@@ -129,26 +208,20 @@ const validateSessionToken = async () => {
       }
     }
 
-    // Get STV ID with error handling
-    try {
-      const stvData = await getUserStvProfile(data.id);
-      console.log("[Session Validation]: STV Data:", stvData);
-      const personalEmoteSets = stvData?.emoteSets?.filter((set) => set.type === "personal");
-      if (stvData) {
-        localStorage.setItem("stvId", stvData.user_id);
-        localStorage.setItem("stvPersonalEmoteSets", JSON.stringify(personalEmoteSets));
-        console.log("[Session Validation]: Updated stvId and stvPersonalEmoteSets");
-      }
-    } catch (stvError) {
-      console.warn("[Session Validation]: Failed to get STV ID:", stvError);
-    }
+    pendingStvUserId = (await loadStvProfile(data.id)) ? null : data.id;
 
+    kickAccountId = String(data.id);
+    validationOutcome = "valid";
+    kickAccountIdListeners.forEach((listener) => {
+      try { listener(kickAccountId); } catch (e) { console.error("[Session Validation]: Listener threw:", e); }
+    });
     console.log("[Session Validation]: Session validated successfully");
     void reportRuntimeEvent({ kind: 'auth', outcome: 'valid' });
     return true;
   } catch (error) {
     console.error("Error validating session token:", error);
     const status = error?.response?.status;
+    if (status !== 401 && status !== 403) validationOutcome = "unavailable";
     const failureType = Number.isInteger(status) && status >= 100 && status <= 599
       ? 'http_error' : ['ETIMEDOUT', 'ECONNABORTED'].includes(error?.code) ? 'timeout' : 'request_failed';
     void reportRuntimeEvent({
@@ -173,6 +246,7 @@ const tokenManager = {
   },
 
   clearTokens() {
+    kickAccountId = null;
     authStore.delete("SESSION_TOKEN");
     authStore.delete("KICK_SESSION");
   },
@@ -284,11 +358,32 @@ const initializePreload = async () => {
 
     // Validate session
     const isValidSession = await validateSessionToken();
+    let silencedPending = false;
 
     if (isValidSession) {
-      await saveSilencedUsers(authSession.token, authSession.session);
+      // The windows share the mute list. Opening a dialog must not overwrite live changes with a new fetch.
+      if (isMainDocument()) silencedPending = !(await saveSilencedUsers(authSession.token, authSession.session));
     } else {
       console.log("[Preload]: Session invalid, skipping user-specific data");
+    }
+
+    // Retry transient failures without delaying readiness; definitive outcomes (401/403, no tokens) never retry.
+    if (validationOutcome === "unavailable" || pendingStvUserId !== null || silencedPending) {
+      createLoadRetry(async () => {
+        let revalidated = false;
+        if (validationOutcome === "unavailable") {
+          await validateSessionToken();
+          if (validationOutcome === "unavailable") return false;
+          if (validationOutcome !== "valid") return true;
+          revalidated = true;
+          if (isMainDocument()) silencedPending = true;
+        }
+        if (!revalidated && pendingStvUserId !== null && (await loadStvProfile(pendingStvUserId))) pendingStvUserId = null;
+        if (silencedPending && isMainDocument()) {
+          silencedPending = !(await saveSilencedUsers(authSession.token, authSession.session));
+        }
+        return pendingStvUserId === null && !silencedPending;
+      }).start();
     }
 
     // Sync settings from main store into localStorage for renderer-only modules
@@ -439,9 +534,28 @@ if (process.contextIsolated) {
           ipcRenderer.on("userDialog:data", handler);
           return () => ipcRenderer.removeListener("userDialog:data", handler);
         },
-        // Opener of a Twitch card: replaces the card's rows, ends the card, and learns when the card is gone. Main
-        // accepts all three only for the session ID it returned `true` for.
-        update: (sessionId, logs) => ipcRenderer.send("userDialog:update", { sessionId, logs }),
+        // Opener of a Twitch card: updates rows or local mute state, scoped to the current card session.
+        update: (sessionId, logs, muted) => ipcRenderer.send("userDialog:update", { sessionId, logs, muted }),
+        onTwitchMuteRequest: (callback) => {
+          const handler = (_, request) => callback(request);
+          ipcRenderer.on("userDialog:twitchMuteRequest", handler);
+          return () => ipcRenderer.removeListener("userDialog:twitchMuteRequest", handler);
+        },
+        twitchMuteResult: (sessionId, requestId, ok) =>
+          ipcRenderer.send("userDialog:twitchMuteResult", { sessionId, requestId, ok }),
+        // Opener of a Twitch card: the dialog asked to time out, ban or unban the sender; answer `{ ok, reason? }`.
+        onTwitchModerateRequest: (callback) => {
+          const handler = (_, request) => callback(request);
+          ipcRenderer.on("userDialog:twitchModerateRequest", handler);
+          return () => ipcRenderer.removeListener("userDialog:twitchModerateRequest", handler);
+        },
+        twitchModerateResult: (sessionId, requestId, result) =>
+          ipcRenderer.send("userDialog:twitchModerateResult", { sessionId, requestId, ok: result.ok === true, reason: result.reason }),
+        // Dialog: time out (`duration` in seconds), ban or unban the active card's sender, never an arbitrary user.
+        twitchModerate: (sessionId, { action, duration, reason }) =>
+          ipcRenderer.invoke("userDialog:twitchModerate", { sessionId, action, duration, reason }),
+        // Dialog: set the local mute for the active card's sender, never an arbitrary user.
+        setTwitchMuted: (sessionId, muted) => ipcRenderer.invoke("userDialog:setTwitchMuted", { sessionId, muted }),
         invalidate: (sessionId) => ipcRenderer.send("userDialog:invalidate", { sessionId }),
         onClosed: (callback) => {
           const handler = (_, sessionId) => callback(sessionId);
@@ -459,6 +573,14 @@ if (process.contextIsolated) {
       chattersDialog: {
         open: (data) => ipcRenderer.invoke("chattersDialog:open", { data }),
         close: () => ipcRenderer.invoke("chattersDialog:close"),
+        // Dialog: asks the opener to show the Twitch card for a listed sender of this session's room.
+        openTwitchUser: (sessionId, userId) => ipcRenderer.send("chattersDialog:openTwitchUser", { sessionId, userId }),
+        // Opener: called with { sessionId, userId } when the dialog asks for a Twitch card.
+        onTwitchUser: (callback) => {
+          const handler = (_, request) => callback(request);
+          ipcRenderer.on("chattersDialog:twitchUser", handler);
+          return () => ipcRenderer.removeListener("chattersDialog:twitchUser", handler);
+        },
         onData: (callback) => {
           const handler = (_, data) => callback(data);
 
@@ -588,6 +710,18 @@ if (process.contextIsolated) {
           ipcRenderer.on("replyThreadDialog:data", handler);
           return () => ipcRenderer.removeListener("replyThreadDialog:data", handler);
         },
+        // Kick dialog: compose for the session from onData. Resolves on confirmation, rejection or uncertainty,
+        // not API acceptance: { ok: true } or { ok: false, code }.
+        kickSend: (sessionId, text) => ipcRenderer.invoke("replyThreadDialog:kick-send", { sessionId, text }),
+        // Main chat window: receives { sessionId, requestId, chatroomId, accountId, metadata, text } and returns
+        // an outcome for that session and request. The subscription returns an unsubscribe.
+        onKickSendRequest: (callback) => {
+          const handler = (_, request) => callback(request);
+          ipcRenderer.on("replyThreadDialog:kick-send-request", handler);
+          return () => ipcRenderer.removeListener("replyThreadDialog:kick-send-request", handler);
+        },
+        kickSendResult: (sessionId, requestId, result) =>
+          ipcRenderer.send("replyThreadDialog:kick-send-result", { sessionId, requestId, result }),
         // Opener of a Twitch thread: replaces the thread's rows, ends the thread, learns when its window is gone, and
         // answers the replies the window sends through main. Main accepts these only for the session ID it returned
         // `true` for.
@@ -669,13 +803,17 @@ if (process.contextIsolated) {
         sendReply: (channelId, message, metadata = {}) =>
           sendChatWithAuth((token, session) => sendReplyToChannel(channelId, message, metadata, token, session)),
         getSilencedUsers: () => withAuth((token, session) => getSilencedUsers(token, session)),
+        // null means signed out (no saved session, or Kick refused it); any other failure throws so the
+        // caller keeps the account and retries instead of showing a signed-out state.
         getSelfInfo: async () => {
           try {
             const response = await withAuth(getSelfInfo);
             return response?.data || null;
           } catch (error) {
+            const status = error?.response?.status;
+            if (status === 401 || status === 403) return null;
             console.error("Error fetching user data:", error);
-            return null;
+            throw new Error("Kick profile unavailable");
           }
         },
         getEmotes: (chatroomName) => getKickEmotes(chatroomName),
@@ -776,15 +914,20 @@ if (process.contextIsolated) {
         isValidToken: () => tokenManager.isValidToken(),
         clearTokens: () => tokenManager.clearTokens(),
         getToken: () => tokenManager.getToken(),
+        // Public account identity for self-action guards, not the credentials used for mutations.
+        getKickAccountId: () => kickAccountId,
+        // Calls back with the account id once a retried session validation succeeds; returns an unsubscribe.
+        onKickAccountId: (callback) => {
+          if (typeof callback !== "function") return () => {};
+          kickAccountIdListeners.add(callback);
+          return () => kickAccountIdListeners.delete(callback);
+        },
       },
 
       // Telemetry utilities
       telemetry: {
         recordSendOutcome: (payload) =>
           ipcRenderer.invoke("telemetry:recordSendOutcome", payload),
-        // The reply-thread document reports confirmation timeouts without a renderer tracer.
-        recordDetachedReplyTimeout: ({ chatroomId, apiOutcome } = {}) =>
-          ipcRenderer.invoke("telemetry:detached-reply-timeout", { chatroomId, apiOutcome }),
         // Fixed failure categories; current consent is enforced in main, not inferred from renderer SDK state.
         recordRuntimeFailure: reportRuntimeFailure,
         recordTransportEvent: ({ transport, state, attempt, delayMs, code, reason } = {}) =>

@@ -88,6 +88,46 @@ describe("recent-messages IRC conversion", () => {
     ]);
   });
 
+  it("keeps native GIF fragments ordered with emotes, mentions and Unicode text", () => {
+    const url = "https://media4.giphy.com/media/abc123/giphy.gif";
+    const emote = (id, text) => ({ type: "emote", text, emote: { id, emote_set_id: "", owner_id: "", format: ["static"] } });
+    const { event } = convert(
+      privmsg(`emotes=25:7-11;gifs=13-17|g1|${url}`, "😀 @Bob Kappa dance"),
+    );
+    expect(event.message.fragments).toEqual([
+      { type: "text", text: "😀 " },
+      { type: "mention", text: "@Bob", mention: { user_id: "", user_login: "bob", user_name: "Bob" } },
+      { type: "text", text: " " },
+      emote("25", "Kappa"),
+      { type: "text", text: " " },
+      { type: "gif", text: "dance", gif: { id: "g1", url } },
+    ]);
+  });
+
+  it("leaves captions as text for unsafe, malformed or overlapping GIFs without losing valid neighbours", () => {
+    const url = "https://media4.giphy.com/media/abc123/giphy.gif";
+    const text = "😀 Kappa good bad";
+    const gifs = [
+      `0-1|bad|https://evil.example/giphy.gif`,
+      `2-6|overlap|${url}`,
+      `8-11|ok|${url}`,
+      `13-99|range|${url}`,
+      `x-y|nan|${url}`,
+      `13-16|no-url`,
+    ].join(",");
+    const { event } = convert(privmsg(`emotes=25:2-6;gifs=${gifs}`, text));
+    expect(event.message.fragments).toEqual([
+      { type: "text", text: "😀 " },
+      { type: "emote", text: "Kappa", emote: { id: "25", emote_set_id: "", owner_id: "", format: ["static"] } },
+      { type: "text", text: " " },
+      { type: "gif", text: "good", gif: { id: "ok", url } },
+      { type: "text", text: " bad" },
+    ]);
+    expect(convert(privmsg("gifs=garbage", "hi there")).event.message.fragments).toEqual([
+      { type: "text", text: "hi there" },
+    ]);
+  });
+
   it("unescapes tag values and maps replies and shared-chat sources", () => {
     const line = privmsg(
       String.raw`reply-parent-msg-id=parent-1;reply-parent-user-id=14;reply-parent-user-login=bob;reply-parent-display-name=B\so\:b;reply-parent-msg-body=hello\sworld\:\\done\;source-room-id=99;source-id=src-1`,

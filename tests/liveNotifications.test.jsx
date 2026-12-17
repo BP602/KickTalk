@@ -144,7 +144,9 @@ describe('going live', () => {
     await receive('LivestreamUpdated', livestream(1003, { session_title: 'new title' }));
     expect(shown()).toEqual([]);
 
-    useChatStore.setState({ chatrooms: [{ id: 42, username: 'streamer', isStreamerLive: true }] });
+    useChatStore.setState({
+      chatrooms: [{ id: 42, username: 'streamer', isStreamerLive: true, streamerData: { livestream: { id: 1000 } } }],
+    });
     await receive('StreamerIsLive', livestream(1004));
     expect(shown()).toEqual([]);
   });
@@ -158,6 +160,20 @@ describe('going live', () => {
     await receive('StopStreamBroadcast', livestream(1005));
     await receive('StreamerIsLive', livestream(1006));
     expect(shown().map((payload) => payload.streamTitle)).toEqual(['title 1005', 'title 1006']);
+  });
+
+  // Kick publishes each go-live twice on the channel: one copy without the broadcast id, then the full one,
+  // in either order (observed 0.1-1.4 s apart).
+  it.each([
+    ['without the broadcast id first', [false, true]],
+    ['with the broadcast id first', [true, false]],
+  ])('announces once when Kick sends the go-live copy %s', async (_name, order) => {
+    const full = livestream(1011, { channel_id: 7, source: null });
+    const { id: _id, ...anonymous } = full;
+    for (const identified of order) await receive('StreamerIsLive', identified ? full : anonymous);
+
+    expect(shown()).toEqual([{ chatroomId: '42', streamerName: 'Streamer', streamTitle: 'title 1011' }]);
+    expect(useChatStore.getState().chatrooms[0].streamerData.livestream.id).toBe(1011);
   });
 
   it('announces a going-live that only arrives as LivestreamUpdated', async () => {

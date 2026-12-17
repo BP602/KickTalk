@@ -164,6 +164,19 @@ describe('runtime telemetry', () => {
     expect(JSON.stringify(exporter.getFinishedSpans().map(span => span.attributes))).not.toContain('secret');
   });
 
+  it('tags runtime failures with Vite hot-update context only for valid counts', () => {
+    telemetry.recordFailure({ source: 'renderer_exception', errorType: 'ReferenceError', hmrUpdates: 3, hmrMsSinceUpdate: 1200 });
+    for (const [hmrUpdates, hmrMsSinceUpdate] of [[0, 5], [2, -1], ['2', 5], [2, 1.5], [2, undefined], [undefined, 5]]) {
+      telemetry.recordFailure({ source: 'renderer_exception', errorType: 'TypeError', hmrUpdates, hmrMsSinceUpdate });
+    }
+    const [tagged, ...untagged] = spans('app.runtime.failure');
+    expect(tagged.attributes).toMatchObject({ 'dev.hmr.updates': 3, 'dev.hmr.ms_since_update': 1200 });
+    expect(untagged).toHaveLength(6);
+    for (const span of untagged) {
+      expect(Object.keys(span.attributes).filter((key) => key.startsWith('dev.hmr.'))).toEqual([]);
+    }
+  });
+
   it('stops new boundary/transport/native diagnostics on opt-out without losing native power state', () => {
     enabled = false;
     powerMonitor.emit('suspend');

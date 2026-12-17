@@ -11,12 +11,10 @@ import EmoteImage from "../Cosmetics/EmoteImage";
 import { observedTwitchChatters } from "../Dialogs/chatterSections";
 import ChatModeIndicator from "./Input/ChatModeIndicator";
 import { getTwitchChatModes } from "./Input/chatModes";
+import { twitchSendFailureText } from "../../utils/twitchSendFailures";
+import { COUNTER_FROM, MAX_MESSAGE_LENGTH as MAX_LENGTH, countCodePoints } from "../../utils/messageLimit";
 
-const MAX_LENGTH = 500;
-// The counter only appears once the limit is near, so it does not add noise to normal messages.
-const COUNTER_FROM = 450;
 const SHARED_CHAT_NOTICE = "Twitch Shared Chat may show your message in other Twitch channels in the session.";
-const SEND_FAILED = "Twitch could not send your message.";
 const TOO_LONG = "This emote would exceed Twitch’s 500 character limit.";
 // `:name` suggests emotes and `@name` suggests chatters, for the word that ends at the caret.
 const TRIGGER = /(?:^|\s)([:@])(\S*)$/;
@@ -42,16 +40,6 @@ function stopBrowsing(id) {
   if (!history) return;
   history.index = undefined;
   history.stash = "";
-}
-
-// Twitch counts Unicode code points; the textarea's native maxLength counts UTF-16 code units.
-function countCodePoints(text) {
-  let length = 0;
-  for (let i = 0; i < text.length; i++) {
-    length++;
-    if (text.codePointAt(i) > 0xffff) i++;
-  }
-  return length;
 }
 
 // Exact names first, then prefixes, then any other match, each alphabetically.
@@ -267,6 +255,10 @@ export default function TwitchInput({
   autoFocus,
   reply,
   onClearReply,
+  onDraftChange,
+  edit,
+  onFinishEdit,
+  sameReply,
   leading,
   placeholder: defaultPlaceholder = "Send a message...",
 }) {
@@ -274,9 +266,19 @@ export default function TwitchInput({
   const accountId = useChatStore((state) => state.twitchStatus?.account?.id);
   const configured = useChatStore((state) => state.twitchStatus?.configured);
   const chatSettings = useChatStore((state) => showInfoBar ? state.twitchChatSettings[id] : null);
-  const draft = useChatStore((state) => state.draftMessages.get(id) ?? "");
-  const saveDraft = useChatStore((state) => state.saveDraftMessage);
+  // The keyed edit session never writes over the room draft, including a draft in another pane.
+  const [correction, setCorrection] = useState(edit?.content);
+  const roomDraft = useChatStore((state) => state.draftMessages.get(id) ?? "");
+  const saveRoomDraft = useChatStore((state) => state.saveDraftMessage);
+  const draft = edit ? correction : roomDraft;
+  const saveDraft = (value) => edit ? setCorrection(value) : saveRoomDraft(id, value);
+  const missingParent = edit?.reply && !reply;
   const draftLength = useMemo(() => countCodePoints(draft), [draft]);
+  // Typed, recalled, completed and emote edits all land in `draft`; only a change of emptiness reaches the parent.
+  const hasDraft = draft !== "";
+  useEffect(() => {
+    onDraftChange?.(hasDraft);
+  }, [hasDraft, onDraftChange]);
   const tooLong = draftLength > MAX_LENGTH;
   const textarea = useRef(null);
   const drawer = useRef(null);
@@ -382,7 +384,7 @@ export default function TwitchInput({
     const field = textarea.current;
     if (field?.value === value) field.setSelectionRange(caret, caret);
     else pendingCaret.current = { value, caret };
-    saveDraft(id, value);
+    saveDraft(value);
     return true;
   };
 
@@ -393,26 +395,39 @@ export default function TwitchInput({
       !accountId ||
       store.twitchStatus?.account?.id !== accountId ||
       sending.current ||
-      store.draftMessages.get(id) !== draft ||
+      (!edit && store.draftMessages.get(id) !== draft) ||
+      missingParent ||
       tooLong ||
       !draft.trim()
     )
       return;
 
+    if (edit && !store.messages[id]?.some((row) => row.id === edit.id && row.state === "failed")) {
+      setError("This failed message is no longer available. Copy your changes before closing the editor.");
+      return;
+    }
+    if (edit && draft.trim() === edit.content.trim()) {
+      setError("Change the message before sending it again.");
+      return;
+    }
+
     sending.current = true;
     setPending(true);
     setError(null);
     let sameSession = true;
-    let unchanged = true;
+    const original = edit?.content ?? draft;
+    let unchanged = !edit || (sameReply && store.draftMessages.get(id) === original);
     const unsubscribe = useChatStore.subscribe((state, previous) => {
       sameSession &&=
         state.twitchStatus?.account?.id === accountId &&
         (state.chatrooms === previous.chatrooms || state.chatrooms.some((room) => room.id === id));
-      unchanged &&= state.draftMessages.get(id) === draft;
+      unchanged &&= state.draftMessages.get(id) === original;
     });
 
     try {
-      const result = await store.sendTwitch(id, draft, reply);
+      const result = edit
+        ? await store.sendTwitch(id, draft, reply, edit.id)
+        : await store.sendTwitch(id, draft, reply);
       if (!sameSession) return;
       if (result.ok) {
         const history = historyFor(id);
@@ -422,17 +437,17 @@ export default function TwitchInput({
         }
         history.index = undefined;
         history.stash = "";
+        if (mounted.current && reply && (!edit || unchanged)) onClearReply();
         if (unchanged) store.clearDraftMessage(id);
-        if (mounted.current && reply) onClearReply();
+        if (mounted.current && edit) onFinishEdit();
+      } else if (mounted.current && edit && !useChatStore.getState().messages[id]?.some((row) => row.id === edit.id)) {
+        // The replacement now has its own recovery action (or is uncertain and must not be retried).
+        onFinishEdit();
       } else if (mounted.current) {
-        setError(
-          result.uncertain
-            ? "Twitch delivery is uncertain. Check chat before sending again."
-            : result.reason || SEND_FAILED,
-        );
+        setError(twitchSendFailureText(result));
       }
     } catch {
-      if (mounted.current && sameSession) setError(SEND_FAILED);
+      if (mounted.current && sameSession) setError(twitchSendFailureText(null));
     } finally {
       unsubscribe();
       sending.current = false;
@@ -563,30 +578,34 @@ export default function TwitchInput({
   return (
     <form className={clsx("chatInputWrapper", "twitchInput")} aria-busy={pending} onSubmit={submit}>
       <div className="chatInputInfoBar">
-        {reply && (
+        {(edit || reply) && (
           <div className="replyInputContainer show">
             <div className="replyInputBoxHead">
               <span>
-                Replying to <b>@{reply.sender.username}</b>
+                {edit ? "Editing message" : "Replying"}
+                {reply && <> to <b>@{reply.sender.username}</b></>}
               </span>
               <IconButton
                 kind="ghost"
                 size="sm"
-                label="Cancel reply"
+                label={edit ? "Cancel edit" : "Cancel reply"}
+                disabled={Boolean(edit && pending)}
                 align="top-end"
                 className="replyInputCloseButton"
-                onClick={onClearReply}>
+                onClick={edit ? onFinishEdit : onClearReply}>
                 <XIcon size={16} weight="bold" aria-hidden="true" />
               </IconButton>
             </div>
-            <div className="replyInputBoxContent">
-              <span>{reply.content}</span>
-            </div>
+            {reply && (
+              <div className="replyInputBoxContent">
+                <span>{reply.content}</span>
+              </div>
+            )}
           </div>
         )}
-        {error && (
+        {(error || missingParent) && (
           <div className="chatInfoBar twitchInputError" role="alert">
-            <span>{error}</span>
+            <span>{missingParent ? twitchSendFailureText({ reason: "reply_unavailable" }) : error}</span>
           </div>
         )}
       </div>
@@ -612,7 +631,7 @@ export default function TwitchInput({
             title={SHARED_CHAT_NOTICE}
             placeholder={placeholder}
             autoFocus={Boolean(autoFocus && accountId)}
-            disabled={!accountId}
+            disabled={!accountId || Boolean(edit && pending)}
             enterKeyHint="send"
             rows={1}
             spellCheck={false}
@@ -621,7 +640,7 @@ export default function TwitchInput({
             onChange={(event) => {
               stopBrowsing(id);
               tabCycle.current = null;
-              saveDraft(id, event.target.value);
+              saveDraft(event.target.value);
               setError(null);
               readSelection(event.target);
             }}
@@ -634,7 +653,7 @@ export default function TwitchInput({
           {chatSettings && <ChatModeIndicator modes={getTwitchChatModes(chatSettings)} />}
           {draftLength >= COUNTER_FROM && (
             <span
-              className={clsx("twitchInputCounter", tooLong && "over")}
+              className={clsx("chatInputCounter", tooLong && "over")}
               aria-label={`${draftLength} of ${MAX_LENGTH} characters`}>
               {draftLength}/{MAX_LENGTH}
             </span>

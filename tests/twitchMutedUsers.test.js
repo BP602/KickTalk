@@ -195,7 +195,7 @@ describe("Twitch muted users in main", () => {
     expect((await h.list()).users).toEqual([]);
   });
 
-  it("drops the list when the chat window goes away or reloads", async () => {
+  it("drops the relayed list until the chat window publishes again", async () => {
     const h = fixture();
     await h.publish([AMY]);
     const waiting = h.unmute("10");
@@ -252,7 +252,7 @@ describe("Twitch muted users in the chat window", () => {
     vi.unstubAllGlobals();
   });
 
-  async function boot({ account = ACCOUNT } = {}) {
+  async function boot({ account = ACCOUNT, profile = new Map() } = {}) {
     const statuses = new Set();
     const events = new Set();
     const unmuteRequests = new Set();
@@ -270,7 +270,14 @@ describe("Twitch muted users in the chat window", () => {
       send: vi.fn(async () => ({ ok: false, reason: "forbidden" })),
       history: vi.fn(async () => ({ ok: false, reason: "disabled" })),
     };
-    vi.stubGlobal("window", { app: { twitch: bridge } });
+    vi.stubGlobal("window", {
+      app: { twitch: bridge },
+      localStorage: {
+        getItem: (key) => profile.get(key) ?? null,
+        setItem: (key, value) => profile.set(key, value),
+        removeItem: (key) => profile.delete(key),
+      },
+    });
     const store = createStore((set, get) => ({
       chatrooms: [ROOM],
       pairs: [],
@@ -282,7 +289,8 @@ describe("Twitch muted users in the chat window", () => {
       splitPaneChatrooms: [],
       ...createTwitchSlice(set, get),
     }));
-    cleanups.push(startTwitch(store));
+    const stop = startTwitch(store);
+    cleanups.push(stop);
     await settle();
     const chat = (id, text, author, timestamp) =>
       events.forEach((callback) =>
@@ -296,6 +304,7 @@ describe("Twitch muted users in the chat window", () => {
       );
     return {
       bridge,
+      stop,
       get: store.getState,
       chat,
       rows: () => (store.getState().messages[ROOM.id] || []).map((row) => row.id),
@@ -364,20 +373,57 @@ describe("Twitch muted users in the chat window", () => {
     expect(h.rows()).toEqual(["from-bob", "after"]);
   });
 
-  it("starts from no mutes for every account and reports the empty list again", async () => {
+  it("keeps mutes private to their own account, including across sign-out", async () => {
     const h = await boot();
     h.chat("a1", "hello", ALICE, T1);
     h.get().muteTwitchUser("twitch:13");
     h.bridge.publishMuted.mockClear();
 
     h.login(null);
+    expect(h.get().twitchMutedUsers).toEqual([]);
     expect(h.bridge.publishMuted).not.toHaveBeenCalled();
-    h.login({ id: "8", login: "other" });
+    h.login(OTHER_ACCOUNT);
     expect(h.bridge.publishMuted.mock.calls).toEqual([[{ accountId: "8", users: [] }]]);
 
     h.chat("a2", "visible to the new account", ALICE, T2);
     expect(h.rows()).toEqual(["a2"]);
+    h.login(ACCOUNT);
+    h.chat("a3", "hidden from the original account", ALICE, T3);
+    expect(h.rows()).toEqual([]);
+    expect(published(h)).toEqual({ accountId: "7", users: [{ id: "13", username: "Alice" }] });
   });
+
+  it("restores mutes ahead of live chat and history after a restart, and retains an unmute", async () => {
+    const profile = new Map();
+    const before = await boot({ profile });
+    before.chat("a1", "mute from chat", ALICE, T1);
+    before.get().muteTwitchUser("twitch:13");
+    before.stop();
+
+    const after = await boot({ profile });
+    expect(published(after)).toEqual({ accountId: "7", users: [{ id: "13", username: "Alice" }] });
+    after.chat("a2", "hidden immediately", ALICE, T2);
+    await after.replay(["history-alice", ALICE, T1], ["history-bob", BOB, T1]);
+    expect(after.rows()).toEqual(["history-bob"]);
+
+    after.request({ accountId: "7", userId: "13" });
+    after.stop();
+
+    const unmuted = await boot({ profile });
+    expect(published(unmuted)).toEqual({ accountId: "7", users: [] });
+    unmuted.chat("a3", "visible after unmute and restart", ALICE, T3);
+    expect(unmuted.rows()).toEqual(["a3"]);
+  });
+
+  it.each(["{invalid", '[null, {"id":"not-an-id","username":"Alice"}, {"id":"7","username":"viewer"}]'])(
+    "does not block chat with a bad saved list (%s)",
+    async (data) => {
+      const h = await boot({ profile: new Map([["twitchMutedUsers:7", data]]) });
+      expect(published(h)).toEqual({ accountId: "7", users: [] });
+      h.chat("a1", "still visible", ALICE, T1);
+      expect(h.rows()).toEqual(["a1"]);
+    },
+  );
 
   it("falls back to the id when no row shows who was muted", async () => {
     const h = await boot();

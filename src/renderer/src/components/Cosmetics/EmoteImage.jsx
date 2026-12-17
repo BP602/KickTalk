@@ -3,11 +3,13 @@ import { useSettings } from "../../providers/SettingsProvider";
 import { useDocumentVisible, useElementVisible } from "../../utils/documentVisibility";
 import { resolveEmoteSource } from "./emoteAssets";
 import { firstFrameCache } from "./firstFrameCache";
+import { useNetworkEpoch } from "../../utils/networkRecovery";
 
 // Animation runs only when the user keeps "Animate Emotes" on and the document is visible. Both inputs are shared
 // app-wide, so every occurrence follows the same policy. `responsive` opts into the 1x-4x srcSet (7TV message emotes).
 const useFirstFrame = (url) => {
   const [settled, setSettled] = useState(null);
+  const epoch = useNetworkEpoch();
   const lifetime = useMemo(() => ({ url }), [url]);
 
   useEffect(() => {
@@ -20,7 +22,8 @@ const useFirstFrame = (url) => {
       active = false;
       firstFrameCache.release(url);
     };
-  }, [url, lifetime]);
+    // A new epoch asks the cache again; a failed decode is not retained there, a good one is a cache hit.
+  }, [url, lifetime, epoch]);
 
   return url && settled?.lifetime === lifetime ? settled.entry : null;
 };

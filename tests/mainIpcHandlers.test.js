@@ -584,7 +584,10 @@ describe('main IPC handlers', () => {
       const h = createHarness({ telemetryEnabled: true });
       h.api.createWindow();
       const event = mainRendererEvent(h.instances[0]);
-      const payload = { kind: 'failure', source: 'renderer_rejection', errorType: 'TypeError', message: 'synthetic-secret' };
+      const payload = {
+        kind: 'failure', source: 'renderer_rejection', errorType: 'TypeError', message: 'synthetic-secret',
+        hmrUpdates: 2, hmrMsSinceUpdate: 340,
+      };
       expect(h.invokeFrom('telemetry:runtime-event', event, payload)).toBe(true);
       expect(h.invokeFrom('telemetry:runtime-event', event, { ...payload, source: 'synthetic-secret' })).toBe(false);
       expect(h.invokeFrom('telemetry:runtime-event', event, null)).toBe(false);
@@ -592,7 +595,9 @@ describe('main IPC handlers', () => {
       expect(h.invokeFrom('telemetry:runtime-event', event, payload)).toBe(false);
       const exported = diagnosticExporter.getFinishedSpans();
       expect(exported).toHaveLength(1);
-      expect(exported[0].attributes).toMatchObject({ 'runtime.source': 'renderer_rejection', 'error.type': 'TypeError' });
+      expect(exported[0].attributes).toMatchObject({
+        'runtime.source': 'renderer_rejection', 'error.type': 'TypeError', 'dev.hmr.updates': 2, 'dev.hmr.ms_since_update': 340,
+      });
       expect(JSON.stringify(exported[0].attributes)).not.toContain('synthetic-secret');
     });
 
@@ -611,64 +616,138 @@ describe('main IPC handlers', () => {
     });
   });
 
-  describe('detached reply confirmation timeouts', () => {
-    const channel = 'telemetry:detached-reply-timeout';
-    const input = { chatroomId: 42, apiOutcome: 'accepted' };
-    const openReply = (h) => {
-      h.api.createWindow();
-      h.invoke('replyThreadDialog:open', { data: { chatroomId: 42, originalMessageId: 'fixture' } });
-      const reply = h.instances[1];
-      reply.webContents.mainFrame.url = pathToFileURL(reply.loadFile.mock.calls[0][0]).href;
-      return reply;
+  describe('detached Kick replies', () => {
+    const openChannel = 'replyThreadDialog:open';
+    const sendChannel = 'replyThreadDialog:kick-send';
+    const requestChannel = 'replyThreadDialog:kick-send-request';
+    const replyUrl = pathToFileURL(join(mainDir, '../renderer/replyThread.html')).href;
+    const root = { original_message: { id: 'fixture', content: 'historical quote' }, original_sender: { username: 'alice' } };
+    const openData = {
+      chatroomId: 42, accountId: '7', originalMessageId: 'fixture',
+      messages: [
+        { chatroom_id: 42, metadata: { ...root, original_message: { id: 'other-root' } } },
+        { chatroom_id: 99, metadata: { ...root, original_sender: { username: 'other_room' } } },
+        { chatroom_id: 42, metadata: { ...root, extra: 'not sent' } },
+      ],
     };
+    const requests = (main) => main.webContents.send.mock.calls
+      .filter(([channel]) => channel === requestChannel).map(([, request]) => request);
+    const openReply = (h, opener, data = openData) => {
+      h.invokeFrom(openChannel, mainRendererEvent(opener), { data });
+      const reply = h.instances.at(-1);
+      reply.webContents.mainFrame.url = replyUrl;
+      reply.emit('ready-to-show');
+      const [, { sessionId }] = reply.webContents.send.mock.calls.find(([channel]) => channel === 'replyThreadDialog:data');
+      return { reply, sessionId };
+    };
+    const answer = (h, event, request, result) => h.ipcListeners.get('replyThreadDialog:kick-send-result')(event, {
+      requestId: request.requestId, sessionId: request.sessionId, result,
+    });
+    const unknown = { ok: false, code: 'UNKNOWN_SEND_ERROR' };
 
-    it('exports standalone timeout spans for both API outcomes only with current consent', () => {
-      const h = createHarness({ telemetryEnabled: true });
-      const event = mainRendererEvent(openReply(h));
-      expect(h.invokeFrom(channel, event, input)).toBe(true);
-      expect(h.invokeFrom(channel, event, { chatroomId: '42', apiOutcome: 'pending' })).toBe(true);
-      h.telemetry.enabled = false;
-      expect(h.invokeFrom(channel, event, input)).toBe(false);
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
 
-      const spans = diagnosticExporter.getFinishedSpans();
-      expect(spans).toHaveLength(2);
-      for (const [index, apiOutcome] of ['accepted', 'pending'].entries()) {
-        const span = spans[index];
-        expect(span.name).toBe('chat.reply.confirmation_timeout');
-        expect(span.parentSpanContext).toBeUndefined();
-        expect(span.links).toEqual([]);
-        expect(span.status.code).toBe(2); // OpenTelemetry ERROR
-        expect(span.attributes).toEqual({
-          'chat.id': 42,
-          'app.window.page': 'reply_thread',
-          'send.api_outcome': apiOutcome,
-          'realtime.room_state': 'none',
-          'message.delivery': 'unconfirmed',
-          'error.type': 'SEND_TIMEOUT',
-          'app.session.id': 'synthetic-process-session',
-        });
-      }
+    it('opens only from the actual main or matching Kick user card document', async () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const [main] = h.instances;
+      const open = (event, data = openData) => h.invokeFrom(openChannel, event, { data });
+      expect(open(foreignEvent())).toBe(false);
+      expect(open({ sender: main.webContents, senderFrame: { url: RENDERER_INDEX_URL } })).toBe(false);
+      expect(open(mainRendererEvent(main), { ...openData, chatroomId: 'twitch:42' })).toBe(false);
+      expect(h.instances).toHaveLength(1);
+
+      h.invoke('userDialog:open', { data: { chatroomId: 42, sender: { id: 7 }, cords: [0, 0] } });
+      const user = h.instances[1];
+      expect(open(mainRendererEvent(user))).toBe(false);
+      user.webContents.mainFrame.url = pathToFileURL(join(mainDir, '../renderer/user.html')).href;
+      expect(open(mainRendererEvent(user), { ...openData, chatroomId: 99 })).toBe(false);
+      expect(h.instances).toHaveLength(2);
+
+      const { reply, sessionId } = openReply(h, user);
+      const pending = h.invokeFrom(sendChannel, mainRendererEvent(reply), { sessionId, text: 'reply from historical card' });
+      const [request] = requests(main);
+      expect(request).toMatchObject({ chatroomId: 42, accountId: '7', metadata: root });
+      answer(h, mainRendererEvent(main), request, { ok: true });
+      expect(await pending).toEqual({ ok: true });
     });
 
-    it('rejects invalid payloads, lookalike frames, and the reply dialog after navigation', () => {
-      const h = createHarness({ telemetryEnabled: true });
-      const reply = openReply(h);
+    it('accepts text only from the current reply page and binds the request to its opened target', async () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const [main] = h.instances;
+      const { reply, sessionId } = openReply(h, main, { ...openData, sessionId: 'caller-chosen' });
+      expect(sessionId).not.toBe('caller-chosen');
       const event = mainRendererEvent(reply);
-      expect(() => h.invokeFrom(channel, mainRendererEvent(h.instances[0]), input)).toThrow('Invalid detached reply telemetry sender');
-      expect(() => h.invokeFrom(channel, { ...event, sender: {} }, input)).toThrow('Invalid detached reply telemetry sender');
-      expect(() => h.invokeFrom(channel, { ...event, senderFrame: { url: event.senderFrame.url } }, input))
-        .toThrow('Invalid detached reply telemetry sender');
-      for (const payload of [null, [], {}, { chatroomId: 42 }, { apiOutcome: 'pending' },
-        { ...input, apiOutcome: 'rejected' }, { ...input, body: 'private' }, { ...input, tempId: 'private-id' }]) {
-        expect(h.invokeFrom(channel, event, payload)).toBe(false);
-      }
-      for (const chatroomId of [0, -1, 1.5, Infinity, Number.MAX_SAFE_INTEGER + 1,
-        '0', '042', '+42', ' 42', '42\n', '4.2e1', '9007199254740992']) {
-        expect(h.invokeFrom(channel, event, { ...input, chatroomId })).toBe(false);
+      const send = (payload) => h.invokeFrom(sendChannel, event, { sessionId, ...payload });
+
+      for (const sender of [foreignEvent(), mainRendererEvent(main), { ...event, senderFrame: { url: replyUrl } }]) {
+        expect(() => h.invokeFrom(sendChannel, sender, { sessionId, text: 'hello' })).toThrow('Invalid reply thread sender');
       }
       reply.webContents.mainFrame.url = RENDERER_INDEX_URL;
-      expect(() => h.invokeFrom(channel, mainRendererEvent(reply), input)).toThrow('Invalid detached reply telemetry sender');
-      expect(diagnosticExporter.getFinishedSpans()).toEqual([]);
+      expect(() => send({ text: 'hello' })).toThrow('Invalid reply thread sender');
+      reply.webContents.mainFrame.url = replyUrl;
+      expect(await send({ sessionId: 'caller-chosen', text: 'hello' })).toEqual(unknown);
+      for (const text of [null, 42, '', '  ', 'a'.repeat(501), '💬'.repeat(501)]) {
+        expect(await send({ text })).toEqual(unknown);
+      }
+      expect(requests(main)).toEqual([]);
+
+      const text = '💬'.repeat(500);
+      const pending = send({ text, chatroomId: 99, accountId: '9', metadata: { original_message: { id: 'forged' } } });
+      const [request] = requests(main);
+      expect(request).toEqual({ sessionId, requestId: expect.any(String), chatroomId: 42, accountId: '7', metadata: root, text });
+      expect(await send({ text: 'second' })).toEqual(unknown);
+      expect(requests(main)).toEqual([request]);
+      answer(h, mainRendererEvent(main), request, { ok: false, code: 'CHAT_RATE_LIMIT_ERROR', internal: 'not sent' });
+      expect(await pending).toEqual({ ok: false, code: 'CHAT_RATE_LIMIT_ERROR' });
+    });
+
+    it('keeps threads viewable without an authenticated account or a usable matching root', async () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const [main] = h.instances;
+      const { reply, sessionId } = openReply(h, main, { ...openData, accountId: null });
+      const send = (sessionId) => h.invokeFrom(sendChannel, mainRendererEvent(reply), { sessionId, text: 'hello' });
+      expect(await send(sessionId)).toEqual({ ok: false, code: 'Unauthorized' });
+
+      const openAndTry = async (messages) => {
+        h.invokeFrom(openChannel, mainRendererEvent(main), { data: { ...openData, messages } });
+        const [, data] = reply.webContents.send.mock.calls.at(-1);
+        expect(await send(data.sessionId)).toEqual(unknown);
+      };
+      await openAndTry(openData.messages.slice(0, 2));
+      await openAndTry([...openData.messages, { chatroom_id: 42, id: 'fixture', deleted: true }]);
+      expect(requests(main)).toEqual([]);
+    });
+
+    it('ignores mismatched and replayed answers, and forwards only a safe result', async () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const [main] = h.instances;
+      const { reply, sessionId } = openReply(h, main);
+      const send = () => h.invokeFrom(sendChannel, mainRendererEvent(reply), { sessionId, text: 'hello' });
+      const pending = send();
+      const [first] = requests(main);
+      const succeed = (event, request = first) => answer(h, event, request, { ok: true, internal: 'not sent' });
+      succeed(mainRendererEvent(reply));
+      succeed({ sender: main.webContents, senderFrame: { url: RENDERER_INDEX_URL } });
+      main.webContents.mainFrame.url = replyUrl;
+      succeed(mainRendererEvent(main));
+      main.webContents.mainFrame.url = RENDERER_INDEX_URL;
+      succeed(mainRendererEvent(main), { ...first, sessionId: 'previous-session' });
+      succeed(mainRendererEvent(main), { ...first, requestId: 'previous-request' });
+      expect(await Promise.race([pending, Promise.resolve('waiting')])).toBe('waiting');
+      succeed(mainRendererEvent(main));
+      expect(await pending).toEqual({ ok: true });
+
+      const next = send();
+      const [, current] = requests(main);
+      succeed(mainRendererEvent(main));
+      expect(await Promise.race([next, Promise.resolve('waiting')])).toBe('waiting');
+      answer(h, mainRendererEvent(main), current, { ok: false, code: 'constructor' });
+      expect(await next).toEqual(unknown);
     });
   });
 
@@ -867,7 +946,9 @@ describe('main IPC handlers', () => {
       const h = createHarness({ telemetryEnabled: true });
       h.api.createWindow();
       h.invoke('userDialog:open', { data: { chatroomId: 42, sender: { id: 7 }, cords: [0, 0] } });
-      h.invoke('replyThreadDialog:open', { data: { chatroomId: 42, originalMessageId: 'fixture' } });
+      h.invokeFrom('replyThreadDialog:open', mainRendererEvent(h.instances[0]), {
+        data: { chatroomId: 42, originalMessageId: 'fixture' },
+      });
       const [main, user, reply] = h.instances;
       const profile = { role: 'user_profile', host: 'other', fallback: 'placeholder' };
       const emote = { ...profile, role: 'emote_channel_icon' };

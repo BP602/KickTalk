@@ -10,6 +10,9 @@ const USER_ID = /^\d{1,20}$/;
 const LOGIN = /^[a-z0-9_]{1,25}$/;
 const MESSAGE_ID = /^[a-zA-Z0-9-]{1,64}$/;
 const EVENTSUB_ID = /^[a-zA-Z0-9_.=+-]{1,200}$/;
+// Ban User: a timeout lasts 1 second to 2 weeks, a reason at most 500 characters.
+const MAX_TIMEOUT_SECONDS = 1_209_600;
+const MAX_REASON_LENGTH = 500;
 
 function helixError(code, status = 0, retryAfterMs) {
   const error = Object.assign(new Error(`Twitch request failed (${code})`), { code, status });
@@ -58,7 +61,106 @@ function exceedsMessageLimit(text) {
   return false;
 }
 
+// Documented Send Chat Message drop codes passed on as reasons; Twitch's own drop text never leaves main.
+// AutoMod checks (`msg_rejected`) and unknown codes stay `dropped`, which the renderer reconciles with holds.
+const DROP_REASONS = new Set([
+  "msg_bad_characters",
+  "msg_banned",
+  "msg_channel_blocked",
+  "msg_channel_suspended",
+  "msg_duplicate",
+  "msg_emoteonly",
+  "msg_followersonly",
+  "msg_followersonly_followed",
+  "msg_followersonly_zero",
+  "msg_r9k",
+  "msg_ratelimit",
+  "msg_rejected_mandatory",
+  "msg_requires_verified_phone_number",
+  "msg_slowmode",
+  "msg_subsonly",
+  "msg_suspended",
+  "msg_timedout",
+  "msg_verified_email",
+]);
+
+// Reasons a moderation request reports. Twitch's own text never leaves main; a 400 is told apart by what its body
+// says, and anything not listed here is `rejected`.
+const MODERATION_ACTIONS = new Set(["delete", "timeout", "ban", "unban", "pin", "unpin"]);
+// Actions on one message rather than a user.
+const MESSAGE_ACTIONS = new Set(["delete", "pin", "unpin"]);
+// Twitch pins for 30 seconds to 30 minutes, or until the stream ends when no duration is given.
+const MIN_PIN_SECONDS = 30;
+const MAX_PIN_SECONDS = 1800;
+const MODERATION_400 = [
+  [/already banned/i, "already_banned"],
+  [/not banned/i, "not_banned"],
+  [/may not be (?:banned|put in a timeout)|may not delete|another moderator|broadcaster's messages/i, "protected"],
+];
+const MODERATION_REASONS = new Set([
+  "unauthenticated", "not_found", "conflict", "rate_limited", "account_changed",
+  "already_banned", "not_banned", "protected", "already_pinned", "not_pinned",
+]);
+
+const inRange = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
+
+// Shape of one moderation request: `delete`, `pin` and `unpin` take a message only (without an ID Twitch clears the
+// whole room, so one is always required); the others take a user other than the moderator. A timeout takes its
+// duration in seconds, and a pin may.
+export function validModerationAction({ action, accountId, userId, messageId, duration, reason }) {
+  if (!MODERATION_ACTIONS.has(action)) return false;
+  if (MESSAGE_ACTIONS.has(action)) {
+    if (!valid(MESSAGE_ID, messageId) || userId !== undefined) return false;
+  } else if (!valid(USER_ID, userId) || userId === accountId || messageId !== undefined) return false;
+  const validDuration =
+    action === "timeout"
+      ? inRange(duration, 1, MAX_TIMEOUT_SECONDS)
+      : action === "pin"
+        ? duration === undefined || inRange(duration, MIN_PIN_SECONDS, MAX_PIN_SECONDS)
+        : duration === undefined;
+  if (!validDuration) return false;
+  return reason === undefined ||
+    ((action === "ban" || action === "timeout") && typeof reason === "string" && reason.length <= MAX_REASON_LENGTH);
+}
+
+const MAX_PIN_FRAGMENTS = 200;
+const EMOTE_ID = /^[\w-]{1,64}$/;
+const pinTime = (value) => (typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : null);
+const pinPerson = (row, prefix) => {
+  const id = row[`${prefix}_id`];
+  const login = row[`${prefix}_login`];
+  if (!valid(USER_ID, id) || !valid(LOGIN, login)) return null;
+  const name = row[`${prefix}_name`];
+  return { id, login, displayName: typeof name === "string" && name ? name : login };
+};
+// Fragments keep only what the chat renders: text, emote IDs, and cheermotes and mentions as text.
+const pinFragment = (fragment) => {
+  const text = typeof fragment?.text === "string" ? fragment.text : "";
+  if (fragment?.type === "emote" && valid(EMOTE_ID, fragment.emote?.id)) return { type: "emote", text, emote: { id: fragment.emote.id } };
+  if (fragment?.type === "cheermote" || fragment?.type === "mention") return { type: fragment.type, text };
+  return { type: "text", text };
+};
+
+/** A row of Get Pinned Chat Message as the chat window shows it, or null when it lacks the message or its sender. */
+export function readPin(row) {
+  if (!row || typeof row !== "object" || !valid(MESSAGE_ID, row.message_id)) return null;
+  const sender = pinPerson(row, "sender_user");
+  if (!sender) return null;
+  const message = row.message && typeof row.message === "object" ? row.message : null;
+  const fragments = Array.isArray(message?.fragments) ? message.fragments.slice(0, MAX_PIN_FRAGMENTS).map(pinFragment) : [];
+  return {
+    messageId: row.message_id,
+    sender,
+    pinnedBy: pinPerson(row, "pinned_by_user"),
+    text: typeof message?.text === "string" ? message.text : fragments.map((fragment) => fragment.text).join(""),
+    fragments,
+    startsAt: pinTime(row.starts_at),
+    endsAt: pinTime(row.ends_at),
+  };
+}
+
 const rejected = (reason) => ({ ok: false, reason });
+const dropReason = (drop) => (DROP_REASONS.has(drop?.code) ? drop.code : "dropped");
 const uncertain = (reason) => ({ ok: false, reason, uncertain: true });
 
 // The base URL and timeout may be overridden by isolated loopback fixtures, never via IPC.
@@ -89,7 +191,7 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
     return credentials;
   }
 
-  async function request(path, { method = "GET", query, body, accountId, paged = false } = {}) {
+  async function request(path, { method = "GET", query, body, accountId, paged = false, badRequest } = {}) {
     const url = new URL(`${base}${path}`);
     if (query) url.search = new URLSearchParams(query);
 
@@ -132,11 +234,21 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
       response = await attempt(current);
     }
     if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
       const { status, headers } = response;
-      throw helixError(statusCode(status), status, status === 429 ? retryAfter(headers) : undefined);
+      let code = statusCode(status);
+      if (status === 400 && badRequest) {
+        // Only the reason matched from `badRequest` is kept; the body itself is dropped.
+        try {
+          const { message } = await response.json();
+          if (typeof message === "string") code = badRequest.find(([pattern]) => pattern.test(message))?.[1] ?? code;
+        } catch {
+          // An unreadable body stays a plain 400.
+        }
+      }
+      await response.body?.cancel().catch(() => {});
+      throw helixError(code, status, status === 429 ? retryAfter(headers) : undefined);
     }
-    if (method === "DELETE") {
+    if (method === "DELETE" || response.status === 204) {
       await response.body?.cancel().catch(() => {});
       return;
     }
@@ -250,7 +362,7 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
           ...(replyId != null && { reply_parent_message_id: replyId }),
         }),
       });
-      if (entry?.is_sent === false) return rejected("dropped");
+      if (entry?.is_sent === false) return rejected(dropReason(entry.drop_reason));
       if (entry?.is_sent === true && valid(MESSAGE_ID, entry.message_id)) {
         return { ok: true, messageId: entry.message_id };
       }
@@ -262,6 +374,85 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
       }
       return rejected(error.code);
     }
+  }
+
+  /**
+   * Delete, pin or unpin a message, or time out, ban or unban a user in a room, as `accountId` (the signed-in
+   * account, which must moderate the room or own it). A pin lasts `duration` seconds, or until the stream ends. The
+   * `uncertain` reason means the outcome is unknown, not that Twitch refused.
+   */
+  async function moderate({ action, broadcasterId, accountId, userId, messageId, duration, reason } = {}) {
+    if (!valid(USER_ID, broadcasterId) || !valid(USER_ID, accountId) ||
+        !validModerationAction({ action, accountId, userId, messageId, duration, reason })) {
+      return rejected("invalid_request");
+    }
+
+    const query = { broadcaster_id: broadcasterId, moderator_id: accountId };
+    try {
+      if (action === "delete") {
+        await request("/moderation/chat", {
+          method: "DELETE",
+          accountId,
+          query: { ...query, message_id: messageId },
+          badRequest: MODERATION_400,
+        });
+      } else if (action === "unban") {
+        await request("/moderation/bans", {
+          method: "DELETE",
+          accountId,
+          query: { ...query, user_id: userId },
+          badRequest: MODERATION_400,
+        });
+      } else if (action === "pin") {
+        await request("/chat/pins", {
+          method: "PUT",
+          accountId,
+          query: { ...query, message_id: messageId, ...(duration !== undefined && { duration_seconds: String(duration) }) },
+        });
+      } else if (action === "unpin") {
+        await request("/chat/pins", { method: "DELETE", accountId, query: { ...query, message_id: messageId } });
+      } else {
+        const [entry] = await request("/moderation/bans", {
+          method: "POST",
+          accountId,
+          query,
+          badRequest: MODERATION_400,
+          body: () => ({
+            data: {
+              user_id: userId,
+              ...(action === "timeout" && { duration }),
+              ...(reason && { reason }),
+            },
+          }),
+        });
+        if (entry?.user_id !== userId) return rejected("uncertain");
+      }
+      return { ok: true };
+    } catch (error) {
+      // Transport failures, malformed success responses and 5xx are not proof that Twitch refused.
+      if (!error.status || error.status >= 500 || error.code === "timeout" || error.code === "invalid_response") {
+        return rejected("uncertain");
+      }
+      if (error.code === "forbidden") return rejected("not_moderator");
+      // Twitch answers a pin of the pinned message with 409 and an unpin of a message no longer pinned with 404.
+      if (action === "pin" && error.code === "conflict") return rejected("already_pinned");
+      if (action === "unpin" && error.code === "not_found") return rejected("not_pinned");
+      return rejected(MODERATION_REASONS.has(error.code) ? error.code : "rejected");
+    }
+  }
+
+  /**
+   * The message pinned in a room, read as `accountId`, which must moderate the room or own it: see `readPin`, or null
+   * when none is pinned.
+   */
+  async function pinned({ broadcasterId, accountId } = {}) {
+    if (!valid(USER_ID, broadcasterId) || !valid(USER_ID, accountId)) throw helixError("invalid_request", 400);
+    const rows = await request("/chat/pins", { accountId, query: { broadcaster_id: broadcasterId, moderator_id: accountId } });
+    for (const row of rows) {
+      const pin = readPin(row);
+      if (pin) return pin;
+    }
+    return null;
   }
 
   // The condition each access level requires; the account is whoever the request is signed as.
@@ -339,5 +530,5 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
     };
   }
 
-  return { resolve, streams, badges, emotes, send, subscribe, unsubscribe, moderatedChannels, chatSettings };
+  return { resolve, streams, badges, emotes, send, moderate, pinned, subscribe, unsubscribe, moderatedChannels, chatSettings };
 }

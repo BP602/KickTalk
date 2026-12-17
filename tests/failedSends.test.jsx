@@ -10,6 +10,43 @@ import { TracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@open
 let useChatStore;
 let traceProvider;
 let spanExporter;
+let receiveKickSend;
+let nextRequestId = 0;
+const kickSendResult = vi.fn();
+
+const replyMetadata = (rootId) => ({
+  original_message: { id: rootId, content: 'root message' },
+  original_sender: { username: 'viewer' },
+});
+
+function relayKickReply(options = {}) {
+  const request = {
+    sessionId: 'kick-session',
+    requestId: `kick-request-${++nextRequestId}`,
+    chatroomId: 42,
+    accountId: '9',
+    metadata: replyMetadata('root'),
+    text: 'thread reply',
+    ...options,
+  };
+  receiveKickSend(request);
+  return request;
+}
+
+const replyEcho = (overrides = {}) => ({
+  id: 'server-echo',
+  type: 'reply',
+  content: 'thread reply',
+  sender: { id: 9, username: 'sender' },
+  metadata: replyMetadata('root'),
+  ...overrides,
+});
+
+const publishKickReply = (row) => useChatStore.getState().handleKickMessage(42, {
+  event: 'App\\Events\\ChatMessageEvent', data: JSON.stringify(row),
+});
+
+const deliveryFor = ({ sessionId, requestId }, result) => [sessionId, requestId, result];
 
 function captureSendTraces() {
   spanExporter = new InMemorySpanExporter();
@@ -35,18 +72,29 @@ function deferred() {
 
 beforeEach(async () => {
   vi.useFakeTimers();
+  kickSendResult.mockClear();
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() });
   vi.stubGlobal('window', {
-    location: { pathname: '/fixture.html' },
+    location: { pathname: '/index.html' },
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
     app: {
       kick: { sendMessage: vi.fn(), sendReply: vi.fn() },
+      auth: { getKickAccountId: vi.fn(() => null), getToken: () => ({}) },
       store: { get: vi.fn(async () => ({ enabled: false })) },
       telemetry: { recordSendOutcome: vi.fn(), recordError: vi.fn() },
+      replyThreadDialog: {
+        onKickSendRequest: (fn) => { receiveKickSend = fn; return () => { receiveKickSend = undefined; }; },
+        kickSendResult,
+      },
+      logs: { add: vi.fn() },
+      replyLogs: { add: vi.fn() },
     },
   });
   ({ default: useChatStore } = await import('../src/renderer/src/providers/ChatProvider.jsx'));
   useChatStore.setState({
     messages: {},
+    kickConnectionStates: {},
     chatHistorySettings: { chatHistoryLength: 200 },
     isChatroomPaused: {},
     chatrooms: [{ id: 42, username: 'streamer' }],
@@ -488,8 +536,6 @@ it.each(['sendMessage', 'sendReply'])('exports a %s confirmation timeout linked 
 
 it('explains a main-window timeout with the API result, realtime state and last store progress', async () => {
   captureSendTraces();
-  window.location.pathname = '/index.html';
-  window.app.logs = { add: vi.fn() };
   useChatStore.setState({ kickConnectionStates: { 42: { state: 'connected', attempt: 0 } } });
   const message = { id: 'other-viewer', type: 'message', content: 'hello', sender: { id: 5, username: 'viewer' } };
   const store = useChatStore.getState();
@@ -513,25 +559,165 @@ it('explains a main-window timeout with the API result, realtime state and last 
   expect(timeout.attributes['chat_pipeline.ms_since_apply']).toBe(30000);
 });
 
-it.each(['accepted', 'pending'])('reports a detached reply timeout with the API %s and no local realtime state', async (apiOutcome) => {
-  const recordDetachedReplyTimeout = vi.fn();
-  window.app.telemetry.recordDetachedReplyTimeout = recordDetachedReplyTimeout;
-  window.location.pathname = '/replyThread.html';
-  useChatStore.setState({ chatrooms: [{ id: 43, username: 'streamer' }], kickConnectionStates: {} });
-  const request = deferred();
-  window.app.kick.sendReply.mockReturnValue(request.promise);
-  const sending = useChatStore.getState().sendReply(43, 'unconfirmed');
-  if (apiOutcome === 'accepted') {
-    request.resolve({ status: 200 });
-    expect(await sending).toBe(true);
-  }
+it('confirms a relayed Kick reply before the HTTP request resolves and does not undo the echo', async () => {
+  const api = deferred();
+  window.app.kick.sendReply.mockReturnValue(api.promise);
+  const request = relayKickReply();
+  receiveKickSend(request);
+  expect(window.app.kick.sendReply.mock.calls).toEqual([[42, request.text, request.metadata]]);
+  expect(kickSendResult).not.toHaveBeenCalled();
+
+  const echo = replyEcho();
+  await publishKickReply(echo);
+  await publishKickReply(echo);
+  receiveKickSend(request);
+  expect(kickSendResult.mock.calls).toEqual([deliveryFor(request, { ok: true })]);
+  expect(useChatStore.getState().messages[42]).toEqual([
+    expect.objectContaining({ id: echo.id, state: 'confirmed', isOptimistic: false }),
+  ]);
+
+  api.reject({ code: 'SLOW_MODE_ERROR' });
   await vi.advanceTimersByTimeAsync(30000);
-  expect(recordDetachedReplyTimeout.mock.calls).toEqual([[{ chatroomId: 43, apiOutcome }]]);
-  expect(useChatStore.getState().messages[43][0].failureCode).toBe('SEND_TIMEOUT');
-  if (apiOutcome === 'pending') {
-    request.resolve({ status: 200 });
-    expect(await sending).toBe(true);
+  expect(useChatStore.getState().messages[42][0]).toMatchObject({ id: echo.id, state: 'confirmed' });
+  expect(kickSendResult.mock.calls).toEqual([deliveryFor(request, { ok: true })]);
+  expect(window.app.kick.sendReply).toHaveBeenCalledTimes(1);
+});
+
+it.each(['history', 'recovered'])('does not confirm a relayed reply from %s before the real echo', async (source) => {
+  window.app.kick.sendReply.mockResolvedValue({ status: 200 });
+  const request = relayKickReply();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(kickSendResult).not.toHaveBeenCalled();
+
+  const echo = replyEcho({ id: '12345' });
+  const store = useChatStore.getState();
+  if (source === 'history') {
+    store.addInitialChatroomMessages(42, [{ ...echo, metadata: JSON.stringify(echo.metadata) }]);
+  } else {
+    store.addMessage(42, { ...echo, id: 12345, is_old: true, kickRecovered: true });
   }
+  expect(kickSendResult).not.toHaveBeenCalled();
+
+  await publishKickReply(echo);
+  expect(kickSendResult.mock.calls).toEqual([deliveryFor(request, { ok: true })]);
+  expect(useChatStore.getState().messages[42]).toEqual([
+    expect.objectContaining({ id: echo.id, state: 'confirmed' }),
+  ]);
+});
+
+it('does not confuse same-text pending replies to different Kick roots or senders', async () => {
+  window.app.kick.sendReply.mockResolvedValue({ status: 200 });
+  await useChatStore.getState().sendReply(42, 'thread reply', replyMetadata('different-root'));
+  const request = relayKickReply();
+  await publishKickReply(replyEcho({ id: 'wrong-sender', sender: { id: 10, username: 'someone-else' } }));
+  await publishKickReply(replyEcho({ id: 'wrong-root', metadata: replyMetadata('another-root') }));
+  expect(kickSendResult).not.toHaveBeenCalled();
+
+  await publishKickReply(replyEcho());
+  await publishKickReply(replyEcho());
+  const rows = useChatStore.getState().messages[42];
+  expect(rows.find((row) => row.metadata?.original_message?.id === 'different-root')).toMatchObject({ state: 'optimistic' });
+  expect(rows.find((row) => row.id === 'server-echo')).toMatchObject({ state: 'confirmed' });
+  expect(kickSendResult.mock.calls).toEqual([deliveryFor(request, { ok: true })]);
+});
+
+it.each(['accepted', 'pending'])('reports one uncertain relayed reply with the API %s and reconciles a late echo', async (apiOutcome) => {
+  captureSendTraces();
+  useChatStore.setState({ kickConnectionStates: { 42: { state: 'connected' } } });
+  const api = deferred();
+  window.app.kick.sendReply.mockReturnValue(api.promise);
+  const request = relayKickReply();
+  if (apiOutcome === 'accepted') api.resolve({ status: 200 });
+
+  await vi.advanceTimersByTimeAsync(29999);
+  expect(kickSendResult).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  const uncertainty = deliveryFor(request, { ok: false, code: 'SEND_TIMEOUT' });
+  expect(kickSendResult.mock.calls).toEqual([uncertainty]);
+  expect(useChatStore.getState().messages[42][0]).toMatchObject({ state: 'failed', failureCode: 'SEND_TIMEOUT' });
+
+  if (apiOutcome === 'pending') api.reject({ code: 'SLOW_MODE_ERROR' });
+  await flushSendTraces();
+  const timeout = spanExporter.getFinishedSpans().find(span => span.name === 'chat.reply.confirmation_timeout');
+  expect(timeout.attributes).toMatchObject({
+    'app.window.page': 'reply_thread', 'send.api_outcome': apiOutcome, 'realtime.room_state': 'connected',
+  });
+
+  await publishKickReply(replyEcho());
+  expect(useChatStore.getState().messages[42]).toEqual([
+    expect.objectContaining({ id: 'server-echo', state: 'confirmed' }),
+  ]);
+  expect(kickSendResult.mock.calls).toEqual([uncertainty]);
+  expect(window.app.kick.sendReply).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  [{ code: 'SLOW_MODE_ERROR' }, 'SLOW_MODE_ERROR'],
+  [new Error('private upstream text'), 'UNKNOWN_SEND_ERROR'],
+])('returns only the safe failure code when a relayed reply is rejected before an echo', async (error, code) => {
+  window.app.kick.sendReply.mockRejectedValue(error);
+  const request = relayKickReply();
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(kickSendResult.mock.calls).toEqual([deliveryFor(request, { ok: false, code })]);
+  expect(useChatStore.getState().messages[42][0]).toMatchObject({ state: 'failed', failureCode: code });
+  expect(window.app.kick.sendReply).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['missing room', { chatroomId: 43 }, 'UNKNOWN_SEND_ERROR'],
+  ['malformed root', { metadata: replyMetadata('') }, 'UNKNOWN_SEND_ERROR'],
+  ['changed account', { accountId: '10' }, 'Unauthorized'],
+])('does not dispatch a relayed reply for a %s', (_scenario, overrides, code) => {
+  const request = relayKickReply(overrides);
+  expect(window.app.kick.sendReply).not.toHaveBeenCalled();
+  expect(kickSendResult.mock.calls).toEqual([deliveryFor(request, { ok: false, code })]);
+});
+
+it('rejects a relayed Kick reply when the known root is deleted', () => {
+  useChatStore.setState({ messages: { 42: [{ id: 'root', type: 'message', deleted: true }] } });
+  const request = relayKickReply();
+  expect(window.app.kick.sendReply).not.toHaveBeenCalled();
+  expect(kickSendResult.mock.calls).toEqual([deliveryFor(request, { ok: false, code: 'UNKNOWN_SEND_ERROR' })]);
+});
+
+it('rejects a stale cached profile when the validated Kick account changed', () => {
+  window.app.auth.getKickAccountId.mockReturnValue('10');
+  const request = relayKickReply();
+  expect(window.app.kick.sendReply).not.toHaveBeenCalled();
+  expect(kickSendResult.mock.calls).toEqual([deliveryFor(request, { ok: false, code: 'Unauthorized' })]);
+});
+
+it.each([
+  ['room removal', (store) => store.removeChatroom(42), 'UNKNOWN_SEND_ERROR'],
+  ['row removal', (store) => store.removeOptimisticMessage(42, store.messages[42][0].tempId), 'UNKNOWN_SEND_ERROR'],
+  ['cleanup', (store) => store.cleanupConnections(), 'UNKNOWN_SEND_ERROR'],
+  ['account change', () => useChatStore.setState({ currentUser: { id: 10, username: 'new-account' } }), 'Unauthorized'],
+])('settles a relayed Kick reply on %s without waiting for HTTP or resending', async (_scenario, cancel, code) => {
+  const api = deferred();
+  window.app.kick.sendReply.mockReturnValue(api.promise);
+  const request = relayKickReply();
+  cancel(useChatStore.getState());
+  const cancelled = deliveryFor(request, { ok: false, code });
+  expect(kickSendResult.mock.calls).toEqual([cancelled]);
+
+  api.resolve({ status: 200 });
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(kickSendResult.mock.calls).toEqual([cancelled]);
+  expect(window.app.kick.sendReply).toHaveBeenCalledTimes(1);
+});
+
+it('does not send a relayed reply after a pending profile lookup outlives its deadline', async () => {
+  useChatStore.setState({ currentUser: null });
+  window.app.auth.getKickAccountId.mockReturnValue('9');
+  const profile = deferred();
+  window.app.kick.getSelfInfo = vi.fn(() => profile.promise);
+  const request = relayKickReply();
+
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(kickSendResult.mock.calls).toEqual([deliveryFor(request, { ok: false, code: 'SEND_TIMEOUT' })]);
+  profile.resolve({ id: 9, username: 'sender' });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(window.app.kick.sendReply).not.toHaveBeenCalled();
 });
 
 it.each(['sendMessage', 'sendReply'].flatMap(action => ['explicit', 'websocket'].map(confirmation => [action, confirmation])))(

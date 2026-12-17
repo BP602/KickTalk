@@ -78,6 +78,47 @@
   }
 }
 
+// The composer is normally an absolute overlay on the chat list; here it sits in normal flow below the thread so
+// status/error text can never be covered by, or cover, the scrollback.
 .replyThreadInput {
-  flex-shrink: 0;
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-height: 50%;
+  overflow-y: auto;
+  background: var(--cds-layer);
+
+  .chatBoxContainer {
+    position: static;
+    inset: auto;
+    width: 100%;
+    background: var(--cds-layer);
+  }
+
+  .chatInputInfoBar > .chatInfoBar {
+    position: static;
+    top: auto;
+    // Same opaque surface/foreground pair as .replyThreadOriginalMessage, so the status text matches the thread's
+    // own contrast in every theme (layer-accent is a light Carbon layer in some themes and washes out the text).
+    background: var(--cds-background);
+    background-color: var(--cds-background);
+    color: var(--cds-text-primary);
+    border: 1px solid var(--cds-border-subtle);
+    animation: none;
+    opacity: 1;
+
+    > span {
+      color: inherit;
+    }
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.4;
+    min-height: 1.5rem;
+    margin-bottom: var(--space-02);
+  }
+
+  .chatInputInfoBar > .chatInfoBar[role="alert"] {
+    border-color: var(--cds-support-error, var(--cds-border-subtle));
+  }
 }

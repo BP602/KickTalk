@@ -7,7 +7,7 @@ import { expect, test, windowMatching } from "./support/fixtures.mjs";
 const SHOTS = path.join(REPO, ".scratch", "twitch");
 const CALLBACK_PORT = 17653;
 const TWITCH_HOST = "(^|\\.)(twitch\\.tv|ttvnw\\.net|jtvnw\\.net|twitchcdn\\.net)$";
-const STATUS_KEYS = new Set(["configured", "account", "sessionOnly", "pending", "elevated", "error"]);
+const STATUS_KEYS = new Set(["configured", "account", "sessionOnly", "pending", "elevated", "moderation", "moderationGranted", "error"]);
 const SECRETISH = /token|secret|verifier|credential|authorization|refresh/i;
 const SYNTHETIC_ACCOUNT = { id: "424242", login: "synthetic_viewer" };
 const TWITCH_URL_ALERT = "Sign in to Twitch in Settings → Accounts to add a Twitch channel.";

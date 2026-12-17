@@ -659,6 +659,18 @@
 }
 /** [End of Emote Suggestions] **/
 
+.chatInputCounter {
+  padding-inline: var(--space-02);
+  color: var(--cds-text-secondary);
+  font-size: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+
+  &.over {
+    color: var(--cds-text-error);
+  }
+}
+
 @keyframes slideAndFadeIn {
   0% {
     transform: translateY(24px);

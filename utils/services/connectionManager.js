@@ -70,6 +70,10 @@ class ConnectionManager {
     this.activeEmoteLoads = new Map();
     this.roomLoadSpanContexts = new Map();
     this.stageRetryTimers = new Map();
+    this.abandonedStageRetries = new Map();
+    // The network coming back retries pending and abandoned initial-load stages at once.
+    this.onNetworkOnline = () => this.retryStagesNow();
+    globalThis.window?.addEventListener?.('online', this.onNetworkOnline);
     this.handlerCleanups = [];
     this.closed = false;
     this.stvWebSocket = new SharedStvWebSocket();
@@ -84,8 +88,8 @@ class ConnectionManager {
 
     // Connection configuration
     this.config = {
-      staggerDelay: 200, // ms between batches
-      batchSize: 3, // chatrooms per batch
+      staggerDelay: 200, // min ms between room starts within one slot
+      maxConcurrentRoomLoads: 3, // rolling room slots; a slow room never holds the others back
       maxConcurrentEmoteFetches: 5,
       // Backoff before each retry of failed optional initial-load stages; the list length caps attempts.
       stageRetryDelays: [5000, 15000, 45000, 120000, 300000],
@@ -105,7 +109,7 @@ class ConnectionManager {
           attributes: {
             'chatroom.count': chatrooms.length,
             'connection.type': 'shared_pooled',
-            'batch.size': this.config.batchSize
+            'chatroom.concurrency': this.config.maxConcurrentRoomLoads
           }
         });
         for (const event of events) span.addEvent(event.name, {}, event.time);
@@ -151,35 +155,52 @@ class ConnectionManager {
       if (this.closed) return;
       ensureSpan();
 
-      // Initialize chatrooms in staggered batches
-      span.addEvent('chatroom_batches_start');
-      const roomTotals = await this.initializeChatroomsInBatches(chatrooms, otelTrace.setSpan(otelContext.active(), span));
-      if (this.closed) return;
-      span.addEvent('chatroom_batches_complete');
+      const prioritizedChatrooms = this.prioritizeChatrooms(chatrooms);
+      const parentContext = otelTrace.setSpan(otelContext.active(), span);
+      // Emotes need each room's initial 7TV registration and tracing context,
+      // not its history or info. Run both queues without making either wait for the other to finish.
+      const roomStarts = new Map(prioritizedChatrooms.map((room) => [room, Promise.withResolvers()]));
 
-      // Batch fetch emotes
+      span.addEvent('chatroom_batches_start');
+      const roomLoading = this.initializeChatrooms(prioritizedChatrooms, parentContext,
+        (room, started) => roomStarts.get(room).resolve(started))
+        .then((totals) => {
+          span.addEvent('chatroom_batches_complete');
+          return totals;
+        })
+        .finally(() => {
+          for (const { resolve } of roomStarts.values()) resolve(false);
+        });
+
       span.addEvent('emote_fetching_start');
-      const emoteTotals = await this.batchFetchEmotes(chatrooms, otelTrace.setSpan(otelContext.active(), span));
-      span.addEvent('emote_fetching_complete');
+      const emoteLoading = this.batchFetchEmotes(prioritizedChatrooms, parentContext,
+        (room) => roomStarts.get(room).promise)
+        .then((totals) => {
+          span.addEvent('emote_fetching_complete');
+          return totals;
+        });
+
+      const [roomResult, emoteResult] = await Promise.allSettled([roomLoading, emoteLoading]);
+      if (roomResult.status === 'rejected') throw roomResult.reason;
+      if (emoteResult.status === 'rejected') throw emoteResult.reason;
+      if (this.closed) return;
+      const roomTotals = roomResult.value;
+      const emoteTotals = emoteResult.value;
 
       console.log("[ConnectionManager] Initialization completed successfully");
       span.addEvent('initialization_completed');
       span.setAttributes({
         'chatroom.emote_failure_count': emoteTotals.failureCount,
-        'chatroom.emote_cancelled_count': emoteTotals.cancelledCount
+        'chatroom.emote_cancelled_count': emoteTotals.cancelledCount,
+        'chatroom.success_count': roomTotals.successCount,
+        'chatroom.partial_count': roomTotals.partialCount,
+        'chatroom.failure_count': roomTotals.failureCount,
+        'chatroom.cancelled_count': roomTotals.cancelledCount
       });
-      if (roomTotals) {
-        span.setAttributes({
-          'chatroom.success_count': roomTotals.successCount,
-          'chatroom.partial_count': roomTotals.partialCount,
-          'chatroom.failure_count': roomTotals.failureCount,
-          'chatroom.cancelled_count': roomTotals.cancelledCount
-        });
-      }
-      if (roomTotals?.failureCount > 0) span.setStatus({ code: 2, message: 'chatroom_batches_failed' }); // ERROR
-      else if (roomTotals?.partialCount > 0) span.setStatus({ code: 2, message: 'chatroom_batches_partial' }); // ERROR
+      if (roomTotals.failureCount > 0) span.setStatus({ code: 2, message: 'chatroom_batches_failed' }); // ERROR
+      else if (roomTotals.partialCount > 0) span.setStatus({ code: 2, message: 'chatroom_batches_partial' }); // ERROR
       else if (emoteTotals.failureCount > 0) span.setStatus({ code: 2, message: 'chatroom_emotes_partial' }); // ERROR
-      else if (roomTotals?.cancelledCount === 0 && emoteTotals.cancelledCount === 0) span.setStatus({ code: 1 }); // SUCCESS
+      else if (roomTotals.cancelledCount === 0 && emoteTotals.cancelledCount === 0) span.setStatus({ code: 1 }); // SUCCESS
     } catch (error) {
       console.error("[ConnectionManager] Error during initialization:", error);
       ensureSpan().recordException(error);
@@ -216,90 +237,97 @@ class ConnectionManager {
     }
   }
 
-  async initializeChatroomsInBatches(chatrooms, parentContext) {
+  // Loads rooms through a bounded set of rolling slots. Each slot takes the next
+  // room in priority order as soon as its previous room settles, so one slow room
+  // delays only its own slot. A slot never starts rooms closer than staggerDelay
+  // apart, which caps the overall start rate at slots / staggerDelay.
+  async initializeChatrooms(chatrooms, parentContext, onRoomStart) {
+    const slotCount = Math.min(this.config.maxConcurrentRoomLoads, chatrooms.length);
     const span = tracer.startSpan('connection_manager.chatroom_batches', {
       attributes: {
         'chatroom.total_count': chatrooms.length,
-        'batch.size': this.config.batchSize,
-        'batch.stagger_delay_ms': this.config.staggerDelay
+        'chatroom.concurrency': this.config.maxConcurrentRoomLoads,
+        'chatroom.stagger_delay_ms': this.config.staggerDelay
       }
     }, parentContext);
 
-    console.log(`[ConnectionManager] Initializing ${chatrooms.length} chatrooms in batches of ${this.config.batchSize}`);
+    console.log(`[ConnectionManager] Initializing ${chatrooms.length} chatrooms across ${slotCount} rolling slots`);
     span.addEvent('chatroom_batch_processing_start');
 
     try {
-      // Sort chatrooms by priority (you can customize this logic)
-      const prioritizedChatrooms = this.prioritizeChatrooms(chatrooms);
       span.addEvent('chatrooms_prioritized');
-
-      // Split into batches
-      const batches = this.chunkArray(prioritizedChatrooms, this.config.batchSize);
-      span.setAttribute('batch.count', batches.length);
-      span.addEvent('chatrooms_split_into_batches');
+      span.setAttribute('chatroom.slot_count', slotCount);
 
       const totals = { successCount: 0, partialCount: 0, failureCount: 0, cancelledCount: 0 };
-      for (let i = 0; i < batches.length; i++) {
-        if (this.closed) return;
-        const batch = batches[i];
-        console.log(`[ConnectionManager] Processing batch ${i + 1}/${batches.length} (${batch.length} chatrooms)`);
+      let nextRoom = 0;
 
-        const batchSpan = tracer.startSpan(`connection_manager.chatroom_batch_${i + 1}`, {
-          attributes: {
-            'batch.index': i + 1,
-            'batch.total': batches.length,
-            'batch.chatroom_count': batch.length
-          }
+      const runSlot = async (slotIndex) => {
+        const slotSpan = tracer.startSpan(`connection_manager.chatroom_slot_${slotIndex + 1}`, {
+          attributes: { 'slot.index': slotIndex + 1, 'slot.total': slotCount }
         }, otelTrace.setSpan(otelContext.active(), span));
+        const slot = { chatroomCount: 0, successCount: 0, partialCount: 0, failureCount: 0, cancelledCount: 0 };
 
         try {
-          // Process batch in parallel; room spans take the batch span as parent.
-          const roomParentContext = otelTrace.setSpan(otelContext.active(), batchSpan);
-          const batchPromises = batch
-            .filter((room) => this.chatrooms.has(String(room.id)))
-            .map((room) => this.addChatroom(room, roomParentContext));
-          const results = await Promise.allSettled(batchPromises);
+          // Room spans take the slot span as parent.
+          const roomParentContext = otelTrace.setSpan(otelContext.active(), slotSpan);
+          while (nextRoom < chatrooms.length) {
+            const room = chatrooms[nextRoom++];
+            slot.chatroomCount++;
+            if (!this.isActiveRoom(room)) {
+              onRoomStart?.(room, false);
+              slot.cancelledCount++;
+              continue;
+            }
 
-          const successCount = results.filter(r => r.status === 'fulfilled' && r.value === 'ready').length;
-          const partialCount = results.filter(r => r.status === 'fulfilled' && r.value === 'partial').length;
-          const failureCount = results.filter(r => r.status === 'rejected' || r.value === 'failed').length;
-          const cancelledCount = results.filter(r => r.status === 'fulfilled' && r.value === 'cancelled').length;
-          totals.successCount += successCount;
-          totals.partialCount += partialCount;
-          totals.failureCount += failureCount;
-          totals.cancelledCount += cancelledCount;
+            const startedAt = Date.now();
+            const loading = this.addChatroom(room, roomParentContext);
+            onRoomStart?.(room, true);
+            const [result] = await Promise.allSettled([loading]);
+            if (result.status === 'rejected' || result.value === 'failed') slot.failureCount++;
+            else if (result.value === 'ready') slot.successCount++;
+            else if (result.value === 'partial') slot.partialCount++;
+            else if (result.value === 'cancelled') slot.cancelledCount++;
 
-          batchSpan.setAttributes({
-            'batch.success_count': successCount,
-            'batch.partial_count': partialCount,
-            'batch.failure_count': failureCount,
-            'batch.cancelled_count': cancelledCount
+            // Pace the next start of this slot; time the room already took counts toward the delay.
+            if (nextRoom < chatrooms.length && !this.closed) {
+              const remaining = this.config.staggerDelay - (Date.now() - startedAt);
+              if (remaining > 0) {
+                await this.delay(remaining);
+                slotSpan.addEvent('stagger_delay_applied');
+              }
+            }
+          }
+
+          slotSpan.setAttributes({
+            'slot.chatroom_count': slot.chatroomCount,
+            'slot.success_count': slot.successCount,
+            'slot.partial_count': slot.partialCount,
+            'slot.failure_count': slot.failureCount,
+            'slot.cancelled_count': slot.cancelledCount
           });
-
-          if (failureCount > 0) {
-            batchSpan.addEvent('batch_had_failures', { failure_count: failureCount });
-          }
-          if (partialCount > 0) {
-            batchSpan.addEvent('batch_had_partial_rooms', { partial_count: partialCount });
-          }
-
-          // Add delay between batches (except for the last one)
-          if (i < batches.length - 1) {
-            await this.delay(this.config.staggerDelay);
-            batchSpan.addEvent('stagger_delay_applied');
-          }
-
-          if (failureCount > 0) batchSpan.setStatus({ code: 2, message: 'chatroom_batch_failed' }); // ERROR
-          else if (partialCount > 0) batchSpan.setStatus({ code: 2, message: 'chatroom_batch_partial' }); // ERROR
-          else if (cancelledCount === 0) batchSpan.setStatus({ code: 1 }); // SUCCESS
+          if (slot.failureCount > 0) {
+            slotSpan.addEvent('slot_had_failures', { failure_count: slot.failureCount });
+            slotSpan.setStatus({ code: 2, message: 'chatroom_slot_failed' }); // ERROR
+          } else if (slot.partialCount > 0) {
+            slotSpan.addEvent('slot_had_partial_rooms', { partial_count: slot.partialCount });
+            slotSpan.setStatus({ code: 2, message: 'chatroom_slot_partial' }); // ERROR
+          } else if (slot.cancelledCount === 0) slotSpan.setStatus({ code: 1 }); // SUCCESS
         } catch (error) {
-          batchSpan.recordException(error);
-          batchSpan.setStatus({ code: 2, message: error.message }); // ERROR
+          slotSpan.recordException(error);
+          slotSpan.setStatus({ code: 2, message: error.message }); // ERROR
           throw error;
         } finally {
-          batchSpan.end();
+          totals.successCount += slot.successCount;
+          totals.partialCount += slot.partialCount;
+          totals.failureCount += slot.failureCount;
+          totals.cancelledCount += slot.cancelledCount;
+          slotSpan.end();
         }
-      }
+      };
+
+      const slotResults = await Promise.allSettled(Array.from({ length: slotCount }, (_, index) => runSlot(index)));
+      const rejected = slotResults.find((result) => result.status === 'rejected');
+      if (rejected) throw rejected.reason;
 
       console.log("[ConnectionManager] All chatrooms initialized");
       span.addEvent('all_chatrooms_initialized');
@@ -493,7 +521,7 @@ class ConnectionManager {
     console.log(`[ConnectionManager] Removed chatroom ${chatroomId}`);
   }
 
-  async batchFetchEmotes(chatrooms, parentContext) {
+  async batchFetchEmotes(chatrooms, parentContext, waitForRoomStart) {
     const span = tracer.startSpan('connection_manager.batch_emote_fetch', {
       attributes: {
         'emote.chatroom_count': chatrooms.length,
@@ -513,14 +541,9 @@ class ConnectionManager {
       await this.fetchGlobalStvEmotes(emoteParentContext);
       span.addEvent('global_7tv_emotes_fetch_complete');
 
-      // Batch fetch channel-specific emotes
+      // Chunk rooms, not running promises, so each batch bounds the number of provider requests.
       span.addEvent('channel_emotes_batch_preparation_start');
-      const emoteFetchPromises = chatrooms.map(chatroom =>
-        this.fetchChatroomEmotesOutcome(chatroom, emoteParentContext)
-      );
-
-      // Process in batches to avoid overwhelming the APIs
-      const emoteBatches = this.chunkArray(emoteFetchPromises, this.config.maxConcurrentEmoteFetches);
+      const emoteBatches = this.chunkArray(chatrooms, this.config.maxConcurrentEmoteFetches);
       span.setAttribute('emote.batch_count', emoteBatches.length);
       span.addEvent('channel_emotes_batch_preparation_complete');
 
@@ -536,7 +559,10 @@ class ConnectionManager {
         }, emoteParentContext);
 
         try {
-          const results = await Promise.allSettled(batch);
+          const results = await Promise.allSettled(batch.map(async (room) => {
+            if (waitForRoomStart && !(await waitForRoomStart(room))) return { result: 'cancelled' };
+            return this.loadRoomEmotes(room, emoteParentContext);
+          }));
           
           const successCount = results.filter(r => r.status === 'fulfilled' && r.value.result === 'succeeded').length;
           const failureCount = results.filter(r => r.status === 'rejected' || r.value.result === 'failed').length;
@@ -556,7 +582,7 @@ class ConnectionManager {
           }
 
           // Add delay between batches (except for the last one)
-          if (i < emoteBatches.length - 1) {
+          if (i < emoteBatches.length - 1 && !this.closed) {
             await this.delay(100);
             batchSpan.addEvent('emote_batch_delay_applied');
           }
@@ -667,7 +693,14 @@ class ConnectionManager {
   }
 
   async fetchChatroomEmotes(chatroom, parentContext) {
-    return (await this.fetchChatroomEmotesOutcome(chatroom, parentContext)).value;
+    return (await this.loadRoomEmotes(chatroom, parentContext)).value;
+  }
+
+  // A room's emotes load once; a failed load (Kick or 7TV) joins the room's stage retry.
+  async loadRoomEmotes(chatroom, parentContext) {
+    const outcome = await this.fetchChatroomEmotesOutcome(chatroom, parentContext);
+    if (outcome.result === 'failed') this.scheduleStageRetry(chatroom, ['initial_emotes']);
+    return outcome;
   }
 
   async fetchChatroomEmotesOutcome(chatroom, parentContext) {
@@ -701,7 +734,7 @@ class ConnectionManager {
       if (this.isActiveRoom(chatroom)) {
         this.storeCallbacks?.setKickEmotes?.(chatroom.id, this.emoteCache.get(cacheKey));
       }
-      return { value: this.emoteCache.get(cacheKey), result: channelOutcome.result };
+      return { value: this.emoteCache.get(cacheKey), result: channelOutcome.result, failure: channelOutcome.failure };
     }
 
     try {
@@ -721,7 +754,7 @@ class ConnectionManager {
         });
         load.record({ result: 'failed', failure: settled.failure });
         span.setStatus({ code: 2, message: 'initial_emotes_failed' });
-        return { value: null, result: 'failed' };
+        return { value: null, result: 'failed', failure: settled.failure };
       }
       const kickEmotes = settled.value;
       span.addEvent('api_fetch_complete');
@@ -739,7 +772,7 @@ class ConnectionManager {
       if (this.isActiveRoom(chatroom)) this.storeCallbacks?.setKickEmotes?.(chatroom.id, kickEmotes);
       if (!load.finished) span.setStatus({ code: 1 }); // SUCCESS
 
-      return { value: kickEmotes, result: channelOutcome.result };
+      return { value: kickEmotes, result: channelOutcome.result, failure: channelOutcome.failure };
     } catch (error) {
       if (load.finished) return { value: null, result: 'cancelled' };
       console.error(`[ConnectionManager] Error fetching emotes for ${chatroom.streamerData?.user?.username}:`, error);
@@ -747,7 +780,7 @@ class ConnectionManager {
       load.record({ result, failure: { type: 'request_failed' } });
       span.recordException(error);
       span.setStatus({ code: 2, message: error.message }); // ERROR
-      return { value: null, result };
+      return { value: null, result, failure: { type: 'request_failed' } };
     } finally {
       load.end();
     }
@@ -803,7 +836,7 @@ class ConnectionManager {
         });
         load.record({ result: 'failed', failure: settled.failure });
         span.setStatus({ code: 2, message: 'initial_emotes_7tv_failed' });
-        if (!settled.value) return { value: null, result: 'failed' };
+        if (!settled.value) return { value: null, result: 'failed', failure: settled.failure };
       }
       const channel7TVEmotes = settled.value;
       span.addEvent('api_fetch_complete');
@@ -824,7 +857,11 @@ class ConnectionManager {
         load.record({ result: 'succeeded' });
         span.setStatus({ code: 1 });
       }
-      return { value: channel7TVEmotes, result: load.cancelled ? 'cancelled' : settled.ok ? 'succeeded' : 'failed' };
+      return {
+        value: channel7TVEmotes,
+        result: load.cancelled ? 'cancelled' : settled.ok ? 'succeeded' : 'failed',
+        ...(settled.ok ? {} : { failure: settled.failure }),
+      };
     } catch (error) {
       if (load.finished) return { value: null, result: 'cancelled' };
       console.error(`[ConnectionManager] Error fetching 7TV emotes for ${chatroom.streamerData?.user?.username}:`, error);
@@ -832,7 +869,7 @@ class ConnectionManager {
       load.record({ result, failure: { type: 'request_failed' } });
       span.recordException(error);
       span.setStatus({ code: 2, message: error.message });
-      return { value: null, result };
+      return { value: null, result, failure: { type: 'request_failed' } };
     } finally {
       load.end();
     }
@@ -870,15 +907,12 @@ class ConnectionManager {
   }
 
   prioritizeChatrooms(chatrooms) {
-    // Sort chatrooms by priority - you can customize this logic
-    return chatrooms.sort((a, b) => {
-      // Prioritize live streamers
-      if (a.isStreamerLive && !b.isStreamerLive) return -1;
-      if (!a.isStreamerLive && b.isStreamerLive) return 1;
-
-      // Then by last activity or other criteria
-      return 0;
-    });
+    const visibleRoomIds = this.storeCallbacks?.visibleRoomIds;
+    const priority = (room) => {
+      if (visibleRoomIds?.has(room.id) || visibleRoomIds?.has(String(room.id))) return 0;
+      return room.isStreamerLive ? 1 : 2;
+    };
+    return chatrooms.sort((a, b) => priority(a) - priority(b));
   }
 
   chunkArray(array, size) {
@@ -1039,14 +1073,25 @@ class ConnectionManager {
   }
 
   // Initial-load stages run once per room load; retry the failed ones so a transient
-  // failure does not leave the room without history or chat-mode info until restart.
+  // failure does not leave the room without history, chat-mode info or emotes until restart.
+  // A stage that fails while a retry of the same room load is pending joins that retry. Abandoned stages wait for
+  // the `online` event, or join the next retry of the same room load.
   scheduleStageRetry(chatroom, stages, attempt = 0) {
     if (!this.isActiveRoom(chatroom)) return;
     const key = String(chatroom.id);
+    const pending = this.stageRetryTimers.get(key);
+    if (pending?.chatroom === chatroom) {
+      for (const stage of stages) pending.stages.add(stage);
+      return;
+    }
+    const retrying = new Set(stages);
+    const abandoned = this.abandonedStageRetries.get(key);
+    if (abandoned?.chatroom === chatroom) for (const stage of abandoned.stages) retrying.add(stage);
     this.clearStageRetry(key);
     const delay = this.config.stageRetryDelays[attempt];
     if (delay === undefined) {
       console.warn(`[ConnectionManager] Giving up on initial load stages for chatroom ${chatroom.id}:`, [...stages]);
+      this.abandonedStageRetries.set(key, { chatroom, stages: retrying });
       const retainedContext = this.roomLoadSpanContexts.get(key);
       const span = tracer.startSpan('connection_manager.room_load_retry_exhausted', {
         attributes: {
@@ -1062,19 +1107,29 @@ class ConnectionManager {
       span.end();
       return;
     }
-    this.stageRetryTimers.set(key, setTimeout(() => {
+    const retry = { chatroom, stages: retrying };
+    retry.timer = setTimeout(() => {
       this.stageRetryTimers.delete(key);
-      void this.retryStages(chatroom, stages, attempt);
-    }, delay));
+      void this.retryStages(chatroom, retry.stages, attempt);
+    }, delay);
+    this.stageRetryTimers.set(key, retry);
   }
 
   clearStageRetry(key) {
-    clearTimeout(this.stageRetryTimers.get(key));
+    clearTimeout(this.stageRetryTimers.get(key)?.timer);
     this.stageRetryTimers.delete(key);
+    this.abandonedStageRetries.delete(key);
   }
 
   clearStageRetries() {
-    for (const key of [...this.stageRetryTimers.keys()]) this.clearStageRetry(key);
+    for (const key of [...this.stageRetryTimers.keys(), ...this.abandonedStageRetries.keys()]) this.clearStageRetry(key);
+  }
+
+  // Attempt -1 restarts the backoff, so a retry that fails again waits the first delay.
+  retryStagesNow() {
+    const retries = [...this.stageRetryTimers.values(), ...this.abandonedStageRetries.values()];
+    this.clearStageRetries();
+    for (const { chatroom, stages } of retries) void this.retryStages(chatroom, stages, -1);
   }
 
   async retryStages(chatroom, stages, attempt) {
@@ -1099,6 +1154,10 @@ class ConnectionManager {
           if (stages.has(entry[0])) results.push(entry);
         }
       }
+      if (stages.has('initial_emotes')) {
+        const { result, failure } = await this.fetchChatroomEmotesOutcome(chatroom, otelTrace.setSpan(otelContext.active(), span));
+        results.push(['initial_emotes', { result, failure }]);
+      }
       for (const [stage, outcome] of results) {
         if (recordStageOutcome(span, stage, false, outcome) === 'failed') remaining.add(stage);
       }
@@ -1116,6 +1175,7 @@ class ConnectionManager {
     console.log("[ConnectionManager] Cleaning up connections...");
     for (const load of this.activeRoomLoads.values()) load.finishCancelled();
     this.clearStageRetries();
+    globalThis.window?.removeEventListener?.('online', this.onNetworkOnline);
     this.cancelEmoteSpans();
     this.closed = true;
     this.chatrooms.clear();

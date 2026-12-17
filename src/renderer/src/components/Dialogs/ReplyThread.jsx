@@ -14,6 +14,8 @@ const ReplyThreadMessages = ({ messages, dialogData }) => {
   return (
     <div className="replyThreadMessages">
       {messages?.map((message, i) => {
+        // Only main owns optimistic sends and their retry actions.
+        if (message.isOptimistic) return null;
         return (
           <Message
             key={`${message.id}-${i}`}
@@ -36,63 +38,37 @@ const ReplyThreadMessages = ({ messages, dialogData }) => {
 
 const ReplyThread = () => {
   const { settings: appSettings } = useSettings();
-  // A Twitch thread is the data main sent for its session; it replaces the Kick thread, and the other way around.
-  const [twitch, setTwitch] = useState(null);
   const [dialogData, setDialogData] = useState(null);
-  const [replyThreadMessages, setReplyThreadMessages] = useState([]);
-  const [originalMessage, setOriginalMessage] = useState(null);
   const replyThreadRef = useRef(null);
+  const replyThreadMessages = dialogData?.messages;
+  const originalMessage = dialogData?.originalMessage;
 
   useEffect(() => {
-    const loadData = async (data) => {
-      if (data?.platform === "twitch") {
-        setTwitch(data);
-        setDialogData(null);
-        setReplyThreadMessages([]);
-        setOriginalMessage(null);
+    const loadData = (data) => {
+      if (data.platform === "twitch") {
+        setDialogData(data);
         return;
       }
-      setTwitch(null);
-      const {
-        chatroomId,
-        messages,
-        originalMessageId,
-        userChatroomInfo,
-        chatroomName,
-        username,
-        settings,
-        sevenTVEmotes,
-        subscriberBadges,
-      } = data;
-      setDialogData({
-        chatroomId,
-        originalMessageId,
-        userChatroomInfo,
-        chatroomName,
-        username,
-        settings,
-        sevenTVEmotes,
-        subscriberBadges,
-      });
-
-      setReplyThreadMessages(messages);
-
-      const originalMessage = messages?.[0]?.metadata;
-      setOriginalMessage(originalMessage);
-
-      if (!originalMessage) {
-        return;
-      }
+      const root = data.messages?.find((row) => row.metadata?.original_message?.id === data.originalMessageId);
+      setDialogData({ ...data, originalMessage: root?.metadata });
     };
 
-    const updateData = (data) => {
-      setReplyThreadMessages(data?.messages);
-    };
+    const updateData = (update) =>
+      setDialogData((current) =>
+        current?.platform !== "twitch" &&
+        current?.sessionId &&
+        current.sessionId === update.sessionId &&
+        String(current.chatroomId) === String(update.chatroomId) &&
+        current.originalMessageId === update.originalMessageId
+          ? { ...current, messages: update.messages }
+          : current,
+      );
 
-    // A Twitch thread is updated only through its own session, so a late update of an earlier one changes nothing.
     const updateTwitch = (update) =>
-      setTwitch((current) =>
-        current && current.sessionId === update?.sessionId ? { ...current, thread: update.thread } : current,
+      setDialogData((current) =>
+        current?.platform === "twitch" && current.sessionId === update?.sessionId
+          ? { ...current, thread: update.thread }
+          : current,
       );
 
     const dataCleanup = window.app.replyThreadDialog.onData(loadData);
@@ -107,12 +83,13 @@ const ReplyThread = () => {
   }, []);
 
   useEffect(() => {
-    if (replyThreadRef.current) {
-      replyThreadRef.current.scrollTop = replyThreadRef.current.scrollHeight;
-    }
+    const list = replyThreadRef.current?.querySelector(".replyThreadMessages");
+    if (list) list.scrollTop = list.scrollHeight;
   }, [replyThreadMessages]);
 
-  if (twitch) return <TwitchReplyThread key={twitch.sessionId} card={twitch} settings={appSettings} />;
+  if (dialogData?.platform === "twitch") {
+    return <TwitchReplyThread key={dialogData.sessionId} card={dialogData} settings={appSettings} />;
+  }
 
   return (
     <>
@@ -146,12 +123,12 @@ const ReplyThread = () => {
         </div>
 
         <div className="replyThreadInput">
-          {originalMessage?.original_message?.id && (
+          {originalMessage?.original_message?.id && dialogData.sessionId && (
             <ChatInput
-              chatroomId={dialogData?.chatroomId}
-              isReplyThread={true}
-              replyMessage={originalMessage}
-              settings={dialogData?.settings}
+              key={dialogData.sessionId}
+              chatroomId={dialogData.chatroomId}
+              replyThreadSessionId={dialogData.sessionId}
+              settings={dialogData.settings}
             />
           )}
         </div>

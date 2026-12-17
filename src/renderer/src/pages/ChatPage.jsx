@@ -1,5 +1,5 @@
 import "@assets/styles/pages/ChatPage.scss";
-import { useState, useEffect, useLayoutEffect, useRef, Fragment } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, Fragment } from "react";
 import { useShallow } from "zustand/shallow";
 import { useSettings } from "../providers/SettingsProvider";
 import useChatStore from "../providers/ChatProvider";
@@ -94,6 +94,7 @@ const ChatPage = () => {
   const [shownChatroomId, setActiveChatroomId] = useState(() => restoredMainChatroom(savedLayout));
   // A Twitch room in a combined view is shown by its Kick room, so the panel never names the hidden one.
   const activeChatroomId = anchorFor(pairs, shownChatroomId);
+  const [mentionJump, setMentionJump] = useState(null);
   const [addChatroomOpen, setAddChatroomOpen] = useState(false);
   const kickUsername = localStorage.getItem("kickUsername");
   const kickId = localStorage.getItem("kickId");
@@ -206,6 +207,7 @@ const ChatPage = () => {
   }, [pairs, shownChatroomId, activeChatroomId, splitPaneChatrooms]);
 
   const handleChatroomSwitch = (requestedChatroomId) => {
+    setMentionJump(null);
     const newChatroomId = anchorFor(useChatStore.getState().pairs, requestedChatroomId);
     const switchSpan = startSpan('chatroom.switch', {
       'chatroom.from': telemetryRoomId(activeChatroomId) || 'none',
@@ -263,6 +265,16 @@ const ChatPage = () => {
       setActiveChatroomId(newChatroomId);
     }
   };
+
+  const handleJumpToMention = (target) => {
+    if (!useChatStore.getState().chatrooms.some((room) => room.id === target.chatroomId)) return;
+    handleChatroomSwitch(target.chatroomId);
+    setMentionJump(target);
+  };
+
+  const consumeMentionJump = useCallback((target) => {
+    setMentionJump((pending) => (pending === target ? null : pending));
+  }, []);
 
   // Puts another room in a split pane. The main room, or a room in another split, trades places with
   // the pane's room; each pane keeps its size.
@@ -368,6 +380,8 @@ const ChatPage = () => {
                 <Chat
                   chatroomId={activeChatroomId}
                   composerId={MAIN_COMPOSER_ID}
+                  mentionJump={mentionJump}
+                  onMentionJumpConsumed={consumeMentionJump}
                   kickUsername={kickUsername}
                   kickId={kickId}
                   settings={settings}
@@ -380,6 +394,7 @@ const ChatPage = () => {
               ) : activeChatroomId === "mentions" ? (
                 <Mentions
                   setActiveChatroom={handleChatroomSwitch}
+                  onJumpToMention={handleJumpToMention}
                   settings={settings}
                   showCloseButton={splitPaneChatrooms.length > 0}
                   onClose={handleCloseMainPanel}

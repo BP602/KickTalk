@@ -8,6 +8,10 @@ import useChatStore from "../../providers/ChatProvider";
 import { ComposerIdentityContext } from "../Chat/composerIdentity";
 import useCosmeticsStore from "../../providers/CosmeticsProvider";
 import { applyStvCosmeticSettings } from "../../utils/stvCosmeticSettings";
+import { useKickModeration } from "../../utils/useKickModeration";
+import { useKickMuteAction } from "../../utils/useKickMuteAction";
+import { isKickUserMuted } from "../../utils/kickMutes";
+import { TIMEOUT_PRESETS } from "../../utils/timeoutPresets";
 
 import ModActionMessage from "./ModActionMessage";
 import RegularMessage from "./RegularMessage";
@@ -26,6 +30,24 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "../Shared/ContextMenu";
+
+// The user section of the right-click menu. Mounted only while the menu is open, so closed rows read no mute state.
+const KickMenuUserItems = ({ sender, mutable, onOpenCard, onViewProfile, onToggleMute }) => {
+  const cachedKickId = useChatStore((state) => state.currentUser?.id);
+  const kickId = mutable ? (cachedKickId ?? window.app.auth?.getKickAccountId?.()) : null;
+  const canMute = kickId != null && sender.id != null && String(kickId) !== String(sender.id);
+  const muted = canMute && isKickUserMuted(sender.id);
+  return (
+    <>
+      <ContextMenuSeparator />
+      <ContextMenuItem onSelect={onOpenCard}>Open User Card</ContextMenuItem>
+      <ContextMenuItem onSelect={onViewProfile}>View Profile on Kick</ContextMenuItem>
+      {canMute && (
+        <ContextMenuItem onSelect={() => void onToggleMute(!muted)}>{muted ? "Unmute User" : "Mute User"}</ContextMenuItem>
+      )}
+    </>
+  );
+};
 
 const MessageComponent = ({
   message,
@@ -64,6 +86,29 @@ const MessageComponent = ({
     () => userChatroomInfo?.is_broadcaster || userChatroomInfo?.is_moderator || userChatroomInfo?.is_super_admin,
     [userChatroomInfo],
   );
+
+  // Timeout, ban and mute apply to a sent chat message in the live chat, never to yourself or the broadcaster.
+  const senderName = message?.sender?.username?.toLowerCase();
+  const liveRow =
+    !type &&
+    composerId != null &&
+    (message?.type === "message" || message?.type === "reply") &&
+    !message?.isOptimistic &&
+    !message?.state &&
+    !!senderName;
+  const modTarget =
+    canModerate &&
+    liveRow &&
+    !!username &&
+    !!chatroomName &&
+    senderName !== chatroomName.toLowerCase() &&
+    senderName !== username.replace("-", "_").toLowerCase();
+  const { feedback: modFeedback, run: runModeration } = useKickModeration(chatroomName, message?.sender?.username);
+  const { error: muteError, run: runMute } = useKickMuteAction(message?.sender);
+  const menuFeedback = useMemo(() => {
+    const entries = [modFeedback, muteError && { phase: "error", text: muteError }].filter(Boolean);
+    return entries.length ? entries : undefined;
+  }, [modFeedback, muteError]);
 
   const handleOpenUserDialog = useCallback(
     async (e, lookupUsername) => {
@@ -229,21 +274,25 @@ const MessageComponent = ({
 
   const handleOpenReplyThread = useCallback(
     async (chatStoreMessageThread) => {
-      if (!message?.metadata?.original_message?.id) return;
+      const originalMessageId = message?.metadata?.original_message?.id;
+      if (!originalMessageId) return;
 
-      const messageThread = await window.app.replyLogs.get({
-        originalMessageId: message?.metadata?.original_message?.id,
-        chatroomId,
-      });
-
-      const sortedMessages = [...new Set([...chatStoreMessageThread, ...messageThread].map((m) => m.id))]
-        .map((id) => [...chatStoreMessageThread, ...messageThread].find((m) => m.id === id))
-        .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+      const accountId = useChatStore.getState().currentUser?.id ?? window.app.auth?.getKickAccountId?.();
+      const messageThread = await window.app.replyLogs.get({ originalMessageId, chatroomId });
+      const messagesById = new Map();
+      for (const row of chatStoreMessageThread ?? []) messagesById.set(row.id, row);
+      for (const row of messageThread) {
+        if (!messagesById.has(row.id)) messagesById.set(row.id, row);
+      }
+      // A detached user card can have this reply even when neither chat nor the reply log retains it.
+      if (!messagesById.has(message.id)) messagesById.set(message.id, message);
+      const sortedMessages = [...messagesById.values()].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
 
       await window.app.replyThreadDialog.open({
         chatroomId,
+        accountId,
         messages: sortedMessages,
-        originalMessageId: message?.metadata?.original_message?.id,
+        originalMessageId,
         allStvEmotes,
         subscriberBadges,
         userChatroomInfo,
@@ -311,6 +360,7 @@ const MessageComponent = ({
           chatroomId={chatroomId}
           settings={settings}
           username={username}
+          menuFeedback={menuFeedback}
         />
       )}
 
@@ -331,6 +381,7 @@ const MessageComponent = ({
           handleOpenReplyThread={handleOpenReplyThread}
           settings={settings}
           username={username}
+          menuFeedback={menuFeedback}
         />
       )}
 
@@ -428,14 +479,31 @@ const MessageComponent = ({
               <ContextMenuSeparator />
               <ContextMenuItem onSelect={handlePinMessage}>Pin Message</ContextMenuItem>
               <ContextMenuItem onSelect={handleDeleteMessage}>Delete Message</ContextMenuItem>
+              {modTarget && (
+                <>
+                  <ContextMenuSub>
+                    <ContextMenuSubTrigger>Timeout User</ContextMenuSubTrigger>
+                    <ContextMenuSubContent>
+                      {TIMEOUT_PRESETS.map(({ label, minutes }) => (
+                        <ContextMenuItem key={label} onSelect={() => void runModeration("timeout", minutes)}>
+                          {label}
+                        </ContextMenuItem>
+                      ))}
+                    </ContextMenuSubContent>
+                  </ContextMenuSub>
+                  <ContextMenuItem onSelect={() => void runModeration("ban")}>Ban User</ContextMenuItem>
+                </>
+              )}
             </>
           )}
           {message?.sender && (
-            <>
-              <ContextMenuSeparator />
-              <ContextMenuItem onSelect={handleOpenUserDialog}>Open User Card</ContextMenuItem>
-              <ContextMenuItem onSelect={handleViewProfile}>View Profile on Kick</ContextMenuItem>
-            </>
+            <KickMenuUserItems
+              sender={message.sender}
+              mutable={liveRow}
+              onOpenCard={handleOpenUserDialog}
+              onViewProfile={handleViewProfile}
+              onToggleMute={runMute}
+            />
           )}
         </ContextMenuContent>
       </ContextMenu>

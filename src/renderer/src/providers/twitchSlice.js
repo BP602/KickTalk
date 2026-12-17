@@ -12,12 +12,46 @@ import {
 } from "./twitchMessages.js";
 import { createTwitchRoomEvents, twitchOverlay } from "./twitchEvents.js";
 import { announceWentLive, isPartnerLive, playNotificationAudio } from "../utils/liveNotifications";
+import { noteNetworkRecovered } from "../utils/networkRecovery";
 
 const initialStatus = { configured: false, account: null, pending: false, sessionOnly: false, elevated: false };
 const OVERLAYS = ["pollDetails", "predictionDetails"];
 const changedAccount = () => ({ ok: false, reason: "account_changed" });
 const LOGIN = /^[a-z0-9_]{1,25}$/;
+const MUTED_USER_ID = /^\d{1,20}$/;
+const muteStorageKey = (accountId) => `twitchMutedUsers:${accountId}`;
+
+function readTwitchMutes(accountId) {
+  try {
+    const users = JSON.parse(window.localStorage.getItem(muteStorageKey(accountId)));
+    if (Array.isArray(users)) {
+      return users.filter((user) =>
+        typeof user?.id === "string" && MUTED_USER_ID.test(user.id) && user.id !== accountId &&
+        typeof user.username === "string" && user.username.length > 0 && user.username.length <= 64,
+      );
+    }
+  } catch {
+    // Unavailable storage or an invalid saved list must not block chat.
+  }
+  return [];
+}
+
+function saveTwitchMutes(accountId, users) {
+  try {
+    const key = muteStorageKey(accountId);
+    if (users.length) window.localStorage.setItem(key, JSON.stringify(users));
+    else window.localStorage.removeItem(key);
+  } catch {
+    // Keep filtering for this session even if the device can't save the list.
+  }
+}
+
 const HISTORY_LIMIT = 100;
+// A hydrate load that failed (room lookup, badges, 7TV, first history) is retried on this backoff, then waits
+// for the network to come back (`online`), as Kick's stage retries do.
+const HYDRATE_RETRY_MS = [5_000, 15_000, 45_000, 120_000, 300_000];
+const HYDRATE_PARTS = new Set(["resolve", "history", "badges", "stv"]);
+const HISTORY_UNAVAILABLE = "Twitch chat history is unavailable.";
 // Expected outcomes that are not failures: the user has not opted in, or the room or account went away.
 const QUIET_HISTORY = new Set(["disabled", "unauthenticated", "room_closed", "account_changed"]);
 const GAP_RECONNECTING = "Reconnecting to Twitch";
@@ -113,12 +147,11 @@ function patchRoomMetadata(state, roomId, resolved) {
     username: login,
     slug: login,
     avatar,
-    title,
-    viewers,
-    live,
     customDisplayName: custom,
     displayName: custom ? room.displayName : displayName || login,
   };
+  // `live` is missing when the Streams lookup failed; keep the known status rather than erase it.
+  if (live !== undefined) Object.assign(next, { title, viewers, live });
   if (Object.entries(next).every(([key, value]) => room[key] === value)) return state;
   const chatrooms = state.chatrooms.slice();
   chatrooms[index] = { ...room, ...next };
@@ -143,6 +176,17 @@ function clearOverlays(state, roomId) {
   return chatrooms === state.chatrooms ? {} : { chatrooms };
 }
 
+// Live status belongs to the account that polled it; once it changes, Twitch rooms are unknown again.
+function forgetStreams(chatrooms) {
+  let next = chatrooms;
+  chatrooms.forEach((room, index) => {
+    if (!isTwitchId(room.id) || (room.live === undefined && room.viewers === undefined)) return;
+    if (next === chatrooms) next = chatrooms.slice();
+    next[index] = { ...room, live: undefined, viewers: undefined };
+  });
+  return next;
+}
+
 function resetOverlayTimers(lease) {
   for (const overlay of Object.values(lease.overlays)) clearTimeout(overlay.timer);
   lease.overlays = {};
@@ -150,6 +194,12 @@ function resetOverlayTimers(lease) {
 
 function replaceRows(state, roomId, rows) {
   return { messages: { ...state.messages, [roomId]: rows } };
+}
+
+function removeNotice(state, roomId, noticeId) {
+  const rows = state.messages[roomId];
+  const index = rows?.findIndex((row) => row.id === noticeId) ?? -1;
+  return index === -1 ? null : replaceRows(state, roomId, rows.toSpliced(index, 1));
 }
 
 function editGapNotice(state, roomId, noticeId, content, gapPending = false) {
@@ -166,7 +216,7 @@ const restoredNotice = (count, incomplete) => {
   if (incomplete) return count
     ? `Twitch reconnected. ${restored}; some may still be missing.`
     : "Twitch reconnected. Chat history may be incomplete.";
-  return count ? `Twitch reconnected. ${restored}.` : "Twitch reconnected. No missed messages found.";
+  return `Twitch reconnected. ${restored}.`;
 };
 
 export function createTwitchSlice(set, get) {
@@ -177,11 +227,53 @@ export function createTwitchSlice(set, get) {
   const isCurrent = (transport, lease, account) =>
     active === transport && transport.account === account && transport.rooms.get(lease.room.id) === lease;
 
+  function cancelHydrateRetry(lease) {
+    clearTimeout(lease.retry.timer);
+    lease.retry = { failed: new Set(), timer: undefined, attempt: 0 };
+  }
+
+  // Remembers a transient failure of one hydrate part and schedules the next backoff attempt. Once the delays are
+  // spent the part just stays recorded for `online`. Callers have checked the lease is still current.
+  function hydrateFailed(transport, lease, revision, part) {
+    if (lease.hydration !== revision) return;
+    const retry = lease.retry;
+    retry.failed.add(part);
+    if (retry.timer || retry.attempt >= HYDRATE_RETRY_MS.length) return;
+    const account = transport.account;
+    retry.timer = setTimeout(() => {
+      retry.timer = undefined;
+      if (isCurrent(transport, lease, account) && lease.hydration === revision) retryHydrate(transport, lease);
+    }, HYDRATE_RETRY_MS[retry.attempt++]);
+  }
+
+  // Reloads only the parts that failed; a part that fails again goes back through `hydrateFailed`.
+  function retryHydrate(transport, lease) {
+    const { failed } = lease.retry;
+    if (!failed.size) return;
+    lease.retry.failed = new Set();
+    loadParts(transport, lease, lease.hydration, failed, true);
+  }
+
+  // The network is back: every room retries what is still failed now and the backoff starts over.
+  function retryAllHydrations(transport) {
+    if (active !== transport || !transport.account) return;
+    for (const lease of transport.rooms.values()) {
+      const retry = lease.retry;
+      if (!retry.failed.size) continue;
+      clearTimeout(retry.timer);
+      retry.timer = undefined;
+      retry.attempt = 0;
+      retryHydrate(transport, lease);
+    }
+  }
+
   // Loads recent history (main only answers when the user opted in) and merges it in time order. `gap` is a
   // reconnect window: only the missed span is fetched and its notice reports whether history covered it.
-  function loadHistory(transport, lease, gap = null) {
+  // `retry` marks a backoff retry of the first load, which fails silently: its notice is already up.
+  function loadHistory(transport, lease, gap = null, retry = false) {
     const account = transport.account;
     const epoch = lease.sendEpoch;
+    const revision = lease.hydration;
     const { id, broadcasterId } = lease.room;
     const login = String(lease.room.username || lease.room.slug || "").toLowerCase();
     if (!LOGIN.test(login)) {
@@ -192,6 +284,14 @@ export function createTwitchSlice(set, get) {
     const now = Math.max(Date.now(), (gap?.from ?? 0) + 1);
     const limit = gap ? Math.min(HISTORY_LIMIT, (Math.ceil((now - gap.from) / 1000) + 1) * 10) : HISTORY_LIMIT;
     const query = { broadcasterId, login, limit, ...(gap && { after: gap.from, before: now }) };
+    // One notice per room: shown on the first failure, replaced by the history once a load succeeds.
+    const noteUnavailable = (state) => {
+      if (retry || (lease.historyNotice && state.messages[id]?.some((row) => row.id === lease.historyNotice)))
+        return state;
+      const notice = twitchNotice(id, HISTORY_UNAVAILABLE);
+      lease.historyNotice = notice.id;
+      return appendTwitchMessage(state, lease.room, notice);
+    };
     let settled = false;
     if (gap) {
       // The main process still owns consent for the request. The setting only controls the pending label.
@@ -205,6 +305,10 @@ export function createTwitchSlice(set, get) {
       (result) => {
         settled = true;
         if (!current()) return;
+        if (!gap) {
+          if (!result?.ok && !QUIET_HISTORY.has(result?.reason)) hydrateFailed(transport, lease, revision, "history");
+          else if (lease.hydration === revision) lease.retry.failed.delete("history");
+        }
         set((state) => {
           if (state.twitchStates[id]?.state === "disconnected") return state;
           if (!result?.ok) {
@@ -213,7 +317,7 @@ export function createTwitchSlice(set, get) {
               return editGapNotice(state, id, gap.noticeId, content) ?? state;
             }
             if (QUIET_HISTORY.has(result?.reason)) return state;
-            return appendTwitchMessage(state, lease.room, twitchNotice(id, "Twitch chat history is unavailable."));
+            return noteUnavailable(state);
           }
           const rows = [];
           for (const event of result.events) {
@@ -225,12 +329,18 @@ export function createTwitchSlice(set, get) {
           const apply = (change) => {
             if (change && change !== next) next = { ...next, ...change };
           };
+          if (!gap && lease.historyNotice) {
+            apply(removeNotice(next, id, lease.historyNotice));
+            lease.historyNotice = undefined;
+          }
           const { patch, added } = mergeTwitchHistory(next, lease.room, rows);
           apply(patch);
           if (gap) {
             const incomplete = result.incomplete || result.truncated;
             if (!incomplete && lease.gap === gap) lease.gap = null;
-            apply(editGapNotice(next, id, gap.noticeId, restoredNotice(added, incomplete)));
+            apply(added || incomplete
+              ? editGapNotice(next, id, gap.noticeId, restoredNotice(added, incomplete))
+              : removeNotice(next, id, gap.noticeId));
           } else if (result.incomplete) {
             apply(appendTwitchMessage(next, lease.room, twitchNotice(id, "Twitch chat history may be incomplete.")));
           }
@@ -240,10 +350,11 @@ export function createTwitchSlice(set, get) {
       () => {
         settled = true;
         if (!current()) return;
+        if (!gap) hydrateFailed(transport, lease, revision, "history");
         set((state) => {
           if (state.twitchStates[id]?.state === "disconnected") return state;
           if (gap) return editGapNotice(state, id, gap.noticeId, GAP_HISTORY_UNAVAILABLE) ?? state;
-          return appendTwitchMessage(state, lease.room, twitchNotice(id, "Twitch chat history is unavailable."));
+          return noteUnavailable(state);
         });
       },
     );
@@ -354,38 +465,57 @@ export function createTwitchSlice(set, get) {
   }
 
   function hydrate(transport, lease) {
-    const account = transport.account;
+    cancelHydrateRetry(lease);
     const revision = ++lease.hydration;
+    lease.stvVersion++;
+    loadParts(transport, lease, revision, HYDRATE_PARTS);
+  }
+
+  // Loads the given hydrate parts for one hydration `revision`; a failed part is recorded for retry.
+  function loadParts(transport, lease, revision, parts, retry = false) {
+    const account = transport.account;
     const { broadcasterId, id } = lease.room;
     const current = () => isCurrent(transport, lease, account) && lease.hydration === revision;
+    const fail = (part) => {
+      if (current()) hydrateFailed(transport, lease, revision, part);
+    };
     // History waits for the lookup so a renamed channel is requested by its current login.
-    void transport.bridge
-      .resolve({ id: broadcasterId })
-      .then(
-        (resolved) => {
-          if (current() && resolved?.id === broadcasterId) set((state) => patchRoomMetadata(state, id, resolved));
-        },
-        () => {},
-      )
-      .then(() => {
-        if (current()) loadHistory(transport, lease);
+    const lookup = parts.has("resolve")
+      ? transport.bridge.resolve({ id: broadcasterId }).then(
+          (resolved) => {
+            if (current() && resolved?.id === broadcasterId) set((state) => patchRoomMetadata(state, id, resolved));
+          },
+          () => fail("resolve"),
+        )
+      : Promise.resolve();
+    if (parts.has("history")) {
+      void lookup.then(() => {
+        if (current()) loadHistory(transport, lease, null, retry);
       });
-    void transport.bridge.badges(broadcasterId).then(
-      (badges) => {
-        if (current()) set((state) => ({ twitchBadges: { ...state.twitchBadges, [id]: badges } }));
-      },
-      () => {},
-    );
-    // 7TV global and channel sets for the Twitch account, as Kick rooms keep theirs in `channel7TVEmotes`.
-    if (transport.stv) {
-      const stvVersion = ++lease.stvVersion;
-      const before = get().twitchStvEmotes[id];
-      void transport.stv.getChannelEmotes(broadcasterId, "twitch").then(
-        (sets) => {
-          if (current() && lease.stvVersion === stvVersion && get().twitchStvEmotes[id] === before && Array.isArray(sets))
-            set((state) => ({ twitchStvEmotes: { ...state.twitchStvEmotes, [id]: sets } }));
+    }
+    if (parts.has("badges")) {
+      void transport.bridge.badges(broadcasterId).then(
+        (badges) => {
+          if (current()) set((state) => ({ twitchBadges: { ...state.twitchBadges, [id]: badges } }));
         },
-        () => {},
+        () => fail("badges"),
+      );
+    }
+    // 7TV global and channel sets for the Twitch account, as Kick rooms keep theirs in `channel7TVEmotes`.
+    if (parts.has("stv") && typeof transport.stv?.getChannelEmotesResult === "function") {
+      const stvVersion = lease.stvVersion;
+      const before = get().twitchStvEmotes[id];
+      void transport.stv.getChannelEmotesResult(broadcasterId, "twitch").then(
+        (produced) => {
+          if (!current() || lease.stvVersion !== stvVersion || get().twitchStvEmotes[id] !== before) return;
+          const sets = Array.isArray(produced?.emotes) ? produced.emotes : [];
+          const failed = produced?.failed === true || !Array.isArray(produced?.emotes);
+          // A partial result only seeds a room that has nothing; it never replaces sets that worked.
+          if (!failed || (!before?.length && sets.length > 0))
+            set((state) => ({ twitchStvEmotes: { ...state.twitchStvEmotes, [id]: sets } }));
+          if (failed) fail("stv");
+        },
+        () => fail("stv"),
       );
     }
   }
@@ -440,6 +570,7 @@ export function createTwitchSlice(set, get) {
         lease.liveAt = Date.now();
         const gap = lease.gap;
         const needsBackfill = gap && !gap.backfillStarted;
+        if (get().twitchStates[roomId]?.state !== "connected") noteNetworkRecovered();
         if (needsBackfill || get().twitchStates[roomId]?.state !== "connected") loadChatSettings(transport, lease);
         if (needsBackfill) {
           gap.backfillStarted = true;
@@ -570,17 +701,23 @@ export function createTwitchSlice(set, get) {
     }
   }
 
-  // This window is the only one that filters Twitch chat, so it owns the mutes. Main keeps just the last list sent
-  // here (for Settings, per account) and rejects one sent for an account that is no longer signed in.
-  function publishMuted(transport) {
-    if (!transport.account) return;
-    const { id: accountId } = transport.account;
-    const users = transport.moderation.mutedUsers();
-    void Promise.resolve(transport.bridge.publishMuted?.({ accountId, users })).catch(() => {});
+  // The chat window filters and stores the mutes. Main relays the active account's snapshot to Settings.
+  function publishMuted(transport, users) {
+    void Promise.resolve(transport.bridge.publishMuted?.({ accountId: transport.account.id, users })).catch(() => {});
+  }
+
+  function updateMuted(transport, changed) {
+    const users = changed ? transport.moderation.mutedUsers() : get().twitchMutedUsers;
+    if (changed) {
+      saveTwitchMutes(transport.account.id, users);
+      set({ twitchMutedUsers: users });
+    }
+    publishMuted(transport, users);
   }
 
   return {
     twitchStatus: initialStatus,
+    twitchMutedUsers: [],
     twitchStates: {},
     twitchChatSettings: {},
     twitchBadges: {},
@@ -637,17 +774,23 @@ export function createTwitchSlice(set, get) {
           return;
         }
         transport.account = accountId === null ? null : { id: accountId };
-        transport.moderation = createTwitchModeration();
+        transport.moderation = createTwitchModeration(accountId === null ? [] : readTwitchMutes(accountId));
         for (const lease of transport.rooms.values()) {
+          cancelHydrateRetry(lease);
           lease.gap = null;
           lease.liveAt = undefined;
           lease.events = createTwitchRoomEvents();
           resetOverlayTimers(lease);
         }
-        set((state) => ({ ...omitTwitchRoomData(state), ...clearOverlays(state), twitchStatus: status }));
+        const users = transport.moderation.mutedUsers();
+        set((state) => ({
+          ...omitTwitchRoomData(state),
+          chatrooms: forgetStreams(clearOverlays(state).chatrooms ?? state.chatrooms),
+          twitchStatus: status,
+          twitchMutedUsers: users,
+        }));
         if (!transport.account) return;
-        // The mutes just reset with the account; replaces whatever main still holds from before a reload.
-        publishMuted(transport);
+        publishMuted(transport, users);
         for (const lease of transport.rooms.values()) hydrate(transport, lease);
         // Connection states that arrived before the account was known were dropped; resending the rooms makes
         // main re-announce each room's current state.
@@ -680,6 +823,7 @@ export function createTwitchSlice(set, get) {
         for (const [id, lease] of transport.rooms) {
           if (desired.has(id)) continue;
           resetOverlayTimers(lease);
+          cancelHydrateRetry(lease);
           transport.rooms.delete(id);
           removed.add(id);
         }
@@ -689,7 +833,11 @@ export function createTwitchSlice(set, get) {
           if (lease) {
             lease.room = room;
           } else {
-            const next = { room, hydration: 0, stvVersion: 0, loads: {}, sendEpoch: 0, settingsRevision: 0, events: createTwitchRoomEvents(), overlays: {} };
+            const next = {
+              room, hydration: 0, stvVersion: 0, loads: {}, sendEpoch: 0, settingsRevision: 0,
+              events: createTwitchRoomEvents(), overlays: {},
+              retry: { failed: new Set(), timer: undefined, attempt: 0 },
+            };
             transport.rooms.set(id, next);
             added.push(next);
           }
@@ -706,16 +854,22 @@ export function createTwitchSlice(set, get) {
       };
       const offStore = subscribe(syncRooms);
       syncRooms(get());
+      const onOnline = () => retryAllHydrations(transport);
+      globalThis.window?.addEventListener?.("online", onOnline);
       transport.stop = () => {
         if (active !== transport) return;
         active = undefined;
+        globalThis.window?.removeEventListener?.("online", onOnline);
         offStatus();
         offEvent();
         offUnmute?.();
         offStore();
         stopNotifications();
-        for (const lease of transport.rooms.values()) resetOverlayTimers(lease);
-        set((state) => ({ ...omitTwitchRoomData(state), ...clearOverlays(state), twitchStatus: initialStatus }));
+        for (const lease of transport.rooms.values()) {
+          resetOverlayTimers(lease);
+          cancelHydrateRetry(lease);
+        }
+        set((state) => ({ ...omitTwitchRoomData(state), ...clearOverlays(state), twitchStatus: initialStatus, twitchMutedUsers: [] }));
       };
       return transport.stop;
     },
@@ -728,25 +882,52 @@ export function createTwitchSlice(set, get) {
       return transport.bridge.retry(lease.room.broadcasterId).catch(() => {});
     },
 
-    muteTwitchUser(userId) {
+    muteTwitchUser(userId, username) {
       const transport = active;
-      if (!transport?.account || !isTwitchId(userId) || transport.moderation.isMuted(userId)) return;
-      // The name comes from the rows the mute is about to remove.
-      const username = twitchSenderName(get(), userId);
-      set((state) => transport.moderation.mute(state, userId, username));
-      publishMuted(transport);
+      if (!transport?.account || !isTwitchId(userId) || userId === twitchId(transport.account.id)) return false;
+      if (transport.moderation.isMuted(userId)) return true;
+      // A card can outlive the sender's rows, for example when it unmutes and mutes them again.
+      const name = username || twitchSenderName(get(), userId);
+      set((state) => transport.moderation.mute(state, userId, name));
+      updateMuted(transport, true);
+      return true;
     },
 
     // Rows hidden by the mute stay hidden; only what arrives afterwards is shown. Always publishes, so a request for
     // someone already unmuted is answered by the same list.
     unmuteTwitchUser(userId) {
       const transport = active;
-      if (!transport?.account || !isTwitchId(userId)) return;
-      transport.moderation.unmute(userId);
-      publishMuted(transport);
+      if (!transport?.account || !isTwitchId(userId)) return false;
+      updateMuted(transport, transport.moderation.unmute(userId));
+      return true;
     },
 
-    async sendTwitch(roomId, text, replyMessage = null) {
+    // Sends a failed row again with its text and reply target, and the new pending row takes its place. A row that
+    // is not `failed` is left alone: an `uncertain` one may already have been delivered. Never called automatically.
+    async retryTwitchMessage(roomId, messageId) {
+      const failed = get().messages[roomId]?.find(
+        (row) => row.id === messageId && row.platform === "twitch" && row.state === "failed",
+      );
+      if (!failed) return { ok: false, reason: "not_failed" };
+      const parentId = failed.reply?.parent_message_id;
+      const reply = parentId ? { platform: "twitch", chatroom_id: roomId, id: parentId } : null;
+      const result = await get().sendTwitch(roomId, failed.content, reply, failed.id);
+      // A send refused before it was staged leaves the row failed; show why, as the composer does.
+      if (!result.ok) {
+        set((state) => {
+          const rows = state.messages[roomId];
+          const index = rows?.findIndex((row) => row.id === messageId && row.state === "failed") ?? -1;
+          if (index === -1 || rows[index].failureReason === result.reason) return state;
+          const next = rows.slice();
+          next[index] = { ...rows[index], failureReason: result.reason };
+          return replaceRows(state, roomId, next);
+        });
+      }
+      return result;
+    },
+
+    // `replacing` is the ID of a failed row of this room that the new pending row takes the place of.
+    async sendTwitch(roomId, text, replyMessage = null, replacing = null) {
       const transport = active;
       const lease = transport?.rooms.get(roomId);
       const account = transport?.account;
@@ -770,7 +951,13 @@ export function createTwitchSlice(set, get) {
 
       const pending = stageTwitchMessage(roomId, state.twitchStatus.account, text, parent);
       const epoch = lease.sendEpoch;
-      set((state) => appendTwitchMessage(state, lease.room, pending));
+      set((state) => {
+        const rows = state.messages[roomId];
+        const base = replacing && rows?.some((row) => row.id === replacing && row.state === "failed")
+          ? { ...state, ...replaceRows(state, roomId, rows.filter((row) => row.id !== replacing)) }
+          : state;
+        return appendTwitchMessage(base, lease.room, pending);
+      });
       let result;
       try {
         result = await transport.bridge.send({

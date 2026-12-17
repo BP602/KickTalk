@@ -1,4 +1,5 @@
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
+import { useNetworkEpoch } from "../../utils/networkRecovery";
 import EmoteTooltip from "./EmoteTooltip";
 import EmoteImage from "./EmoteImage";
 
@@ -6,6 +7,16 @@ import EmoteImage from "./EmoteImage";
 const useProgressiveEmoteLoading = () => {
   const [loadState, setLoadState] = useState('loading'); // loading, loaded, error
   const [showFallback, setShowFallback] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
+  const epoch = useNetworkEpoch();
+
+  // Back online: an emote that failed gets a fresh <img> (new key) so the browser requests it again.
+  useEffect(() => {
+    if (loadState !== 'error') return;
+    setLoadState('loading');
+    setShowFallback(false);
+    setRetryKey((key) => key + 1);
+  }, [epoch]);
 
   const handleImageLoad = useCallback(() => {
     setLoadState('loaded');
@@ -20,6 +31,7 @@ const useProgressiveEmoteLoading = () => {
   return {
     loadState,
     showFallback,
+    retryKey,
     handleImageLoad,
     handleImageError
   };
@@ -35,6 +47,7 @@ const Emote = memo(({ emote, overlaidEmotes = [], scale = 1, type }) => {
   const {
     loadState,
     showFallback,
+    retryKey,
     handleImageLoad,
     handleImageError
   } = useProgressiveEmoteLoading();
@@ -88,6 +101,7 @@ const Emote = memo(({ emote, overlaidEmotes = [], scale = 1, type }) => {
 
           {/* Always render image but control visibility with CSS */}
           <EmoteImage
+            key={retryKey}
             className={`${type === "stv" ? "stvEmote" : "kickEmote"} emote ${loadState}`}
             type={type}
             id={id}

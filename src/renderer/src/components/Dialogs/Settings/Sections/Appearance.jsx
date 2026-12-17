@@ -133,7 +133,7 @@ const AppearanceSection = ({ settingsData, onChange }) => {
             <div className="settingsItemTitleWithInfo">
               <label id="settings-animate-emotes-label" className="settingsItemTitle" htmlFor="settings-animate-emotes">Animate Emotes</label>
               <SettingsInfo label="Animate Emotes">
-                <p>Off shows Kick and 7TV emotes as a still frame. Animation also pauses while KickTalk is hidden or minimized.</p>
+                <p>Off shows Kick and 7TV emotes as still frames and replaces native Twitch GIFs with their captions. Animation also pauses while KickTalk is hidden or minimized.</p>
               </SettingsInfo>
             </div>
 

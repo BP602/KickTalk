@@ -18,7 +18,7 @@ import {
   $getNodeByKey,
   $createParagraphNode,
 } from "lexical";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAllStvEmotes } from "../hooks/useAllStvEmotes";
 import { AutoFocusPlugin } from "@lexical/react/LexicalAutoFocusPlugin";
 import { LexicalComposer } from "@lexical/react/LexicalComposer";
@@ -47,6 +47,7 @@ import { useAccessibleKickEmotes } from "./useAccessibleKickEmotes";
 import { useSettings } from "../../../providers/SettingsProvider";
 import { isReplyForComposer, MAIN_COMPOSER_ID } from "../composerIdentity";
 import { getChatSendFailure } from "../../../utils/chatErrors";
+import { COUNTER_FROM, MAX_MESSAGE_LENGTH, countCodePoints } from "../../../utils/messageLimit";
 
 const onError = (error) => {
   console.error(error);
@@ -124,6 +125,15 @@ const isEmoteOnlyContent = (editor) => {
 };
 
 const messageHistory = new Map();
+
+const rememberSentMessage = (chatroomId, content) => {
+  const history = messageHistory.get(chatroomId);
+  messageHistory.set(chatroomId, {
+    sentMessages: [...(history?.sentMessages || []), content],
+    selectedIndex: undefined,
+    stash: undefined,
+  });
+};
 
 const TELEMETRY_PROMPT_DISMISSED_KEY = "kicktalk.telemetryPromptDismissed";
 const TELEMETRY_PROMPT_DISMISSAL_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
@@ -324,7 +334,7 @@ const ChatterSuggestions = memo(
   },
 );
 
-const KeyHandler = ({ chatroomId, onSendMessage, isReplyThread, allStvEmotes, getReplyData, clearReplyData }) => {
+const KeyHandler = ({ chatroomId, onSendMessage, onSendThreadReply, allStvEmotes, getReplyData, clearReplyData }) => {
   const [editor] = useLexicalComposerContext();
   const [emoteSuggestions, setEmoteSuggestions] = useState([]);
   const [chatterSuggestions, setChatterSuggestions] = useState([]);
@@ -552,9 +562,11 @@ const KeyHandler = ({ chatroomId, onSendMessage, isReplyThread, allStvEmotes, ge
           const currentIndex = history.selectedIndex !== undefined ? history.selectedIndex - 1 : history.sentMessages.length - 1;
           if (currentIndex < 0) return false;
 
+          // The first recall keeps the unsent draft for ArrowDown to bring back.
           messageHistory.set(chatroomId, {
             ...history,
             selectedIndex: currentIndex,
+            stash: history.selectedIndex === undefined ? $rootTextContent() : history.stash,
           });
 
           editor.update(() => {
@@ -590,12 +602,16 @@ const KeyHandler = ({ chatroomId, onSendMessage, isReplyThread, allStvEmotes, ge
           const history = messageHistory.get(chatroomId);
           if (!history?.sentMessages?.length) return false;
 
-          const currentIndex = history.selectedIndex >= 0 ? history.selectedIndex + 1 : 0;
-          if (currentIndex > history.sentMessages.length) return false;
+          // Only while browsing; past the newest entry the draft that browsing replaced comes back.
+          if (history.selectedIndex === undefined) return false;
+          const currentIndex = history.selectedIndex + 1;
+          const restoring = currentIndex >= history.sentMessages.length;
+          const recalled = restoring ? (history.stash ?? "") : history.sentMessages[currentIndex];
 
           messageHistory.set(chatroomId, {
             ...history,
-            selectedIndex: currentIndex,
+            selectedIndex: restoring ? undefined : currentIndex,
+            stash: restoring ? undefined : history.stash,
           });
 
           editor.update(() => {
@@ -604,9 +620,7 @@ const KeyHandler = ({ chatroomId, onSendMessage, isReplyThread, allStvEmotes, ge
             const selection = $getSelection();
             if (!$isRangeSelection(selection)) return;
 
-            const text = $createTextNode(history.sentMessages[currentIndex]);
-
-            selection.insertNodes([text]);
+            selection.insertNodes([$createTextNode(recalled)]);
           });
 
           return true;
@@ -636,6 +650,13 @@ const KeyHandler = ({ chatroomId, onSendMessage, isReplyThread, allStvEmotes, ge
 
           const content = $rootTextContent();
           if (!content.trim()) return true;
+          // Over the limit the draft stays as it is, with the counter showing why.
+          if (countCodePoints(content) > MAX_MESSAGE_LENGTH) return true;
+
+          if (onSendThreadReply) {
+            if (!e.repeat) onSendThreadReply(content, editor, e.ctrlKey);
+            return true;
+          }
 
           // Check if chatroom is in emote mode
           const chatModeValue =
@@ -913,7 +934,7 @@ const KeyHandler = ({ chatroomId, onSendMessage, isReplyThread, allStvEmotes, ge
     selectedChatterIndex,
     insertEmote,
     insertChatterMention,
-    isReplyThread,
+    onSendThreadReply,
     onSendMessage,
     getReplyData,
     clearReplyData,
@@ -1015,10 +1036,44 @@ const EmoteTransformer = ({ chatroomId }) => {
   }, [editor, kickEmotes]);
 };
 
-const DraftManager = ({ chatroomId }) => {
+// Shows the serialized draft's length once the limit is near, counting an emote as the text that is sent.
+const LengthCounter = () => {
+  const [editor] = useLexicalComposerContext();
+  const [length, setLength] = useState(0);
+
+  useEffect(
+    () =>
+      editor.registerUpdateListener(({ editorState }) => {
+        setLength(editorState.read(() => countCodePoints($rootTextContent())));
+      }),
+    [editor],
+  );
+
+  if (length < COUNTER_FROM) return null;
+  return (
+    <span
+      className={clsx("chatInputCounter", length > MAX_MESSAGE_LENGTH && "over")}
+      aria-label={`${length} of ${MAX_MESSAGE_LENGTH} characters`}>
+      {length}/{MAX_MESSAGE_LENGTH}
+    </span>
+  );
+};
+
+const DraftManager = ({ chatroomId, onDraftChange }) => {
   const [editor] = useLexicalComposerContext();
   const saveDraftMessage = useChatStore((state) => state.saveDraftMessage);
   const getDraftMessage = useChatStore((state) => state.getDraftMessage);
+  // Only whether the draft is empty leaves this editor, so typing does not update the composer around it.
+  const report = useRef(onDraftChange);
+  report.current = onDraftChange;
+  const reported = useRef(false);
+  const reportFilled = useCallback((filled) => {
+    if (reported.current === filled) return;
+    reported.current = filled;
+    report.current?.(filled);
+  }, []);
+
+  useEffect(() => () => reportFilled(false), [reportFilled]);
 
   // Save draft on editor content changes
   useEffect(() => {
@@ -1028,11 +1083,12 @@ const DraftManager = ({ chatroomId }) => {
       editorState.read(() => {
         const content = $rootTextContent();
         saveDraftMessage(chatroomId, content);
+        reportFilled(content.trim() !== "");
       });
     });
 
     return unregister;
-  }, [editor, chatroomId, saveDraftMessage]);
+  }, [editor, chatroomId, saveDraftMessage, reportFilled]);
 
   // Restore draft when chatroom changes
   useEffect(() => {
@@ -1243,12 +1299,12 @@ const ChatInput = memo(
   ({
     chatroomId,
     composerId,
-    isReplyThread = false,
-    replyMessage,
+    replyThreadSessionId,
     settings,
     autoFocus = true,
     managedReply,
     onReplyChange,
+    onDraftChange,
     leading,
     placeholder = "Send a message...",
   }) => {
@@ -1266,6 +1322,50 @@ const ChatInput = memo(
     // Last accepted send in this room, and the last rejection that blocks chatting (see InfoBar).
     const lastSentAtRef = useRef(0);
     const [sendBlock, setSendBlock] = useState(null);
+    const [threadStatus, setThreadStatus] = useState(null);
+    const threadSendRef = useRef(null);
+
+    // Replacing a thread invalidates its outstanding send before the new editor can receive input.
+    useLayoutEffect(() => () => {
+      threadSendRef.current?.stopTracking?.();
+      threadSendRef.current = null;
+    }, [replyThreadSessionId]);
+
+    const handleSendThreadReply = useCallback(async (content, editor, keepDraft) => {
+      if (threadSendRef.current) return;
+
+      const send = { draftChanged: false };
+      if (!keepDraft) {
+        send.stopTracking = editor.registerTextContentListener((text) => {
+          if (text !== content) send.draftChanged = true;
+        });
+      }
+      threadSendRef.current = send;
+      setThreadStatus("Sending reply…");
+
+      let result;
+      try {
+        result = await window.app.replyThreadDialog.kickSend(replyThreadSessionId, content);
+      } catch {
+        // Use the generic safe error text rather than exposing an IPC rejection.
+      }
+      if (threadSendRef.current !== send) return;
+      threadSendRef.current = null;
+      send.stopTracking?.();
+
+      if (!result?.ok) {
+        setThreadStatus(getChatSendFailure({ code: result?.code }).reason);
+        return;
+      }
+
+      if (!keepDraft && !send.draftChanged) {
+        editor.update(() => {
+          if ($rootTextContent() === content) $getRoot().clear();
+        });
+      }
+      rememberSentMessage(chatroomId, content);
+      setThreadStatus("Reply confirmed.");
+    }, [chatroomId, replyThreadSessionId]);
 
     const noteSendBlock = useCallback(
       (code) => {
@@ -1369,9 +1469,10 @@ const ChatInput = memo(
       lastSentAtRef.current = 0;
       setSendBlock(null);
       if (history) {
-        messageHistory.set(chatroomId, {
+          messageHistory.set(chatroomId, {
           ...history,
           selectedIndex: undefined,
+          stash: undefined,
         });
       }
     }, [chatroomId, clearReplyData, onReplyChange]);
@@ -1432,7 +1533,7 @@ const ChatInput = memo(
 
         // If we are replying to a message, add the original message to the metadata
         const currentReplyData = getReplyData();
-        const isReply = Boolean(currentReplyData || isReplyThread);
+        const isReply = Boolean(currentReplyData);
         messageSpan?.setAttribute?.('message.is_reply', isReply);
         messageSpan?.setAttribute?.('message.type', isReply ? 'reply' : 'regular');
         
@@ -1447,13 +1548,8 @@ const ChatInput = memo(
             originalSender = currentReplyData.metadata.original_sender;
           } else {
             // Replying to a regular message - use the message itself
-            originalMessage = { 
-              id: currentReplyData?.id || replyMessage?.original_message?.id, 
-              content: currentReplyData?.content || replyMessage?.original_message?.content 
-            };
-            originalSender = { 
-              username: currentReplyData?.sender?.username || replyMessage?.original_sender?.username 
-            };
+            originalMessage = { id: currentReplyData.id, content: currentReplyData.content };
+            originalSender = { username: currentReplyData.sender?.username };
           }
 
           const metadata = {
@@ -1475,11 +1571,7 @@ const ChatInput = memo(
         if (res) {
           lastSentAtRef.current = Date.now();
           setSendBlock(null);
-          const history = messageHistory.get(chatroomId);
-          messageHistory.set(chatroomId, {
-            sentMessages: [...(history?.sentMessages || []), content],
-            selectedIndex: undefined,
-          });
+          rememberSentMessage(chatroomId, content);
           // DraftManager follows editor changes, not send completions: a newer draft may already exist.
           messageSpan?.addEvent?.('message_sent_success');
           endSpanOk(messageSpan);
@@ -1502,7 +1594,7 @@ const ChatInput = memo(
         throw error;
       }
     },
-      [chatroomId, chatroom, sendMessage, sendReply, getReplyData, replyMessage, isReplyThread, noteSendBlock],
+      [chatroomId, chatroom, sendMessage, sendReply, getReplyData, noteSendBlock],
     );
 
     return (
@@ -1549,6 +1641,11 @@ const ChatInput = memo(
             settings={settings}
             chatroom={chatroom}
           />
+          {threadStatus && (
+            <div className="chatInfoBar" role="status">
+              <span>{threadStatus}</span>
+            </div>
+          )}
         </div>
         <div className="chatInputContainer">
           {leading}
@@ -1573,24 +1670,29 @@ const ChatInput = memo(
 
             <div className={clsx("chatInputActions")}>
               {settings?.chatrooms?.showInfoBar && <ChatModeIndicator modes={chatModes} />}
+              <LengthCounter />
               <EmoteHandler chatroomId={chatroomId} userChatroomInfo={chatroom?.userChatroomInfo} />
             </div>
             <KeyHandler
-              isReplyThread={isReplyThread}
               chatroomId={chatroomId}
               allStvEmotes={allStvEmotes}
               onSendMessage={handleSendMessage}
+              onSendThreadReply={replyThreadSessionId ? handleSendThreadReply : undefined}
               getReplyData={getReplyData}
               clearReplyData={clearReplyData}
             />
             <EmoteTransformer chatroomId={chatroomId} />
-            <DraftManager chatroomId={chatroomId} />
-            <ReplyCapture 
-              chatroomId={chatroomId} 
-              composerId={composerId}
-              setReplyData={setReplyData}
-              chatInputRef={chatInputRef}
-            />
+            {!replyThreadSessionId && (
+              <>
+                <DraftManager chatroomId={chatroomId} onDraftChange={onDraftChange} />
+                <ReplyCapture
+                  chatroomId={chatroomId}
+                  composerId={composerId}
+                  setReplyData={setReplyData}
+                  chatInputRef={chatInputRef}
+                />
+              </>
+            )}
             <HistoryPlugin />
             {autoFocus && <AutoFocusPlugin />}
           </LexicalComposer>
@@ -1601,9 +1703,10 @@ const ChatInput = memo(
   (prev, next) =>
     prev.chatroomId === next.chatroomId &&
     prev.composerId === next.composerId &&
-    prev.replyMessage === next.replyMessage &&
+    prev.replyThreadSessionId === next.replyThreadSessionId &&
     prev.managedReply === next.managedReply &&
     prev.onReplyChange === next.onReplyChange &&
+    prev.onDraftChange === next.onDraftChange &&
     prev.leading === next.leading &&
     prev.placeholder === next.placeholder &&
     prev.autoFocus === next.autoFocus &&

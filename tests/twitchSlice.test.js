@@ -228,16 +228,18 @@ describe("Twitch store transport", () => {
   it("loads 7TV sets by Twitch account for signed-in rooms and drops them with the room", async () => {
     const stale = deferred();
     const sets = [{ setInfo: { id: "global" }, emotes: [{ id: "e1", name: "Clap" }], type: "global" }];
-    const stv = { getChannelEmotes: vi.fn().mockReturnValueOnce(stale.promise).mockResolvedValue(sets) };
+    const stv = {
+      getChannelEmotesResult: vi.fn().mockReturnValueOnce(stale.promise).mockResolvedValue({ emotes: sets, failed: false }),
+    };
     const h = await boot({ stv });
-    expect(stv.getChannelEmotes).not.toHaveBeenCalled();
+    expect(stv.getChannelEmotesResult).not.toHaveBeenCalled();
 
     h.login(ACCOUNT);
     h.set({ chatrooms: [KICK] });
     h.set({ chatrooms: [KICK, ORIGIN] });
-    stale.resolve([{ setInfo: { id: "stale" }, emotes: [], type: "channel" }]);
+    stale.resolve({ emotes: [{ setInfo: { id: "stale" }, emotes: [], type: "channel" }], failed: false });
     await settle();
-    expect(stv.getChannelEmotes.mock.calls).toEqual([
+    expect(stv.getChannelEmotesResult.mock.calls).toEqual([
       ["42", "twitch"],
       ["42", "twitch"],
     ]);
@@ -408,10 +410,7 @@ describe("Twitch emote cache and refresh", () => {
   it("refreshes only the selected room's 7TV sets and preserves them on partial failure", async () => {
     const old = [{ type: "global", emotes: [{ id: "o", name: "Old" }] }];
     const fresh = [{ type: "global", emotes: [{ id: "n", name: "New" }] }];
-    const stv = {
-      getChannelEmotes: vi.fn(async () => old),
-      getChannelEmotesResult: vi.fn(),
-    };
+    const stv = { getChannelEmotesResult: vi.fn(async () => ({ emotes: old, failed: false })) };
     const h = await boot({ account: ACCOUNT, stv, rooms: [KICK, ORIGIN, DESTINATION] });
     await settle();
     const other = h.get().twitchStvEmotes[DESTINATION.id];
@@ -434,19 +433,20 @@ describe("Twitch emote cache and refresh", () => {
     const initial = deferred();
     const refreshed = [{ type: "channel", emotes: [{ id: "new", name: "Refreshed" }] }];
     const stv = {
-      getChannelEmotes: vi.fn(() => initial.promise),
-      getChannelEmotesResult: vi.fn(async () => ({ emotes: refreshed, failed: false })),
+      getChannelEmotesResult: vi.fn()
+        .mockReturnValueOnce(initial.promise)
+        .mockResolvedValue({ emotes: refreshed, failed: false }),
     };
     const h = await boot({ account: ACCOUNT, stv });
 
     expect(await h.get().refreshTwitchEmotes(ORIGIN.id, "7tv")).toEqual({ ok: true });
-    initial.resolve([{ type: "channel", emotes: [{ id: "old", name: "Stale" }] }]);
+    initial.resolve({ emotes: [{ type: "channel", emotes: [{ id: "old", name: "Stale" }] }], failed: false });
     await settle();
     expect(h.get().twitchStvEmotes[ORIGIN.id]).toBe(refreshed);
   });
 
   it("drops a 7TV response that a live change or a newer hydration overtook", async () => {
-    const stv = { getChannelEmotes: vi.fn(async () => []), getChannelEmotesResult: vi.fn() };
+    const stv = { getChannelEmotesResult: vi.fn(async () => ({ emotes: [], failed: false })) };
     const h = await boot({ account: ACCOUNT, stv });
     await settle();
     const gate = deferred();
@@ -562,6 +562,27 @@ describe("Twitch chat history", () => {
     expect(h.rows().slice(4)).toMatchObject([{
       id: incompleteId, content: "Twitch reconnected. Couldn’t restore missed chat.", gapPending: false,
     }]);
+  });
+
+  it.each([
+    ["no messages", []],
+    ["only messages already in chat", [historyEvent("before", "before", T1)]],
+  ])("removes the reconnect notice when complete history has %s", async (_label, events) => {
+    const h = await boot({ account: ACCOUNT, recentMessages: true });
+    await settle();
+    h.connection(ORIGIN, "connected");
+    h.message(ORIGIN, "before", "before", { timestamp: T1 });
+    h.connection(ORIGIN, "reconnecting", { gap: true });
+    const missed = deferred();
+    h.bridge.history.mockReturnValueOnce(missed.promise);
+    h.connection(ORIGIN, "connected");
+    await Promise.resolve();
+    expect(h.rows().at(-1)).toMatchObject({ content: "Restoring missed Twitch chat", gapPending: true });
+
+    h.message(ORIGIN, "after", "after", { timestamp: T3 });
+    missed.resolve(page(events));
+    await settle();
+    expect(h.rows().map(({ id }) => id)).toEqual(["before", "after"]);
   });
 
   it("keeps one warning and recovers the full gap when reconnects happen before chat resumes", async () => {
@@ -1129,6 +1150,24 @@ describe("Twitch stream status", () => {
     ]);
     expect(h.rows(DESTINATION)).toEqual([]);
     expect(h.bridge.setRooms).not.toHaveBeenCalled();
+  });
+
+  it("keeps known status when a lookup lacks stream data, and forgets it when the account changes", async () => {
+    const h = await boot({ rooms: [KICK, ORIGIN, DESTINATION], account: ACCOUNT });
+    await settle();
+    const origin = () => h.get().chatrooms.find(({ id }) => id === ORIGIN.id);
+    h.publish({ kind: "stream", broadcasterId: ORIGIN.broadcasterId, live: true, title: "On", viewers: 5 });
+    // Streams failed in main: identity only, no `live`.
+    h.bridge.resolve.mockResolvedValueOnce({ id: "42", login: "renamed", displayName: "Renamed" });
+    await h.get().retryTwitchConnection(ORIGIN.id);
+    await settle();
+    expect(origin()).toMatchObject({ username: "renamed", live: true, title: "On", viewers: 5 });
+
+    h.login(null);
+    await settle();
+    expect(origin().live).toBeUndefined();
+    expect(origin().viewers).toBeUndefined();
+    expect(origin().title).toBe("On");
   });
 
   it("notifies once per fresh broadcast of an opted-in room, and not while its combined Kick room is live", async () => {

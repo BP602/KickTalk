@@ -1,7 +1,7 @@
 'use strict';
 
 const { performance } = require('node:perf_hooks');
-const { ROOT_CONTEXT, trace } = require('@opentelemetry/api');
+const { trace } = require('@opentelemetry/api');
 const { PROBLEM_SYMPTOMS } = require('./problemReport.cjs');
 
 // A resume this recent still explains a page load or failed request; an older one does not.
@@ -29,6 +29,7 @@ const STV_ROUTE_REPEAT_MS = 60_000;
 const errorType = (name) => ERROR_TYPES.has(name) ? name : 'Error';
 const exitReason = (reason) => EXIT_REASONS.has(reason) ? reason : 'unknown';
 const httpStatus = (status) => Number.isInteger(status) && status >= 100 && status <= 599;
+const nonNegativeInteger = (value) => Number.isSafeInteger(value) && value >= 0;
 const parsePublicRoomId = (id) => {
   const room = typeof id === 'string' && /^[1-9]\d{0,15}$/.test(id) ? Number(id) : id;
   return Number.isSafeInteger(room) && room > 0 ? room : undefined;
@@ -65,13 +66,13 @@ function createRuntimeTelemetry(options = {}) {
     listeners.push(() => target.removeListener(name, handler));
   };
 
-  const emit = (name, attributes, failed = false, parentContext) => {
+  const emit = (name, attributes, failed = false) => {
     // State tracking never depends on consent; export does.
     if (!isEnabled()) return null;
     try {
       const span = tracer.startSpan(name, { attributes: {
         ...attributes, ...(options.sessionId ? { 'app.session.id': options.sessionId } : {}),
-      } }, parentContext);
+      } });
       if (failed) span.setStatus({ code: 2, message: name }); // ERROR
       span.end();
       return span;
@@ -121,8 +122,11 @@ function createRuntimeTelemetry(options = {}) {
   const recordFailure = (event) => {
     if (!FAILURE_SOURCES.has(event?.source)) return false;
     const type = errorType(event.errorType);
+    // A dev-server renderer reports Vite hot updates: failures soon after one are usually stale-module artifacts.
+    const hmr = nonNegativeInteger(event.hmrUpdates) && event.hmrUpdates > 0 && nonNegativeInteger(event.hmrMsSinceUpdate)
+      ? { 'dev.hmr.updates': event.hmrUpdates, 'dev.hmr.ms_since_update': event.hmrMsSinceUpdate } : {};
     emit('app.runtime.failure', {
-      ...powerAttributes(), 'runtime.source': event.source, 'error.type': type,
+      ...powerAttributes(), 'runtime.source': event.source, 'error.type': type, ...hmr,
     }, true);
     // Keeps the existing error-count/SLO metrics fed with the same fixed, bounded categories.
     if (isEnabled()) {
@@ -200,21 +204,6 @@ function createRuntimeTelemetry(options = {}) {
     return true;
   };
 
-  const recordDetachedReplyTimeout = (payload) => {
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).length !== 2) return false;
-    const { chatroomId, apiOutcome } = payload;
-    const room = parsePublicRoomId(chatroomId);
-    if (room === undefined || (apiOutcome !== 'accepted' && apiOutcome !== 'pending')) return false;
-    return Boolean(emit('chat.reply.confirmation_timeout', {
-      'chat.id': room,
-      'app.window.page': 'reply_thread',
-      'send.api_outcome': apiOutcome,
-      'realtime.room_state': 'none',
-      'message.delivery': 'unconfirmed',
-      'error.type': 'SEND_TIMEOUT',
-    }, true, ROOT_CONTEXT));
-  };
-
   // One span per user-requested problem report; returns its trace ID only when it will be exported.
   const recordProblemReport = ({ symptom, realtime, pipeline } = {}) => {
     if (!PROBLEM_SYMPTOMS.has(symptom)) return null;
@@ -238,7 +227,6 @@ function createRuntimeTelemetry(options = {}) {
     recordTransport,
     recordStvRouteAnomaly,
     recordAssetFailure,
-    recordDetachedReplyTimeout,
     recordProblemReport,
     recordShutdown() { emit('app.lifecycle.quit', powerAttributes()); },
 

@@ -113,6 +113,14 @@ it('copies rows field by field and keeps only this room\'s sent, pending, failed
   expect(JSON.stringify(opened.data)).not.toMatch(/secret-token|insecure/);
 });
 
+it('preserves the native GIF and caption through the detached thread payload', () => {
+  const gif = { type: 'gif', text: '[Wave]', gif: { url: 'https://media.giphy.com/media/fixture/giphy.gif?cid=abc&ct=g' } };
+  const opened = twitchReplyThreadOpenPayload(opening({
+    thread: thread({ root: { row: row('m1', { fragments: [gif] }) } }),
+  }));
+  expect(opened.data.thread.root.row.fragments).toEqual([gif]);
+});
+
 it('drops a removed original\'s body and refuses a malformed root', () => {
   const removed = twitchReplyThreadOpenPayload(
     opening({ thread: thread({ root: { snapshot: { name: 'Alice', login: 'alice', body: 'removed text', deleted: true } }, target: target('r1', 'anchor') }) }),

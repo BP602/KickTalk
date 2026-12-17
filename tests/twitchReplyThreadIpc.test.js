@@ -144,7 +144,12 @@ const opening = (extra = {}) => ({
   platform: 'twitch', sessionId: SESSION, chatroomId: ROOM, accountId: '7', threadId: 'm1', anchorId: 'r1',
   room: { username: 'twitch_room', displayName: 'Twitch Room' }, badgeMap: {}, emoteSets: [], thread: thread(), ...extra,
 });
-const kickOpen = { chatroomId: 42, originalMessageId: 'orig-1' };
+const kickOpen = {
+  chatroomId: 42, accountId: '7', originalMessageId: 'orig-1', messages: [{
+    chatroom_id: 42,
+    metadata: { original_message: { id: 'orig-1', content: 'quote' }, original_sender: { username: 'alice' } },
+  }],
+};
 
 const sentOn = (win, channel) => win.webContents.send.mock.calls.filter(([name]) => name === channel).map(([, payload]) => payload);
 
@@ -402,9 +407,11 @@ it('ends the previous thread when another thread or a Kick thread takes the wind
   expect(sentOn(dialog, 'replyThreadDialog:twitch-update')).toEqual([]);
   expect(main.webContents.count('did-start-navigation')).toBe(base + 1);
 
-  expect(h.open({}, kickOpen)).toBeUndefined();
+  expect(h.open(eventOf(main), kickOpen)).toBeUndefined();
   expect(sentOn(main, 'replyThreadDialog:twitch-closed')).toEqual([SESSION, next]);
-  expect(dialog.webContents.send).toHaveBeenLastCalledWith('replyThreadDialog:data', kickOpen);
+  expect(dialog.webContents.send).toHaveBeenLastCalledWith('replyThreadDialog:data', {
+    ...kickOpen, sessionId: expect.any(String),
+  });
   expect(main.webContents.count('did-start-navigation')).toBe(base);
   h.send('replyThreadDialog:twitch-update', eventOf(main), { sessionId: next, thread: thread() });
   expect(sentOn(dialog, 'replyThreadDialog:twitch-update')).toEqual([]);
@@ -437,13 +444,21 @@ it('leaves the Kick reply logs and Kick thread untouched by a Twitch thread', as
     id, created_at: '2026-01-01T00:00:01.000Z', sender: { id: 1 }, metadata: { original_message: { id: 'orig-1' } },
   });
 
-  expect(h.open({}, kickOpen)).toBeUndefined();
+  expect(h.open(eventOf(main), kickOpen)).toBeUndefined();
   const dialog = h.instances[1];
   dialog.webContents.mainFrame.url = REPLY_THREAD_URL;
   dialog.emit('ready-to-show');
+  const [{ sessionId }] = sentOn(dialog, 'replyThreadDialog:data');
   dialog.webContents.send.mockClear();
-  await h.invoke('replyLogs:add', {}, { chatroomId: 42, message: kickReply('k1') });
-  expect(sentOn(dialog, 'replyLogs:updated')).toHaveLength(1);
+  await h.invoke('replyLogs:add', {}, { chatroomId: 99, message: kickReply('other-room') });
+  await h.invoke('replyLogs:add', {}, {
+    chatroomId: 42, message: { ...kickReply('other-root'), metadata: { original_message: { id: 'orig-2' } } },
+  });
+  const first = kickReply('k1');
+  await h.invoke('replyLogs:add', {}, { chatroomId: 42, message: first });
+  expect(sentOn(dialog, 'replyLogs:updated')).toEqual([
+    { chatroomId: 42, originalMessageId: 'orig-1', sessionId, messages: [first] },
+  ]);
 
   // A Twitch thread owns the window: Kick's log for the thread it replaced no longer reaches it.
   expect(h.open(eventOf(main), opening())).toBe(true);
@@ -457,8 +472,89 @@ it('leaves the Kick reply logs and Kick thread untouched by a Twitch thread', as
   expect(await h.invoke('replyLogs:get', {}, { data: { chatroomId: 42, originalMessageId: 'm1' } })).toEqual([]);
 
   // A Kick thread taking the window back gets its logs again.
-  h.open({}, kickOpen);
+  h.open(eventOf(main), kickOpen);
+  const reopened = sentOn(dialog, 'replyThreadDialog:data').at(-1);
   dialog.webContents.send.mockClear();
   await h.invoke('replyLogs:add', {}, { chatroomId: 42, message: kickReply('k3') });
-  expect(sentOn(dialog, 'replyLogs:updated')).toHaveLength(1);
+  expect(reopened.sessionId).not.toBe(sessionId);
+  expect(sentOn(dialog, 'replyLogs:updated')).toEqual([expect.objectContaining({ sessionId: reopened.sessionId })]);
+});
+
+const openKickThread = (h, main) => {
+  h.open(eventOf(main), kickOpen);
+  const dialog = h.instances[1];
+  dialog.webContents.mainFrame.url = REPLY_THREAD_URL;
+  dialog.emit('ready-to-show');
+  const [{ sessionId }] = sentOn(dialog, 'replyThreadDialog:data');
+  return {
+    dialog, sessionId,
+    send: () => h.invoke('replyThreadDialog:kick-send', eventOf(dialog), { sessionId, text: 'hello' }),
+  };
+};
+
+const uncertainKickSend = { ok: false, code: 'SEND_TIMEOUT' };
+
+it('settles a dispatched Kick reply when either platform takes over, without accepting a stale result', async () => {
+  const h = createHarness();
+  const [main] = h.instances;
+  const { dialog, send, sessionId } = openKickThread(h, main);
+  const pending = send();
+  const [first] = sentOn(main, 'replyThreadDialog:kick-send-request');
+  h.open(eventOf(main), kickOpen);
+  expect(await pending).toEqual(uncertainKickSend);
+
+  const replacement = sentOn(dialog, 'replyThreadDialog:data').at(-1).sessionId;
+  expect(replacement).not.toBe(sessionId);
+  const next = h.invoke('replyThreadDialog:kick-send', eventOf(dialog), { sessionId: replacement, text: 'new' });
+  h.send('replyThreadDialog:kick-send-result', eventOf(main), {
+    sessionId, requestId: first.requestId, result: { ok: true },
+  });
+  expect(await Promise.race([next, Promise.resolve('waiting')])).toBe('waiting');
+  h.open(eventOf(main), opening());
+  expect(await next).toEqual(uncertainKickSend);
+  expect(await h.invoke('replyThreadDialog:kick-send', eventOf(dialog), { sessionId: replacement, text: 'late' }))
+    .toEqual({ ok: false, code: 'UNKNOWN_SEND_ERROR' });
+});
+
+it.each([
+  ['native dialog close', (_h, _main, dialog) => dialog.emit('closed')],
+  ['explicit dialog close', (h, _main, dialog) => h.invoke('replyThreadDialog:close', eventOf(dialog))],
+  ['main renderer crash', (_h, main) => main.webContents.emit('render-process-gone')],
+  ['main renderer destroyed', (_h, main) => main.webContents.emit('destroyed')],
+  ['main renderer reload', (_h, main) => main.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })],
+])('settles a dispatched Kick reply on %s', async (_label, end) => {
+  const h = createHarness();
+  const [main] = h.instances;
+  const { dialog, send } = openKickThread(h, main);
+  const pending = send();
+  main.webContents.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false });
+  main.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true });
+  expect(await Promise.race([pending, Promise.resolve('waiting')])).toBe('waiting');
+  end(h, main, dialog);
+  expect(await pending).toEqual(uncertainKickSend);
+});
+
+it('expires a silent Kick request without resending and lets the active session send again', async () => {
+  vi.useFakeTimers();
+  const h = createHarness();
+  const [main] = h.instances;
+  const { send, sessionId } = openKickThread(h, main);
+  const pending = send();
+  await vi.advanceTimersByTimeAsync(31_000);
+  expect(await Promise.race([pending, Promise.resolve('waiting')])).toBe('waiting');
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(await pending).toEqual(uncertainKickSend);
+  const requests = () => sentOn(main, 'replyThreadDialog:kick-send-request');
+  const [expired] = requests();
+  expect(requests()).toHaveLength(1);
+
+  const next = send();
+  const [, current] = requests();
+  const answer = (requestId) => h.send('replyThreadDialog:kick-send-result', eventOf(main), {
+    sessionId, requestId, result: { ok: true },
+  });
+  answer(expired.requestId);
+  expect(await Promise.race([next, Promise.resolve('waiting')])).toBe('waiting');
+  answer(current.requestId);
+  expect(await next).toEqual({ ok: true });
 });

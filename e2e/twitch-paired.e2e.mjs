@@ -1395,8 +1395,101 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     });
     await expect(card.getByText("Twitch card original", { exact: true })).toHaveCount(0);
     await expect(card.getByText("Twitch card follow-up", { exact: true })).toBeVisible();
+
+    await card.getByRole("button", { name: "Mute", exact: true }).click();
+    await expect(card.getByRole("button", { name: "Unmute", exact: true })).toBeEnabled();
+    await expect(card.getByText("No messages from card_viewer seen yet.")).toBeVisible();
+    await expect(splitPane.locator('[data-message-id="card-follow-up"]')).toHaveCount(0);
+    await pushTwitch(electronApp, twitchChat({ ...chatter, id: "card-muted", text: "Hidden while muted" }));
+    await pushTwitch(electronApp, twitchChat({ id: "card-muted-sync", text: "Follow-up from another chatter" }));
+    await expect(splitPane.getByText("Follow-up from another chatter")).toBeVisible();
+    await expect(splitPane.locator('[data-message-id="card-muted"]')).toHaveCount(0);
+
+    await card.getByRole("button", { name: "Unmute", exact: true }).click();
+    await expect(card.getByRole("button", { name: "Mute", exact: true })).toBeEnabled();
+    await pushTwitch(electronApp, twitchChat({ ...chatter, id: "card-unmuted", text: "Visible after card unmute" }));
+    await expect(card.getByText("Visible after card unmute")).toBeVisible();
+    await expect(splitPane.locator('[data-message-id="card-unmuted"]')).toBeVisible();
+    await expect(card.getByText("Hidden while muted")).toHaveCount(0);
     await card.getByRole("button", { name: "Close", exact: true }).click();
     await expect.poll(() => card.isClosed()).toBe(true);
+  });
+
+  await test.step("native Twitch GIFs render in both panes and the detached card, with caption fallbacks", async () => {
+    const url = "https://media4.giphy.com/media/offline-fixture/giphy.gif?cid=fixture&rid=giphy.gif&ct=g";
+    const missing = "https://media4.giphy.com/media/missing-fixture/giphy.gif";
+    // A 16 × 12 GIF with two frames; all asset traffic in this test terminates on loopback.
+    const animatedGif = Buffer.from(
+      "R0lGODlhEAAMAPAAAGhGpwAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQADAAAACwAAAAAEAAMAAACDISPqcvtD6OctNprCgAh+QQADAAAACwAAAAAEAAMAIBT/BgAAAACDISPqcvtD6OctNprCgA7",
+      "base64",
+    );
+    const requests = [];
+    const server = await startMediaServer(0, (request, response) => {
+      requests.push(request.url);
+      if (request.url === "/media/offline-fixture/giphy.gif?cid=fixture&rid=giphy.gif&ct=g") {
+        response.writeHead(200, { "content-type": "image/gif" }).end(animatedGif);
+      } else {
+        response.writeHead(404).end();
+      }
+    });
+    const setRedirects = (port) => electronApp.evaluate((_, { urls, port }) => {
+      for (const url of urls) {
+        const { pathname, search } = new URL(url);
+        if (port) globalThis.__ktE2eLoopbackRedirects.set(url, `http://127.0.0.1:${port}${pathname}${search}`);
+        else globalThis.__ktE2eLoopbackRedirects.delete(url);
+      }
+    }, { urls: [url, missing], port });
+    const previousGeneral = await page.evaluate(() => window.app.store.get("general"));
+    const animate = (enabled) => page.evaluate((general) => window.app.store.set("general", general), {
+      ...previousGeneral, animateEmotes: enabled,
+    });
+    const post = (id, caption, source, broadcaster = TWITCH_BROADCASTER) => pushTwitch(electronApp, {
+      ...twitchChat({ id, text: caption, login: "gif_viewer", userId: "5057" }),
+      broadcaster_user_id: broadcaster,
+      message: { text: caption, fragments: [{ type: "gif", text: caption, gif: { id, url: source } }] },
+    });
+    const loaded = (image) => expect.poll(() => image.evaluate(node => node.complete && node.naturalWidth)).toBe(16);
+    const caption = "[Wave GIF]";
+    try {
+      await setRedirects(server.address().port);
+      await animate(false);
+      await post("gif-paired", caption, url);
+      await post("gif-solo", caption, url, SOLO_BROADCASTER);
+      await expect(splitPane.getByText(caption, { exact: true })).toBeVisible();
+      await expect(mainPane.getByText(caption, { exact: true })).toBeVisible();
+      expect(requests).toEqual([]);
+
+      await animate(true);
+      const pairedImage = splitPane.getByRole("img", { name: caption, exact: true });
+      await expect(pairedImage).toHaveAttribute("src", url);
+      await loaded(pairedImage);
+      await loaded(mainPane.getByRole("img", { name: caption, exact: true }));
+
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await expect(splitPane.getByText(caption, { exact: true })).toBeVisible();
+      await expect(pairedImage).toHaveCount(0);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await loaded(pairedImage);
+
+      await splitPane.locator('[data-message-id="gif-paired"] .twitchUsername').click();
+      const card = await windowMatching(electronApp, "user.html");
+      await loaded(card.getByRole("img", { name: caption, exact: true }));
+      await card.getByRole("button", { name: "Close", exact: true }).click();
+      await expect.poll(() => card.isClosed()).toBe(true);
+      await page.mouse.move(2, 2);
+
+      await post("gif-missing", "[Missing GIF]", missing);
+      await expect(splitPane.getByText("[Missing GIF]", { exact: true })).toBeVisible();
+      expect(requests).toContain("/media/missing-fixture/giphy.gif");
+      await post("gif-unsafe", "[Unsupported GIF]", "https://media4.giphy.com.example.test/media/fixture/giphy.gif");
+      await expect(splitPane.getByText("[Unsupported GIF]", { exact: true })).toBeVisible();
+      await expect(splitPane.getByRole("img", { name: "[Unsupported GIF]", exact: true })).toHaveCount(0);
+    } finally {
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await page.evaluate((general) => window.app.store.set("general", general), previousGeneral);
+      await setRedirects(null);
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   await test.step("one switch controls message removal notices on Kick and Twitch", async () => {
@@ -1612,9 +1705,11 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     }
   });
 
+  const unmutedChatter = { login: "locally_muted_one", userId: "8181" };
+  const mutedChatter = { login: "locally_muted_two", userId: "8182" };
   await test.step("unmuting one Twitch chatter in Settings restores delivery only for that chatter", async () => {
-    const first = { login: "locally_muted_one", userId: "8181" };
-    const second = { login: "locally_muted_two", userId: "8182" };
+    const first = unmutedChatter;
+    const second = mutedChatter;
     for (const user of [first, second]) {
       await pushTwitch(electronApp, twitchChat({ ...user, id: user.login, text: `Before mute: ${user.login}` }));
       const row = splitPane.locator(`[data-message-id="${user.login}"]`);
@@ -1719,5 +1814,30 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
       expect(await readEmoteRooms()).toEqual(before);
       expect(requests.some((url) => url?.includes("/users/twitch/"))).toBe(false);
     });
+  });
+
+  await test.step("Twitch mutes and unmutes survive a full app restart", async () => {
+    const { electronApp: restarted, page: restored } = await app.restart();
+    await installTwitchFake(restarted, CHANNELS);
+    await reload(restored);
+    await restored.evaluate(() => window.app.twitch.login());
+    await tabs(restored).filter({ hasText: "SoloTw" }).click();
+    const pane = restored.locator("#chatPane-main");
+    await expect(platformStatus(pane, "twitch")).toHaveAttribute("data-connection-state", "connected");
+    const simulate = (user, id) => pushTwitch(restarted, {
+      ...twitchChat({ ...user, id, text: id }),
+      broadcaster_user_id: SOLO_BROADCASTER,
+    });
+    await simulate(mutedChatter, "still hidden after restart");
+    await simulate(unmutedChatter, "still visible after restart");
+    await expect(pane.getByText("still visible after restart", { exact: true })).toBeVisible();
+    await expect(pane.getByText("still hidden after restart", { exact: true })).toHaveCount(0);
+
+    await restored.locator(".titleBarSettingsBtn").click();
+    const settings = await windowMatching(restarted, "settings.html");
+    await settings.getByRole("button", { name: "Muted Users", exact: true }).click();
+    const mutes = settings.getByRole("region", { name: "Twitch", exact: true });
+    await expect(mutes.getByRole("button", { name: `Unmute ${mutedChatter.login}`, exact: true })).toBeVisible();
+    await expect(mutes.getByRole("button", { name: `Unmute ${unmutedChatter.login}`, exact: true })).toHaveCount(0);
   });
 });

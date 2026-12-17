@@ -94,7 +94,7 @@ function Headline({ text, name, login }) {
   );
 }
 
-const TwitchEventMessage = memo(({ message, room, stvEmotes = null, eventVisibility }) => {
+const TwitchEventMessage = memo(({ message, room, stvEmotes = null, showGifs, eventVisibility }) => {
   const { notice, sender } = message;
   const genericRemoval = notice.type === "moderation" && notice.action !== "messages_removed" &&
     moderationNoticeMode(eventVisibility, notice.action) === "removal";
@@ -152,7 +152,7 @@ const TwitchEventMessage = memo(({ message, room, stvEmotes = null, eventVisibil
         </span>
         {(body || (notice.type === "announcement" && !notice.system)) && (
           <span className="twitchEventBody">
-            <TwitchFragments message={body ?? message} stvEmotes={stvEmotes} />
+            <TwitchFragments message={body ?? message} stvEmotes={stvEmotes} showGifs={showGifs} />
           </span>
         )}
       </span>

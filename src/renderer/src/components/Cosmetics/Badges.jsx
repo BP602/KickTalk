@@ -1,6 +1,15 @@
 import { memo, useCallback, useState } from "react";
 import { kickBadgeMap } from "@utils/constants";
 import BadgeTooltip from "./BadgeTooltip";
+import { useNetworkEpoch } from "../../utils/networkRecovery";
+
+// A badge whose image fails is hidden (no broken icon) until the next `online`, then tried again. No telemetry:
+// an offline wake would fail every badge in view.
+const useBadgeImageFailure = (src) => {
+  const epoch = useNetworkEpoch();
+  const [failed, setFailed] = useState(null);
+  return [failed?.src === src && failed.epoch === epoch, () => setFailed({ src, epoch })];
+};
 
 const kickBadgeInfo = (badge, subscriberBadges) =>
   badge.type === "subscriber" ? kickBadgeMap[badge.type](badge, subscriberBadges) : kickBadgeMap[badge.type];
@@ -10,6 +19,7 @@ const Badge = memo(({ badge, subscriberBadges }) => {
   const [mousePos, setMousePos] = useState({ x: null, y: null });
 
   const badgeInfo = kickBadgeInfo(badge, subscriberBadges);
+  const [imageFailed, onImageError] = useBadgeImageFailure(badgeInfo?.src);
 
   if (!badgeInfo) return null;
 
@@ -31,6 +41,8 @@ const Badge = memo(({ badge, subscriberBadges }) => {
     [showBadgeInfo],
   );
 
+  if (imageFailed) return null;
+
   return (
     <div
       className="chatroomBadge"
@@ -39,18 +51,22 @@ const Badge = memo(({ badge, subscriberBadges }) => {
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}>
       <BadgeTooltip showBadgeInfo={showBadgeInfo} mousePos={mousePos} badgeInfo={badgeInfo} />
-      <img key={badge.type} className="chatroomBadgeIcon" src={badgeInfo.src} alt={badge.type} />
+      <img key={badge.type} className="chatroomBadgeIcon" src={badgeInfo.src} alt={badge.type} onError={onImageError} />
     </div>
   );
 });
 
 // Without the hover card (`tooltip={false}`): the chatters and user dialogs do not load the chat message styles the
 // card needs, so they name the badge in a native tooltip instead.
-const PlainBadge = memo(({ src, title }) => (
-  <div className="chatroomBadge">
-    <img className="chatroomBadgeIcon" src={src} alt={title} title={title} />
-  </div>
-));
+const PlainBadge = memo(({ src, title }) => {
+  const [imageFailed, onImageError] = useBadgeImageFailure(src);
+  if (imageFailed) return null;
+  return (
+    <div className="chatroomBadge">
+      <img className="chatroomBadgeIcon" src={src} alt={title} title={title} onError={onImageError} />
+    </div>
+  );
+});
 
 const KickBadges = memo(({ badges, subscriberBadges = null, tooltip = true }) => {
   if (!badges?.length) return null;
@@ -85,6 +101,9 @@ const KickTalkBadge = memo(({ badge }) => {
   );
 
   const badgeUrl = `https://cdn.kicktalk.app/${badge.type}.webp`;
+  const [imageFailed, onImageError] = useBadgeImageFailure(badgeUrl);
+
+  if (imageFailed) return null;
 
   return (
     <div
@@ -98,7 +117,7 @@ const KickTalkBadge = memo(({ badge }) => {
         mousePos={mousePos}
         badgeInfo={{ ...badge, src: badgeUrl, owner: { username: "d9" }, platform: "KickTalk" }}
       />
-      <img className="chatroomBadgeIcon" src={badgeUrl} alt={badge.title} />
+      <img className="chatroomBadgeIcon" src={badgeUrl} alt={badge.title} onError={onImageError} />
     </div>
   );
 });
@@ -138,6 +157,9 @@ const StvBadge = memo(({ badge }) => {
   );
 
   const badgeUrl = badge.url;
+  const [imageFailed, onImageError] = useBadgeImageFailure(badgeUrl);
+
+  if (imageFailed) return null;
 
   return (
     <div
@@ -147,7 +169,7 @@ const StvBadge = memo(({ badge }) => {
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}>
       <BadgeTooltip showBadgeInfo={showBadgeInfo} mousePos={mousePos} badgeInfo={{ ...badge, src: badgeUrl, platform: "7TV" }} />
-      <img className="chatroomBadgeIcon" src={badgeUrl} alt={badge.title} />
+      <img className="chatroomBadgeIcon" src={badgeUrl} alt={badge.title} onError={onImageError} />
     </div>
   );
 });

@@ -305,12 +305,13 @@ const REMOVE = 2;
 // Keep moderation markers for late/replayed notifications and send ACKs. Only rows already in the
 // timeline may be dimmed; this never admits new copies of cleared messages into scrollback.
 // Direct receive-room and shared source IDs are distinct, even for the same shared message.
-export function createTwitchModeration() {
+export function createTwitchModeration(savedMutes = []) {
   const deleted = new Map();
   const cleared = new Map();
   const clearedUsers = new Map();
   // Twitch user id -> the name shown for the mute in Settings.
   const muted = new Map();
+  for (const { id, username } of savedMutes) muted.set(twitchId(id), username);
 
   const userCutoff = (roomId, userId) => clearedUsers.get(seenKey(roomId, userId)) ?? -1;
   const cutoff = (roomId, userId) => Math.max(cleared.get(roomId) ?? -1, userCutoff(roomId, userId));

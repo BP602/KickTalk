@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createTwitchAuth } from "../src/main/services/twitch/auth.js";
+import { MODERATION_SCOPES, createTwitchAuth } from "../src/main/services/twitch/auth.js";
 import { ELEVATED_SCOPES } from "../src/main/services/twitch/subscriptionTypes.js";
 
 // Model the HTTP listener lifecycle and drive its real request handler directly.
@@ -173,6 +173,8 @@ describe("Twitch OAuth loopback", () => {
       account: null,
       pending: false,
       elevated: false,
+      moderation: false,
+      moderationGranted: false,
       sessionOnly: false,
     });
     await expect(auth.credentials()).rejects.toMatchObject({ code: "not_signed_in" });
@@ -232,6 +234,8 @@ describe("Twitch OAuth loopback", () => {
       account: { id: "123", login: "example" },
       pending: false,
       elevated: false,
+      moderation: false,
+      moderationGranted: false,
       sessionOnly: false,
     });
     expect(calls("token")).toHaveLength(1);
@@ -526,6 +530,188 @@ describe("Twitch elevated opt-in", () => {
   });
 });
 
+describe("Twitch moderation opt-in", () => {
+  const ALL = [...new Set([...GRANTED, ...MODERATION_SCOPES])];
+  const MODERATION_GRANTED = [...SCOPES, ...MODERATION_SCOPES];
+  const granting = (scopes) => (fetch) =>
+    fetch.mockImplementation(async (url) => {
+      switch (new URL(url).pathname) {
+        case "/oauth2/token":
+          return response(tokens());
+        case "/oauth2/validate":
+          return response(identity({ scopes }));
+        default:
+          return response(null);
+      }
+    });
+  const scopeList = (params) => params.get("scope").split(" ");
+  const lastRequest = (openExternal) => new URL(openExternal.mock.lastCall[0]).searchParams;
+
+  it("asks for the moderation scopes only when the opt-in is enabled, then reports it on", async () => {
+    const { auth, fetch, begin, openExternal, whenStatus } = fixture();
+    const plain = await begin();
+    expect(scopeList(plain)).toEqual(SCOPES);
+    dispatch({ state: plain.get("state"), code: "callback-code" });
+    expect(await whenStatus((status) => status.account !== null)).toMatchObject({
+      moderation: false,
+      moderationGranted: false,
+    });
+
+    expect(await auth.setModeration(true)).toMatchObject({ pending: true, moderation: false });
+    const upgrade = lastRequest(openExternal);
+    expect(scopeList(upgrade)).toEqual([...SCOPES, ...MODERATION_SCOPES]);
+    expect(upgrade.get("force_verify")).toBe("true");
+
+    granting(MODERATION_GRANTED)(fetch);
+    dispatch({ state: upgrade.get("state"), code: "upgrade-code" });
+    expect(await whenStatus((status) => status.moderation)).toMatchObject({
+      account: { id: "123" },
+      pending: false,
+      moderation: true,
+      moderationGranted: true,
+      elevated: false,
+    });
+
+    // While the opt-in is on, signing in again keeps asking for its scopes; after logout the base scopes only.
+    await auth.login();
+    expect(scopeList(lastRequest(openExternal))).toEqual([...SCOPES, ...MODERATION_SCOPES]);
+    auth.cancel();
+    await auth.logout();
+    await auth.login();
+    expect(scopeList(lastRequest(openExternal))).toEqual(SCOPES);
+  });
+
+  it("enables without a browser when Twitch already granted the scopes", async () => {
+    const { auth, fetch, signIn, openExternal } = fixture();
+    granting(ALL)(fetch);
+    await signIn();
+    expect(await auth.setModeration(true)).toMatchObject({ moderation: true, pending: false });
+    expect(openExternal).toHaveBeenCalledTimes(1);
+    expect(await auth.setModeration(false)).toMatchObject({ moderation: false, moderationGranted: true });
+    expect(openExternal).toHaveBeenCalledTimes(1);
+  });
+
+  it("requests the union with the elevated scopes once, and each opt-in survives the other being enabled or disabled", async () => {
+    const { auth, fetch, signIn, openExternal, whenStatus } = fixture();
+    granting(SCOPES)(fetch);
+    await signIn();
+
+    await auth.setElevated(true);
+    granting(GRANTED)(fetch);
+    dispatch({ state: lastRequest(openExternal).get("state"), code: "elevated-code" });
+    await whenStatus((status) => status.elevated);
+
+    // user:read:moderated_channels is in both sets and requested once.
+    await auth.setModeration(true);
+    const both = scopeList(lastRequest(openExternal));
+    expect(both).toEqual([...SCOPES, ...ELEVATED_SCOPES, "moderator:manage:banned_users", "moderator:manage:chat_messages"]);
+    expect(both.filter((scope) => scope === "user:read:moderated_channels")).toHaveLength(1);
+    granting(ALL)(fetch);
+    dispatch({ state: lastRequest(openExternal).get("state"), code: "moderation-code" });
+    expect(await whenStatus((status) => status.moderation)).toMatchObject({ elevated: true, moderation: true });
+
+    expect(await auth.setElevated(false)).toMatchObject({ elevated: false, moderation: true });
+    expect(await auth.setModeration(false)).toMatchObject({ elevated: false, moderation: false });
+    expect(await auth.setElevated(true)).toMatchObject({ elevated: true, moderation: false });
+    expect(await auth.setModeration(true)).toMatchObject({ elevated: true, moderation: true });
+  });
+
+  it("keeps the elevated opt-in when it is enabled after moderation", async () => {
+    const { auth, fetch, signIn, openExternal, whenStatus } = fixture();
+    granting(SCOPES)(fetch);
+    await signIn();
+    await auth.setModeration(true);
+    granting(MODERATION_GRANTED)(fetch);
+    dispatch({ state: lastRequest(openExternal).get("state"), code: "moderation-code" });
+    await whenStatus((status) => status.moderation);
+
+    await auth.setElevated(true);
+    expect(scopeList(lastRequest(openExternal))).toEqual([
+      ...SCOPES,
+      ...ELEVATED_SCOPES,
+      "moderator:manage:banned_users",
+      "moderator:manage:chat_messages",
+    ]);
+    granting(ALL)(fetch);
+    dispatch({ state: lastRequest(openExternal).get("state"), code: "elevated-code" });
+    expect(await whenStatus((status) => status.elevated)).toMatchObject({ elevated: true, moderation: true });
+  });
+
+  it.each([
+    ["only the base scopes", identity(), "upgrade"],
+    ["the current token with only base scopes", identity(), "one"],
+  ])("preserves the verified session when the upgrade returns %s", async (_, granted, suffix) => {
+    const { auth, fetch, signIn, openExternal, whenStatus, values } = fixture();
+    await signIn();
+    const before = values.get("session");
+    await auth.setModeration(true);
+    fetch.mockResolvedValueOnce(response(tokens(suffix))).mockResolvedValueOnce(response(granted));
+    dispatch({ state: lastRequest(openExternal).get("state"), code: "upgrade-code" });
+    expect(await whenStatus((status) => !status.pending)).toMatchObject({
+      account: { id: "123" },
+      moderation: false,
+      error: "moderation_scope_missing",
+    });
+    expect(values.get("session")).toBe(before);
+    await expect(auth.credentials()).resolves.toMatchObject({ accessToken: "access-one" });
+  });
+
+  it("does not replace a token that powers the elevated opt-in with one that lacks its scopes", async () => {
+    const { auth, fetch, signIn, openExternal, whenStatus } = fixture();
+    granting(GRANTED)(fetch);
+    await signIn();
+    await auth.setElevated(true);
+    await auth.setModeration(true);
+    // Twitch returns the moderation scopes but not the elevated ones the session already relies on.
+    fetch.mockResolvedValueOnce(response(tokens("upgrade"))).mockResolvedValueOnce(response(identity({ scopes: MODERATION_GRANTED })));
+    dispatch({ state: lastRequest(openExternal).get("state"), code: "upgrade-code" });
+    expect(await whenStatus((status) => !status.pending)).toMatchObject({ elevated: true, moderation: false });
+    await expect(auth.credentials()).resolves.toMatchObject({ accessToken: "access-one" });
+  });
+
+  it("restores the persisted opt-in after a restart, and reports it off when validation finds the scopes missing", async () => {
+    const saved = storage();
+    const first = fixture(saved);
+    granting(ALL)(first.fetch);
+    await first.signIn();
+    await first.auth.setModeration(true);
+    first.auth.dispose();
+
+    const second = fixture(saved);
+    granting(ALL)(second.fetch);
+    expect(second.auth.status().moderation).toBe(false);
+    expect(await second.auth.start()).toMatchObject({ moderation: true, account: { id: "123" } });
+    expect(second.openExternal).not.toHaveBeenCalled();
+    second.auth.dispose();
+
+    const third = fixture(saved);
+    granting(SCOPES)(third.fetch);
+    const started = await third.auth.start();
+    expect(started).toMatchObject({ moderation: false, moderationGranted: false, account: { id: "123" } });
+    expect(started).not.toHaveProperty("error");
+    await expect(third.auth.credentials()).resolves.toMatchObject({ userId: "123" });
+  });
+
+  it("requires a verified account, ignores a second request while a login is pending, and cancels only its own upgrade", async () => {
+    const signedOut = fixture();
+    expect(await signedOut.auth.setModeration(true)).toMatchObject({ account: null, moderation: false, error: "not_signed_in" });
+    expect(signedOut.openExternal).not.toHaveBeenCalled();
+
+    const { auth, fetch, signIn, openExternal } = fixture();
+    granting(SCOPES)(fetch);
+    await signIn();
+    await auth.setModeration(true);
+    expect(openExternal).toHaveBeenCalledTimes(2);
+    await auth.setModeration(true);
+    await auth.setElevated(true);
+    expect(openExternal).toHaveBeenCalledTimes(2);
+
+    // Turning the other opt-in off leaves this upgrade running; turning this one off cancels it.
+    expect(await auth.setElevated(false)).toMatchObject({ pending: true });
+    expect(await auth.setModeration(false)).toMatchObject({ pending: false, moderation: false });
+  });
+});
+
 describe("Twitch session security", () => {
   it("keeps basic_text sessions out of disk storage even when encryption is reported available", async () => {
     const saved = storage("basic_text");
@@ -629,6 +815,32 @@ describe("Twitch session security", () => {
 
     expect(await auth.credentials()).toMatchObject({ accessToken: "access-rotated" });
     expect(calls("token")).toHaveLength(2);
+  });
+
+  it("retries a stored session's validation soon after a temporary failure at startup, and stops on logout", async () => {
+    const saved = storage();
+    const first = fixture(saved);
+    await first.signIn();
+    first.auth.dispose();
+    vi.useFakeTimers();
+    const { auth, fetch, calls } = fixture(saved);
+    fetch.mockResolvedValueOnce(response(null, 503)).mockResolvedValueOnce(response(null, 503));
+    expect((await auth.start()).account).toBeNull();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(calls("validate")).toHaveLength(2);
+    expect(auth.status().account).toBeNull();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(calls("validate")).toHaveLength(3);
+    expect(auth.status().account).toMatchObject({ id: "123" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls("validate")).toHaveLength(3);
+
+    fetch.mockResolvedValueOnce(response(null, 503));
+    await vi.advanceTimersByTimeAsync(HOUR - 60_000);
+    expect(calls("validate")).toHaveLength(4);
+    await auth.logout();
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(calls("validate")).toHaveLength(4);
   });
 
   it("does not restore a rotated session when its validation finishes after logout", async () => {

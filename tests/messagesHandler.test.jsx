@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import './support/memoryLocalStorage';
 import './support/storeIsolation';
 import './support/componentStubs';
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import useChatStore from '../src/renderer/src/providers/ChatProvider';
 import MessagesHandler from '../src/renderer/src/components/Messages/MessagesHandler';
+import Message from '../src/renderer/src/components/Messages/Message';
+import { ComposerIdentityContext } from '../src/renderer/src/components/Chat/composerIdentity';
 
 // Emote parsing is outside this suite: each message renders its plain content.
 vi.mock('../src/renderer/src/utils/MessageParser', () => ({
@@ -82,19 +84,21 @@ const system = (id, content) => ({
 
 const renderList = (messages, chatrooms) =>
   render(
-    <MessagesHandler
-      messages={messages}
-      chatroomId={ROOM}
-      slug={SLUG}
-      allStvEmotes={[]}
-      subscriberBadges={[]}
-      kickTalkBadges={[]}
-      settings={settingsWith(chatrooms)}
-      userChatroomInfo={{}}
-      username="me"
-      userId={9}
-      donators={[]}
-    />,
+    <ComposerIdentityContext.Provider value="main">
+      <MessagesHandler
+        messages={messages}
+        chatroomId={ROOM}
+        slug={SLUG}
+        allStvEmotes={[]}
+        subscriberBadges={[]}
+        kickTalkBadges={[]}
+        settings={settingsWith(chatrooms)}
+        userChatroomInfo={{}}
+        username="me"
+        userId={9}
+        donators={[]}
+      />
+    </ComposerIdentityContext.Provider>,
   );
 
 const textOf = (node) => node?.textContent.replace(/\s+/g, ' ').trim();
@@ -106,6 +110,7 @@ beforeEach(() => {
     kick: {
       getUserChatroomInfo: vi.fn(async (_slug, username) => ({ data: { id: 5, username, slug: username } })),
       getPinMessage: vi.fn(),
+      getSilenceUser: vi.fn(),
       sendMessage: vi.fn(),
       sendReply: vi.fn(),
     },
@@ -187,6 +192,103 @@ describe('regular, reply and system lines', () => {
     expect(rowTexts(container)).toEqual(['alice gone soon', 'bob still here', 'viewer_c after']);
     expect(getByLabelText('Reply to alice')).toBeTruthy();
     expect(queryByLabelText('Reply to bob')).toBeNull();
+  });
+});
+
+describe('Kick account mute from a live message', () => {
+  it('mutes the replier rather than the quoted sender and only hides their rows after Kick confirms', async () => {
+    const request = Promise.withResolvers();
+    const mute = window.app.kick.getSilenceUser.mockReturnValue(request.promise);
+    const { container, getByRole, getByText, queryByText } = renderList([
+      chat('m1', 'alice', 'original line', 1),
+      chat('m2', 'bob', 'earlier from bob', 2),
+      reply('r1', 'bob', 'reply from bob', 2, { senderId: 1, username: 'alice', content: 'original line' }),
+    ]);
+    const row = (id) => within(container.querySelector(`[data-message-id="${id}"]`));
+
+    fireEvent.click(row('r1').getByRole('button', { name: 'Mute bob' }));
+    expect(row('r1').getByRole('button', { name: 'Muting bob…' }).getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(row('m2').getByRole('button', { name: 'Mute bob' }));
+    expect(mute).toHaveBeenCalledExactlyOnceWith(2);
+    expect(localStorage.getItem('silencedUsers')).toBeNull();
+    expect(queryByText('reply from bob')).not.toBeNull();
+
+    await act(async () => request.resolve({ status: 204 }));
+    expect(queryByText('reply from bob')).toBeNull();
+    expect(queryByText('earlier from bob')).toBeNull();
+    expect(getByRole('button', { name: 'Mute alice' })).toBeTruthy();
+
+    // A card or Settings unmute writes in a different window, which sends the native event.
+    act(() => {
+      localStorage.setItem('silencedUsers', JSON.stringify({ data: [] }));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'silencedUsers' }));
+    });
+    expect(getByText('reply from bob')).toBeTruthy();
+    expect(getByText('earlier from bob')).toBeTruthy();
+  });
+
+  it('keeps a failed mute local to its row and merges a retry with a concurrent successful mute', async () => {
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    const mute = window.app.kick.getSilenceUser
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockResolvedValueOnce({ status: 200 });
+    const { container, getByRole, queryByText } = renderList([
+      chat('m1', 'alice', 'plain alice line', 1),
+      chat('m2', 'bob', 'plain bob line', 2),
+    ]);
+
+    fireEvent.click(getByRole('button', { name: 'Mute alice' }));
+    fireEvent.click(getByRole('button', { name: 'Mute bob' }));
+    await act(async () => second.resolve({ status: 204 }));
+    await act(async () => first.reject(new Error('private transport payload')));
+
+    const row = within(container.querySelector('[data-message-id="m1"]'));
+    expect(row.getByRole('alert').textContent).toBe("Couldn't mute this user. Try again.");
+    expect(queryByText('plain bob line')).toBeNull();
+
+    await act(async () => fireEvent.click(row.getByRole('button', { name: 'Mute alice' })));
+    expect(queryByText('plain alice line')).toBeNull();
+    expect(mute.mock.calls).toEqual([[1], [2], [1]]);
+    expect(JSON.parse(localStorage.getItem('silencedUsers'))).toEqual({
+      data: [{ id: 2, username: 'bob' }, { id: 1, username: 'alice' }],
+    });
+  });
+
+  it('offers mute on retained chat but not self, deleted or system rows or while signed out', () => {
+    const { getAllByRole, queryByRole } = renderList([
+      chat('m1', 'alice', 'plain line', 1),
+      chat('m2', 'me', 'my line', '9'),
+      { ...chat('m3', 'archived', 'old line', 3), is_old: true },
+      { ...chat('m4', 'removed', 'deleted line', 4), deleted: true },
+      system('s1', 'connection-success'),
+    ]);
+
+    expect(getAllByRole('button', { name: /^Mute / }).map((button) => button.getAttribute('aria-label')))
+      .toEqual(['Mute alice', 'Mute archived']);
+    act(() => useChatStore.setState({ currentUser: null }));
+    expect(queryByRole('button', { name: /^Mute / })).toBeNull();
+  });
+
+  it('uses the verified preload identity before the renderer account cache is populated', () => {
+    useChatStore.setState({ currentUser: null });
+    window.app.auth = { getKickAccountId: () => '9' };
+    const { getByRole, queryByRole } = renderList([
+      chat('m1', 'alice', 'plain line', 1),
+      chat('m2', 'me', 'my line', 9),
+    ]);
+    expect(getByRole('button', { name: 'Mute alice' })).toBeTruthy();
+    expect(queryByRole('button', { name: 'Mute me' })).toBeNull();
+  });
+
+  it('does not expose a mute in the detached reply-thread history', () => {
+    const line = chat('m1', 'alice', 'thread line', 1);
+    const { getByText, queryByRole } = render(
+      <Message type="replyThread" message={line} chatroomId={ROOM} settings={settingsWith()} />,
+    );
+    expect(getByText('thread line')).toBeTruthy();
+    expect(queryByRole('button', { name: /^Mute / })).toBeNull();
   });
 });
 

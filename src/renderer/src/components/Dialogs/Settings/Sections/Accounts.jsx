@@ -12,7 +12,8 @@ const TWITCH_ERRORS = new Map([
   ["port_in_use", "Twitch sign-in needs local port 17653. Close the app using that port and try again."],
   ["scope_missing", "Twitch chat permissions are missing. Sign in again and approve the requested permissions."],
   ["elevated_scope_missing", "Twitch did not grant all event permissions. Try again and approve the requested permissions."],
-  ["not_signed_in", "Sign in to Twitch before enabling streamer and moderator events."],
+  ["moderation_scope_missing", "Twitch did not grant all moderation permissions. Try again and approve the requested permissions."],
+  ["not_signed_in", "Sign in to Twitch before changing these permissions."],
   ["timeout", "Twitch sign-in timed out. Please try again."],
   ["session_expired", "Your Twitch session expired. Sign in again to reconnect."],
   ["revoked", "Twitch removed access. Sign in again to reconnect."],
@@ -25,6 +26,7 @@ const TWITCH_ACTION_ERRORS = {
   cancel: "KickTalk could not cancel Twitch sign-in. Please try again.",
   logout: "KickTalk could not sign out of Twitch. Please try again.",
   setElevated: "KickTalk could not change Twitch event permissions. Please try again.",
+  setModeration: "KickTalk could not change Twitch moderation permissions. Please try again.",
 };
 
 const describeTwitch = (status, statusFailed) => {
@@ -34,7 +36,7 @@ const describeTwitch = (status, statusFailed) => {
   return status.account ? `Signed in as ${status.account.login}` : "Not signed in";
 };
 
-export const AccountsSection = ({ kickAccount, settingsData, onChange }) => {
+export const AccountsSection = ({ kickAccount, kickUnavailable = false, settingsData, onChange }) => {
   const historyEnabled = settingsData?.twitch?.recentMessages === true;
   const [kickError, setKickError] = useState(null);
   const [twitchStatus, setTwitchStatus] = useState(null);
@@ -70,7 +72,8 @@ export const AccountsSection = ({ kickAccount, settingsData, onChange }) => {
     };
   }, [statusRequest]);
 
-  const kickSignedIn = Boolean(kickAccount?.id);
+  // Unavailable: a saved session whose profile Kick has not returned yet. Still signed in.
+  const kickSignedIn = Boolean(kickAccount?.id) || kickUnavailable;
   const kickName = kickAccount?.username || kickAccount?.streamer_channel?.slug;
   const handleKick = async (event) => {
     setKickError(null);
@@ -87,9 +90,9 @@ export const AccountsSection = ({ kickAccount, settingsData, onChange }) => {
     setTwitchError(null);
     try {
       const twitch = window.app.twitch;
-      if (action === "setElevated") {
+      if (action === "setElevated" || action === "setModeration") {
         const version = statusVersion.current;
-        const status = await twitch.setElevated(enabled);
+        const status = await twitch[action](enabled);
         if (statusVersion.current === version) setTwitchStatus(status);
       } else {
         await twitch[action]();
@@ -106,7 +109,7 @@ export const AccountsSection = ({ kickAccount, settingsData, onChange }) => {
     twitchError ??
     (publicError && publicError !== "not_configured"
       ? (publicError === "account_mismatch" && twitchStatus.account
-        ? `Approve the event permissions as ${twitchStatus.account.login}, the account already signed in to KickTalk.`
+        ? `Approve the permissions as ${twitchStatus.account.login}, the account already signed in to KickTalk.`
         : TWITCH_ERRORS.get(publicError) ?? "There was a problem with your Twitch session. Please try again.")
       : null);
 
@@ -122,7 +125,15 @@ export const AccountsSection = ({ kickAccount, settingsData, onChange }) => {
           <div className="settingsAccountRow">
             <div>
               <h5 id="settings-kick-account">Kick</h5>
-              <p>{kickSignedIn ? (kickName ? `Signed in as ${kickName}` : "Signed in") : "Not signed in"}</p>
+              <p>
+                {kickSignedIn
+                  ? kickName
+                    ? `Signed in as ${kickName}`
+                    : kickUnavailable
+                      ? "Signed in. Can't reach Kick right now."
+                      : "Signed in"
+                  : "Not signed in"}
+              </p>
             </div>
             <Button kind="secondary" size="sm" onClick={handleKick}>
               {kickSignedIn ? "Sign out of Kick" : "Sign in to Kick"}
@@ -204,6 +215,33 @@ export const AccountsSection = ({ kickAccount, settingsData, onChange }) => {
                 show in your own channel. Typed timeouts and bans and shoutouts show in channels you moderate.
               </p>
               {twitchAction === "setElevated" && !twitchStatus.pending && <p role="status">Updating Twitch event permissions…</p>}
+            </div>
+          )}
+          {twitchStatus?.account && (
+            <div className="settingsItem">
+              <div className={clsx("settingSwitchItem", { active: twitchStatus.moderation })}>
+                <label id="settings-twitch-moderation-label" className="settingsItemTitle" htmlFor="settings-twitch-moderation">
+                  Moderation actions
+                </label>
+                <Toggle
+                  id="settings-twitch-moderation"
+                  aria-labelledby="settings-twitch-moderation-label"
+                  aria-describedby="settings-twitch-moderation-description"
+                  className="settingsCarbonControl settingsCarbonToggle"
+                  size="sm"
+                  hideLabel
+                  disabled={twitchStatus.pending || twitchAction !== null}
+                  toggled={twitchStatus.moderation === true}
+                  onToggle={(enabled) => handleTwitch("setModeration", enabled)}
+                />
+              </div>
+              <p id="settings-twitch-moderation-description">
+                Asks Twitch for moderator permissions. Delete messages, time out, ban and unban in your own channel and
+                channels you moderate.
+              </p>
+              {twitchAction === "setModeration" && !twitchStatus.pending && (
+                <p role="status">Updating Twitch moderation permissions…</p>
+              )}
             </div>
           )}
           {twitchStatus?.configured === false && (

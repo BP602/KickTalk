@@ -7,19 +7,15 @@ import { IconButton } from "@carbon/react";
 import { XIcon } from "@phosphor-icons/react";
 import TwitchMessage from "../Messages/TwitchMessage";
 import { TooltipProvider } from "../Shared/Tooltip";
+import { twitchSendFailureText } from "../../utils/twitchSendFailures";
 
 const MAX_LENGTH = 500;
 // The counter only appears once the limit is near, as in the chat composer.
 const COUNTER_FROM = 450;
-const SEND_FAILED = "Twitch could not send your message.";
-const UNCERTAIN = "Twitch delivery is uncertain. Check chat before sending again.";
-const FAILURES = {
-  reply_unavailable: "That message can no longer be replied to.",
+const THREAD_FAILURES = {
   account_changed: "Your Twitch account changed. Reopen the thread from chat to reply.",
-  unauthenticated: "Sign in to Twitch in Settings to chat.",
   closed: "This thread is no longer connected to chat. Reopen it from chat to reply.",
   busy: "Your previous reply is still sending.",
-  too_long: "Twitch limits messages to 500 characters.",
 };
 
 // Twitch counts Unicode code points; a string's length counts UTF-16 code units.
@@ -32,10 +28,7 @@ const countCodePoints = (text) => {
   return length;
 };
 
-const failureText = (result) => {
-  if (result?.uncertain) return UNCERTAIN;
-  return FAILURES[result?.reason] || result?.reason || SEND_FAILED;
-};
+const failureText = (result) => twitchSendFailureText(result, THREAD_FAILURES);
 
 /**
  * What the thread's original message shows: the retained chat row, or, once it has aged out of the chat or been
@@ -117,7 +110,7 @@ export default function TwitchReplyThread({ card, settings }) {
         setError(failureText(result));
       }
     } catch {
-      if (mounted.current) setError(SEND_FAILED);
+      if (mounted.current) setError(twitchSendFailureText(null));
     } finally {
       sending.current = false;
       if (mounted.current) setPending(false);
@@ -202,7 +195,7 @@ export default function TwitchReplyThread({ card, settings }) {
               <div className="chatInputActions">
                 {draftLength >= COUNTER_FROM && (
                   <span
-                    className={clsx("twitchInputCounter", tooLong && "over")}
+                    className={clsx("chatInputCounter", tooLong && "over")}
                     aria-label={`${draftLength} of ${MAX_LENGTH} characters`}>
                     {draftLength}/{MAX_LENGTH}
                   </span>

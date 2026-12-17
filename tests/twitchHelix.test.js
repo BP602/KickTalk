@@ -260,6 +260,19 @@ describe("Twitch Helix", () => {
     expect(requests).toHaveLength(1);
   });
 
+  it.each([
+    ["msg_requires_verified_phone_number", "msg_requires_verified_phone_number"],
+    ["msg_verified_email", "msg_verified_email"],
+    ["msg_followersonly_followed", "msg_followersonly_followed"],
+    ["msg_rejected", "dropped"],
+    ["__proto__", "dropped"],
+  ])("passes documented drop code %s on as reason %s, never Twitch's text", async (code, reason) => {
+    const { helix } = await fixture((_request, res) =>
+      data(res, [{ is_sent: false, message_id: "", drop_reason: { code, message: "private detail synthetic chat" } }]),
+    );
+    await expect(helix.send(message)).resolves.toEqual({ ok: false, reason });
+  });
+
   it("retries one definitive 401 with the same account and a refreshed token", async () => {
     const { helix, auth, requests } = await fixture(({ headers }, res) => {
       if (headers.authorization === "Bearer synthetic-access") res.writeHead(401).end();
@@ -487,5 +500,257 @@ describe("Twitch Helix", () => {
       retryAfterMs: 4000,
     });
     expect(requests).toHaveLength(1);
+  });
+
+  describe("moderation", () => {
+    const moderate = { broadcasterId: "97", accountId: "23" };
+    const none = (_request, res) => res.writeHead(204).end();
+
+    it("bans, times out, unbans and deletes with the documented requests, as the signed-in moderator", async () => {
+      const { helix, requests } = await fixture((request, res) =>
+        request.method === "POST" ? data(res, [{ user_id: request.body.data.user_id }]) : none(request, res),
+      );
+      await expect(helix.moderate({ ...moderate, action: "ban", userId: "55", reason: "spam" })).resolves.toEqual({ ok: true });
+      await expect(helix.moderate({ ...moderate, action: "timeout", userId: "55", duration: 600 })).resolves.toEqual({ ok: true });
+      await expect(helix.moderate({ ...moderate, action: "unban", userId: "55" })).resolves.toEqual({ ok: true });
+      await expect(helix.moderate({ ...moderate, action: "delete", messageId: "abc-123" })).resolves.toEqual({ ok: true });
+      expect(requests.map(({ method, path, query, body }) => ({ method, path, query, body }))).toEqual([
+        {
+          method: "POST",
+          path: "/helix/moderation/bans",
+          query: { broadcaster_id: "97", moderator_id: "23" },
+          body: { data: { user_id: "55", reason: "spam" } },
+        },
+        {
+          method: "POST",
+          path: "/helix/moderation/bans",
+          query: { broadcaster_id: "97", moderator_id: "23" },
+          body: { data: { user_id: "55", duration: 600 } },
+        },
+        {
+          method: "DELETE",
+          path: "/helix/moderation/bans",
+          query: { broadcaster_id: "97", moderator_id: "23", user_id: "55" },
+          body: "",
+        },
+        {
+          method: "DELETE",
+          path: "/helix/moderation/chat",
+          query: { broadcaster_id: "97", moderator_id: "23", message_id: "abc-123" },
+          body: "",
+        },
+      ]);
+      expect(requests[0].headers.authorization).toBe("Bearer synthetic-access");
+    });
+
+    it.each([
+      ["a missing action", { action: undefined, userId: "55" }],
+      ["an unknown action", { action: "clear", userId: "55" }],
+      ["a delete without a message, which would clear the whole room", { action: "delete" }],
+      ["a delete with a malformed message ID", { action: "delete", messageId: "a/b" }],
+      ["a delete that also names a user", { action: "delete", messageId: "m1", userId: "55" }],
+      ["a ban without a user", { action: "ban" }],
+      ["a ban of the moderator", { action: "ban", userId: "23" }],
+      ["a ban of a non-numeric user", { action: "ban", userId: "alice" }],
+      ["a ban that names a message", { action: "ban", userId: "55", messageId: "m1" }],
+      ["a timeout without a duration", { action: "timeout", userId: "55" }],
+      ["a zero-second timeout", { action: "timeout", userId: "55", duration: 0 }],
+      ["a timeout over two weeks", { action: "timeout", userId: "55", duration: 1_209_601 }],
+      ["a fractional timeout", { action: "timeout", userId: "55", duration: 1.5 }],
+      ["a ban with a duration", { action: "ban", userId: "55", duration: 60 }],
+      ["an over-long reason", { action: "ban", userId: "55", reason: "x".repeat(501) }],
+      ["a reason on an unban", { action: "unban", userId: "55", reason: "sorry" }],
+      ["a malformed room", { action: "ban", userId: "55", broadcasterId: "room" }],
+      ["a malformed account", { action: "ban", userId: "55", accountId: "me" }],
+      ["a pin without a message", { action: "pin" }],
+      ["a pin that also names a user", { action: "pin", messageId: "m1", userId: "55" }],
+      ["a pin under 30 seconds", { action: "pin", messageId: "m1", duration: 29 }],
+      ["a pin over 30 minutes", { action: "pin", messageId: "m1", duration: 1801 }],
+      ["an unpin with a duration", { action: "unpin", messageId: "m1", duration: 60 }],
+      ["an unpin without a message", { action: "unpin" }],
+    ])("refuses %s before contacting Twitch", async (_name, extra) => {
+      const { helix, requests } = await fixture(none);
+      await expect(helix.moderate({ ...moderate, ...extra })).resolves.toEqual({ ok: false, reason: "invalid_request" });
+      expect(requests).toEqual([]);
+    });
+
+    it("accepts a two-week timeout and a 500-character reason", async () => {
+      const { helix, requests } = await fixture((request, res) => data(res, [{ user_id: request.body.data.user_id }]));
+      await expect(
+        helix.moderate({ ...moderate, action: "timeout", userId: "55", duration: 1_209_600, reason: "x".repeat(500) }),
+      ).resolves.toEqual({ ok: true });
+      expect(requests[0].body.data.duration).toBe(1_209_600);
+    });
+
+    it.each([
+      [400, "User is already banned", "already_banned"],
+      [400, "The user specified in the user_id field may not be banned", "protected"],
+      [400, "The user specified in the user_id field is not banned", "not_banned"],
+      [400, "something with private ids 123", "rejected"],
+      [401, "", "unauthenticated"],
+      [403, "", "not_moderator"],
+      [404, "", "not_found"],
+      [409, "", "conflict"],
+      [429, "", "rate_limited"],
+    ])("reports a %i %s as %s without Twitch's text", async (status, message, reason) => {
+      const { helix } = await fixture((_request, res) => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ message }));
+      });
+      const outcome = await helix.moderate({ ...moderate, action: status === 400 && /not banned/.test(message) ? "unban" : "ban", userId: "55" });
+      expect(outcome).toEqual({ ok: false, reason });
+    });
+
+    it("reports a message Twitch will not delete and a missing one", async () => {
+      const respond = (status, message) => (_request, res) => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ message }));
+      };
+      const protectedMessage = await fixture(respond(400, "You may not delete another moderator's messages."));
+      await expect(protectedMessage.helix.moderate({ ...moderate, action: "delete", messageId: "m1" })).resolves.toEqual({
+        ok: false,
+        reason: "protected",
+      });
+      const missing = await fixture(respond(404, "The ID in message_id was not found."));
+      await expect(missing.helix.moderate({ ...moderate, action: "delete", messageId: "m1" })).resolves.toEqual({
+        ok: false,
+        reason: "not_found",
+      });
+    });
+
+    it("pins for a duration or until the stream ends, and unpins, with the documented requests", async () => {
+      const { helix, requests } = await fixture(none);
+      await expect(helix.moderate({ ...moderate, action: "pin", messageId: "abc-123", duration: 1200 })).resolves.toEqual({ ok: true });
+      await expect(helix.moderate({ ...moderate, action: "pin", messageId: "abc-123" })).resolves.toEqual({ ok: true });
+      await expect(helix.moderate({ ...moderate, action: "unpin", messageId: "abc-123" })).resolves.toEqual({ ok: true });
+      expect(requests.map(({ method, path, query, body }) => ({ method, path, query, body }))).toEqual([
+        {
+          method: "PUT",
+          path: "/helix/chat/pins",
+          query: { broadcaster_id: "97", moderator_id: "23", message_id: "abc-123", duration_seconds: "1200" },
+          body: "",
+        },
+        {
+          method: "PUT",
+          path: "/helix/chat/pins",
+          query: { broadcaster_id: "97", moderator_id: "23", message_id: "abc-123" },
+          body: "",
+        },
+        {
+          method: "DELETE",
+          path: "/helix/chat/pins",
+          query: { broadcaster_id: "97", moderator_id: "23", message_id: "abc-123" },
+          body: "",
+        },
+      ]);
+    });
+
+    it("reports a pin of the pinned message and an unpin of a message no longer pinned", async () => {
+      const status = (code) => (_request, res) => {
+        res.writeHead(code, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ message: "private" }));
+      };
+      const conflict = await fixture(status(409));
+      await expect(conflict.helix.moderate({ ...moderate, action: "pin", messageId: "m1" })).resolves.toEqual({
+        ok: false,
+        reason: "already_pinned",
+      });
+      const missing = await fixture(status(404));
+      await expect(missing.helix.moderate({ ...moderate, action: "unpin", messageId: "m1" })).resolves.toEqual({
+        ok: false,
+        reason: "not_pinned",
+      });
+      const forbidden = await fixture(status(403));
+      await expect(forbidden.helix.moderate({ ...moderate, action: "pin", messageId: "m1" })).resolves.toEqual({
+        ok: false,
+        reason: "not_moderator",
+      });
+    });
+
+    it("reads the pinned message as the signed-in moderator, keeping only what the chat renders", async () => {
+      const row = {
+        message_id: "abc-123",
+        sender_user_id: "55",
+        sender_user_login: "alice",
+        sender_user_name: "Alice",
+        pinned_by_user_id: "23",
+        pinned_by_user_login: "mod",
+        pinned_by_user_name: "",
+        starts_at: "2026-12-16T10:00:00Z",
+        ends_at: "not a time",
+        message: {
+          text: "hi Kappa @bob",
+          fragments: [
+            { type: "text", text: "hi ", extra: "dropped" },
+            { type: "emote", text: "Kappa", emote: { id: "25", emote_set_id: "0" } },
+            { type: "emote", text: "Bad", emote: { id: "../x" } },
+            { type: "mention", text: "@bob", mention: { user_id: "9" } },
+          ],
+        },
+      };
+      const { helix, requests } = await fixture((_request, res) => data(res, [{ message_id: "x/y" }, row]));
+      await expect(helix.pinned(moderate)).resolves.toEqual({
+        messageId: "abc-123",
+        sender: { id: "55", login: "alice", displayName: "Alice" },
+        pinnedBy: { id: "23", login: "mod", displayName: "mod" },
+        text: "hi Kappa @bob",
+        fragments: [
+          { type: "text", text: "hi " },
+          { type: "emote", text: "Kappa", emote: { id: "25" } },
+          { type: "text", text: "Bad" },
+          { type: "mention", text: "@bob" },
+        ],
+        startsAt: "2026-12-16T10:00:00Z",
+        endsAt: null,
+      });
+      expect(requests.map(({ method, path, query }) => ({ method, path, query }))).toEqual([
+        { method: "GET", path: "/helix/chat/pins", query: { broadcaster_id: "97", moderator_id: "23" } },
+      ]);
+    });
+
+    it("reads no pin when none is pinned, and never as another account", async () => {
+      const { helix, requests } = await fixture((_request, res) => data(res, []));
+      await expect(helix.pinned(moderate)).resolves.toBeNull();
+      await expect(helix.pinned({ ...moderate, accountId: "24" })).rejects.toMatchObject({ code: "account_changed" });
+      await expect(helix.pinned({ ...moderate, broadcasterId: "room" })).rejects.toMatchObject({ code: "invalid_request" });
+      expect(requests).toHaveLength(1);
+    });
+
+    it("does not call a server error, a timeout or an unreadable success a refusal", async () => {
+      const failing = await fixture((_request, res) => res.writeHead(502).end());
+      await expect(failing.helix.moderate({ ...moderate, action: "ban", userId: "55" })).resolves.toEqual({
+        ok: false,
+        reason: "uncertain",
+      });
+      // A ban Twitch answers without the banned user could not be confirmed.
+      const other = await fixture((_request, res) => data(res, [{ user_id: "999" }]));
+      await expect(other.helix.moderate({ ...moderate, action: "ban", userId: "55" })).resolves.toEqual({
+        ok: false,
+        reason: "uncertain",
+      });
+      const empty = await fixture((_request, res) => data(res, []));
+      await expect(empty.helix.moderate({ ...moderate, action: "ban", userId: "55" })).resolves.toEqual({
+        ok: false,
+        reason: "uncertain",
+      });
+    });
+
+    it("never moderates as an account other than the signed-in one", async () => {
+      const { helix, requests } = await fixture(none);
+      await expect(helix.moderate({ ...moderate, accountId: "24", action: "unban", userId: "55" })).resolves.toEqual({
+        ok: false,
+        reason: "account_changed",
+      });
+      expect(requests).toEqual([]);
+    });
+
+    it("refuses to moderate while signed out", async () => {
+      const { helix, requests } = await fixture(none, { signedIn: false });
+      await expect(helix.moderate({ ...moderate, action: "unban", userId: "55" })).resolves.toEqual({
+        ok: false,
+        reason: "unauthenticated",
+      });
+      expect(requests).toEqual([]);
+    });
   });
 });

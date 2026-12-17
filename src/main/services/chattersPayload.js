@@ -87,3 +87,14 @@ export function applyChattersUpdate(data, update) {
   if (update.messagesPerSecond !== undefined) data.messagesPerSecond = update.messagesPerSecond;
   return data;
 }
+
+// A Twitch entry clicked in the Chatters window, relayed to the window that opened it. Only the session and the
+// sender's ID cross; the room is the opener's own, never the dialog's. `fromDialog` is main's check that the sender
+// is the trusted Chatters window.
+export function relayChattersTwitchUser({ fromDialog, session, opener, payload }, send) {
+  if (!fromDialog || !session?.twitch || !opener || !record(payload) || payload.sessionId !== session.id) return false;
+  const { userId } = payload;
+  if (typeof userId !== "string" || !/^twitch:\d{1,32}$/.test(userId)) return false;
+  send(opener, { sessionId: session.id, userId });
+  return true;
+}

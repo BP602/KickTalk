@@ -1,34 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@carbon/react";
+import { readKickMutedUsers, setKickUserMuted, subscribeKickMutes } from "../../../../utils/kickMutes";
 
-const STORAGE_KEY = "silencedUsers";
 const UNMUTE_ERROR = "Couldn't unmute this user. Try again.";
-
-// Mirrors the shape User.jsx and the login fetch store: { data: [{ id, username }] }. Anything else reads as empty.
-const parseStored = () => {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    return Array.isArray(parsed?.data) ? parsed : null;
-  } catch {
-    return null;
-  }
-};
 
 const byName = (a, b) =>
   a.username.localeCompare(b.username, undefined, { sensitivity: "base" }) || String(a.id).localeCompare(String(b.id));
 
 const readMutedUsers = () =>
-  (parseStored()?.data ?? [])
+  readKickMutedUsers().data
     .filter((user) => user && user.id !== undefined && user.id !== null)
     .map((user) => ({ id: user.id, username: typeof user.username === "string" ? user.username : String(user.id) }))
     .sort(byName);
-
-// Re-reads storage so a mute made in the user dialog while the request was in flight is not overwritten.
-const removeStoredMute = (id) => {
-  const stored = parseStored();
-  if (!stored) return;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...stored, data: stored.data.filter((user) => user?.id !== id) }));
-};
 
 const setMembership = (setter, id, member) =>
   setter((current) => {
@@ -133,29 +116,13 @@ const MutedUsersSection = () => {
   const [twitchPendingIds, setTwitchPendingIds] = useState(() => new Set());
   const [twitchFailedIds, setTwitchFailedIds] = useState(() => new Set());
 
-  // Mutes made from a user card live in another window and arrive as a storage event.
-  useEffect(() => {
-    const handleStorage = (event) => {
-      if (event.key === null || event.key === STORAGE_KEY) setMutedUsers(readMutedUsers());
-    };
-    window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
-  }, []);
+  useEffect(() => subscribeKickMutes(() => setMutedUsers(readMutedUsers())), []);
 
   const unmute = useCallback(async (id) => {
     setMembership(setPendingIds, id, true);
     setMembership(setFailedIds, id, false);
 
-    let succeeded = false;
-    try {
-      const response = await window.app.kick.getUnsilenceUser(id);
-      succeeded = Number.isInteger(response?.status) && response.status >= 200 && response.status < 300;
-    } catch {
-      succeeded = false;
-    }
-
-    if (succeeded) removeStoredMute(id);
-    setMutedUsers(readMutedUsers());
+    const succeeded = await setKickUserMuted({ id }, false);
     setMembership(setFailedIds, id, !succeeded);
     setMembership(setPendingIds, id, false);
   }, []);
@@ -192,7 +159,7 @@ const MutedUsersSection = () => {
     <div className="settingsContentSection">
       <div className="settingsSectionHeader">
         <h4>Muted Users</h4>
-        <p>Messages from muted users are hidden. Mute someone from their user card. Kick and Twitch mutes are separate.</p>
+        <p>Mute someone from a message or their user card. Kick and Twitch mutes are separate.</p>
       </div>
 
       <div className="settingsItems">
@@ -210,7 +177,7 @@ const MutedUsersSection = () => {
         <MutedPlatform
           id="settings-muted-twitch"
           title="Twitch"
-          note="Mutes for the signed-in Twitch account, kept for this session. They clear when you sign out, switch accounts or restart KickTalk.">
+          note="Saved in KickTalk for the signed-in Twitch account. These mutes do not affect Twitch.">
           <MutedList
             label="Muted Twitch users"
             users={twitchUsers}

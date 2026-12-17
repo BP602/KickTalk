@@ -4,6 +4,7 @@ import { Virtuoso } from "react-virtuoso";
 import useChatStore from "../../providers/ChatProvider";
 import clsx from "clsx";
 import Message from "./Message";
+import useMessageInteraction from "./useMessageInteraction";
 import TwitchMessage, { isTwitchHighlighted, isTwitchRow } from "./TwitchMessage";
 import { isTwitchId, twitchId as toTwitchId } from "../../providers/twitchMessages";
 import { ArrowDownIcon } from "@phosphor-icons/react";
@@ -11,7 +12,7 @@ import { DEFAULT_SCROLL_SEEK_VELOCITY } from "@utils/constants";
 import { isHighlightedMessage, isOwnMessage } from "../../utils/messageIdentity";
 import { isChatEventVisible, moderationNoticeMode } from "../../utils/ChatUtils";
 import { computeMarkerBuckets, markerTrackStyle } from "../../utils/messageMarkers";
-import { readSilencedUserIds } from "../../utils/chatRates";
+import { readKickMutedIds, subscribeKickMutes } from "../../utils/kickMutes";
 import { createKickTalkBadgeMap, getKickTalkBadgesForUsername } from "@utils/kickTalkBadges";
 
 const DONATOR_BADGE = Object.freeze([
@@ -113,6 +114,24 @@ const MeasuredRow = ({ meter, arrival, children }) => {
 
 const followLatest = () => "auto";
 
+// Vertical middle, from the list's top edge, of the part of the list not covered by the pane's header and composer.
+const freeBandCenter = (container) => {
+  const pane = container.parentElement?.closest(".chatContainer");
+  const list = container.getBoundingClientRect();
+  const top = Math.max(list.top, pane?.querySelector(".chatStreamerInfo")?.getBoundingClientRect().bottom ?? list.top);
+  const bottom = Math.min(list.bottom, pane?.querySelector(".chatBoxContainer")?.getBoundingClientRect().top ?? list.bottom);
+  return (top + bottom) / 2 - list.top;
+};
+
+const matchesMention = (message, target) =>
+  message.id === target.messageId &&
+  message.chatroom_id == target.chatroomId &&
+  (isTwitchRow(message) ? "twitch" : "kick") === target.platform;
+
+const MentionJumpItem = ({ item, context, ...props }) => (
+  <div {...props} className={context && matchesMention(item, context) ? "mentionJumpTarget" : undefined} />
+);
+
 const MessagesHandler = memo(
   ({
     messages,
@@ -129,11 +148,13 @@ const MessagesHandler = memo(
     donators,
     twitchRoom,
     paired = false,
+    mentionJump,
+    onMentionJumpConsumed,
   }) => {
     const virtuosoRef = useRef(null);
     const chatContainerRef = useRef(null);
-    const [silencedUserIds, setSilencedUserIds] = useState(readSilencedUserIds);
-    const [isPaused, setIsPaused] = useState(false);
+    const [silencedUserIds, setSilencedUserIds] = useState(readKickMutedIds);
+    const { interacting, ...interactionHandlers } = useMessageInteraction(chatContainerRef);
     const [railHeight, setRailHeight] = useState(0);
     const currentUser = useChatStore((state) => state.currentUser);
 
@@ -148,23 +169,6 @@ const MessagesHandler = memo(
     const twitchOwnId = twitchAccountId ? toTwitchId(twitchAccountId) : null;
 
     const eventVisibility = settings?.chatrooms?.eventVisibility;
-
-    useLayoutEffect(() => {
-      if (!meter) return;
-      const sync = () => meter.setPaused(isPaused || document.hidden);
-      sync();
-      document.addEventListener("visibilitychange", sync);
-      return () => document.removeEventListener("visibilitychange", sync);
-    }, [meter, isPaused]);
-
-    useLayoutEffect(() => meter?.watch(useChatStore, chatroomId, paired ? twitchId : null, silencedUserIds),
-      [meter, chatroomId, paired, twitchId, silencedUserIds]);
-
-    useEffect(() => () => {
-      if (useChatStore.getState().isChatroomPaused?.[chatroomId]) {
-        useChatStore.getState().handleChatroomPause(chatroomId, false);
-      }
-    }, [chatroomId]);
 
     const filteredMessages = useMemo(() => {
       if (!messages?.length) return [];
@@ -237,9 +241,87 @@ const MessagesHandler = memo(
           return true;
         }
 
-        return message?.sender?.id && !silencedUserIds.has(message?.sender?.id);
+        return message.sender?.id && (!silencedUserIds.size || !silencedUserIds.has(String(message.sender.id)));
       });
     }, [messages, kickId, twitchId, silencedUserIds, eventVisibility]);
+
+    // Opening from Mentions mounts a fresh timeline. Virtuoso places and measures the target itself, rather
+    // than the list scrolling to latest first or looking for an unmounted row.
+    const [jumpIndex] = useState(() =>
+      mentionJump?.messageId == null ? -1 : filteredMessages.findIndex((message) => matchesMention(message, mentionJump)),
+    );
+    const jumping = jumpIndex >= 0;
+    const initialLocation = useMemo(
+      () => (jumping ? { index: jumpIndex, align: "center" } : { index: "LAST", align: "end" }),
+      [jumping, jumpIndex],
+    );
+    // Virtuoso centers the target in the whole viewport, but the header and composer overlay the list. Each time the
+    // initial placement's scrolling settles, compare the mounted target with the middle of the free band and nudge
+    // by the difference. Bounded to two nudges; it ends once the row is in place, on resume, or when the highlight
+    // clears, so it never pulls a reader back or reacts to arriving messages.
+    const placement = useRef(jumping ? { scrolled: false, corrections: 0 } : null);
+    const placeJump = useCallback((scrolling) => {
+      const state = placement.current;
+      if (!state) return;
+      if (scrolling) {
+        state.scrolled = true;
+        return;
+      }
+      if (!state.scrolled) return;
+      const container = chatContainerRef.current;
+      const target = container?.querySelector(".mentionJumpTarget");
+      // Not rendered yet: Virtuoso is still travelling to it, so wait for the next settle.
+      if (!target) return;
+      const rect = target.getBoundingClientRect();
+      const delta = rect.top + rect.height / 2 - (container.getBoundingClientRect().top + freeBandCenter(container));
+      if (Math.abs(delta) <= 1 || state.corrections === 2) {
+        placement.current = null;
+        return;
+      }
+      state.corrections += 1;
+      state.scrolled = false;
+      container.querySelector(".chatMessageScroller").scrollTop += delta;
+    }, []);
+    const [pauseReason, setPauseReason] = useState(jumping ? "mention" : null);
+    const [highlightedMention, setHighlightedMention] = useState(jumping ? mentionJump : null);
+    const isPaused = pauseReason !== null;
+    const paused = isPaused || interacting;
+
+    useEffect(() => {
+      if (mentionJump) onMentionJumpConsumed(mentionJump);
+    }, [mentionJump, onMentionJumpConsumed]);
+
+    useEffect(() => {
+      if (!highlightedMention) return;
+      const timeout = setTimeout(() => {
+        placement.current = null;
+        setHighlightedMention(null);
+      }, 2000);
+      return () => clearTimeout(timeout);
+    }, [highlightedMention]);
+
+    useLayoutEffect(() => {
+      if (!meter) return;
+      const sync = () => meter.setPaused(paused || document.hidden);
+      sync();
+      document.addEventListener("visibilitychange", sync);
+      return () => document.removeEventListener("visibilitychange", sync);
+    }, [meter, paused]);
+
+    useLayoutEffect(() => meter?.watch(useChatStore, chatroomId, paired ? twitchId : null, silencedUserIds),
+      [meter, chatroomId, paired, twitchId, silencedUserIds]);
+
+    useLayoutEffect(() => {
+      const state = useChatStore.getState();
+      if (Boolean(state.isChatroomPaused?.[chatroomId]) !== paused) state.handleChatroomPause(chatroomId, paused);
+    }, [chatroomId, paused]);
+
+    // A room moving from a split must release its old pause before the new pane sets one.
+    useLayoutEffect(() => () => {
+      if (useChatStore.getState().isChatroomPaused?.[chatroomId]) {
+        useChatStore.getState().handleChatroomPause(chatroomId, false);
+      }
+    }, [chatroomId]);
 
     const kickTalkBadgeMap = useMemo(() => createKickTalkBadgeMap(kickTalkBadges), [kickTalkBadges]);
 
@@ -273,17 +355,20 @@ const MessagesHandler = memo(
       const exitThreshold = Math.max(Math.floor(resolvedScrollSeekVelocity * 0.6), 60);
 
       return {
-        enter: (velocity) => isPaused && Math.abs(velocity) > resolvedScrollSeekVelocity,
-        exit: (velocity) => !isPaused || Math.abs(velocity) < exitThreshold,
+        // Programmatic jumps need actual row heights, not scroll-seek placeholders.
+        enter: (velocity) => isPaused && !highlightedMention && Math.abs(velocity) > resolvedScrollSeekVelocity,
+        exit: (velocity) => !isPaused || Boolean(highlightedMention) || Math.abs(velocity) < exitThreshold,
       };
-    }, [resolvedScrollSeekVelocity, isPaused]);
+    }, [resolvedScrollSeekVelocity, isPaused, highlightedMention]);
 
     const virtuosoComponents = useMemo(
-      () =>
-        scrollSeekConfiguration
-          ? { Header: ChatHeaderSpacer, Footer: ChatComposerSpacer, ScrollSeekPlaceholder }
-          : { Header: ChatHeaderSpacer, Footer: ChatComposerSpacer },
-      [scrollSeekConfiguration],
+      () => ({
+        Header: ChatHeaderSpacer,
+        Footer: ChatComposerSpacer,
+        ScrollSeekPlaceholder,
+        ...(jumping && { Item: MentionJumpItem }),
+      }),
+      [jumping],
     );
 
     // Scrollbar markers share Message.jsx's highlight rule (mention ticks)
@@ -350,20 +435,29 @@ const MessagesHandler = memo(
         lastScrollTop.current = scrollTop;
         // A whole batch can land between a follow scroll and its scroll event.
         // Distance alone would mistake the growing list for a reader scrolling up.
-        if (!isPaused && !movedUp) return;
+        if (pauseReason === "mention" || (!isPaused && !movedUp)) return;
         const pause = scrollHeight - scrollTop - clientHeight >= 250;
-        if (pause !== isPaused) {
-          setIsPaused(pause);
-          useChatStore.getState().handleChatroomPause(chatroomId, pause);
-        }
+        if (pause !== isPaused) setPauseReason(pause ? "scroll" : null);
       },
-      [chatroomId, isPaused],
+      [isPaused, pauseReason],
     );
 
-    const resume = () => {
-      setIsPaused(false);
-      useChatStore.getState().handleChatroomPause(chatroomId, false);
+    const scrollToLatest = useCallback(() => {
       if (filteredMessages.length) virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end" });
+    }, [filteredMessages.length]);
+
+    // Re-enabling followOutput only affects subsequent list changes. Catch up with messages
+    // already received during a temporary hold, but leave a manually scrolled pane alone.
+    const wasInteracting = useRef(false);
+    useLayoutEffect(() => {
+      if (wasInteracting.current && !paused) scrollToLatest();
+      wasInteracting.current = interacting;
+    }, [interacting, paused, scrollToLatest]);
+
+    const resume = () => {
+      placement.current = null;
+      setPauseReason(null);
+      scrollToLatest();
     };
 
     const wrapRow = useCallback((row, source, arrival) => {
@@ -426,16 +520,7 @@ const MessagesHandler = memo(
       ],
     );
 
-    useEffect(() => {
-      const handleStorageChange = ({ key }) => {
-        if (key === "silencedUsers" || key === null) setSilencedUserIds(readSilencedUserIds());
-      };
-      window.addEventListener("storage", handleStorageChange);
-
-      return () => {
-        window.removeEventListener("storage", handleStorageChange);
-      };
-    }, []);
+    useEffect(() => subscribeKickMutes(() => setSilencedUserIds(readKickMutedIds())), []);
 
     const computeItemKey = useCallback(
       (index, message) => {
@@ -452,7 +537,8 @@ const MessagesHandler = memo(
         style={{ height: "100%", flex: 1 }}
         ref={chatContainerRef}
         data-chatroom-id={chatroomId}
-        data-twitch-room-id={twitchId && twitchId !== chatroomId ? twitchId : undefined}>
+        data-twitch-room-id={twitchId && twitchId !== chatroomId ? twitchId : undefined}
+        {...interactionHandlers}>
         <Virtuoso
           ref={virtuosoRef}
           className="chatMessageScroller"
@@ -460,8 +546,10 @@ const MessagesHandler = memo(
           itemContent={itemContent}
           computeItemKey={computeItemKey}
           onScroll={handleScroll}
-          followOutput={isPaused ? false : followLatest}
-          initialTopMostItemIndex={{ index: "LAST", align: "end" }}
+          followOutput={paused ? false : followLatest}
+          initialTopMostItemIndex={initialLocation}
+          isScrolling={placement.current ? placeJump : undefined}
+          context={highlightedMention}
           overscan={8}
           increaseViewportBy={{ top: 0, bottom: 120 }}
           scrollSeekConfiguration={scrollSeekConfiguration || undefined}

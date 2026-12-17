@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { linkPreviewsFor } from "../../utils/linkPreviews";
+import { useNetworkEpoch } from "../../utils/networkRecovery";
 
 // Clip and page lookups, kept for the window's life so remounted rows (the chat list is virtualized) neither refetch
 // nor flash a placeholder. A failed lookup is kept as null: that link shows no preview.
@@ -50,7 +51,8 @@ const useLookup = (kind, arg) => {
   return result;
 };
 
-const failedImages = new Set();
+// URL -> network epoch it failed in. Remembered across remounts, but only until the next `online`.
+const failedImages = new Map();
 
 const compactNumber = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 const formatDuration = (seconds) => {
@@ -85,8 +87,9 @@ const ClipPreview = ({ url, clipId }) => {
 };
 
 const ImagePreview = ({ url }) => {
-  const [failed, setFailed] = useState(() => failedImages.has(url));
-  if (failed) return null;
+  const epoch = useNetworkEpoch();
+  const [failedEpoch, setFailedEpoch] = useState(() => failedImages.get(url) ?? null);
+  if (failedEpoch === epoch) return null;
 
   return (
     <a className="linkPreview linkPreviewImage" href={url} target="_blank" rel="noreferrer" title={url}>
@@ -95,8 +98,8 @@ const ImagePreview = ({ url }) => {
         alt=""
         referrerPolicy="no-referrer"
         onError={() => {
-          failedImages.add(url);
-          setFailed(true);
+          failedImages.set(url, epoch);
+          setFailedEpoch(epoch);
         }}
       />
     </a>
@@ -107,7 +110,9 @@ const ImagePreview = ({ url }) => {
 // to be an image shows as one.
 const PagePreview = ({ url }) => {
   const page = useLookup("page", url);
-  const [imageFailed, setImageFailed] = useState(false);
+  const epoch = useNetworkEpoch();
+  const [failedEpoch, setFailedEpoch] = useState(null);
+  const imageFailed = failedEpoch === epoch;
   if (page === null) return null;
   if (page?.kind === "image") return <ImagePreview url={page.url} />;
 
@@ -123,7 +128,7 @@ const PagePreview = ({ url }) => {
       title={page?.title || url}>
       {showThumb && (
         <span className="linkPreviewThumb">
-          {page && <img src={page.image} alt="" referrerPolicy="no-referrer" onError={() => setImageFailed(true)} />}
+          {page && <img src={page.image} alt="" referrerPolicy="no-referrer" onError={() => setFailedEpoch(epoch)} />}
         </span>
       )}
       <span className="linkPreviewInfo">

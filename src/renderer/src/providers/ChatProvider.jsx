@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { chatroomErrorHandler, getChatSendFailure } from "../utils/chatErrors";
 import { announceWentLive, isPartnerLive, playNotificationAudio } from "../utils/liveNotifications";
 import { withRefreshedProfilePic } from "../utils/chatroomProfile";
+import { noteNetworkRecovered } from "../utils/networkRecovery";
 import { startPageLifecycleTelemetry } from "../telemetry/pageLifecycleTelemetry";
 import { createChatPipelineWatchdog } from "../telemetry/chatPipeline";
 
@@ -70,9 +71,11 @@ import dayjs from "dayjs";
 import { recordChatModeFeatureUsage } from "../telemetry/chatModeTelemetry";
 import { createRoomViews, nextArrival, roomLimitError, roomWithKey, saveRoomPairs, visibleRoomId } from "./roomViews.js";
 import { createTwitchSlice, startTwitch } from "./twitchSlice.js";
+import { createTwitchModerationSlice, startTwitchModeration } from "./twitchModeration.js";
 import { appendTwitchMessage, twitchNotice } from "./twitchMessages.js";
 import { createRoomRates } from "../utils/chatRates.js";
 import { isTwitchRoomId } from "../utils/splitPaneLayout.js";
+import { captureKickHistory, createKickHistoryRecovery, kickMessageKey, mergeKickHistory } from "./kickHistoryRecovery.js";
 
 // Kick realtime, cosmetics, and presence updates only use Kick rooms.
 const isKickRoom = (room) => room != null && room.platform !== "twitch" && !isTwitchRoomId(room.id);
@@ -263,13 +266,21 @@ const correlateOptimisticSend = (message, lifecycle) => {
   } catch {}
 };
 
-const cancelConfirmationTimeout = (message) => {
-  const lifecycle = message?.[SEND_LIFECYCLE];
-  if (lifecycle) {
-    clearTimeout(lifecycle.timeoutId);
-    lifecycle.timeoutId = undefined;
+const finishSendConfirmation = (lifecycle, result) => {
+  if (!lifecycle) return;
+  clearTimeout(lifecycle.timeoutId);
+  lifecycle.timeoutId = undefined;
+  lifecycle.stopWatching?.();
+  lifecycle.stopWatching = undefined;
+
+  const onDelivery = lifecycle.sendContext.onDelivery;
+  if (onDelivery) {
+    delete lifecycle.sendContext.onDelivery;
+    onDelivery(result ?? { ok: false, code: 'UNKNOWN_SEND_ERROR' });
   }
 };
+
+const cancelConfirmationTimeout = (message) => finishSendConfirmation(message?.[SEND_LIFECYCLE]);
 
 const cancelConfirmationTimeouts = (roomMessages) => {
   for (const messages of Object.values(roomMessages)) messages.forEach(cancelConfirmationTimeout);
@@ -279,7 +290,7 @@ const confirmSend = (message) => {
   const lifecycle = message?.[SEND_LIFECYCLE];
   if (!lifecycle || lifecycle.confirmed) return;
   lifecycle.confirmed = true;
-  cancelConfirmationTimeout(message);
+  finishSendConfirmation(lifecycle, { ok: true });
   recordSendOutcome(lifecycle, 'confirmed');
   const span = startSpan(`chat.${lifecycle.operation}.confirmed`, {
     'chat.id': message.chatroom_id,
@@ -310,39 +321,41 @@ const applyLiveEvent = (get, chatroomId, event) => {
 
 const markSendFailed = (get, chatroomId, tempId, failure) => {
   const row = get().messages[chatroomId]?.find(message => message.tempId === tempId);
-  if (!row?.isOptimistic || row.state === MESSAGE_STATES.CONFIRMED) return false;
+  // Keep a delivery-uncertain row eligible for a real echo even after a delayed request error.
+  if (!row?.isOptimistic || row.state === MESSAGE_STATES.CONFIRMED || row.failureCode === 'SEND_TIMEOUT') return false;
   get().updateMessageState(chatroomId, tempId, MESSAGE_STATES.FAILED, failure);
   return true;
 };
 
-// Fixed categories only: which window's store owns confirmation, and the room's realtime state there.
+// Fixed categories only: composer origin and realtime state in the confirming store.
 const REALTIME_ROOM_STATES = new Set(['connecting', 'connected', 'reconnecting', 'failed', 'disconnected']);
-const composerWindow = () => {
-  const page = typeof window === 'undefined' ? '' : (window.location?.pathname || '').split('/').pop();
-  if (page === '' || page === 'index.html') return 'main';
-  return page === 'replyThread.html' ? 'reply_thread' : 'other';
+const composerWindow = (sendContext) => {
+  if (sendContext.replyThreadAccountId != null) return 'reply_thread';
+  const page = window.location.pathname;
+  return page === '/' || page.endsWith('index.html') ? 'main' : 'other';
 };
 
 const recordConfirmationTimeout = (get, chatroomId, tempId, lifecycle) => {
   lifecycle.timeoutId = undefined;
-  const row = get().messages[chatroomId]?.find(message => message.tempId === tempId);
-  if (!row?.isOptimistic || row.state !== MESSAGE_STATES.OPTIMISTIC) return;
-  const failure = getChatSendFailure({ code: 'SEND_TIMEOUT' });
-  if (!markSendFailed(get, chatroomId, tempId, failure)) return;
-  recordSendOutcome(lifecycle, 'unconfirmed', failure.code);
-  const page = composerWindow();
-  const apiOutcome = lifecycle.outcomes.has('api_accepted') ? 'accepted' : 'pending';
-  if (page === 'reply_thread' && lifecycle.operation === 'reply') {
-    // The detached entry point has no renderer tracer. Only the main-owned timeout span is emitted.
-    try { window.app?.telemetry?.recordDetachedReplyTimeout?.({ chatroomId, apiOutcome })?.catch?.(() => {}); } catch {}
-    return;
+  if (tempId) {
+    const row = get().messages[chatroomId]?.find(message => message.tempId === tempId);
+    if (!row?.isOptimistic || row.state !== MESSAGE_STATES.OPTIMISTIC) {
+      finishSendConfirmation(lifecycle);
+      return;
+    }
   }
+  const failure = getChatSendFailure({ code: 'SEND_TIMEOUT' });
+  if (tempId) markSendFailed(get, chatroomId, tempId, failure);
+  recordSendOutcome(lifecycle, 'unconfirmed', failure.code);
+  finishSendConfirmation(lifecycle, { ok: false, code: failure.code });
+  const page = composerWindow(lifecycle.sendContext);
+  const apiOutcome = lifecycle.outcomes.has('api_accepted') ? 'accepted' : 'pending';
   // The request operation may already be ended; its context still parents this timeout.
   const roomState = get().kickConnectionStates?.[String(chatroomId)]?.state;
   const msSinceApply = chatPipeline.msSinceApply(chatroomId);
   const span = startSpan(`chat.${lifecycle.operation}.confirmation_timeout`, {
     'chat.id': chatroomId,
-    'message.temp_id': tempId,
+    ...(tempId ? { 'message.temp_id': tempId } : {}),
     'message.operation_id': lifecycle.operationId,
     'message.delivery': 'unconfirmed',
     'app.window.page': page,
@@ -368,6 +381,7 @@ const handleSendFailure = (error, { get, chatroomId, optimisticMessage, lifecycl
     return false;
   }
   if (optimisticMessage) markSendFailed(get, chatroomId, tempId, failure);
+  finishSendConfirmation(lifecycle, { ok: false, code: failure.code });
   endSendSpanError(opSpan, failure);
   window.app?.telemetry?.recordError?.(failure.reason, {
     'chatroom.id': chatroomId,
@@ -386,6 +400,49 @@ const handleSendFailure = (error, { get, chatroomId, optimisticMessage, lifecycl
     });
   }
   return false;
+};
+
+const kickReplyAccountMatches = (state, accountId) => {
+  if (accountId == null || accountId === '') return false;
+  const profileId = state.currentUser?.id;
+  const authId = window.app.auth?.getKickAccountId?.();
+  return (profileId != null || authId != null) &&
+    (profileId == null || String(profileId) === String(accountId)) &&
+    (authId == null || String(authId) === String(accountId));
+};
+
+const kickReplyTargetAvailable = (state, chatroomId, metadata) => {
+  const { id, content } = metadata?.original_message ?? {};
+  const username = metadata?.original_sender?.username;
+  return typeof id === 'string' && id.trim() !== '' && typeof content === 'string' &&
+    typeof username === 'string' && username.trim() !== '' &&
+    // The main process binds historical roots to this session even if they are no longer in scrollback.
+    !kickHistoryDeleted.get(String(chatroomId))?.has(id) &&
+    !state.messages[chatroomId]?.some((row) => row.id === id && row.deleted);
+};
+
+const startKickReplyRelay = (store, dialog) => {
+  let lastRequest;
+  return dialog?.onKickSendRequest?.(({ sessionId, requestId, chatroomId, accountId, metadata, text }) => {
+    // Main dispatches at most one in-flight request per session. Ignore repeat delivery without a registry.
+    if (lastRequest && lastRequest.sessionId === sessionId && lastRequest.requestId === requestId) return;
+    lastRequest = { sessionId, requestId };
+
+    const result = (delivery) => dialog.kickSendResult(sessionId, requestId, delivery);
+    const state = store.getState();
+    const room = state.chatrooms.find((candidate) => isKickRoom(candidate) && String(candidate.id) === String(chatroomId));
+    if (!room || typeof text !== 'string' || !text.trim() || !kickReplyTargetAvailable(state, room.id, metadata)) {
+      result({ ok: false, code: 'UNKNOWN_SEND_ERROR' });
+      return;
+    }
+    if (!kickReplyAccountMatches(state, accountId)) {
+      result({ ok: false, code: 'Unauthorized' });
+      return;
+    }
+
+    // Only the send lifecycle answers this request: the HTTP promise reports acceptance, not delivery.
+    void state.sendReply(room.id, text, metadata, { replyThreadAccountId: accountId, onDelivery: result });
+  });
 };
 
 
@@ -833,6 +890,7 @@ const getInitialState = () => {
     mentions: {}, // Store for all Mentions
     currentChatroomId: null, // Track the currently active chatroom
     currentUser: null, // Cache current user info for optimistic messages
+    kickProfileUnavailable: false, // Signed in, but Kick has not answered the profile lookup yet
     chatHistorySettings: { // Default chat history settings
       chatHistoryLength: DEFAULT_CHAT_HISTORY_LENGTH
     },
@@ -878,11 +936,79 @@ let cachedUsername = null;
 
 const pendingEmoteRefreshes = new Map();
 
+// A failed Kick profile lookup is retried with backoff, and at once when the network returns.
+const PROFILE_RETRY_MS = [5_000, 15_000, 30_000, 60_000, 120_000];
+let profileRetry = { timer: undefined, step: 0, run: undefined };
+const stopProfileRetry = () => {
+  clearTimeout(profileRetry.timer);
+  if (profileRetry.run) window.removeEventListener("online", profileRetry.run);
+  profileRetry = { timer: undefined, step: 0, run: undefined };
+};
+const scheduleProfileRetry = (run) => {
+  clearTimeout(profileRetry.timer);
+  profileRetry.timer = setTimeout(run, PROFILE_RETRY_MS[Math.min(profileRetry.step, PROFILE_RETRY_MS.length - 1)]);
+  profileRetry.step += 1;
+  if (profileRetry.run !== run) {
+    window.addEventListener("online", run);
+    profileRetry.run = run;
+  }
+};
+
+const kickHistoryDeleted = new Map();
+const kickHistoryCleared = new Set();
+
+const rememberKickDeletion = (chatroomId, messageId) => {
+  const id = kickMessageKey(messageId);
+  if (id === undefined) return;
+  const key = String(chatroomId);
+  let deleted = kickHistoryDeleted.get(key);
+  if (!deleted) kickHistoryDeleted.set(key, (deleted = new Set()));
+  deleted.add(id);
+};
+
+const kickHistoryRecovery = createKickHistoryRecovery({
+  load: (channelId) => channelId == null ? undefined : window.app.kick.initialLoad.messages(channelId),
+  apply: (key, cut, liveIds, response) => {
+    useChatStore.setState((state) => {
+      const room = state.chatrooms.find((candidate) => isKickRoom(candidate) && String(candidate.id) === key);
+      if (!room || state.kickConnectionStates[key]?.state !== "connected") return state;
+      const rows = state.messages[key] || [];
+      let gapId;
+      let merged = mergeKickHistory(rows, room.id, cut, liveIds, kickHistoryDeleted.get(key), response, () => (gapId = crypto.randomUUID()));
+      if (merged === rows) return state;
+
+      const limit = state.chatHistorySettings?.chatHistoryLength || DEFAULT_CHAT_HISTORY_LENGTH;
+      const paused = state.isChatroomPaused?.[key];
+      if (merged.length > (paused ? limit * 2 : limit)) {
+        const trimTo = paused ? Math.floor(limit * 1.5) : limit;
+        let firstToKeep = merged.length - trimTo;
+        let gap;
+        for (let index = 0; index < firstToKeep; index += 1) {
+          const row = merged[index];
+          if (gapId && row.id === gapId) {
+            // Reserve a slot even if live traffic filled the window while history was in flight.
+            gap = row;
+            firstToKeep += 1;
+          } else {
+            cancelConfirmationTimeout(row);
+          }
+        }
+        merged = merged.slice(firstToKeep);
+        if (gap) merged.unshift(gap);
+      }
+
+      // Bypass addMessage: recovery is display history, not a realtime echo or notification.
+      return { messages: { ...state.messages, [key]: merged } };
+    });
+  },
+});
+
 const initialState = getInitialState();
 const useChatStore = create((set, get) => ({
   ...initialState,
   ...createRoomViews(set, get, initialState.chatrooms),
   ...createTwitchSlice(set, get),
+  ...createTwitchModerationSlice(set, get),
 
   // Starts a freshly added Kick room on the shared manager, creating the first manager when none exists.
   // Twitch rooms never reach the Kick manager, and a room the manager already runs is not restarted.
@@ -903,6 +1029,7 @@ const useChatStore = create((set, get) => ({
 
     // Reset initialization flag
     initializationInProgress = false;
+    kickHistoryRecovery.reset();
 
     cancelConfirmationTimeouts(get().messages);
 
@@ -968,10 +1095,16 @@ const useChatStore = create((set, get) => ({
   cacheCurrentUser: async () => {
     try {
       const currentUser = await window.app.kick.getSelfInfo();
-      set((state) => ({ ...state, currentUser }));
+      stopProfileRetry();
+      set({ currentUser, kickProfileUnavailable: false });
       return currentUser;
     } catch (error) {
+      // Kick did not answer: the saved session is still there, so this is not a sign-out.
       console.error("[Chat Store]: Failed to cache user info:", error);
+      if (!get().currentUser?.id) {
+        set({ kickProfileUnavailable: true });
+        scheduleProfileRetry(get().cacheCurrentUser);
+      }
       return null;
     }
   },
@@ -1048,7 +1181,6 @@ const useChatStore = create((set, get) => ({
       // Message sent successfully - it will be confirmed when we receive it back via WebSocket
       return true;
     } catch (error) {
-      cancelConfirmationTimeout(optimisticMessage);
       return handleSendFailure(error, {
         get, chatroomId, optimisticMessage, lifecycle,
       });
@@ -1064,15 +1196,50 @@ const useChatStore = create((set, get) => ({
     try { opSpan?.setAttribute?.('streamer.name', streamerName); } catch {}
     console.log(`[Telemetry] sendReply - chatroomId: ${chatroomId}, streamerName: ${streamerName}`);
     
+    const { replyThreadAccountId } = sendContext;
+    const relayed = replyThreadAccountId != null;
+    const startTimeout = () => setTimeout(() => {
+      recordConfirmationTimeout(get, chatroomId, lifecycle.tempId, lifecycle);
+    }, 30000);
+
     let optimisticReply;
     try {
       const message = content.trim();
       console.info("Sending reply to chatroom:", chatroomId);
 
+      if (relayed) {
+        const cancel = (code) => {
+          // A request already handed to Kick can still echo after the detached caller loses its account.
+          if (lifecycle.tempId) markSendFailed(get, chatroomId, lifecycle.tempId, getChatSendFailure({ code: 'SEND_TIMEOUT' }));
+          finishSendConfirmation(lifecycle, { ok: false, code });
+        };
+        const offStore = useChatStore.subscribe((state, previous) => {
+          if (state.currentUser !== previous.currentUser &&
+              ((!state.currentUser && previous.currentUser) || !kickReplyAccountMatches(state, replyThreadAccountId))) {
+            cancel('Unauthorized');
+          } else if (state.chatrooms !== previous.chatrooms &&
+              !state.chatrooms.some((room) => isKickRoom(room) && room.id === chatroomId)) {
+            cancel('UNKNOWN_SEND_ERROR');
+          }
+        });
+        const offAccount = window.app.auth?.onKickAccountId?.((accountId) => {
+          if (String(accountId) !== String(replyThreadAccountId)) cancel('Unauthorized');
+        });
+        lifecycle.stopWatching = () => { offStore(); offAccount?.(); };
+        // Include a fallback profile lookup in the deadline; it must not cause a send after timeout.
+        lifecycle.timeoutId = startTimeout();
+      }
+
       // Use cached user info for instant optimistic reply, fallback to API call
       let currentUser = get().currentUser;
       if (!currentUser) {
         currentUser = await get().cacheCurrentUser();
+        if (relayed && !sendContext.onDelivery) {
+          endSpanOk(opSpan);
+          return false;
+        }
+        if (relayed && !kickReplyAccountMatches(get(), replyThreadAccountId)) throw { code: 'Unauthorized' };
+        if (relayed && !kickReplyTargetAvailable(get(), chatroomId, metadata)) throw { code: 'UNKNOWN_SEND_ERROR' };
       }
       if (!currentUser) throw { code: 'Unauthorized', showLoginMessage: true };
 
@@ -1080,11 +1247,12 @@ const useChatStore = create((set, get) => ({
       optimisticReply = createOptimisticReply(chatroomId, message, currentUser, metadata);
       correlateOptimisticSend(optimisticReply, lifecycle);
 
-      // Set timeout to mark reply as failed if not confirmed within 30 seconds
-      lifecycle.timeoutId = setTimeout(() => {
-        recordConfirmationTimeout(get, chatroomId, optimisticReply.tempId, lifecycle);
-      }, 30000);
+      if (!relayed) lifecycle.timeoutId = startTimeout();
       get().addMessage(chatroomId, optimisticReply);
+      if (relayed && !sendContext.onDelivery) {
+        endSpanOk(opSpan);
+        return false;
+      }
 
       // Send reply to server
       const apiStartTime = Date.now();
@@ -1125,7 +1293,6 @@ const useChatStore = create((set, get) => ({
       // ReplyIcon sent successfully - it will be confirmed when we receive it back via WebSocket
       return true;
     } catch (error) {
-      cancelConfirmationTimeout(optimisticReply);
       return handleSendFailure(error, {
         get, chatroomId, optimisticMessage: optimisticReply, lifecycle,
       });
@@ -1189,7 +1356,9 @@ const useChatStore = create((set, get) => ({
       }
 
       // Create new connection manager
-      connectionManager = new ConnectionManager();
+      const manager = new ConnectionManager();
+      connectionManager = manager;
+      kickHistoryRecovery.reset();
       if (stvRooms.size) connectionManager.syncTwitchStvRooms(stvRooms);
       set({ kickConnectionStates: {} });
       if (chatrooms.length && !get().currentUser) get().cacheCurrentUser().catch(console.error);
@@ -1222,6 +1391,7 @@ const useChatStore = create((set, get) => ({
         }
       },
       onKickConnectionState: (event) => {
+        if (connectionManager !== manager) return;
         try {
           get().handleKickConnection(event.detail);
         } catch (error) {
@@ -1262,6 +1432,11 @@ const useChatStore = create((set, get) => ({
 
         // Prepare store callbacks to avoid circular imports
         const storeCallbacks = {
+          visibleRoomIds: new Set(
+            [state.currentChatroomId, ...(state.splitPaneChatrooms || [])]
+              .filter((id) => id != null)
+              .map((id) => visibleRoomId(id, state.pairs)),
+          ),
           handlePinnedMessageCreated: get().handlePinnedMessageCreated,
           handlePinnedMessageDeleted: get().handlePinnedMessageDeleted,
           addInitialChatroomMessages: get().addInitialChatroomMessages,
@@ -1340,6 +1515,9 @@ const useChatStore = create((set, get) => ({
     if (!get().chatrooms.some((room) => isKickRoom(room) && String(room.id) === String(chatroomId))) return;
     const eventName = eventDetail.event.split("\\").pop();
     if (eventName === "ChatroomClearEvent") {
+      const key = String(chatroomId);
+      kickHistoryRecovery.invalidate(key);
+      kickHistoryCleared.add(key);
       set((state) => {
         state.messages[chatroomId]?.forEach(cancelConfirmationTimeout);
         const mentions = { ...state.mentions };
@@ -1401,11 +1579,13 @@ const useChatStore = create((set, get) => ({
         console.warn('[ChatProvider] celebration mapping failed:', e?.message || e);
       }
       const messageId = parsedEvent?.id;
-      const trackPending = !get().messages[chatroomId]?.some((row) => row.id === messageId);
+      const existing = get().messages[chatroomId]?.find((row) => row.id === messageId);
+      const trackPending = !existing;
       if (trackPending) chatPipeline.dispatched(chatroomId);
       const message = { ...parsedEvent, timestamp: new Date().toISOString(), arrival: nextArrival() };
       get().addChatter(chatroomId, message.sender);
       applyRealtimeMessage(get, chatroomId, message, trackPending);
+      kickHistoryRecovery.received(String(chatroomId), message, trackPending || existing.kickRecovered);
       logChatMessage(chatroomId, message);
     } else if (eventName === "MessageDeletedEvent") {
       get().handleMessageDelete(chatroomId, parsedEvent.message.id);
@@ -1518,9 +1698,17 @@ const useChatStore = create((set, get) => ({
 
   handleKickConnection: (eventDetail) => {
     const { chatroomId, state, attempt, reason, code } = eventDetail;
+    if (!REALTIME_ROOM_STATES.has(state)) return;
     const key = String(chatroomId);
-    if (!get().chatrooms.some((room) => isKickRoom(room) && String(room.id) === key)) return;
-    const previous = get().kickConnectionStates[key];
+    const store = get();
+    const room = store.chatrooms.find((candidate) => isKickRoom(candidate) && String(candidate.id) === key);
+    if (!room) return;
+    const previous = store.kickConnectionStates[key];
+    if (previous?.state === "connected" && state !== "connected") {
+      kickHistoryRecovery.dropped(key, (lastPublication) => captureKickHistory(
+        store.messages[key], lastPublication, nextArrival(), Date.now(), kickHistoryCleared.has(key),
+      ));
+    }
     set((store) => ({
       kickConnectionStates: {
         ...store.kickConnectionStates,
@@ -1530,7 +1718,10 @@ const useChatStore = create((set, get) => ({
     // Routine notices live in the tab status indicator, including terminal failure.
     // Reconcile modes and livestream state only when the primary subscription is ready.
     if (state === "connected" && previous?.state !== "connected") {
+      noteNetworkRecovered();
       const activeRoom = connectionManager?.chatrooms.get(key);
+      if (get().kickConnectionStates[key]?.state !== "connected") return;
+      kickHistoryRecovery.reconnected(key, room.streamerData?.id);
       if (activeRoom) void connectionManager.fetchInitialChatroomInfo(activeRoom);
     }
   },
@@ -1689,29 +1880,36 @@ const useChatStore = create((set, get) => ({
         isRead: isRead,
       };
 
-      if (messages.some((msg) => msg.id === newMessage.id)) {
-        console.log(`[addMessage] Duplicate message ${newMessage.id}, skipping`);
+      const duplicateIndex = messages.findIndex((msg) => msg.id === newMessage.id ||
+        (msg.kickRecovered && String(msg.id) === String(newMessage.id)));
+      if (duplicateIndex !== -1 &&
+          (newMessage.is_old || (!messages[duplicateIndex].is_old && !messages[duplicateIndex].kickRecovered))) {
         return state;
       }
 
       // Rows that did not get an arrival when received (optimistic, system, history) get one on insertion.
       newMessage.arrival = message?.arrival ?? nextArrival();
 
-      // CheckIcon if this is a confirmation of an optimistic message (regular or reply)
-      if (!newMessage.isOptimistic && (newMessage.type === "message" || newMessage.type === "reply")) {
-        // Preserve current-send precedence; only fall back to an older delivery-uncertain row.
+      // Only a live publication can confirm a send; a history copy cannot establish delivery.
+      if (!newMessage.isOptimistic && !newMessage.is_old && !newMessage.kickRecovered &&
+          (newMessage.type === "message" || newMessage.type === "reply")) {
+        const replyRoot = newMessage.type === "reply" ? newMessage.metadata?.original_message?.id : null;
         let optimisticIndex = -1;
+        let bestRank = Infinity;
         for (let i = 0; i < messages.length; i += 1) {
           const msg = messages[i];
           if (!msg.isOptimistic || msg.content !== newMessage.content ||
             msg.sender?.id !== newMessage.sender?.id || msg.type !== newMessage.type) continue;
-          if (msg.state === MESSAGE_STATES.OPTIMISTIC) {
-            optimisticIndex = i;
-            break;
-          }
-          if (optimisticIndex === -1 && msg.state === MESSAGE_STATES.FAILED && msg.failureCode === 'SEND_TIMEOUT') {
-            optimisticIndex = i;
-          }
+          const optimisticRoot = msg.metadata?.original_message?.id;
+          if (replyRoot && optimisticRoot && optimisticRoot !== replyRoot) continue;
+          const late = msg.state === MESSAGE_STATES.FAILED && msg.failureCode === 'SEND_TIMEOUT';
+          if (msg.state !== MESSAGE_STATES.OPTIMISTIC && !late) continue;
+          // Prefer the known matching root, then an active send over a timed-out send.
+          const rank = (replyRoot && !optimisticRoot ? 2 : 0) + (late ? 1 : 0);
+          if (rank >= bestRank) continue;
+          optimisticIndex = i;
+          bestRank = rank;
+          if (rank === 0) break;
         }
 
         if (optimisticIndex !== -1) {
@@ -1724,6 +1922,7 @@ const useChatStore = create((set, get) => ({
             state: MESSAGE_STATES.CONFIRMED,
             isOptimistic: false
           };
+          if (duplicateIndex !== -1) updatedMessages.splice(duplicateIndex, 1);
 
           return {
             ...state,
@@ -1735,6 +1934,7 @@ const useChatStore = create((set, get) => ({
         }
       }
 
+      if (duplicateIndex !== -1) return state;
       let updatedMessages = message?.is_old ? [newMessage, ...messages] : [...messages, newMessage];
 
       // Sort messages by timestamp to handle edge cases where messages arrive out of order
@@ -1933,6 +2133,10 @@ const useChatStore = create((set, get) => ({
     (get().messages[chatroomId] || []).forEach(cancelConfirmationTimeout);
     // Kick realtime has separate cleanup; 7TV tracks Twitch rooms through their loaded sets.
     if (!twitchRoom) {
+      const key = String(chatroomId);
+      kickHistoryRecovery.invalidate(key);
+      kickHistoryDeleted.delete(key);
+      kickHistoryCleared.delete(key);
       console.log(`[ChatProvider]: Removing chatroom ${chatroomId}`);
       chatPipeline.removed(chatroomId);
       clearPredictionExpiry(chatroomId);
@@ -2086,6 +2290,7 @@ const useChatStore = create((set, get) => ({
 
       const updatedMessages = messages.map((message) => {
         if (message?.sender?.id === event?.user?.id) {
+          if (!message.isOptimistic) rememberKickDeletion(chatroomId, message.id);
           return {
             ...message,
             deleted: true,
@@ -2207,12 +2412,15 @@ const useChatStore = create((set, get) => ({
 
   handleMessageDelete: (chatroomId, messageId) => {
     if (isTwitchRoomId(chatroomId)) return;
+    const id = kickMessageKey(messageId);
+    if (id === undefined) return;
+    rememberKickDeletion(chatroomId, id);
     set((state) => {
       const messages = state.messages[chatroomId];
       if (!messages) return state;
 
       const updatedMessages = messages.map((message) => {
-        if (message.id === messageId) {
+        if (kickMessageKey(message.id) === id) {
           return { ...message, deleted: true };
         }
         return message;
@@ -2680,11 +2888,18 @@ const useChatStore = create((set, get) => ({
 
   // Add initial chatroom messages, reverse the order of the messages
   addInitialChatroomMessages: (chatroomId, data) => {
-    if (isTwitchRoomId(chatroomId)) return;
+    const key = String(chatroomId);
+    if (isTwitchRoomId(chatroomId) || kickHistoryCleared.has(key)) return;
+    const existing = new Set();
+    for (const row of get().messages[key] || []) existing.add(kickMessageKey(row.id));
+    const deleted = kickHistoryDeleted.get(key);
     // The manager supplies oldest first. Stamp in that order, then prepend newest first.
     for (const message of data) message.arrival = nextArrival();
     for (let index = data.length - 1; index >= 0; index--) {
       const message = data[index];
+      const id = kickMessageKey(message.id);
+      if (existing.has(id) || deleted?.has(id)) continue;
+      existing.add(id);
       message.is_old = true;
       message.metadata = JSON.parse(message.metadata);
 
@@ -3737,9 +3952,13 @@ const isChatWindow = window.location.pathname === "/" || window.location.pathnam
 export const roomRates = isChatWindow ? createRoomRates(useChatStore) : null;
 
 if (isChatWindow) {
+  const stopKickReplyRelay = startKickReplyRelay(useChatStore, window.app?.replyThreadDialog);
+  if (stopKickReplyRelay) window.addEventListener("beforeunload", stopKickReplyRelay, { once: true });
+
   // Initialize connections when the store is created
   useChatStore.getState().initializeConnections();
   const stopTwitch = startTwitch(useChatStore);
+  const stopTwitchModeration = startTwitchModeration(useChatStore);
 
   const pageLifecycle = startPageLifecycleTelemetry({ hot: import.meta.hot });
 
@@ -3853,9 +4072,11 @@ if (isChatWindow) {
 
   // Cleanup when window is about to unload
   window.addEventListener("beforeunload", () => {
+    kickHistoryRecovery.reset();
     cancelConfirmationTimeouts(useChatStore.getState().messages);
     roomRates.stop();
     stopTwitch();
+    stopTwitchModeration();
     pageLifecycle.stop();
 
     if (presenceUpdatesInterval) {

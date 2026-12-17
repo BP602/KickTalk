@@ -6,7 +6,7 @@ KickTalk is a desktop chat client for Kick, with optional Twitch chat. You can u
 
 Using the app contacts the services that provide the chat you open. These requests reveal your IP address and the channels you open to each service, under that service's own privacy policy:
 
-- Kick (kick.com and its servers): sign-in, chat, channel information, emotes, sending messages and moderation actions you take.
+- Kick (kick.com and its servers): sign-in, chat, recent messages when a room opens or reconnects, channel information, emotes, sending messages and moderation actions you take.
 - 7TV (7tv.io, 7tv.app): emotes, badges and paints for the channels you open. Only after you sign in to Twitch, **Add Chatroom** can send a channel's platform ID to 7TV to find links to channels on the other platform. KickTalk does not automatically connect channels with matching names.
 - KickTalk cosmetics (api.kicktalk.app, cdn.kicktalk.app): KickTalk badges and the supporter list.
 - Twitch (twitch.tv, id.twitch.tv, api.twitch.tv, eventsub.wss.twitch.tv and Twitch media servers): sign-in, token validation at startup for a saved session and hourly while signed in, channel lookup, the live status of open Twitch channels once a minute, chat events, badges and emotes for standalone or paired Twitch channels, and Twitch messages you send. KickTalk does not contact Twitch before you choose to sign in to Twitch. You must be signed in to Twitch to add a Twitch channel. Unless you turn on Twitch chat history, Twitch chat is current-chat only: nothing earlier is loaded, and messages missed during a reconnect are not recovered.

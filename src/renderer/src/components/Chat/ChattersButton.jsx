@@ -4,6 +4,7 @@ import { UserIcon } from "@phosphor-icons/react";
 import useChatStore, { roomRates } from "../../providers/ChatProvider";
 import { getStvPresence, subscribeStvPresence } from "../../utils/stvChannelPresence";
 import { observedTwitchChatters } from "../Dialogs/chatterSections";
+import { openTwitchChatterCard } from "../../utils/twitchUserCard";
 
 const compactCount = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 const SYNC_MS = 1_000;
@@ -108,12 +109,20 @@ function openChatters(kick, twitch) {
       next.messages[kickRoomId] !== prev.messages[kickRoomId])) schedule();
   });
   const offStv = stvChannelId ? subscribeStvPresence(stvChannelId, schedule) : null;
+  const offTwitchUser = twitch
+    ? bridge.onTwitchUser(async ({ sessionId: requested, userId }) => {
+        if (requested !== sessionId) return;
+        const settings = await window.app.store.get();
+        if (stopCurrentSync === stop) openTwitchChatterCard({ roomId: twitchRoomId, senderId: userId, settings });
+      })
+    : null;
   const stop = () => {
     if (stopCurrentSync !== stop) return;
     stopCurrentSync = undefined;
     clearTimeout(timer);
     offStore();
     offStv?.();
+    offTwitchUser?.();
     offClosed();
   };
   const offClosed = bridge.onClosed((closedSession) => {

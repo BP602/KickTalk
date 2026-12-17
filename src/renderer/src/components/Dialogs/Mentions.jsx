@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react";
 import useChatStore from "../../providers/ChatProvider";
 import { useShallow } from "zustand/shallow";
-import { TrashIcon, ArrowUpRightIcon, XIcon } from "@phosphor-icons/react";
+import { TrashIcon, ArrowUpRightIcon, TargetIcon, XIcon } from "@phosphor-icons/react";
 import { Button, Dropdown, IconButton, Tag } from "@carbon/react";
 import "../../assets/styles/dialogs/mentions.scss";
 import clsx from "clsx";
@@ -15,7 +15,7 @@ import { isTwitchId } from "../../providers/twitchMessages";
 
 dayjs.extend(relativeTime);
 
-const Mentions = ({ setActiveChatroom, settings, showCloseButton = false, onClose }) => {
+const Mentions = ({ setActiveChatroom, onJumpToMention, settings, showCloseButton = false, onClose }) => {
   const [selectedChatroom, setSelectedChatroom] = useState("all");
   const {
     mentions,
@@ -143,6 +143,19 @@ const Mentions = ({ setActiveChatroom, settings, showCloseButton = false, onClos
                         className="mentionActionBtn"
                         onClick={() => setActiveChatroom(pair?.kickId ?? mention.chatroomId)}>
                         <ArrowUpRightIcon size={14} weight="bold" aria-hidden="true" />
+                      </IconButton>
+                      <IconButton
+                        kind="secondary"
+                        size="sm"
+                        label="Jump to message"
+                        align="left"
+                        className="mentionActionBtn"
+                        onClick={() => onJumpToMention({
+                          chatroomId: mention.chatroomId,
+                          platform: twitch ? "twitch" : "kick",
+                          messageId: mention.messageId ?? mention.message?.id,
+                        })}>
+                        <TargetIcon size={14} weight="bold" aria-hidden="true" />
                       </IconButton>
                     </div>
                   </div>

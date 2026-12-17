@@ -69,6 +69,7 @@ test("paired chat follows bursts through history rollover and respects paused re
   const close = async settings => {
     await settings.locator(".settingsDialogCloseBtn").click();
     await expect.poll(() => settings.isClosed()).toBe(true);
+    await page.mouse.move(2, 2);
   };
   const settings = await performancePanel();
   await expect(refresh(settings)).toHaveAttribute("aria-valuetext", "60 FPS");
@@ -156,6 +157,7 @@ test("paired chat follows bursts through history rollover and respects paused re
   await expect(meter).toHaveText("Chat performance paused");
   await expect(resume).toBeVisible();
   await resume.click();
+  await page.mouse.move(2, 2);
   await expect.poll(atTail).toBeLessThan(2);
   await expect(scroller.locator('[data-message-id^="later-"][data-message-id$="-3"]')).toHaveCount(2);
   // After resume the earlier burst must not drown out a single quiet chat line.
@@ -166,4 +168,54 @@ test("paired chat follows bursts through history rollover and respects paused re
   }));
   await expect(meter).toHaveText(/In 0\.\d+ msg\/s.*Mounted 0\.\d+\/s/);
   await page.screenshot({ path: path.join(profile, "..", "quiet.png") });
+
+  const quietRow = scroller.locator('[data-message-id="quiet"]');
+  const replyAction = quietRow.getByRole("button", { name: "Reply to listener" });
+  await replyAction.hover();
+  await expect(meter).toHaveText("Chat performance paused");
+  const rowY = async () => (await quietRow.boundingBox())?.y;
+  const beforeHover = await rowY();
+  await burst("hover", 6);
+  await expect.poll(atTail).toBeGreaterThan(100);
+  expect(await rowY()).toBeCloseTo(beforeHover, 0);
+  await expect(resume).toHaveCount(0);
+  await replyAction.click();
+  await expect(page.locator(".replyInputBoxHead")).toContainText("Replying to @listener");
+  await page.locator(".replyInputBoxHead .replyInputCloseButton").click();
+  await expect(page.locator(".replyInputBoxHead")).toHaveCount(0);
+  await page.mouse.move(2, 2);
+  await expect.poll(atTail).toBeLessThan(2);
+
+  const text = scroller.getByText("hover-kick-5", { exact: true });
+  const box = await text.boundingBox();
+  await page.mouse.move(box.x + 1, box.y + box.height / 2);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 4 });
+    await burst("drag", 6);
+    await expect.poll(atTail).toBeGreaterThan(100);
+  } finally {
+    await page.mouse.up();
+  }
+  await page.mouse.move(2, 2);
+  const selected = () => page.evaluate(() => getSelection().toString());
+  await expect.poll(selected).toBe("hover-kick-5");
+  await burst("selected", 6);
+  await expect.poll(atTail).toBeGreaterThan(200);
+  expect(await selected()).toBe("hover-kick-5");
+  await text.click();
+  await page.mouse.move(2, 2);
+  await expect.poll(selected).toBe("");
+  await expect.poll(atTail).toBeLessThan(2);
+
+  // Moving away from an older row must not override a manual scrollback.
+  await scroller.evaluate(el => { el.scrollTop = 100; });
+  await expect(resume).toBeVisible();
+  await scroller.hover({ position: { x: 120, y: 180 } });
+  await page.mouse.move(2, 2);
+  await expect(resume).toBeVisible();
+  await expect.poll(atTail).toBeGreaterThan(250);
+  await resume.click();
+  await page.mouse.move(2, 2);
+  await expect.poll(atTail).toBeLessThan(2);
 });

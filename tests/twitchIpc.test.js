@@ -9,7 +9,15 @@ const mainDir = fileURLToPath(new URL("../src/main", import.meta.url));
 const clientId = "synthetic-client";
 const account = { id: "101", login: "first_user" };
 const replacement = { id: "102", login: "second_user" };
-const signedOut = { configured: true, account: null, pending: false, elevated: false, sessionOnly: false };
+const signedOut = {
+  configured: true,
+  account: null,
+  pending: false,
+  elevated: false,
+  moderation: false,
+  moderationGranted: false,
+  sessionOnly: false,
+};
 const message = { broadcasterId: "201", accountId: account.id, text: "hello" };
 const trustedError = "Twitch IPC is restricted to trusted windows";
 const invalidError = "invalid_twitch_request";
@@ -132,10 +140,11 @@ function controlledAuth() {
   const cancel = vi.fn(() => change({ pending: false }));
   const logout = vi.fn(() => change({ account: null, pending: false, elevated: false }));
   const setElevated = vi.fn((enabled) => change({ elevated: enabled && snapshot.account !== null }));
+  const setModeration = vi.fn((enabled) => change({ moderation: enabled && snapshot.account !== null }));
   return {
     createAuth(options) {
       onChange = options.onChange;
-      return { status: () => snapshot, login, cancel, logout, setElevated, start() {}, dispose() {} };
+      return { status: () => snapshot, login, cancel, logout, setElevated, setModeration, start() {}, dispose() {} };
     },
     setAccount: (account) => change({ account, pending: false }),
     change,
@@ -143,6 +152,7 @@ function controlledAuth() {
     cancel,
     logout,
     setElevated,
+    setModeration,
   };
 }
 
@@ -430,6 +440,30 @@ it("polls open rooms' live status once per minute while signed in and reports on
   expect(streams).toHaveBeenCalledTimes(asked);
 });
 
+it("applies a live-status poll only to the rooms it asked about that are still open", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  onTestFinished(() => vi.useRealTimers());
+  const auth = controlledAuth();
+  const transport = controlledEventSub();
+  let answer;
+  const streams = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+  const { main } = await fixture({
+    twitchServices: { createAuth: auth.createAuth, createEventSub: transport.createEventSub, createHelix: () => ({ streams }) },
+  });
+  const events = [];
+  main.twitch.onEvent((event) => event.kind === "stream" && events.push(event));
+  auth.setAccount(account);
+  await main.twitch.setRooms(["201", "202"]);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(streams.mock.calls.at(-1)).toEqual([["201", "202"]]);
+
+  // 201 closes and 203 opens while Twitch is answering.
+  await main.twitch.setRooms(["202", "203"]);
+  answer(new Map([["201", { id: "1", startedAt: "2026-12-14T20:00:00Z", title: "Closed", viewers: 1 }]]));
+  await new Promise((done) => setImmediate(done));
+  expect(events).toEqual([{ kind: "stream", broadcasterId: "202", live: false }]);
+});
+
 it("keeps restored OAuth credentials and upstream errors out of IPC results and updates", async () => {
   const accessToken = "synthetic-oauth-access";
   const refreshToken = "synthetic-oauth-refresh";
@@ -466,7 +500,15 @@ it("keeps restored OAuth credentials and upstream errors out of IPC results and 
   await api.twitch.start();
   await expect(settings.twitch.status()).resolves.toEqual(publicStatus);
   for (const [status] of statuses.mock.calls)
-    expect(Object.keys(status).sort()).toEqual(["account", "configured", "elevated", "pending", "sessionOnly"]);
+    expect(Object.keys(status).sort()).toEqual([
+      "account",
+      "configured",
+      "elevated",
+      "moderation",
+      "moderationGranted",
+      "pending",
+      "sessionOnly",
+    ]);
   expect(JSON.stringify(statuses.mock.calls)).not.toMatch(/synthetic-oauth/);
   await expect(main.twitch.resolve({ login: account.login })).resolves.toEqual({
     ...account,
@@ -632,6 +674,232 @@ it("ignores a moderated-channel list that arrives after the account changed", as
   expect(current.setAccess.mock.calls.at(-1)).toEqual([
     { accountId: replacement.id, elevated: true, moderated: new Set(["999"]) },
   ]);
+});
+
+it("accepts moderation opt-ins only as booleans from trusted windows", async () => {
+  const auth = controlledAuth();
+  const { main, settings, event, from } = await fixture({ twitchServices: { createAuth: auth.createAuth } });
+  for (const enabled of ["true", 1, null, undefined, {}, []]) {
+    await expect(main.twitch.setModeration(enabled)).rejects.toThrow(invalidError);
+    await expect(settings.twitch.setModeration(enabled)).rejects.toThrow(invalidError);
+  }
+  expect(auth.setModeration).not.toHaveBeenCalled();
+
+  auth.setAccount(account);
+  await expect(settings.twitch.setModeration(true)).resolves.toMatchObject({ moderation: true });
+  await expect(main.twitch.setModeration(false)).resolves.toMatchObject({ moderation: false });
+  await expect(from({ ...event(main), sender: {} }).setModeration(true)).rejects.toThrow(trustedError);
+  expect(auth.setModeration.mock.calls).toEqual([[true], [false]]);
+  auth.setModeration.mockRejectedValueOnce(new Error("private detail"));
+  await expect(main.twitch.setModeration(true)).resolves.toMatchObject({ moderation: false });
+
+  // Actions and the moderated list belong to the chat window alone.
+  await expect(settings.twitch.moderatedChannels()).rejects.toThrow(trustedError);
+  await expect(
+    settings.twitch.moderate({ accountId: account.id, broadcasterId: "201", action: "unban", userId: "55" }),
+  ).rejects.toThrow(trustedError);
+  await expect(settings.twitch.pinned({ accountId: account.id, broadcasterId: "201" })).rejects.toThrow(trustedError);
+});
+
+it("sends a moderation action only for an opted-in, signed-in account in an open room, and answers with a reason", async () => {
+  const auth = controlledAuth();
+  const transport = controlledEventSub();
+  const moderate = vi.fn(async () => ({ ok: true }));
+  const { main } = await fixture({
+    twitchServices: {
+      createAuth: auth.createAuth,
+      createEventSub: transport.createEventSub,
+      createHelix: () => ({ moderate, moderatedChannels: async () => [], streams: async () => new Map() }),
+    },
+  });
+  const { twitch } = main;
+  const ban = { accountId: account.id, broadcasterId: "201", action: "ban", userId: "55" };
+
+  for (const payload of [
+    null,
+    [],
+    { ...ban, token: "not-accepted" },
+    { ...ban, accountId: 101 },
+    { ...ban, broadcasterId: "room" },
+    { ...ban, userId: 55 },
+    { ...ban, action: "clear" },
+    { ...ban, action: "delete" },
+    { ...ban, action: "delete", messageId: "a/b" },
+    { ...ban, action: "delete", messageId: "m1" },
+    { ...ban, userId: undefined },
+    { ...ban, userId: account.id },
+    { ...ban, action: "timeout" },
+    { ...ban, action: "timeout", duration: 0 },
+    { ...ban, action: "timeout", duration: 1_209_601 },
+    { ...ban, duration: 60 },
+    { ...ban, reason: "x".repeat(501) },
+    { ...ban, action: "unban", reason: "sorry" },
+    { ...ban, messageId: "m1" },
+    { ...ban, action: "pin", messageId: "m1" },
+    { ...ban, action: "pin", userId: undefined, messageId: "m1", duration: 1801 },
+    { ...ban, action: "unpin", userId: undefined, messageId: "m1", duration: 60 },
+  ]) {
+    await expect(twitch.moderate(payload)).rejects.toThrow(invalidError);
+  }
+
+  await expect(twitch.moderate(ban)).resolves.toEqual({ ok: false, reason: "unauthenticated" });
+  auth.setAccount(account);
+  await expect(twitch.moderate({ ...ban, accountId: replacement.id })).resolves.toEqual({
+    ok: false,
+    reason: "account_changed",
+  });
+  await expect(twitch.moderate(ban)).resolves.toEqual({ ok: false, reason: "moderation_off" });
+  auth.change({ moderation: true });
+  await expect(twitch.moderate(ban)).resolves.toEqual({ ok: false, reason: "room_closed" });
+  expect(moderate).not.toHaveBeenCalled();
+
+  await twitch.setRooms(["201"]);
+  await expect(twitch.moderate(ban)).resolves.toEqual({ ok: true });
+  const timeout = { ...ban, action: "timeout", duration: 600, reason: "spam" };
+  await expect(twitch.moderate(timeout)).resolves.toEqual({ ok: true });
+  const remove = { accountId: account.id, broadcasterId: "201", action: "delete", messageId: "m1" };
+  await expect(twitch.moderate(remove)).resolves.toEqual({ ok: true });
+  const pin = { ...remove, action: "pin", duration: 1200 };
+  await expect(twitch.moderate(pin)).resolves.toEqual({ ok: true });
+  const unpin = { ...remove, action: "unpin" };
+  await expect(twitch.moderate(unpin)).resolves.toEqual({ ok: true });
+  expect(moderate.mock.calls.map(([call]) => call)).toEqual([
+    { ...ban, messageId: undefined, duration: undefined, reason: undefined },
+    { ...timeout, messageId: undefined },
+    { ...remove, userId: undefined, duration: undefined, reason: undefined },
+    { ...pin, userId: undefined, reason: undefined },
+    { ...unpin, userId: undefined, duration: undefined, reason: undefined },
+  ]);
+
+  // Only a short reason code crosses back; Twitch's text, a thrown error and a malformed answer never do.
+  moderate.mockResolvedValueOnce({ ok: false, reason: "not_moderator" });
+  await expect(twitch.moderate(ban)).resolves.toEqual({ ok: false, reason: "not_moderator" });
+  moderate.mockResolvedValueOnce({ ok: false, reason: "Twitch said no: token abc" });
+  await expect(twitch.moderate(ban)).resolves.toEqual({ ok: false, reason: "twitch_failed" });
+  moderate.mockRejectedValueOnce(new Error("private detail"));
+  await expect(twitch.moderate(ban)).resolves.toEqual({ ok: false, reason: "uncertain" });
+
+  // Closing the room, or the opt-in, stops later actions.
+  await twitch.setRooms([]);
+  await expect(twitch.moderate(ban)).resolves.toEqual({ ok: false, reason: "room_closed" });
+});
+
+it("reads a room's pin only for an opted-in, signed-in account in an open room, and answers with a reason", async () => {
+  const auth = controlledAuth();
+  const transport = controlledEventSub();
+  const pin = { messageId: "m1", sender: { id: "55", login: "alice", displayName: "Alice" } };
+  const pinned = vi.fn(async () => pin);
+  const { main } = await fixture({
+    twitchServices: {
+      createAuth: auth.createAuth,
+      createEventSub: transport.createEventSub,
+      createHelix: () => ({ pinned, moderatedChannels: async () => [], streams: async () => new Map() }),
+    },
+  });
+  const { twitch } = main;
+  const read = { accountId: account.id, broadcasterId: "201" };
+
+  for (const payload of [null, [], { ...read, messageId: "m1" }, { ...read, accountId: 101 }, { ...read, broadcasterId: "room" }, { accountId: account.id }]) {
+    await expect(twitch.pinned(payload)).rejects.toThrow(invalidError);
+  }
+
+  await expect(twitch.pinned(read)).resolves.toEqual({ ok: false, reason: "unauthenticated" });
+  auth.setAccount(account);
+  await expect(twitch.pinned({ ...read, accountId: replacement.id })).resolves.toEqual({ ok: false, reason: "account_changed" });
+  await expect(twitch.pinned(read)).resolves.toEqual({ ok: false, reason: "moderation_off" });
+  auth.change({ moderation: true });
+  await expect(twitch.pinned(read)).resolves.toEqual({ ok: false, reason: "room_closed" });
+  expect(pinned).not.toHaveBeenCalled();
+
+  await twitch.setRooms(["201"]);
+  await expect(twitch.pinned(read)).resolves.toEqual({ ok: true, pin });
+  pinned.mockResolvedValueOnce(null);
+  await expect(twitch.pinned(read)).resolves.toEqual({ ok: true, pin: null });
+  expect(pinned.mock.calls).toEqual([[read], [read]]);
+
+  // A 403 means the account no longer moderates the room; other failures cross back as a short code only.
+  pinned.mockRejectedValueOnce(Object.assign(new Error("private detail"), { code: "forbidden", status: 403 }));
+  await expect(twitch.pinned(read)).resolves.toEqual({ ok: false, reason: "not_moderator" });
+  pinned.mockRejectedValueOnce(new Error("private detail"));
+  const failed = await twitch.pinned(read);
+  expect(failed.ok).toBe(false);
+  expect(JSON.stringify(failed)).not.toContain("private");
+});
+
+it("reads the channels the account moderates for moderation alone, and pushes only real changes to the chat window", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  onTestFinished(() => vi.useRealTimers());
+  const flush = () => new Promise((done) => setImmediate(done));
+  const auth = controlledAuth();
+  const transport = controlledEventSub();
+  const moderatedChannels = vi.fn(async () => ["302", "301"]);
+  const { main, settings } = await fixture({
+    twitchServices: {
+      createAuth: auth.createAuth,
+      createEventSub: transport.createEventSub,
+      createHelix: () => ({ moderatedChannels, streams: async () => new Map() }),
+    },
+  });
+  const pushed = vi.fn();
+  const pushedToSettings = vi.fn();
+  main.twitch.onModeratedChanged(pushed);
+  settings.twitch.onModeratedChanged(pushedToSettings);
+  const none = { accountId: null, ids: [] };
+  const mine = { accountId: account.id, ids: ["301", "302"] };
+
+  auth.setAccount(account);
+  await flush();
+  expect(moderatedChannels).not.toHaveBeenCalled();
+  await expect(main.twitch.moderatedChannels()).resolves.toEqual(none);
+
+  auth.change({ moderation: true });
+  await flush();
+  expect(moderatedChannels).toHaveBeenCalledTimes(1);
+  expect(pushed.mock.calls).toEqual([[mine]]);
+  await expect(main.twitch.moderatedChannels()).resolves.toEqual(mine);
+
+  // An unchanged list is not pushed again; a changed one is, and a failed read keeps what was known.
+  await vi.advanceTimersByTimeAsync(15 * 60_000);
+  expect(moderatedChannels).toHaveBeenCalledTimes(2);
+  expect(pushed).toHaveBeenCalledTimes(1);
+  moderatedChannels.mockResolvedValueOnce(["303"]);
+  await vi.advanceTimersByTimeAsync(15 * 60_000);
+  expect(pushed).toHaveBeenLastCalledWith({ accountId: account.id, ids: ["303"] });
+
+  // Opening a room not yet known as moderated re-reads the list at once; the account's own room and known rooms do not.
+  moderatedChannels.mockClear();
+  await main.twitch.setRooms(["303", account.id]);
+  await flush();
+  expect(moderatedChannels).not.toHaveBeenCalled();
+  await main.twitch.setRooms(["303", account.id, "401"]);
+  await flush();
+  expect(moderatedChannels).toHaveBeenCalledTimes(1);
+  expect(pushed).toHaveBeenLastCalledWith(mine);
+
+  moderatedChannels.mockRejectedValueOnce(new Error("private detail"));
+  await vi.advanceTimersByTimeAsync(15 * 60_000);
+  expect(pushed).toHaveBeenCalledTimes(3);
+  await expect(main.twitch.moderatedChannels()).resolves.toEqual(mine);
+
+  // Each opt-in keeps the list alive; it is dropped only when neither wants it.
+  const before = pushed.mock.calls.length;
+  auth.change({ elevated: true });
+  auth.change({ moderation: false });
+  expect(pushed).toHaveBeenCalledTimes(before);
+  auth.change({ elevated: false });
+  expect(pushed).toHaveBeenLastCalledWith(none);
+  await expect(main.twitch.moderatedChannels()).resolves.toEqual(none);
+  moderatedChannels.mockClear();
+  await vi.advanceTimersByTimeAsync(30 * 60_000);
+  expect(moderatedChannels).not.toHaveBeenCalled();
+
+  // Signing out drops it too, and the Settings window never receives it.
+  auth.change({ moderation: true });
+  await flush();
+  expect(pushed).toHaveBeenLastCalledWith(mine);
+  auth.logout();
+  expect(pushed).toHaveBeenLastCalledWith(none);
+  expect(pushedToSettings).not.toHaveBeenCalled();
 });
 
 it("does not contact Twitch on Kick-only startup or signed-out chat requests", async () => {

@@ -129,16 +129,6 @@ const MessageRate = () => {
   );
 };
 
-const renderTwitchChatter = ({ username, displayName }) => (
-  <div className="chatterListItem">
-    <div className="chatterListItemUser">
-      <span dir="auto">{displayName}</span>
-      {displayName.toLowerCase() !== username.toLowerCase() && (
-        <span className="chatterListItemLogin">@{username}</span>
-      )}
-    </div>
-  </div>
-);
 
 const Chatters = () => {
   const [chattersData, setChattersData] = useState(null);
@@ -253,6 +243,19 @@ const Chatters = () => {
       </button>
     );
   };
+
+  const twitchSessionId = chattersData?.sessionId;
+  const renderTwitchChatter = ({ id, username, displayName }) => (
+    <button onClick={() => window.app.chattersDialog.openTwitchUser(twitchSessionId, id)} className="chatterListItem">
+      <div className="chatterListItemUser">
+        <span dir="auto">{displayName}</span>
+        {displayName.toLowerCase() !== username.toLowerCase() && (
+          <span className="chatterListItemLogin">@{username}</span>
+        )}
+      </div>
+      <span className="chatterListItemOpenBtn">OPEN</span>
+    </button>
+  );
 
   const toggle = (section) => setOpen((prev) => ({ ...prev, [section]: !prev[section] }));
   const searchLabel = kick ? "Search chatters and 7TV viewers" : "Search chatters";

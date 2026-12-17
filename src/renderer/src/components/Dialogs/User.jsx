@@ -1,5 +1,5 @@
 import "../../assets/styles/dialogs/UserDialog.scss";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createKickTalkBadgeMap, getKickTalkBadgesForUsername, userKickTalkBadges } from "@utils/kickTalkBadges";
 import { Button, IconButton } from "@carbon/react";
 import Message from "../Messages/Message";
@@ -11,8 +11,8 @@ import {
   CopyIcon,
   GavelIcon,
   UserPlusIcon,
-  SpeakerSlashIcon,
-  SpeakerHighIcon,
+  EyeSlashIcon,
+  EyeIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { KickBadges, KickTalkBadges, StvBadges } from "../Cosmetics/Badges";
@@ -23,18 +23,12 @@ import { applyStvCosmeticSettings } from "../../utils/stvCosmeticSettings";
 import { isTwitchCardRow } from "../../utils/twitchCardRows";
 import { useSettings } from "../../providers/SettingsProvider";
 import { useKickModeration } from "../../utils/useKickModeration";
+import { TIMEOUT_PRESETS } from "../../utils/timeoutPresets";
+import { isKickUserMuted, subscribeKickMutes } from "../../utils/kickMutes";
+import { useKickMuteAction } from "../../utils/useKickMuteAction";
 import TwitchUserCard from "./TwitchUserCard";
 
 const kickTalkBadgeMap = createKickTalkBadgeMap(userKickTalkBadges);
-
-const TIMEOUT_PRESETS = [
-  { label: "1m", minutes: 1 },
-  { label: "5m", minutes: 5 },
-  { label: "30m", minutes: 30 },
-  { label: "1h", minutes: 60 },
-  { label: "1d", minutes: 1440 },
-  { label: "1w", minutes: 10080 },
-];
 
 const DEFAULT_PROFILE_PICTURE = "https://kick.com/img/default-profile-pictures/default2.jpeg";
 
@@ -118,6 +112,33 @@ const Stat = ({ label, value, title, muted = false }) => (
   </div>
 );
 
+const getKickAccountId = () => window.app.auth?.getKickAccountId?.();
+
+const KickCardMute = ({ sender }) => {
+  const muted = useSyncExternalStore(subscribeKickMutes, () => isKickUserMuted(sender?.id));
+  const { pending, error, run } = useKickMuteAction(sender);
+  const [kickId, setKickId] = useState(getKickAccountId);
+  useEffect(() => window.preload?.onReady?.(() => setKickId(getKickAccountId())), []);
+  // The preload retries a failed validation, so the id can arrive after ready.
+  useEffect(() => window.app.auth?.onKickAccountId?.(setKickId), []);
+  const enabled = sender?.id != null && kickId != null && String(sender.id) !== String(kickId);
+
+  return (
+    <>
+      <Button
+        kind="secondary"
+        size="sm"
+        renderIcon={muted ? EyeIcon : EyeSlashIcon}
+        title={muted ? "Unmute this user on your Kick account" : "Mute this user on your Kick account"}
+        disabled={pending !== null || !enabled}
+        onClick={() => void run(!muted)}>
+        {pending === null ? (muted ? "Unmute" : "Mute") : pending ? "Muting…" : "Unmuting…"}
+      </Button>
+      {error && <span className="kickModerationFeedback" role="alert">{error}</span>}
+    </>
+  );
+};
+
 const User = () => {
   const [dialogData, setDialogData] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
@@ -127,7 +148,6 @@ const User = () => {
   const [personalEmoteSets, setPersonalEmoteSets] = useState([]);
   const [isDialogPinned, setIsDialogPinned] = useState(false);
   const [dialogUserStyle, setDialogUserStyle] = useState(null);
-  const [isUserSilenced, setIsUserSilenced] = useState(false);
   // A Twitch card replaces the whole Kick dialog: it has no profile, moderation or Kick logs.
   const [twitchCard, setTwitchCard] = useState(null);
   // Live: the dialog window gets setting changes while it is open.
@@ -153,22 +173,14 @@ const User = () => {
     const rowsOf = (logs) => logs.filter((row) => isTwitchCardRow(row, chatroomId, senderId));
     // Registered while handling the data, so an update that follows it in the queue cannot be missed.
     stopTwitchUpdatesRef.current = window.app.userDialog.onUpdate((update) => {
-      if (update?.sessionId !== sessionId || !Array.isArray(update.logs)) return;
-      setTwitchCard((card) => (card?.sessionId === sessionId ? { ...card, logs: rowsOf(update.logs) } : card));
+      if (update?.sessionId !== sessionId) return;
+      const changes = {};
+      if (Array.isArray(update.logs)) changes.logs = rowsOf(update.logs);
+      if (typeof update.muted === "boolean") changes.muted = update.muted;
+      setTwitchCard((card) => (card?.sessionId === sessionId ? { ...card, ...changes } : card));
     });
     setTwitchCard({ ...data, logs: rowsOf(data.logs) });
   };
-
-  const kickUsername = localStorage.getItem("kickUsername");
-
-  const [silencedUsers, setSilencedUsers] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("silencedUsers")) || { data: [] };
-    } catch (e) {
-      console.error("Error parsing silenced users:", e);
-      return { data: [] };
-    }
-  });
 
   const loadData = async (data) => {
     if (data?.platform === "twitch") {
@@ -231,13 +243,6 @@ const User = () => {
         setUserProfile(fetchedUser);
       }
 
-      // Silenced UserIcon Data
-      const silencedUsersData = JSON.parse(localStorage.getItem("silencedUsers")) || { data: [] };
-      setSilencedUsers(silencedUsersData);
-
-      const isSilenced = silencedUsersData.data?.some((user) => user.id === sender.id);
-      setIsUserSilenced(isSilenced);
-
       // Pin starts unpinned
       await window.app.userDialog.pin(pinned || false);
       setIsDialogPinned(pinned || false);
@@ -282,31 +287,6 @@ const User = () => {
     }
   }, [userLogs, dialogData]);
 
-  const silenceUser = useCallback(async () => {
-    if (!dialogData?.sender?.id) return;
-
-    console.log("Silencing user", dialogData?.sender?.username);
-    const currentSilencedUsers = JSON.parse(localStorage.getItem("silencedUsers")) || { data: [] };
-    const userIndex = currentSilencedUsers.data.findIndex((user) => user.id === dialogData?.sender?.id);
-
-    if (userIndex === -1) {
-      currentSilencedUsers.data.push({
-        id: dialogData?.sender?.id,
-        username: dialogData?.sender?.username,
-      });
-
-      window.app.kick.getSilenceUser(dialogData?.sender?.id);
-      setIsUserSilenced(true);
-    } else {
-      currentSilencedUsers.data.splice(userIndex, 1);
-      window.app.kick.getUnsilenceUser(dialogData?.sender?.id);
-      setIsUserSilenced(false);
-    }
-
-    localStorage.setItem("silencedUsers", JSON.stringify(currentSilencedUsers));
-    setSilencedUsers(currentSilencedUsers);
-  }, [dialogData?.sender?.id]);
-
   const handlePinToggle = async () => {
     await window.app.userDialog.pin(!isDialogPinned);
     setIsDialogPinned(!isDialogPinned);
@@ -341,7 +321,6 @@ const User = () => {
   const kickTalkBadges = getKickTalkBadgesForUsername(kickTalkBadgeMap, sender?.username);
   const hasBadges = userBadges.length > 0 || Boolean(stvBadge) || Boolean(kickTalkBadges?.length);
   const channelSlug = kickChannelSlug(sender);
-  const isSelf = kickUsername?.replaceAll("-", "_").toLowerCase() === sender?.username?.toLowerCase();
   const following = followingStat(userProfile);
   const subscribed = subscribedStat(userProfile);
 
@@ -427,15 +406,7 @@ const User = () => {
             onClick={() => window.open(`https://kick.com/${encodeURIComponent(channelSlug)}`, "_blank", "noopener,noreferrer")}>
             Open channel
           </Button>
-          <Button
-            kind="secondary"
-            size="sm"
-            renderIcon={isUserSilenced ? SpeakerHighIcon : SpeakerSlashIcon}
-            aria-pressed={isUserSilenced}
-            disabled={isSelf || !kickUsername}
-            onClick={silenceUser}>
-            {isUserSilenced ? "Unmute" : "Mute"}
-          </Button>
+          <KickCardMute key={sender?.id} sender={sender} />
         </div>
 
         {canModerate && sender?.username !== dialogData?.chatroom?.username && (

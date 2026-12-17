@@ -1,3 +1,5 @@
+import { readKickMutedIds, subscribeKickMutes } from "./kickMutes.js";
+
 const WINDOW_SECONDS = 60;
 
 // One counter per second regardless of volume. Reads never consume the window.
@@ -31,15 +33,6 @@ export function createMessageRate(since = performance.now()) {
 
 export const roundRate = (rate) => Math.round(rate * 100) / 100;
 
-export function readSilencedUserIds() {
-  try {
-    const stored = JSON.parse(localStorage.getItem("silencedUsers") || "{}");
-    return new Set(stored?.data?.map((user) => user.id));
-  } catch {
-    return new Set();
-  }
-}
-
 // The store inserts one row at a time. Kick may sort it behind an optimistic row.
 export function newArrival(rows, latest) {
   const tail = rows.at(-1);
@@ -47,17 +40,16 @@ export function newArrival(rows, latest) {
 }
 
 export const isLiveChat = (row, silenced) => !row.is_old && !row.isOptimistic && !row.state &&
-  (row.type === "message" || row.type === "reply") && row.sender?.id && !silenced.has(row.sender.id);
+  (row.type === "message" || row.type === "reply") && row.sender?.id && (!silenced.size || !silenced.has(String(row.sender.id)));
 
 // Unlike the optional pane diagnostics, these counters follow open rooms across
 // tab switches and scroll pauses. No per-message React notifications or timers.
 export function createRoomRates(store) {
   const rooms = new Map();
-  let silenced = readSilencedUserIds();
-  const onStorage = ({ key }) => {
-    if (key === "silencedUsers" || key === null) silenced = readSilencedUserIds();
-  };
-  window.addEventListener("storage", onStorage);
+  let silenced = readKickMutedIds();
+  const unsubscribeMutes = subscribeKickMutes(() => {
+    silenced = readKickMutedIds();
+  });
 
   function syncRooms(state, accountChanged) {
     for (const id of rooms.keys()) {
@@ -99,7 +91,7 @@ export function createRoomRates(store) {
     },
     stop() {
       off();
-      window.removeEventListener("storage", onStorage);
+      unsubscribeMutes();
       rooms.clear();
     },
   };

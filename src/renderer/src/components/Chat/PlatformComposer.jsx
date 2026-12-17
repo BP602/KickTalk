@@ -5,6 +5,8 @@ import TwitchInput from "./TwitchInput";
 import { MAIN_COMPOSER_ID } from "./composerIdentity";
 import PlatformLogo, { PLATFORM_NAMES } from "./PlatformLogo";
 import { liveKey, pairTarget } from "../../providers/roomViews";
+import { twitchId as twitchUserId } from "../../providers/twitchMessages";
+import { needsTwitchMessageEdit } from "../../utils/twitchSendFailures";
 
 const MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 const SHORTCUT = MAC ? "Cmd+Shift+S" : "Ctrl+Shift+S";
@@ -22,6 +24,12 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
   const setPairTarget = useChatStore((state) => state.setPairTarget);
   const [reply, setReply] = useState(null);
   const twitchId = twitchRoom.id;
+  const [edit, setEdit] = useState(null);
+  const editing = edit && account && edit.sender.id === twitchUserId(account.id) ? edit : null;
+  const parentId = editing?.reply?.parent_message_id;
+  const editParent = useChatStore((state) =>
+    parentId ? state.messages[twitchId]?.find((row) => row.id === parentId && !row.deleted) : null,
+  );
   const twitchReply = useChatStore((state) => {
     if (reply?.platform !== "twitch" || reply.accountId !== state.twitchStatus?.account?.id) return null;
     return state.messages[twitchId]?.find((message) => message.id === reply.messageId) ?? null;
@@ -29,7 +37,23 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
   const twitchLive = useChatStore((state) => Boolean(pair && state.chatrooms.find((room) => room.id === twitchId)?.live));
   const live = liveKey(Boolean(kickRoom?.isStreamerLive), twitchLive);
   const replyPlatform = twitchReply ? "twitch" : reply?.platform === "kick" ? "kick" : null;
-  const target = replyPlatform ?? (pair ? pairTarget(pair, live) : "twitch");
+  // Each editor reports only whether its draft is empty, so typing never updates this component. A draft being
+  // written holds its platform even if the live default moves; it is released once that draft is cleared or sent.
+  const [filled, setFilled] = useState({ kick: false, twitch: false });
+  const [lock, setLock] = useState(null);
+  const reportDraft = useCallback(
+    (platform) => (value) =>
+      setFilled((current) => (current[platform] === value ? current : { ...current, [platform]: value })),
+    [],
+  );
+  const onKickDraftChange = useMemo(() => reportDraft("kick"), [reportDraft]);
+  const onTwitchDraftChange = useMemo(() => reportDraft("twitch"), [reportDraft]);
+  const held = pair && lock && filled[lock] ? lock : null;
+  const target = editing ? "twitch" : replyPlatform ?? held ?? (pair ? pairTarget(pair, live) : "twitch");
+  // Adjusted while rendering so a draft change and the destination it holds never show a frame apart.
+  if (lock && !held) setLock(null);
+  else if (pair && !editing && !lock && filled[target]) setLock(target);
+  if (edit && !editing) setEdit(null);
   const initialTarget = useRef(target);
   const root = useRef(null);
   const focusTarget = useRef(null);
@@ -45,6 +69,21 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
   useEffect(() => {
     if (reply?.platform === "twitch" && !twitchReply) clearTwitchReply();
   }, [reply, twitchReply, clearTwitchReply]);
+
+  useEffect(() => {
+    const onEdit = (event) => {
+      const { message, composerId: origin } = event.detail;
+      if ((origin ?? MAIN_COMPOSER_ID) !== composerId || message.chatroom_id !== twitchId) return;
+      const { twitchStatus, messages } = useChatStore.getState();
+      const failed = messages[twitchId]?.find((row) => row.id === message.id);
+      if (!twitchStatus?.account || failed?.state !== "failed" || !needsTwitchMessageEdit(failed.failureReason)) return;
+      if (failed.sender.id !== twitchUserId(twitchStatus.account.id)) return;
+      // A second click must not discard a correction in progress.
+      setEdit((current) => current ?? failed);
+    };
+    window.addEventListener("twitch:edit", onEdit);
+    return () => window.removeEventListener("twitch:edit", onEdit);
+  }, [composerId, twitchId]);
 
   useEffect(() => {
     const onReply = (event) => {
@@ -77,12 +116,14 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
   const switchTarget = useCallback(() => {
     const next = target === "kick" ? "twitch" : "kick";
     focusTarget.current = next;
+    // Leaving the held platform releases it; the platform switched to holds again at once if it has a draft.
+    setLock(null);
     setPairTarget(chatroomId, next, live);
   }, [chatroomId, setPairTarget, target, live]);
 
   // Only this composer's own focus counts, so split panes with their own composers do not switch together.
   const onKeyDown = (event) => {
-    if (!pair || replyPlatform || !isSwitchShortcut(event)) return;
+    if (!pair || editing || replyPlatform || !isSwitchShortcut(event)) return;
     event.preventDefault();
     switchTarget();
   };
@@ -94,10 +135,12 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
   const toggle = useMemo(() => {
     if (!pair) return null;
     const name = PLATFORM_NAMES[target];
-    const locked = Boolean(replyPlatform);
-    const label = locked
-      ? `Replying on ${name}`
-      : `Sending to ${name}. Switch to ${PLATFORM_NAMES[target === "kick" ? "twitch" : "kick"]} (${SHORTCUT})`;
+    const locked = Boolean(editing || replyPlatform);
+    const label = editing
+      ? "Editing on Twitch"
+      : replyPlatform
+        ? `Replying on ${name}`
+        : `Sending to ${name}. Switch to ${PLATFORM_NAMES[target === "kick" ? "twitch" : "kick"]} (${SHORTCUT})`;
     return (
       <button
         type="button"
@@ -110,7 +153,7 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
         <PlatformLogo platform={target} size={16} />
       </button>
     );
-  }, [pair, target, replyPlatform, login, switchTarget]);
+  }, [pair, target, editing, replyPlatform, login, switchTarget]);
 
   return (
     // `display: contents` keeps the wrapper out of the layout; it only scopes the keyboard shortcut.
@@ -125,6 +168,7 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
             autoFocus={autoFocus && initialTarget.current === "kick"}
             managedReply={reply?.platform === "kick" ? reply.message : null}
             onReplyChange={onKickReplyChange}
+            onDraftChange={onKickDraftChange}
             leading={toggle}
             placeholder={placeholderFor("kick", kickRoom?.username)}
           />
@@ -132,12 +176,16 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
       )}
       <div hidden={target !== "twitch"}>
         <TwitchInput
-          key={account?.id ?? "signed-out"}
+          key={editing?.id ?? account?.id ?? "signed-out"}
           room={twitchRoom}
           showInfoBar={settings?.chatrooms?.showInfoBar}
-          autoFocus={autoFocus && initialTarget.current === "twitch" && target === "twitch"}
-          reply={twitchReply}
+          autoFocus={Boolean(editing) || (autoFocus && initialTarget.current === "twitch" && target === "twitch")}
+          edit={editing}
+          onFinishEdit={() => setEdit(null)}
+          reply={editing ? editParent : twitchReply}
           onClearReply={clearTwitchReply}
+          onDraftChange={editing ? undefined : onTwitchDraftChange}
+          sameReply={!editing || parentId === twitchReply?.id}
           leading={toggle}
           placeholder={placeholderFor("twitch", twitchRoom.username)}
         />

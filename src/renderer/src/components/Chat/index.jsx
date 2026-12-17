@@ -56,6 +56,8 @@ const ChatPane = ({
   closeLabel,
   onClose,
   autoFocus,
+  mentionJump,
+  onMentionJumpConsumed,
 }) => {
   const containerRef = useRef(null);
   const composerRef = useRef(null);
@@ -169,6 +171,7 @@ const ChatPane = ({
         <TwitchHeader
           twitchRoom={twitchRoom}
           settings={settings}
+          updateSettings={updateSettings}
           onSearch={openSearch}
           onRefreshEmotes={onRefreshEmotes}
           showCloseButton={showCloseButton}
@@ -181,6 +184,8 @@ const ChatPane = ({
         <ComposerIdentityContext.Provider value={composerId}>
           <LiveMessages
             key={timeline}
+            mentionJump={mentionJump}
+            onMentionJumpConsumed={onMentionJumpConsumed}
             meter={meter}
             chatroomId={chatroomId}
             twitchRoom={twitchRoom}

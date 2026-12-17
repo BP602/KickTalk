@@ -70,6 +70,15 @@
     }
   }
 
+  // A removed message keeps its link previews, dimmed with its text.
+  &.deleted .linkPreviews {
+    opacity: 0.25;
+  }
+
+  &.deleted.highlighted .linkPreviews {
+    opacity: 0.5;
+  }
+
   // Optimistic message states
   &.optimistic {
     // Use visual indicators instead of opacity to preserve readability
@@ -389,6 +398,14 @@
     min-width: 0;
     overflow-wrap: anywhere;
     white-space: normal;
+  }
+
+  > .chatMessageRetryConfirm {
+    flex: 1 1 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--cds-support-warning, var(--cds-text-primary));
+    font-weight: 600;
   }
 
   > .chatMessageActions {

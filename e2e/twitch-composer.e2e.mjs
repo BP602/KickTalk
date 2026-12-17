@@ -80,6 +80,8 @@ const fakeTwitch = (electronApp) => electronApp.evaluate(({ ipcMain, BrowserWind
     setRooms: () => {},
     send: (_event, payload) => {
       sends.push(payload.text);
+      const queued = globalThis.__twitchComposerSendResults.shift();
+      if (queued) return queued;
       return { ok: true, messageId: `sent-${sends.length}` };
     },
   })) {
@@ -87,6 +89,7 @@ const fakeTwitch = (electronApp) => electronApp.evaluate(({ ipcMain, BrowserWind
     ipcMain.handle(`twitch:${method}`, (event, ...args) => handler(event, ...args));
   }
   globalThis.__twitchComposerSends = sends;
+  globalThis.__twitchComposerSendResults = [];
   globalThis.__twitchComposerEmoteAssets = emoteAssets;
   globalThis.__pushTwitchEvent = (event) => broadcast('event', event);
 }, { channel: twitchChannel, emotes: EMOTES });
@@ -279,4 +282,34 @@ test('the Twitch composer scrolls its emote drawer, completes, suggests and reca
   await expect(drawer.getByRole('button', { name: 'SecondTwitchRefresh', exact: true })).toBeVisible();
   await expect(drawer.getByRole('button', { name: 'RefreshedChannel', exact: true })).toBeVisible();
   stv.close();
+
+  // A content rejection should be corrected, not resent with one click.
+  await field.click();
+  const previous = await sends(electronApp);
+  await electronApp.evaluate(() => globalThis.__twitchComposerSendResults.push({ ok: false, reason: 'msg_duplicate' }));
+  await field.fill('same words');
+  await field.press('Enter');
+  const failed = page.locator('.twitchMessageItem.failed');
+  await expect(failed).toHaveCount(1);
+  await expect(failed.getByRole('button', { name: 'Retry sending message' })).toHaveCount(0);
+  await expect(failed.getByRole('button', { name: 'Copy message' })).toBeVisible();
+
+  // A newer draft typed meanwhile is set aside while the rejected text is edited.
+  await field.fill('newer draft');
+  await failed.getByRole('button', { name: 'Edit message' }).click();
+  await expect(field).toHaveValue('same words');
+  await expect(field).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Cancel edit' })).toBeVisible();
+  await page.screenshot({ path: path.join(REPO, '.scratch', 'twitch-rejection', 'edit.png'), animations: 'disabled' });
+  expect(await sends(electronApp)).toEqual([...previous, 'same words']);
+
+  // An unchanged correction does not send; a changed one does and replaces the failed row.
+  await field.press('Enter');
+  await expect(page.locator('.twitchInputError')).toContainText('Change the message');
+  expect(await sends(electronApp)).toEqual([...previous, 'same words']);
+  await field.fill('changed words');
+  await field.press('Enter');
+  await expect.poll(() => sends(electronApp)).toEqual([...previous, 'same words', 'changed words']);
+  await expect(failed).toHaveCount(0);
+  await expect(field).toHaveValue('newer draft');
 });

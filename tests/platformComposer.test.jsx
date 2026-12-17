@@ -274,6 +274,36 @@ it("routes a Twitch reply to Twitch without changing the saved Kick destination 
   expect(kickField.textContent).toBe("Kick draft behind reply");
 });
 
+it("temporarily targets Twitch for a correction without exposing it to Kick or a different Twitch account", async () => {
+  const view = render(<CombinedComposer />);
+  const kickField = view.container.querySelector(".chatInput");
+  await typeKick(kickField, "Unrelated Kick draft");
+  const failed = {
+    ...twitchMessage,
+    id: "rejected",
+    state: "failed",
+    failureReason: "msg_duplicate",
+    sender: { id: "twitch:56", username: "twitch_writer" },
+  };
+  act(() => {
+    useChatStore.setState({ messages: { [twitchRoom.id]: [failed] } });
+    window.dispatchEvent(new CustomEvent("twitch:edit", { detail: { message: failed, composerId: "main" } }));
+  });
+  const field = twitchText(view);
+  expect(field.value).toBe(failed.content);
+  expect(document.activeElement).toBe(field);
+  typeTwitch(view, "Private correction");
+  shortcut(field);
+  expect(twitchText(view).value).toBe("Private correction");
+  act(() => useChatStore.setState({ twitchStatus: { ...signedIn, account: { id: "57", login: "other_writer" } } }));
+  expect(platform(view)).toBe("kick");
+  expect(kickField.textContent).toBe("Unrelated Kick draft");
+  choose(view, "twitch");
+  expect(twitchText(view).value).toBe("");
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(sendTwitch).not.toHaveBeenCalled();
+});
+
 it("routes a Kick reply to Lexical even while Twitch is selected", async () => {
   const view = render(<CombinedComposer />);
   choose(view, "twitch");
@@ -313,12 +343,14 @@ it("removes a moderated reply preview and restores the normal destination", () =
 });
 
 it("shows Twitch send failure without falling back to Kick or discarding the draft", async () => {
-  sendTwitch.mockResolvedValueOnce({ ok: false, reason: "Twitch chat is in followers-only mode." });
+  sendTwitch.mockResolvedValueOnce({ ok: false, reason: "msg_requires_verified_phone_number" });
   const view = render(<CombinedComposer />);
   choose(view, "twitch");
   typeTwitch(view, "Keep me");
   await act(async () => submit(twitchText(view)));
-  expect(view.getByRole("alert").textContent).toBe("Twitch chat is in followers-only mode.");
+  expect(view.getByRole("alert").textContent).toBe(
+    "This channel requires a verified phone number. Add one in Twitch security settings.",
+  );
   expect(twitchText(view).value).toBe("Keep me");
   expect(sendMessage).not.toHaveBeenCalled();
   expect(sendReply).not.toHaveBeenCalled();
@@ -480,4 +512,222 @@ it("does not load Twitch emotes or send from the signed-out composer", () => {
   submit(twitchText(view));
   expect(emotes).not.toHaveBeenCalled();
   expect(sendTwitch).not.toHaveBeenCalled();
+});
+
+const kickEnter = (field) => fireEvent.keyDown(field, { key: "Enter", code: "Enter", keyCode: 13 });
+
+it("counts the Kick draft from 450, blocks sending over 500 and sends exactly 500", async () => {
+  const view = render(<CombinedComposer />);
+  const field = view.container.querySelector(".chatInput");
+
+  await typeKick(field, "x".repeat(449));
+  expect(view.queryByText(/\/500$/)).toBeNull();
+  await typeKick(field, "x".repeat(450));
+  await waitFor(() => expect(view.getByText("450/500").getAttribute("aria-label")).toBe("450 of 500 characters"));
+  expect(view.getByText("450/500").classList.contains("over")).toBe(false);
+
+  await typeKick(field, "x".repeat(501));
+  await waitFor(() => expect(view.getByText("501/500").classList.contains("over")).toBe(true));
+  await act(async () => kickEnter(field));
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(field.textContent).toBe("x".repeat(501));
+
+  await typeKick(field, "x".repeat(500));
+  await act(async () => kickEnter(field));
+  expect(sendMessage).toHaveBeenCalledTimes(1);
+  expect(sendMessage.mock.calls[0][1]).toBe("x".repeat(500));
+});
+
+it("recalls sent Kick messages with the arrows and restores the unsent draft", async () => {
+  // Lexical scrolls the caret into view after inserting recalled text; jsdom has no layout for a Range.
+  Range.prototype.getBoundingClientRect ??= () => ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 });
+  const view = render(<CombinedComposer />);
+  const field = view.container.querySelector(".chatInput");
+  for (const text of ["first", "second"]) {
+    await typeKick(field, text);
+    await act(async () => kickEnter(field));
+    await waitFor(() => expect(field.textContent).toBe(""));
+  }
+  const arrow = async (key, expected) => {
+    // Lexical inserts at the selection, which jsdom only has once the test places it.
+    await act(async () => field.__lexicalEditor.update(() => $getRoot().selectEnd(), { tag: "skip-scroll-into-view" }));
+    await act(async () => fireEvent.keyDown(field, { key, code: key, keyCode: key === "ArrowUp" ? 38 : 40 }));
+    await waitFor(() => expect(field.textContent).toBe(expected));
+  };
+
+  await typeKick(field, "draft");
+  await act(async () => field.__lexicalEditor.update(() => $getRoot().selectEnd(), { tag: "skip-scroll-into-view" }));
+  await arrow("ArrowUp", "second");
+  await arrow("ArrowUp", "first");
+  await arrow("ArrowDown", "second");
+  await arrow("ArrowDown", "draft");
+  // Not browsing any more: ArrowDown leaves the draft alone.
+  await arrow("ArrowDown", "draft");
+});
+
+const setLive = (kick, twitch) =>
+  act(() =>
+    useChatStore.setState({
+      chatrooms: [{ ...kickRoom, isStreamerLive: kick }, { ...twitchRoom, live: twitch }, otherRoom],
+    }),
+  );
+
+it("holds the Kick destination through live changes while its draft is nonempty, then releases it when cleared", async () => {
+  const view = render(<CombinedComposer />);
+  const field = view.container.querySelector(".chatInput");
+  setLive(true, false);
+  expect(platform(view)).toBe("kick");
+  await typeKick(field, "Kick draft");
+  setLive(false, true);
+  expect(platform(view)).toBe("kick");
+  expect(toggle(view).getAttribute("aria-label")).toBe("Sending to Kick. Switch to Twitch (Ctrl+Shift+S)");
+  setLive(false, false);
+  setLive(false, true);
+  expect(platform(view)).toBe("kick");
+  await typeKick(field, "");
+  await waitFor(() => expect(platform(view)).toBe("twitch"));
+});
+
+it("releases a held Kick destination once the draft is sent", async () => {
+  const view = render(<CombinedComposer />);
+  const field = view.container.querySelector(".chatInput");
+  setLive(true, false);
+  await typeKick(field, "Send me");
+  setLive(false, true);
+  expect(platform(view)).toBe("kick");
+  await act(async () => kickEnter(field));
+  expect(sendMessage).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(platform(view)).toBe("twitch"));
+});
+
+it("holds the Twitch destination while its draft is nonempty and releases it when the draft is sent", async () => {
+  const view = render(<CombinedComposer />);
+  setLive(true, false);
+  choose(view, "twitch");
+  typeTwitch(view, "Twitch draft");
+  // The saved switch is dropped when live changes, so only the draft keeps Twitch selected from here on.
+  setLive(false, true);
+  setLive(true, false);
+  expect(platform(view)).toBe("twitch");
+  await act(async () => submit(twitchText(view)));
+  expect(sendTwitch).toHaveBeenCalledExactlyOnceWith(twitchRoom.id, "Twitch draft", null);
+  expect(platform(view)).toBe("kick");
+});
+
+it("holds a destination for a draft made by an emote insertion or a programmatic change", async () => {
+  const view = render(<CombinedComposer />);
+  choose(view, "twitch");
+  fireEvent.click(view.getByRole("button", { name: "Emotes" }));
+  fireEvent.click(await view.findByRole("button", { name: "Kappa" }));
+  expect(twitchText(view).value).toBe("Kappa ");
+  setLive(true, false);
+  expect(platform(view)).toBe("twitch");
+  act(() => useChatStore.getState().clearDraftMessage(twitchRoom.id));
+  expect(platform(view)).toBe("kick");
+
+  choose(view, "twitch");
+  act(() => useChatStore.getState().saveDraftMessage(twitchRoom.id, "Recalled"));
+  expect(twitchText(view).value).toBe("Recalled");
+  setLive(false, true);
+  setLive(true, false);
+  expect(platform(view)).toBe("twitch");
+});
+
+it("switches away from a held draft by logo or shortcut and keeps both drafts independent", async () => {
+  const view = render(<CombinedComposer />);
+  const kickField = view.container.querySelector(".chatInput");
+  setLive(true, false);
+  await typeKick(kickField, "Kick draft");
+  fireEvent.click(toggle(view));
+  expect(platform(view)).toBe("twitch");
+  expect(document.activeElement).toBe(twitchText(view));
+  typeTwitch(view, "Twitch draft");
+  setLive(true, true);
+  setLive(true, false);
+  expect(platform(view)).toBe("twitch");
+
+  // Selecting the platform that has a draft holds it again.
+  shortcut(twitchText(view));
+  expect(platform(view)).toBe("kick");
+  expect(document.activeElement).toBe(kickField);
+  setLive(false, true);
+  expect(platform(view)).toBe("kick");
+  expect(kickField.textContent).toBe("Kick draft");
+  expect(useChatStore.getState().draftMessages.get(twitchRoom.id)).toBe("Twitch draft");
+
+  await typeKick(kickField, "");
+  await waitFor(() => expect(platform(view)).toBe("twitch"));
+  expect(twitchText(view).value).toBe("Twitch draft");
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(sendTwitch).not.toHaveBeenCalled();
+});
+
+it("holds a restored Kick or Twitch draft once its platform is selected", async () => {
+  useChatStore.setState({ draftMessages: new Map([[kickRoom.id, "Restored kick"]]) });
+  const kickView = render(<CombinedComposer />);
+  const kickField = kickView.container.querySelector(".chatInput");
+  await waitFor(() => expect(kickField.textContent).toBe("Restored kick"));
+  setLive(false, true);
+  expect(platform(kickView)).toBe("kick");
+  kickView.unmount();
+
+  useChatStore.setState({ draftMessages: new Map([[twitchRoom.id, "Restored twitch"]]) });
+  setLive(true, false);
+  const view = render(<CombinedComposer />);
+  expect(platform(view)).toBe("kick");
+  fireEvent.click(toggle(view));
+  expect(twitchText(view).value).toBe("Restored twitch");
+  setLive(false, true);
+  setLive(true, false);
+  expect(platform(view)).toBe("twitch");
+});
+
+it("keeps a reply override over a held draft and returns to the held destination afterwards", async () => {
+  const view = render(<CombinedComposer />);
+  const field = view.container.querySelector(".chatInput");
+  setLive(true, false);
+  await typeKick(field, "Kick draft");
+  setLive(false, true);
+  replyTwitch();
+  expect(platform(view)).toBe("twitch");
+  expect(toggle(view).disabled).toBe(true);
+  act(() => useChatStore.setState({ messages: { [twitchRoom.id]: [] } }));
+  expect(platform(view)).toBe("kick");
+  expect(toggle(view).disabled).toBe(false);
+});
+
+it("holds a draft only in the composer that holds it, leaving other panes on the live default", async () => {
+  const rendered = render(
+    <>
+      <div data-testid="main">
+        <CombinedComposer />
+      </div>
+      <div data-testid="split">
+        <CombinedComposer composerId="split:21" />
+      </div>
+    </>,
+  );
+  const main = within(rendered.getByTestId("main"));
+  const split = within(rendered.getByTestId("split"));
+  setLive(true, false);
+  expect(platform(split)).toBe("kick");
+  await typeKick(rendered.getByTestId("main").querySelector(".chatInput"), "Main draft");
+  setLive(false, true);
+  expect(platform(main)).toBe("kick");
+  expect(platform(split)).toBe("twitch");
+});
+
+it("keeps the manual switch rule for empty drafts after a draft is released", async () => {
+  const view = render(<CombinedComposer />);
+  const field = view.container.querySelector(".chatInput");
+  setLive(false, true);
+  fireEvent.click(toggle(view));
+  expect(platform(view)).toBe("kick");
+  await typeKick(field, "Draft");
+  await typeKick(field, "");
+  expect(platform(view)).toBe("kick");
+  setLive(true, false);
+  expect(platform(view)).toBe("kick");
+  setLive(false, true);
+  expect(platform(view)).toBe("twitch");
 });

@@ -8,11 +8,14 @@ import { useStreamlink } from "./hooks/useStreamlink";
 import { useTwitchEventCards } from "./hooks/useTwitchEventCards";
 import { ChartBarHorizontalIcon, CoinsIcon, PushPinIcon, Sword, XIcon } from "@phosphor-icons/react";
 import Pin from "./Pin";
+import TwitchPin from "./TwitchPin";
+import { useTwitchPin } from "./hooks/useTwitchPin";
 import Poll from "./Poll";
 import Predictions from "./Predictions";
 import { convertDateToHumanReadable } from "../../utils/ChatUtils";
 import StreamerCardImage from "./StreamerCardImage";
 import StreamTitle from "./StreamTitle";
+import { viewersLabel } from "../../utils/viewersLabel";
 import { channelUrl } from "./PlatformLogo";
 import {
   ContextMenu,
@@ -22,7 +25,6 @@ import {
   ContextMenuTrigger,
 } from "../Shared/ContextMenu";
 
-const viewersLabel = (viewers) => `${viewers.toLocaleString()} ${viewers === 1 ? "viewer" : "viewers"}`;
 
 const StreamerInfo = memo(
   ({
@@ -59,11 +61,14 @@ const StreamerInfo = memo(
     const livestreamId = isStreamerLive ? (streamerData?.livestream?.id ?? null) : null;
     const viewers = useViewerCount(livestreamId, streamerData?.livestream?.viewer_count);
 
+    // One Pin Message toggle covers the Kick pin and, in a combined room, the Twitch pin; a new pin shows either way.
+    const twitchPin = useTwitchPin(twitchRoom?.id);
+    const twitchPinId = twitchPin?.messageId;
     useEffect(() => {
-      if (pinDetails) {
+      if (pinDetails || twitchPinId) {
         setShowPinnedMessage(true);
       }
-    }, [pinDetails]);
+    }, [pinDetails, twitchPinId]);
 
     const showsPoll = settings?.chatrooms?.eventVisibility?.polls !== false && Boolean(pollDetails);
     // A new poll shows even if the previous one was hidden.
@@ -88,7 +93,8 @@ const StreamerInfo = memo(
     // Stream actions show only for a platform that is live.
     const kick = twitchRoom ? "Kick " : "";
     const twitchLogin = twitchRoom?.live ? twitchRoom.slug || twitchRoom.username : null;
-    const hasBrowserActions = isStreamerLive || Boolean(twitchLogin) || canModerate;
+    const canModerateTwitch = useChatStore((state) => (twitchRoom ? state.canModerateTwitch?.(twitchRoom.id) === true : false));
+    const hasBrowserActions = isStreamerLive || Boolean(twitchLogin) || canModerate || canModerateTwitch;
 
     const handleToggleModMode = () => {
       updateSettings("moderation", {
@@ -142,7 +148,7 @@ const StreamerInfo = memo(
               )}
             </div>
             <div className="chatStreamerInfoActions">
-              {canModerate && (
+              {(canModerate || canModerateTwitch) && (
                 <IconButton
                   kind="ghost"
                   size="sm"
@@ -192,7 +198,7 @@ const StreamerInfo = memo(
                 </IconButton>
               )}
 
-              {pinDetails && (
+              {(pinDetails || twitchPin) && (
                 <IconButton
                   kind="ghost"
                   size="sm"
@@ -257,6 +263,14 @@ const StreamerInfo = memo(
               Open {kick}Mod View in Browser
             </ContextMenuItem>
           )}
+          {canModerateTwitch && (
+            <ContextMenuItem
+              onSelect={() =>
+                window.open(`https://www.twitch.tv/moderator/${encodeURIComponent(twitchRoom.slug || twitchRoom.username)}`, "_blank")
+              }>
+              Open Twitch Mod View in Browser
+            </ContextMenuItem>
+          )}
         </ContextMenuContent>
 
         <div className="chatOverlays">
@@ -296,6 +310,7 @@ const StreamerInfo = memo(
               linkPreviewMode={settings?.chatrooms?.linkPreviews}
             />
           )}
+          {twitchPin && <TwitchPin key={twitchPin.messageId} roomId={twitchRoom.id} pin={twitchPin} open={showPinnedMessage} platformLabel="On Twitch" />}
         </div>
       </ContextMenu>
     );

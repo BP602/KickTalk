@@ -118,6 +118,8 @@ const createHarness = () => {
     instances,
     ipcListeners,
     open: (event, data) => ipcHandlers.get('userDialog:open')(event, { data }),
+    setMuted: (event, payload) => ipcHandlers.get('userDialog:setTwitchMuted')(event, payload),
+    moderate: (event, payload) => ipcHandlers.get('userDialog:twitchModerate')(event, payload),
     send: (channel, event, payload) => ipcListeners.get(channel)(event, payload),
   };
 };
@@ -211,6 +213,93 @@ it('relays only the opener\'s updates for the open session, with every row sanit
   h.send('userDialog:update', mainEvent(main), { sessionId: SESSION, logs: Array.from({ length: 101 }, (_, i) => row(`m${i}`)) });
   h.send('userDialog:update', mainEvent(main));
   expect(user.webContents.send).not.toHaveBeenCalled();
+});
+
+it('relays a mute only for the current trusted card and ignores its outcome after replacement', async () => {
+  const h = createHarness();
+  const [main] = h.instances;
+  h.open(mainEvent(main), card());
+  const user = h.instances[1];
+  user.webContents.mainFrame.url = USER_URL;
+  user.emit('ready-to-show');
+
+  const payload = { sessionId: SESSION, muted: true };
+  expect(() => h.setMuted(mainEvent(main), payload)).toThrow('Invalid user dialog sender');
+  expect(h.setMuted(mainEvent(user), { ...payload, sessionId: 'stale' })).toBe(false);
+  const mute = h.setMuted(mainEvent(user), payload);
+  const [channel, request] = main.webContents.send.mock.lastCall;
+  expect(channel).toBe('userDialog:twitchMuteRequest');
+  expect(request).toEqual({ ...payload, requestId: expect.any(String) });
+  expect(h.setMuted(mainEvent(user), payload)).toBe(false);
+
+  h.send('userDialog:update', mainEvent(main), { sessionId: SESSION, muted: true });
+  expect(user.webContents.send).toHaveBeenLastCalledWith('userDialog:update', payload);
+  h.send('userDialog:twitchMuteResult', mainEvent(main), { ...request, ok: true });
+  await expect(mute).resolves.toBe(true);
+
+  const unmute = h.setMuted(mainEvent(user), { ...payload, muted: false });
+  h.open(mainEvent(main), card({ sessionId: '123e4567-e89b-42d3-a456-426614174001', accountId: '13' }));
+  await expect(unmute).resolves.toBe(false);
+  const self = user.webContents.send.mock.lastCall[1];
+  expect(self.canMute).toBe(false);
+  expect(h.setMuted(mainEvent(user), { sessionId: self.sessionId, muted: true })).toBe(false);
+});
+
+it('relays only a valid timeout, ban or unban of the card\'s sender from the trusted card, one at a time', async () => {
+  const h = createHarness();
+  const [main] = h.instances;
+  h.open(mainEvent(main), card({ canModerate: true }));
+  const user = h.instances[1];
+  user.webContents.mainFrame.url = USER_URL;
+  user.emit('ready-to-show');
+  expect(user.webContents.send.mock.lastCall[1].canModerate).toBe(true);
+
+  const ban = { sessionId: SESSION, action: 'ban' };
+  expect(() => h.moderate(mainEvent(main), ban)).toThrow('Invalid user dialog sender');
+  const invalid = { ok: false, reason: 'invalid_request' };
+  for (const bad of [
+    undefined,
+    { ...ban, sessionId: 'stale' },
+    { ...ban, action: 'delete' },
+    { ...ban, action: 'unknown' },
+    { ...ban, action: 'timeout' },
+    { ...ban, action: 'timeout', duration: 0 },
+    { ...ban, action: 'timeout', duration: 1_209_601 },
+    { ...ban, action: 'timeout', duration: 1.5 },
+    { ...ban, duration: 60 },
+    { ...ban, reason: 'x'.repeat(501) },
+    { ...ban, reason: 5 },
+    { ...ban, action: 'unban', reason: 'why' },
+  ]) {
+    expect(await h.moderate(mainEvent(user), bad)).toEqual(invalid);
+  }
+  expect(main.webContents.send).not.toHaveBeenCalledWith('userDialog:twitchModerateRequest', expect.anything());
+
+  const first = h.moderate(mainEvent(user), { ...ban, action: 'timeout', duration: 600, reason: 'spam' });
+  const [channel, request] = main.webContents.send.mock.lastCall;
+  expect(channel).toBe('userDialog:twitchModerateRequest');
+  expect(request).toEqual({ sessionId: SESSION, requestId: expect.any(String), action: 'timeout', duration: 600, reason: 'spam' });
+  expect(h.moderate(mainEvent(user), ban)).toEqual({ ok: false, reason: 'busy' });
+
+  // Only the opener of the current session, and the current request, can answer.
+  h.send('userDialog:twitchModerateResult', mainEvent(user), { ...request, ok: true });
+  h.send('userDialog:twitchModerateResult', mainEvent(main), { ...request, requestId: 'other', ok: true });
+  h.send('userDialog:twitchModerateResult', mainEvent(main), { ...request, sessionId: 'stale', ok: true });
+  h.send('userDialog:twitchModerateResult', mainEvent(main), { ...request, ok: false, reason: 'Twitch said no, token abc' });
+  await expect(first).resolves.toEqual({ ok: false, reason: 'rejected' });
+
+  const second = h.moderate(mainEvent(user), { ...ban, action: 'unban' });
+  const next = main.webContents.send.mock.lastCall[1];
+  h.send('userDialog:twitchModerateResult', mainEvent(main), { ...next, ok: true, reason: 'ignored' });
+  await expect(second).resolves.toEqual({ ok: true });
+
+  // Replacing the card ends a request still waiting, and a card for the account's own sender offers none.
+  const pending = h.moderate(mainEvent(user), ban);
+  h.open(mainEvent(main), card({ sessionId: '123e4567-e89b-42d3-a456-426614174001', accountId: '13', canModerate: true }));
+  await expect(pending).resolves.toEqual({ ok: false, reason: 'room_closed' });
+  const self = user.webContents.send.mock.lastCall[1];
+  expect(self.canModerate).toBe(false);
+  expect(await h.moderate(mainEvent(user), { sessionId: self.sessionId, action: 'ban' })).toEqual(invalid);
 });
 
 it('closes the card when its opener invalidates it, and tells the opener when the window closes itself', () => {

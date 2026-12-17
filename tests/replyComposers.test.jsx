@@ -3,11 +3,13 @@ import './support/memoryLocalStorage';
 import './support/storeIsolation';
 import './support/componentStubs';
 
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { $createParagraphNode, $createTextNode, $getRoot } from 'lexical';
 import useChatStore from '../src/renderer/src/providers/ChatProvider';
 import Chat from '../src/renderer/src/components/Chat';
 import SplitPaneChat from '../src/renderer/src/components/SplitPaneChat';
+import Message from '../src/renderer/src/components/Messages/Message';
+import ReplyThread from '../src/renderer/src/components/Dialogs/ReplyThread';
 import { MAIN_COMPOSER_ID, splitComposerId } from '../src/renderer/src/components/Chat/composerIdentity';
 import { forwardReplyOpen } from '../src/main/replyOpen';
 
@@ -316,5 +318,153 @@ describe('split-pane reply isolation with two mounted composers', () => {
     await typeDraft(main.container, 'main ordinary');
     await pressEnter(main.container);
     await waitFor(() => expect(sendMessageMock).toHaveBeenCalledWith(ROOM_B, 'main ordinary', expect.any(Object)));
+  });
+});
+
+describe('detached Kick replies', () => {
+  const originalMessageId = 'thread-root';
+  const replyRow = {
+    ...chatMessage('reply-a', ROOM_A, 'alice', 'A reply from chat'),
+    type: 'reply',
+    metadata: {
+      original_message: { id: originalMessageId, content: 'Original message' },
+      original_sender: { username: 'bob' },
+    },
+  };
+  const thread = (sessionId) => ({ sessionId, chatroomId: ROOM_A, originalMessageId, messages: [replyRow], settings });
+
+  let receiveThread;
+  let receiveLogs;
+  let kickSend;
+  let open;
+
+  beforeEach(() => {
+    installPreloadStub();
+    sendReplyMock.mockClear();
+    sendMessageMock.mockClear();
+    useChatStore.setState({
+      chatrooms: [room(ROOM_A, 'room_a')],
+      messages: {},
+      currentUser: null,
+      sendMessage: sendMessageMock,
+      sendReply: sendReplyMock,
+    });
+    kickSend = vi.fn();
+    open = vi.fn(async (data) => receiveThread({ ...data, sessionId: 'session-a' }));
+    window.app.auth = { getKickAccountId: () => '999' };
+    window.app.replyThreadDialog = {
+      open,
+      kickSend,
+      onData: (fn) => {
+        receiveThread = fn;
+        return () => { receiveThread = undefined; };
+      },
+      onTwitchUpdate: () => () => {},
+    };
+    window.app.replyLogs = {
+      get: async () => [],
+      onUpdate: (fn) => {
+        receiveLogs = fn;
+        return () => { receiveLogs = undefined; };
+      },
+    };
+  });
+
+  afterEach(() => {
+    cleanup();
+    delete window.app;
+  });
+
+  it.each([
+    [{ id: 456 }, 456],
+    [null, '999'],
+  ])('opens a reply from a user card with the current Kick account (%j)', async (currentUser, accountId) => {
+    useChatStore.setState({ currentUser });
+    const dialog = render(<ReplyThread />);
+    const userCard = render(
+      <Message message={replyRow} chatroomId={ROOM_A} type="dialog" settings={settings} />,
+    );
+
+    await act(async () => fireEvent.click(userCard.container.querySelector('.chatMessageReplyTextContent')));
+
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ accountId, chatroomId: ROOM_A, originalMessageId }));
+    const threadView = within(dialog.container);
+    expect(threadView.getByText('Original message')).toBeTruthy();
+    expect(threadView.getByText('A reply from chat')).toBeTruthy();
+  });
+
+  it('waits for confirmation, ignores repeat submissions and preserves a newer draft', async () => {
+    let finish;
+    kickSend.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const dialog = render(<ReplyThread />);
+    await act(async () => receiveThread(thread('session-a')));
+
+    await typeDraft(dialog.container, '😀'.repeat(501));
+    await pressEnter(dialog.container);
+    expect(kickSend).not.toHaveBeenCalled();
+    expect(dialog.getByLabelText('501 of 500 characters')).toBeTruthy();
+
+    const submitted = '😀'.repeat(500);
+    await typeDraft(dialog.container, submitted);
+    await pressEnter(dialog.container);
+    expect(dialog.getByRole('status').textContent).toBe('Sending reply…');
+    expect(composerOf(dialog.container).textContent).toBe(submitted);
+
+    await typeDraft(dialog.container, 'next draft');
+    await pressEnter(dialog.container);
+    expect(kickSend).toHaveBeenCalledTimes(1);
+    expect(kickSend).toHaveBeenCalledWith('session-a', submitted);
+
+    await act(async () => finish({ ok: true }));
+    expect(dialog.getByRole('status').textContent).toBe('Reply confirmed.');
+    expect(composerOf(dialog.container).textContent).toBe('next draft');
+
+    kickSend.mockResolvedValueOnce({ ok: true });
+    await pressEnter(dialog.container);
+    await waitFor(() => expect(composerOf(dialog.container).textContent).toBe(''));
+    expect(sendReplyMock).not.toHaveBeenCalled();
+    expect(sendMessageMock).not.toHaveBeenCalled();
+  });
+
+  it('scopes updates and send outcomes to the active thread session', async () => {
+    let finish;
+    kickSend.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const dialog = render(<ReplyThread />);
+    await act(async () => receiveThread(thread('old')));
+    await typeDraft(dialog.container, 'previous draft');
+    await pressEnter(dialog.container);
+
+    await act(async () => receiveThread(thread('current')));
+    await typeDraft(dialog.container, 'current draft');
+    const staleRow = { ...replyRow, content: 'Unrelated reply' };
+    const logUpdate = { sessionId: 'current', chatroomId: ROOM_A, originalMessageId, messages: [staleRow] };
+    for (const mismatch of [{ sessionId: 'old' }, { chatroomId: ROOM_B }, { originalMessageId: 'wrong-root' }]) {
+      await act(async () => receiveLogs({ ...logUpdate, ...mismatch }));
+      expect(dialog.queryByText('Unrelated reply')).toBeNull();
+      expect(dialog.getByText('A reply from chat')).toBeTruthy();
+    }
+    await act(async () => receiveLogs({ ...logUpdate, messages: [{ ...replyRow, content: 'A new reply' }] }));
+    expect(dialog.getByText('A new reply')).toBeTruthy();
+
+    await act(async () => finish({ ok: true }));
+    expect(dialog.queryByRole('status')).toBeNull();
+    expect(composerOf(dialog.container).textContent).toBe('current draft');
+  });
+
+  it.each([
+    ['SEND_TIMEOUT', 'Delivery could not be confirmed. Your message may have been sent; check chat before retrying.'],
+    ['Unauthorized', 'You must login to chat.'],
+    ['private IPC details', 'An error occurred while sending your message.'],
+  ])('retains the draft and reports a safe status after %s', async (code, text) => {
+    kickSend.mockResolvedValueOnce({ ok: false, code });
+    const dialog = render(<ReplyThread />);
+    await act(async () => receiveThread(thread('session-a')));
+    await typeDraft(dialog.container, 'keep this reply');
+    await pressEnter(dialog.container);
+
+    expect(dialog.getByRole('status').textContent).toBe(text);
+    expect(composerOf(dialog.container).textContent).toBe('keep this reply');
+    expect(kickSend).toHaveBeenCalledTimes(1);
+    expect(sendReplyMock).not.toHaveBeenCalled();
   });
 });

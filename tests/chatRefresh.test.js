@@ -104,7 +104,7 @@ it("separates late, skipped and mounted rows across samples without counting his
   vi.useFakeTimers();
   const store = room();
   const meter = createChatMeter();
-  const stop = meter.watch(store, KICK, TWITCH, new Set([9]));
+  const stop = meter.watch(store, KICK, TWITCH, new Set(["9"]));
   append(store, KICK, 1, { is_old: true });
   append(store, KICK, 2, { sender: { id: 9 } });
   append(store, KICK, 3, { isOptimistic: true });

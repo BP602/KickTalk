@@ -21,6 +21,7 @@ const ReplyMessage = ({
   username,
   settings,
   type,
+  menuFeedback,
 }) => {
   const chatStoreMessageThread = useChatStore(
     useShallow((state) =>
@@ -70,6 +71,7 @@ const ReplyMessage = ({
         settings={settings}
         username={username}
         type={type}
+        menuFeedback={menuFeedback}
       />
     </div>
   );

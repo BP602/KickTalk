@@ -1,12 +1,16 @@
 import "@assets/styles/components/Chat/PairedChat.scss";
+import { useEffect, useState } from "react";
 import { IconButton } from "@carbon/react";
-import { MagnifyingGlassIcon, XIcon } from "@phosphor-icons/react";
+import { viewersLabel } from "../../utils/viewersLabel";
+import { MagnifyingGlassIcon, PushPinIcon, Sword, XIcon } from "@phosphor-icons/react";
 import useChatStore from "../../providers/ChatProvider";
 import ChattersButton from "./ChattersButton";
 import PlatformLogo, { PLATFORM_NAMES, channelUrl } from "./PlatformLogo";
 import StreamTitle from "./StreamTitle";
 import { useStreamlink } from "./hooks/useStreamlink";
 import { useTwitchEventCards } from "./hooks/useTwitchEventCards";
+import { useTwitchPin } from "./hooks/useTwitchPin";
+import TwitchPin from "./TwitchPin";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../Shared/ContextMenu";
 
 const STATUS_LABELS = {
@@ -65,8 +69,10 @@ export const PlatformStatuses = ({ kickRoomId, kickChannel, twitchRoomId, twitch
   </div>
 );
 
+const modViewUrl = (login) => `https://www.twitch.tv/moderator/${encodeURIComponent(login)}`;
+
 // A Twitch-only room's header, laid out like the Kick header (StreamerInfo): name and connection, title, actions.
-const TwitchHeader = ({ twitchRoom, settings, onSearch, onRefreshEmotes, showCloseButton, closeLabel = "Close split pane", onClose }) => {
+const TwitchHeader = ({ twitchRoom, settings, updateSettings, onSearch, onRefreshEmotes, showCloseButton, closeLabel = "Close split pane", onClose }) => {
   const { buttons, cards } = useTwitchEventCards(twitchRoom, settings);
   const name = twitchRoom.displayName || twitchRoom.username;
   const live = twitchRoom.live !== false;
@@ -74,7 +80,21 @@ const TwitchHeader = ({ twitchRoom, settings, onSearch, onRefreshEmotes, showClo
   const url = channelUrl("twitch", login);
   // Open Stream only while the channel is known to be live.
   const streamLive = Boolean(twitchRoom.live);
+  const [showCard, setShowCard] = useState(false);
+  const viewers = streamLive && Number.isFinite(twitchRoom.viewers) ? twitchRoom.viewers : null;
   const streamlink = useStreamlink();
+  const canModerate = useChatStore((state) => state.canModerateTwitch?.(twitchRoom.id) === true);
+  const pin = useTwitchPin(twitchRoom.id);
+  const pinId = pin?.messageId;
+  const [showPin, setShowPin] = useState(true);
+  // A new pin shows even if the previous one was hidden.
+  useEffect(() => {
+    if (pinId) setShowPin(true);
+  }, [pinId]);
+
+  const handleToggleModMode = () => {
+    updateSettings?.("moderation", { ...settings?.moderation, quickModTools: !settings?.moderation?.quickModTools });
+  };
 
   return (
     <ContextMenu>
@@ -86,12 +106,49 @@ const TwitchHeader = ({ twitchRoom, settings, onSearch, onRefreshEmotes, showClo
             </a>
             <PlatformStatuses twitchRoomId={twitchRoom.id} twitchChannel={login} />
           </div>
-          <div className="chatStreamerLiveStatus">
+          <div
+            className="chatStreamerLiveStatus"
+            onMouseOver={() => setShowCard(true)}
+            onMouseLeave={() => setShowCard(false)}>
             {live && twitchRoom.title && <StreamTitle title={twitchRoom.title} />}
+            {showCard && viewers !== null && (
+              <div className="chatStreamerCard">
+                <div className="chatStreamerCardContent">
+                  <div className="chatStreamerCardBody">
+                    {twitchRoom.title && <span className="chatStreamerCardTitle">{twitchRoom.title}</span>}
+                    <p>Live with {viewersLabel(viewers)}</p>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
           <div className="chatStreamerInfoActions">
+            {canModerate && (
+              <IconButton
+                kind="ghost"
+                size="sm"
+                label="Moderator"
+                align="bottom-end"
+                className="chatStreamerInfoModeratorBtn"
+                isSelected={Boolean(settings?.moderation?.quickModTools)}
+                onClick={handleToggleModMode}>
+                <Sword size={20} aria-hidden="true" />
+              </IconButton>
+            )}
             <ChattersButton twitchRoom={twitchRoom} />
             {buttons}
+            {pin && (
+              <IconButton
+                kind="ghost"
+                size="sm"
+                label="Pin Message"
+                align="bottom-end"
+                className="pinnedMessageBtn chatMinorIconBtn"
+                aria-pressed={showPin}
+                onClick={() => setShowPin(!showPin)}>
+                <PushPinIcon weight={showPin ? "fill" : "regular"} size={14} aria-hidden="true" />
+              </IconButton>
+            )}
             <IconButton
               kind="ghost"
               size="sm"
@@ -122,9 +179,17 @@ const TwitchHeader = ({ twitchRoom, settings, onSearch, onRefreshEmotes, showClo
         {streamLive && streamlink.enabled && (
           <ContextMenuItem onSelect={() => streamlink.launch("twitch", login)}>Open Stream in Streamlink</ContextMenuItem>
         )}
+        {canModerate && (
+          <ContextMenuItem onSelect={() => window.open(modViewUrl(login), "_blank")}>Open Mod View in Browser</ContextMenuItem>
+        )}
         {showCloseButton && <ContextMenuItem onSelect={onClose}>Close Pane</ContextMenuItem>}
       </ContextMenuContent>
-      {cards && <div className="chatOverlays">{cards}</div>}
+      {(cards || pin) && (
+        <div className="chatOverlays">
+          {cards}
+          {pin && <TwitchPin key={pin.messageId} roomId={twitchRoom.id} pin={pin} open={showPin} />}
+        </div>
+      )}
     </ContextMenu>
   );
 };

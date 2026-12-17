@@ -1,5 +1,5 @@
 import { createTwitchAuth } from "./auth.js";
-import { createHelix } from "./helix.js";
+import { createHelix, validModerationAction } from "./helix.js";
 import { createEventSub } from "./eventSub.js";
 import { createRecentMessages, MAX_HISTORY_LIMIT } from "./recentMessages.js";
 import { ROOM_LIMITS } from "../../../../utils/constants.js";
@@ -20,6 +20,13 @@ export const TWITCH_CHANNELS = Object.freeze({
   retry: "twitch:retry",
   chatSettings: "twitch:chatSettings",
   elevated: "twitch:elevated",
+  // "Moderation actions": the opt-in, the channels the account moderates (read and pushed), the actions themselves,
+  // and the room's pinned message, which Twitch shows only to moderators.
+  moderation: "twitch:moderation",
+  moderated: "twitch:moderated",
+  moderatedChanged: "twitch:moderatedChanged",
+  moderate: "twitch:moderate",
+  pinned: "twitch:pinned",
   history: "twitch:history",
   // Muted users of the signed-in account. The chat window hides their messages, so it publishes the list and carries
   // out unmute requests; Settings reads the list and asks. See `setMuted`.
@@ -145,6 +152,11 @@ export function registerTwitchIpc({
   // Streamer and moderator events: the user's opt-in, and the channels the account moderates while it is on.
   let elevated = false;
   let moderated = new Set();
+  // The user's opt-in to moderation actions. Like the elevated opt-in it needs the moderated channels, to know where
+  // the account can moderate.
+  let moderation = false;
+  // The channels last read from Twitch for the account, shown to the chat window; a failed refresh keeps the last list.
+  let moderatedSnapshot = { accountId: null, ids: [] };
   let moderatedTimer = null;
   // Bumped whenever pending moderated-channel results stop being valid: account swap, opt-out, dispose.
   let moderatedRun = 0;
@@ -177,7 +189,7 @@ export function registerTwitchIpc({
   let auth = null;
   let helix = null;
 
-  // Twitch mutes are in memory in the chat window, which is also what filters chat; main only relays them. `muted` is
+  // The chat window stores mutes and filters chat; main only relays them. `muted` is
   // the list that window last published for the account it belonged to, shown to Settings only while that account is
   // still signed in. `mutedRevision` never goes back, so Settings can drop a reply that a newer list has overtaken.
   let muted = { accountId: null, users: [] };
@@ -236,30 +248,43 @@ export function registerTwitchIpc({
 
   const applyAccess = () => eventSub?.setAccess({ accountId: activeAccount, elevated, moderated });
 
+  const wantsModerated = () => elevated || moderation;
+
+  const setModeratedSnapshot = (accountId, ids) => {
+    const { accountId: before, ids: known } = moderatedSnapshot;
+    if (before === accountId && known.length === ids.length && known.every((id, index) => id === ids[index])) return;
+    moderatedSnapshot = { accountId, ids };
+    deliver(getMainContents(), "main", TWITCH_CHANNELS.moderatedChanged, moderatedSnapshot);
+  };
+
   const resetModerated = () => {
     moderatedRun += 1;
     moderated = new Set();
+    setModeratedSnapshot(null, []);
     clearInterval(moderatedTimer);
     moderatedTimer = null;
   };
 
   const refreshModerated = async () => {
-    if (disposed || !elevated || !activeAccount) return;
+    if (disposed || !wantsModerated() || !activeAccount) return;
     const run = ++moderatedRun;
     let ids;
+    let read = false;
     try {
       ids = new Set(await helix.moderatedChannels());
+      read = true;
     } catch {
       // Without the list the account is treated as moderating nowhere; the next interval asks again.
       ids = new Set();
     }
     if (run !== moderatedRun) return;
     moderated = ids;
+    if (read) setModeratedSnapshot(activeAccount, [...ids].sort());
     applyAccess();
   };
 
   const syncModerated = (refreshNow) => {
-    if (disposed || !elevated || !activeAccount) return;
+    if (disposed || !wantsModerated() || !activeAccount) return;
     if (!moderatedTimer) {
       moderatedTimer = setInterval(refreshModerated, MODERATED_REFRESH_MS);
       moderatedTimer.unref?.();
@@ -289,9 +314,12 @@ export function registerTwitchIpc({
     streamPolling = true;
     const mine = generation;
     try {
-      const streams = await helix.streams(rooms.slice());
+      const requested = rooms.slice();
+      const streams = await helix.streams(requested);
       if (mine !== generation || disposed) return;
-      for (const broadcasterId of rooms) {
+      // A room opened while the request was out was not asked about, so it is not offline; a closed one is gone.
+      for (const broadcasterId of requested) {
+        if (!rooms.includes(broadcasterId)) continue;
         const stream = streams.get(broadcasterId);
         const next = stream
           ? { live: true, title: stream.title, viewers: stream.viewers, streamId: stream.id, startedAt: stream.startedAt }
@@ -349,13 +377,14 @@ export function registerTwitchIpc({
     if (disposed) return;
     sendStatus(snapshot);
     const accountId = snapshot?.account?.id ?? null;
-    const wasElevated = elevated;
+    const wasWanted = wantsModerated();
     elevated = accountId !== null && snapshot?.elevated === true;
+    moderation = accountId !== null && snapshot?.moderation === true;
     const changed = accountId !== activeAccount;
-    if (!elevated) resetModerated();
+    if (!wantsModerated()) resetModerated();
     if (changed) swapAccount(accountId);
     else applyAccess();
-    syncModerated(changed || !wasElevated);
+    syncModerated(changed || !wasWanted);
   };
 
   auth = makeAuth({ ...authOptions, onChange: onStatus });
@@ -363,6 +392,7 @@ export function registerTwitchIpc({
   const initial = auth.status();
   activeAccount = initial.account?.id ?? null;
   elevated = activeAccount !== null && initial.elevated === true;
+  moderation = activeAccount !== null && initial.moderation === true;
   syncModerated(true);
 
   const guard =
@@ -386,13 +416,70 @@ export function registerTwitchIpc({
   handle(TWITCH_CHANNELS.login, "main+settings", authAction("login"));
   handle(TWITCH_CHANNELS.cancel, "main+settings", authAction("cancel"));
   handle(TWITCH_CHANNELS.logout, "main+settings", authAction("logout"));
-  handle(TWITCH_CHANNELS.elevated, "main+settings", async (enabled) => {
+  const optIn = (method) => async (enabled) => {
     if (typeof enabled !== "boolean") throw invalid();
     try {
-      const snapshot = await auth.setElevated(enabled);
+      const snapshot = await auth[method](enabled);
       return isPlainObject(snapshot) ? snapshot : auth.status();
     } catch {
       return auth.status();
+    }
+  };
+  handle(TWITCH_CHANNELS.elevated, "main+settings", optIn("setElevated"));
+  handle(TWITCH_CHANNELS.moderation, "main+settings", optIn("setModeration"));
+
+  handle(TWITCH_CHANNELS.moderated, "main", () => moderatedSnapshot);
+
+  // Why the signed-in account may not moderate `broadcasterId` as `accountId` from here, or null when it may try.
+  // Twitch decides whether the account moderates the room; main only checks the opt-in, the account and that the
+  // room is open.
+  const moderationRefusal = (accountId, broadcasterId) => {
+    const status = auth.status();
+    if (!status.account) return "unauthenticated";
+    if (status.account.id !== accountId) return "account_changed";
+    if (status.moderation !== true) return "moderation_off";
+    if (!rooms.includes(broadcasterId)) return "room_closed";
+    return null;
+  };
+
+  // Delete, pin or unpin a message, or time out, ban or unban a user, in an open room as the signed-in account. The
+  // chat window and the Twitch user card (through the chat window) both end up here.
+  handle(TWITCH_CHANNELS.moderate, "main", async (payload) => {
+    if (
+      !isPlainObject(payload) ||
+      !hasOnly(payload, ["accountId", "broadcasterId", "action", "userId", "messageId", "duration", "reason"])
+    )
+      throw invalid();
+    const { accountId, broadcasterId, action, userId, messageId, duration, reason } = payload;
+    requireId(accountId);
+    requireId(broadcasterId);
+    if (userId !== undefined) requireId(userId);
+    if (!validModerationAction({ action, accountId, userId, messageId, duration, reason })) throw invalid();
+
+    const refusal = moderationRefusal(accountId, broadcasterId);
+    if (refusal) return { ok: false, reason: refusal };
+    try {
+      const result = await helix.moderate({ action, broadcasterId, accountId, userId, messageId, duration, reason });
+      return result?.ok === true ? { ok: true } : { ok: false, reason: errorCode({ code: result?.reason }) };
+    } catch {
+      return { ok: false, reason: "uncertain" };
+    }
+  });
+
+  // The message pinned in an open room, read as the signed-in moderator: `{ ok: true, pin }`, where `pin` is null
+  // when none is pinned, or `{ ok: false, reason }`.
+  handle(TWITCH_CHANNELS.pinned, "main", async (payload) => {
+    if (!isPlainObject(payload) || !hasOnly(payload, ["accountId", "broadcasterId"])) throw invalid();
+    const { accountId, broadcasterId } = payload;
+    requireId(accountId);
+    requireId(broadcasterId);
+
+    const refusal = moderationRefusal(accountId, broadcasterId);
+    if (refusal) return { ok: false, reason: refusal };
+    try {
+      return { ok: true, pin: await helix.pinned({ broadcasterId, accountId }) };
+    } catch (error) {
+      return { ok: false, reason: error?.code === "forbidden" ? "not_moderator" : errorCode(error) };
     }
   });
 
@@ -471,10 +558,13 @@ export function registerTwitchIpc({
       seen.add(id);
       next.push(id);
     }
+    const added = next.filter((id) => !rooms.includes(id));
     rooms = next;
     if (eventSub) eventSub.setRooms(rooms);
     else ensureEventSub();
     syncStreamPoll();
+    // A new room may be one the account was made a moderator of since the last read.
+    if (moderation && added.some((id) => id !== activeAccount && !moderated.has(id))) void refreshModerated();
     return true;
   });
 
@@ -502,7 +592,7 @@ export function registerTwitchIpc({
     requireId(accountId);
     requireId(userId);
     if (accountId !== currentAccount()) return { ok: false, reason: "account_changed" };
-    // Not on the list: already unmuted, or the chat window reloaded and lost its mutes.
+    // Not on the relayed list: already unmuted, or the chat window has not published its list yet.
     if (muted.accountId !== accountId || !muted.users.some((user) => user.id === userId)) return { ok: true };
     return requestUnmute(accountId, userId);
   });
@@ -550,7 +640,7 @@ export function registerTwitchIpc({
     },
     // The main renderer is gone or reloading: it re-sends its rooms on boot, so nothing stays subscribed meanwhile.
     releaseRooms: () => {
-      // Its mutes go with it.
+      // Drop the relayed snapshot. A new renderer publishes the restored list.
       setMuted(null, [], "unavailable");
       if (!rooms.length) return;
       rooms = [];

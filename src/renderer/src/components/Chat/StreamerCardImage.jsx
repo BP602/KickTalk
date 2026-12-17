@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { reportAssetFailure } from "../../telemetry/assetFailure";
+import { useNetworkEpoch } from "../../utils/networkRecovery";
 
 // Sources are listed best first (live thumbnail, then channel banner). Every source that has not failed
 // loads in the background, and the best one that has finished loading is shown. Until any has loaded the
@@ -8,9 +9,18 @@ import { reportAssetFailure } from "../../telemetry/assetFailure";
 // instead of a broken-image icon.
 const StreamerCardImage = ({ sources, alt, chatroomId }) => {
   const [thumbnail, banner] = sources;
+  const epoch = useNetworkEpoch();
   const [status, setStatus] = useState(() => new Map());
   // Image events can arrive before React commits the previous update.
   const observedStatus = useRef(status);
+  // Back online: forget failures (loaded sources stay) so failed sources are requested again.
+  const seenEpoch = useRef(epoch);
+  if (seenEpoch.current !== epoch) {
+    seenEpoch.current = epoch;
+    const kept = new Map([...observedStatus.current].filter(([, value]) => value !== "failed"));
+    observedStatus.current = kept;
+    if (kept.size !== status.size) setStatus(kept);
+  }
   const mark = (image, src, value) => {
     const current = observedStatus.current;
     if (current.has(src)) return;

@@ -1,14 +1,15 @@
 import useChatStore from "../providers/ChatProvider";
 import useCosmeticsStore from "../providers/CosmeticsProvider";
-import { isTwitchId } from "../providers/twitchMessages";
+import { isTwitchId, twitchId } from "../providers/twitchMessages";
 import { isChatEventVisible } from "./ChatUtils";
 import { twitchCardRows } from "./twitchCardRows";
 
 // The Twitch user card: a native user window that lists what this app already holds in memory for one Twitch
 // sender in one room. The main window opens it, keeps it current while it shows the same rows, and ends it when its
-// account or room goes away. Nothing is fetched, stored or sent anywhere but that window.
+// account or room goes away. A mute from the card changes only the opener's in-memory Twitch chat filter.
 
 const sameRows = (a, b) => a.length === b.length && a.every((row, index) => row === b[index]);
+const isMuted = (users, id) => users.some((user) => twitchId(user.id) === id);
 
 let active = null;
 
@@ -16,6 +17,8 @@ const stop = (session) => {
   if (active === session) active = null;
   session.off();
   session.offClosed();
+  session.offMute();
+  session.offModerate();
 };
 
 /**
@@ -45,6 +48,8 @@ export function openTwitchUserCard({ message, room, badges, settings, point }) {
     status: state.twitchStatus,
     chatrooms: state.chatrooms,
     messages: state.messages[roomId],
+    users: state.twitchMutedUsers,
+    muted: isMuted(state.twitchMutedUsers, sender.id),
     rows,
   };
   active = session;
@@ -65,16 +70,47 @@ export function openTwitchUserCard({ message, room, badges, settings, point }) {
         return;
       }
     }
+    let logs;
     const messages = next.messages[roomId];
-    if (messages === session.messages) return;
-    session.messages = messages;
-    const latest = twitchCardRows(messages, roomId, sender.id, showRemovals);
-    if (sameRows(latest, session.rows)) return;
-    session.rows = latest;
-    userDialog.update(session.id, latest);
+    if (messages !== session.messages) {
+      session.messages = messages;
+      const latest = twitchCardRows(messages, roomId, sender.id, showRemovals);
+      if (!sameRows(latest, session.rows)) session.rows = logs = latest;
+    }
+    if (next.twitchMutedUsers !== session.users) {
+      session.users = next.twitchMutedUsers;
+      const muted = isMuted(session.users, sender.id);
+      if (muted !== session.muted) {
+        session.muted = muted;
+        userDialog.update(session.id, logs, muted);
+        return;
+      }
+    }
+    if (logs) userDialog.update(session.id, logs);
   });
   session.offClosed = userDialog.onClosed((closedId) => {
     if (closedId === session.id) stop(session);
+  });
+  session.offMute = userDialog.onTwitchMuteRequest(({ sessionId, requestId, muted }) => {
+    if (active !== session || sessionId !== session.id) return;
+    const current = useChatStore.getState();
+    const matches = String(current.twitchStatus?.account?.id ?? "") === session.accountId &&
+      sender.id !== twitchId(session.accountId);
+    const ok = matches && (muted
+      ? current.muteTwitchUser(sender.id, sender.username)
+      : current.unmuteTwitchUser(sender.id));
+    userDialog.twitchMuteResult(sessionId, requestId, ok);
+  });
+
+  session.offModerate = userDialog.onTwitchModerateRequest(async ({ sessionId, requestId, action, duration, reason }) => {
+    if (active !== session || sessionId !== session.id) return;
+    const current = useChatStore.getState();
+    const matches = String(current.twitchStatus?.account?.id ?? "") === session.accountId &&
+      sender.id !== twitchId(session.accountId);
+    const result = matches
+      ? await current.twitchModerate({ roomId, action, userId: sender.id, duration, reason })
+      : { ok: false, reason: "account_changed" };
+    userDialog.twitchModerateResult(sessionId, requestId, result);
   });
 
   const failed = () => {
@@ -100,10 +136,39 @@ export function openTwitchUserCard({ message, room, badges, settings, point }) {
       userStyle: useCosmeticsStore.getState().getPlatformUserStyle(sender.id),
       emoteSets: [...(state.twitchStvEmotes?.[roomId] ?? []), ...personal],
       logs: rows,
+      muted: session.muted,
+      canModerate: state.canModerateTwitch(roomId),
       cords: point,
     }),
   ).then((opened) => {
     if (opened === false) failed();
   }, failed);
   return true;
+}
+
+// Where the Chatters window's cards open, as for its Kick entries.
+const CHATTERS_CARD_POINT = [0, 300];
+
+/**
+ * Opens the card for a sender listed in the Chatters window, from the latest row that sender has in the room's
+ * retained messages. Returns false when the room, the account or any such row is gone.
+ */
+export function openTwitchChatterCard({ roomId, senderId, settings }) {
+  const state = useChatStore.getState();
+  const room = state.chatrooms.find((chatroom) => chatroom.id === roomId);
+  const rows = state.messages[roomId];
+  if (!room || !Array.isArray(rows)) return false;
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const message = rows[index];
+    if (message?.platform !== "twitch" || (message.type !== "message" && message.type !== "reply") ||
+        (message.state && message.state !== "sent") || message.sender?.id !== senderId) continue;
+    return openTwitchUserCard({
+      message,
+      room,
+      badges: state.twitchBadges?.[roomId],
+      settings,
+      point: CHATTERS_CARD_POINT,
+    });
+  }
+  return false;
 }

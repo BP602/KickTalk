@@ -2,6 +2,8 @@
 // Only the channel login is sent; no Twitch credentials. Lines come back as raw IRC and are converted to the
 // EventSub notification shape the renderer already normalizes, keeping only lines for the requested room.
 
+import { twitchGifUrl } from "../../../../utils/twitchChatGif.js";
+
 const RECENT_MESSAGES_URL = "https://recent-messages.robotty.de/api/v2/recent-messages";
 const USER_AGENT = "KickTalk (+https://github.com/BP602/KickTalk)";
 export const MAX_HISTORY_LIMIT = 100;
@@ -122,9 +124,9 @@ function textFragments(text) {
   return fragments;
 }
 
-// Emote ranges are inclusive Unicode code point offsets into the message text.
-function buildFragments(text, emotes) {
-  const ranges = [];
+// Ranges are inclusive Unicode code point offsets into the message text.
+function buildFragments(text, emotes, gifs) {
+  let ranges = [];
   for (const entry of (emotes || "").split("/")) {
     const colon = entry.indexOf(":");
     if (colon <= 0) continue;
@@ -135,24 +137,51 @@ function buildFragments(text, emotes) {
       if (match) ranges.push({ id, start: Number(match[1]), end: Number(match[2]) });
     }
   }
-  if (!ranges.length) return textFragments(text);
+  if (!ranges.length && !gifs) return textFragments(text);
   ranges.sort((a, b) => a.start - b.start);
   const points = Array.from(text);
   let cursor = 0;
   for (const { start, end } of ranges) {
-    if (start < cursor || end < start || end >= points.length) return textFragments(text);
+    if (start < cursor || end < start || end >= points.length) {
+      ranges = [];
+      break;
+    }
     cursor = end + 1;
   }
+  if (gifs) addGifRanges(ranges, gifs, points.length);
+  if (!ranges.length) return textFragments(text);
   const fragments = [];
   cursor = 0;
-  for (const { id, start, end } of ranges) {
+  for (const { id, url, start, end } of ranges) {
     if (start > cursor) fragments.push(...textFragments(points.slice(cursor, start).join("")));
     const name = points.slice(start, end + 1).join("");
-    fragments.push({ type: "emote", text: name, emote: { id, emote_set_id: "", owner_id: "", format: ["static"] } });
+    fragments.push(
+      url
+        ? { type: "gif", text: name, gif: { id, url } }
+        : { type: "emote", text: name, emote: { id, emote_set_id: "", owner_id: "", format: ["static"] } },
+    );
     cursor = end + 1;
   }
   if (cursor < points.length) fragments.push(...textFragments(points.slice(cursor).join("")));
   return fragments;
+}
+
+// Native `gifs` tag: comma-separated `start-end|id|url`. Each entry is judged alone, so a bad, untrusted or
+// overlapping one stays caption text without disturbing valid neighbouring emotes or gifs.
+function addGifRanges(ranges, gifs, length) {
+  const before = ranges.length;
+  for (const entry of gifs.split(",")) {
+    const [span, id, rawUrl, extra] = entry.split("|");
+    const match = /^(\d+)-(\d+)$/.exec(span);
+    if (!match || extra !== undefined || !EMOTE_ID.test(id ?? "")) continue;
+    const start = Number(match[1]);
+    const end = Number(match[2]);
+    if (end < start || end >= length) continue;
+    if (ranges.some((range) => start <= range.end && end >= range.start)) continue;
+    const url = twitchGifUrl(rawUrl);
+    if (url) ranges.push({ id, url, start, end });
+  }
+  if (ranges.length > before) ranges.sort((a, b) => a.start - b.start);
 }
 
 function replyFrom(tags) {
@@ -194,7 +223,7 @@ export function toNotification(line, broadcasterId) {
     chatter_user_name: tags.get("display-name") || login,
     color: tag(tags, "color", COLOR) ?? "",
     badges: parseBadges(tags),
-    message: { text, fragments: text ? buildFragments(text, tags.get("emotes")) : [] },
+    message: { text, fragments: text ? buildFragments(text, tags.get("emotes"), tags.get("gifs")) : [] },
   };
   const sourceRoom = tag(tags, "source-room-id", USER_ID);
   const sourceId = tag(tags, "source-id", MESSAGE_ID);

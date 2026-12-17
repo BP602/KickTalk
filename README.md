@@ -39,6 +39,10 @@ In **Settings → Performance**, drag **Chat FPS limit** from 15 to 360 FPS (def
 
 **Kick chatroom limit** and **Twitch chatroom limit**, also in **Settings → Performance**, cap how many chatrooms you can open on each platform (default 20 each; up to 50 Kick and 60 Twitch). A combined Kick and Twitch tab uses one of each. More Kick chatrooms mean more requests to Kick at startup and reconnect, and Kick may temporarily refuse them so that some chatrooms don't load. Twitch connects at most 20 channels every 10 seconds and opens extra connections as needed. Lowering a limit doesn't close open chatrooms; it only blocks adding more.
 
+At startup, KickTalk subscribes to all saved Kick rooms right away. It loads history and emotes for the rooms on screen first, including split panes. Background rooms can still receive new messages and mentions while their history loads.
+
+After Kick chat reconnects, KickTalk checks recent history for messages it missed. If it can’t verify that the history covers the outage, it marks the gap in chat. Long outages can exceed the history Kick provides.
+
 Kick and Twitch chat clears affect only the platform that sent them, even in a combined tab. Live 7TV emote-set, paint and badge updates apply to both platforms. When the two halves of a combined tab share an emote set, the change appears once in that tab.
 
 Twitch chat shows subscriptions, gifts, raids, announcements, cheers, visible channel-points rewards, chat modes and your own messages held by AutoMod. KickTalk checks Twitch live status once a minute while you're signed in, so stream start and end rows can appear up to a minute late.
@@ -289,7 +293,7 @@ Main and renderer telemetry share resource attribute `app.session.id`, a random 
 | `app.window.load`, `.loaded`, `.load_failed`, `.renderer_gone` | Main-window load completion/failure and renderer exit reason/code, with suspend/resume context; no page URL |
 | `app.window.unresponsive`, `.responsive`, `.visibility` | Renderer hang/recovery duration and show/hide/minimize/restore transitions |
 | `app.process.gone` | GPU/network/audio/other child-process role and fixed exit reason/code |
-| `app.runtime.failure` | Main fatal exceptions/rejections, main-page uncaught errors/rejections, React error boundaries, preload initialization/readiness/settings failures and renderer telemetry-import failures; fixed `runtime.source` and error class |
+| `app.runtime.failure` | Main fatal exceptions/rejections, main-page uncaught errors/rejections, React error boundaries, preload initialization/readiness/settings failures and renderer telemetry-import failures; fixed `runtime.source` and error class. Under `npm run dev`, renderer failures after a Vite hot update also carry `dev.hmr.updates` and `dev.hmr.ms_since_update` |
 | `app.auth.validation` | Anonymous/incomplete/valid/missing-identity/denied/unavailable validation results, actual HTTP status when available, previous outcome and `auth.recovered` on a later valid result |
 | `transport.recovery` | One shared 7TV retry schedule/recovery/stop event, actual delay/attempt count and fixed stop reason |
 | `seventv.route_anomaly` | An emote-set update has no identifier or matches no open room. Reports the set-kind category and routing outcome, without the set ID or payload. |
@@ -310,9 +314,9 @@ Kick reconnect episodes/attempts/terminal failures already use `kick.realtime.*`
 
 To investigate mismatched 7TV emotes, query `{ name = "seventv.route_anomaly" }`. `route.action` describes dispatch, not whether an emote was applied: an update without a room match is currently dispatched as personal, while multiple matches use the first room. Healthy personal and single-room updates add no spans. At most one anomaly per result and kind is sent per minute, with ten total per app launch.
 
-For an unexplained blank or frozen main window, query `{ name = "app.runtime.failure" }`, `{ name = "app.process.gone" }` or `{ name = "app.window.unresponsive" }`, then filter the surrounding time range by `resource.app.session.id`. Look for a native process exit, hang, connectivity/power transition, authentication outcome or room-load stage failure before the visible symptom. This coverage targets operational boundaries, not arbitrary console strings or click analytics.
+For an unexplained blank or frozen main window, query `{ name = "app.runtime.failure" }`, `{ name = "app.process.gone" }` or `{ name = "app.window.unresponsive" }`, then filter the surrounding time range by `resource.app.session.id`. In dev sessions, a failure with a small `dev.hmr.ms_since_update` (for example `{ name = "app.runtime.failure" && span.dev.hmr.ms_since_update < 10000 }`) is most likely a hot-reload artifact; one without `dev.hmr.*` happened before any hot update. Look for a native process exit, hang, connectivity/power transition, authentication outcome or room-load stage failure before the visible symptom. This coverage targets operational boundaries, not arbitrary console strings or click analytics.
 
-Failed optional room-load stages retry after 5 s, 15 s, 45 s, 2 min and 5 min. Removal/replacement, re-initialization and shutdown cancel pending retries. This does not backfill messages missed during a realtime disconnect. Successful responses without a history body retain their existing behavior but are distinguishable in traces. These diagnostics cannot reconstruct events from a build that did not emit them, and a receiver/network outage can still lose exports.
+Failed optional room-load stages retry after 5 s, 15 s, 45 s, 2 min and 5 min. Removal/replacement, re-initialization and shutdown cancel pending retries. These retries are separate from the history check after a realtime disconnect. Successful responses without a history body are distinguishable in traces. These diagnostics cannot reconstruct events from a build that did not emit them, and a receiver/network outage can still lose exports.
 
 
 #### OpenTelemetry package set
@@ -525,13 +529,15 @@ Before an independent release is advertised as ready, record remaining private-e
 
 Failed regular messages and replies keep their content and show a reason on the affected row: slow mode, rate limiting, login required, another recognized chat restriction, or a safe fallback. The preload sends only allowlisted error codes and a validated HTTP status when known across the isolation boundary; raw request objects, headers and credentials are not used as failure text.
 
-If delivery is still unconfirmed after 30 seconds, the row warns that the message may have been sent. Check chat before choosing **Retry**; retries are manual and can duplicate an unconfirmed delivery. **Copy** preserves the original content. Retrying creates a new pending row without the old reason; confirmation clears it. Existing automatic echo matching after a row has timed out is unchanged, so the uncertainty warning can remain even if a late message appears.
+If a Kick request times out or delivery is still unconfirmed after 30 seconds, check chat first. The message may already be visible. **Retry** asks you to choose **Send again** or **Cancel**. If Kick rejected the message, **Retry** sends it again immediately. **Copy** keeps the original text available without resending. KickTalk never retries automatically.
 
 With telemetry enabled, `chat.input.send_message` explicitly parents `chat.send` / `chat.reply`, which parent their API spans. `message.operation_id` identifies the action across these spans; `message.temp_id` identifies its optimistic row. Local authentication failure has an operation ID but no optimistic row, API span or invented HTTP response. Fixed failure reasons, `error.type` and validated `http.response.status_code` reach the composer span. Manual retry starts a separate provider operation with new identifiers.
 
 Confirmation produces `chat.send.confirmed` / `chat.reply.confirmed`; a 30-second unconfirmed row produces `chat.send.confirmation_timeout` / `chat.reply.confirmation_timeout` with `error.type=SEND_TIMEOUT` and `message.delivery=unconfirmed`. In the main window these are children of the original operation, even when its API request already ended. A late echo or an explicit confirmation can still confirm a timed-out row. Duplicate server publications do not consume another identical pending row. These spans exclude message bodies and credentials.
 
-Confirmation-timeout spans distinguish the main chat window from the detached reply thread (`app.window.page`). They show whether the send API had accepted the request or was still pending (`send.api_outcome`), the room's realtime state in that window (`realtime.room_state`, `none` when unobserved), and the time since its store last applied a chat message (`chat_pipeline.ms_since_apply`, omitted when unobserved). Ignored duplicate rows don't reset that age. The detached reply thread has no renderer tracer: main records a standalone timeout span with the app session and public room ID, without implying any local realtime observations. API acceptance is not confirmation.
+The detached Kick reply thread shows confirmation when the main chat window receives the reply back from Kick. API acceptance alone does not confirm delivery.
+
+Confirmation-timeout spans identify where you composed the message (`app.window.page`). They show whether the send API accepted the request or was still pending (`send.api_outcome`), the room's realtime state in the main window (`realtime.room_state`, `none` when unobserved), and the time since its store last applied a chat message (`chat_pipeline.ms_since_apply`, omitted when unobserved). Ignored duplicate rows don't reset that age.
 
 The provider owns `kicktalk_message_send_outcomes_total` and `kicktalk_message_send_transition_duration_seconds`. Each action records each applicable transition once:
 
@@ -585,8 +591,9 @@ Kick and Twitch sign-ins are independent. You can use Kick without signing in to
 - **Joining an open tab:** when you add only one channel and exactly one verified 7TV-linked counterpart is already open in its own, unpaired tab, the new channel joins that tab. Existing pairs stay as they are. If you clear a suggested counterpart, the channel opens in its own tab.
 - **Connection status:** the header shows muted Kick and Twitch logos. Hover or keyboard-focus a logo to reveal its platform color and connection details. A dot flags a connection that isn't ready or may have missed messages. Click a failed or dropped connection to retry it.
 - **Chatters:** the combined chat header adds the available Kick and Twitch viewer counts; it doesn't deduplicate people watching on both platforms. Open Chatters for the separate counts and searchable chatter lists. Twitch lists people seen in the chat messages KickTalk still has, not everyone watching. Kick's 7TV viewer list is unchanged.
-- **Sending:** the muted logo at the left of the message box shows where the message goes and reveals its platform color on hover or keyboard focus. Click it or press **Ctrl+Shift+S** (**Cmd+Shift+S** on macOS) to switch between Kick and Twitch. The placeholder names the destination, for example "Message #channel on Twitch". A message is never crossposted to both. A reply goes to the platform of the message you reply to, and the destination stays locked until you send or cancel it.
+- **Sending:** the logo at the left of the message box shows the destination. If only one platform is live, an empty composer defaults to it. Once you start a draft, a stream starting or ending won’t switch platforms. Send or clear the draft to release that lock. To switch manually, click the logo or press **Ctrl+Shift+S** (**Cmd+Shift+S** on macOS). Each platform keeps its own draft. A message never goes to both. Replies stay on the original platform until you send or cancel them.
 - **Shared chat:** Twitch Shared Chat messages from another channel in the session are labeled with their source channel.
+- **Chat GIFs:** native Twitch GIFs received in chat render inline. KickTalk shows the caption instead if **Animate Emotes** is off, your system requests reduced motion, or the image is unavailable. GIF display is separate from link previews; KickTalk doesn’t send native GIFs.
 - **Emote refresh:** right-click the chat header and choose **Refresh Emotes**, or press **F5** in the pane. Each available platform gets one status line that updates in place after its native and 7TV requests finish. If you’re signed out of Twitch, a combined pane refreshes only Kick.
 - **Link previews:** **Settings → Chat → Appearance → Link Previews** applies to both platforms. **Clips and images** shows Kick clip cards and supported images; **All links** also shows webpage previews where available.
 - **Search:** use **Ctrl+F** (**Cmd+F** on macOS) or the chat header's **Search** action to search retained messages and replies by text or sender. A combined tab searches both platforms and labels each result. Search does not fetch older chat.
@@ -595,7 +602,8 @@ Kick and Twitch sign-ins are independent. You can use Kick without signing in to
 - **Mentions and highlights:** live Twitch mentions, replies to you, and configured phrases use the existing **Settings → Notifications → Mentions** controls. Messages loaded from history do not trigger alerts.
 - **Chat history (off by default):** turn on **Load Twitch chat history** in **Settings → Accounts** to show up to 100 recent messages when a Twitch chat opens, and to fill in messages missed while Twitch chat reconnects. History comes from the third-party [Recent Messages](https://recent-messages.robotty.de/) service, which receives the channel names you open but never your Twitch sign-in. History rows are never counted as mentions or unread messages. With history off, KickTalk shows only chat received while it is connected.
 - **Reconnect gaps:** one chat line follows the interruption from reconnecting through any opted-in history recovery. It says what was restored, whether history may still be incomplete, or if reconnecting or restoring failed. Repeated drops before live chat resumes or history fills the gap reuse that line.
-- **Local mutes:** muting a Twitch chatter hides their messages in KickTalk only. Use **Settings → Chat → Muted Users** to unmute them and see their future messages. Mutes are kept in memory and cleared when you sign out, switch Twitch accounts, or restart the app. No moderation action is sent to Twitch.
+- **Local mutes:** [Mute a Twitch chatter](#muted-users) to hide their messages in KickTalk without changing anything on Twitch.
+- **Rejected messages:** when Twitch rejects the text itself, choose **Edit message** instead of resending it unchanged. The editor keeps the original reply target. Change the text and press Enter to send, or choose **Cancel edit**. A different draft stays intact.
 - **Uncertain sends:** if KickTalk cannot confirm a Twitch send, the row is marked uncertain. Check chat before retrying.
 
 For development, register a **public** Twitch application with redirect URL `http://localhost:17653/twitch/callback` and set its Client ID as `MAIN_VITE_KT_TWITCH_CLIENT_ID` (see `.env.example`). The app uses no client secret. Twitch behavior against the live service has not been verified in this document.
@@ -610,7 +618,9 @@ Quick moderation controls and the Kick user card show when a ban, timeout, or un
 
 ### Muted users
 
-**Mute** on a user card mutes that account on Kick; KickTalk hides messages from muted users. **Settings → Chat → Muted Users** lists current mutes by name with an **Unmute** button. An entry is removed only after Kick accepts the unmute; otherwise it stays and the row shows an error. The list is loaded from Kick at sign-in and follows mutes made while Settings is open.
+On **Kick and Twitch**, hover over another chatter’s message and use **Mute**, or click their username and choose **Mute** on the user card. Unmute from the card if it’s still open, or from **Settings → Chat → Muted Users**.
+
+Kick mutes apply to your Kick account. Twitch mutes are saved on this device for each Twitch account and take effect again when you sign in to that account, including after a restart. They don’t affect Twitch.
 
 ### Live notifications
 
@@ -625,6 +635,14 @@ The renderer sends `{ chatroomId, streamerName, streamTitle }` over `liveNotific
 ```bash
 npm run test:live
 ```
+
+### Chat auto-scroll
+
+Hover over a message to hold the chat in place while you read it or click an action. If you select text, chat stays still until you clear the selection. Live scrolling catches up afterward unless you’ve scrolled back manually. Use **Scroll to bottom** to return to live chat.
+
+### Jump to a mention
+
+Open **Mentions** from the bell and choose **Jump to message** to see the original message in context. KickTalk briefly highlights it and pauses live scrolling. Choose **Scroll to bottom** to catch up. If the message is hidden or no longer in chat history, the jump opens the channel at the latest messages instead.
 
 ### Chat scrollbar markers
 

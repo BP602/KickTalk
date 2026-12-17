@@ -18,6 +18,17 @@ export function createTwitchBridge(ipcRenderer) {
     logout: () => call("logout"),
     // Opt in or out of streamer and moderator events; opting in may open Twitch's consent page.
     setElevated: (enabled) => call("elevated", enabled),
+    // Opt in or out of moderation actions; opting in may open Twitch's consent page.
+    setModeration: (enabled) => call("moderation", enabled),
+    // Delete, pin or unpin a message, or time out, ban or unban a user: `{ accountId, broadcasterId, action, userId?,
+    // messageId?, duration?, reason? }`, answered `{ ok }` or `{ ok: false, reason }`.
+    moderate: (payload) => call("moderate", payload),
+    // The room's pinned message for a moderator, `{ accountId, broadcasterId }`, answered `{ ok: true, pin }` (null
+    // when none is pinned) or `{ ok: false, reason }`.
+    pinned: (payload) => call("pinned", payload),
+    // The channels the account moderates, `{ accountId, ids }`, and the changes to that list.
+    moderatedChannels: () => call("moderated"),
+    onModeratedChanged: (callback) => subscribe(ipcRenderer, "twitch:moderatedChanged", callback),
     resolve: (query) => call("resolve", query),
     badges: (broadcasterId) => call("badges", broadcasterId),
     emotes: (broadcasterId) => call("emotes", broadcasterId),

@@ -28,6 +28,15 @@
 }
 
 .twitchMessageItem {
+  .twitchChatGif {
+    display: block;
+    inline-size: min(220px, 100%);
+    block-size: 124px;
+    object-fit: contain;
+    object-position: left center;
+    margin-block-start: var(--space-02);
+  }
+
   .twitchUsername {
     text-decoration: none;
     color: var(--text-primary);
@@ -111,7 +120,8 @@
     border-left: 3px solid var(--cds-support-warning, #f1c21b);
   }
 
-  &.chatMessageItem.deleted {
+  // History (old) and removed rows dim like Kick's: the same 0.25, or 0.5 when highlighted.
+  &.chatMessageItem:is(.old, .deleted) {
     .chatMessageContent,
     .twitchEventMessage,
     .twitchMessageTag,
@@ -122,6 +132,15 @@
     // Twitch body text is not wrapped per fragment. Dim the body once, including inline links and emotes.
     .chatMessageContent > :is(div, span, a, .chatroomEmoteWrapper) {
       opacity: 1;
+    }
+
+    &.highlighted {
+      .chatMessageContent,
+      .twitchEventMessage,
+      .twitchMessageTag,
+      .twitchSharedSource {
+        opacity: 0.5;
+      }
     }
   }
 
