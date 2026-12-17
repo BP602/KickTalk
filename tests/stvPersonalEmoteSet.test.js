@@ -58,3 +58,13 @@ it('applies a personal emote-set update once with one span, however many rooms a
   expect(events).toContain('processing_personal_emote_update');
   expect(events).not.toContain('personal_set_already_processed');
 });
+
+it("ignores another chatter's personal emote-set update without exporting a span", () => {
+  onStvMessage({ detail: {
+    chatroomId: null, type: 'emote_set.update', isPersonalEmoteSet: true,
+    body: { id: 'other-chatter-set', pushed: [pushed('e2', 'OtherEmote')], pulled: [], updated: [] },
+  } });
+
+  expect(useChatStore.getState().personalEmoteSets[0].emotes).toEqual([]);
+  expect(spans.getFinishedSpans().filter((span) => span.name === 'seventv.emote_set_update')).toEqual([]);
+});
