@@ -2927,6 +2927,13 @@ const useChatStore = create((set, get) => ({
   },
 
   handleEmoteSetUpdate: (chatroomIds, body, isPersonalEmoteSet) => {
+    // 7TV sends every chatter's personal-set updates to each room; only the user's own sets apply, and the rest
+    // must not create spans, which would otherwise dominate trace volume.
+    if (isPersonalEmoteSet) {
+      const personalEmoteSets = get().personalEmoteSets;
+      if (!Array.isArray(personalEmoteSets) || !personalEmoteSets.some((set) => set.setInfo?.id === body?.id)) return;
+    }
+
     const updateSpan = startSpan('seventv.emote_set_update', chatroomIds.length ? {
       'chatroom.id': chatroomIds[0], 'chatroom.count': chatroomIds.length,
     } : {});
@@ -3106,24 +3113,16 @@ const useChatStore = create((set, get) => ({
 
     const { pulled = [], pushed = [], updated = [] } = body;
 
+    // The personal set ID identifies the user's 7TV account, so it is not exported.
     updateSpan?.addEvent?.('processing_personal_emote_update', {
       'emotes.pulled.count': pulled.length,
       'emotes.pushed.count': pushed.length,
       'emotes.updated.count': updated.length,
-      'set.id': body.id
     });
 
-    const personalEmoteSetsRaw = get().personalEmoteSets;
-    const personalEmoteSets = Array.isArray(personalEmoteSetsRaw) ? personalEmoteSetsRaw : [];
-
-    // Get the specific personal emote set being updated
+    // handleEmoteSetUpdate only passes updates to one of the user's own sets.
+    const personalEmoteSets = get().personalEmoteSets;
     const personalSetBeingUpdated = personalEmoteSets.find((set) => body.id === set.setInfo?.id);
-
-    if (!personalSetBeingUpdated) {
-      updateSpan?.addEvent?.('personal_set_not_found', { 'set.id': body.id });
-      endSpanOk(updateSpan);
-      return;
-    }
 
     let personalEmotes = [...(personalSetBeingUpdated?.emotes || [])];
 
