@@ -791,6 +791,14 @@ export function registerMainIpcHandlers({
       return;
     }
 
+    // An object key would write several entries at once, past the per-key checks below.
+    if (typeof key !== "string") throw new TypeError("store:set key must be a string");
+    // Consent to the third-party Twitch history service is given only in Settings.
+    const enablesHistory = key === "twitch" ? value?.recentMessages === true : key === "twitch.recentMessages" && value === true;
+    if (enablesHistory && store.get("twitch.recentMessages") !== true && !isTrustedFrame(e, settingsDialog, "settings.html")) {
+      throw new Error("Twitch chat history can only be enabled in Settings");
+    }
+
     const result = store.set(key, value);
     if (key === "twitch" || key === "twitch.recentMessages") twitch.historySettingChanged();
     if (key === "telemetry") performanceSampler.sync();
@@ -1732,6 +1740,8 @@ export function registerMainIpcHandlers({
     }
     if (payload.kind === 'twitch_hydrate_failure') {
       const { broadcasterId, part, attempt, exhausted, errorType } = payload;
+      // Only a room main has open is attributed, so the renderer cannot label a span with any other ID.
+      if (!twitch.hasRoom(broadcasterId)) return false;
       return twitchTelemetry?.recordHydrateFailure({ broadcasterId, part, attempt, exhausted, errorType }) ?? false;
     }
     if (payload.kind === 'stv_route_anomaly') {

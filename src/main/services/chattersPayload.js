@@ -4,7 +4,11 @@ const viewerCount = (value) => value === null || (Number.isSafeInteger(value) &&
 const numericId = (id) => positiveId(id) || (typeof id === "string" && /^\d{1,32}$/.test(id));
 const login = (value) => typeof value === "string" && /^[a-z0-9_]{1,64}$/i.test(value);
 
-const kickLists = (value) => record(value) && Array.isArray(value.chatters) && Array.isArray(value.stvUsers)
+// The dialog searches by these names, so each entry must carry them as strings.
+const kickChatter = (entry) => record(entry) && typeof entry.username === "string";
+const stvUser = (entry) => kickChatter(entry) && typeof entry.displayName === "string";
+const kickLists = (value) => record(value) && Array.isArray(value.chatters) && Array.isArray(value.stvUsers) &&
+  value.chatters.every(kickChatter) && value.stvUsers.every(stvUser)
   ? { chatters: value.chatters, stvUsers: value.stvUsers }
   : null;
 

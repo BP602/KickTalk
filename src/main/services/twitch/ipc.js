@@ -285,17 +285,15 @@ export function registerTwitchIpc({
     if (disposed || !wantsModerated() || !activeAccount) return;
     const run = ++moderatedRun;
     let ids;
-    let read = false;
     try {
       ids = new Set(await helix.moderatedChannels());
-      read = true;
     } catch {
-      // Without the list the account is treated as moderating nowhere; the next interval asks again.
-      ids = new Set();
+      // A failed read keeps the last list; sign-out, an account change and opting out reset it. The next interval asks again.
+      return;
     }
     if (run !== moderatedRun) return;
     moderated = ids;
-    if (read) setModeratedSnapshot(activeAccount, [...ids].sort());
+    setModeratedSnapshot(activeAccount, [...ids].sort());
     applyAccess();
   };
 
@@ -586,7 +584,8 @@ export function registerTwitchIpc({
       }
       const uncertain = result?.uncertain === true;
       diagnose("recordSendFailed", {
-        broadcasterId,
+        // A room main does not have open is not attributed.
+        broadcasterId: rooms.includes(broadcasterId) ? broadcasterId : undefined,
         kind,
         errorType: uncertain ? "uncertain" : result?.reason,
         ...(uncertain && { uncertainReason: result.reason }),
@@ -699,6 +698,7 @@ export function registerTwitchIpc({
 
   return {
     status: () => auth.status(),
+    hasRoom: (broadcasterId) => rooms.includes(broadcasterId),
     // Counts and state for the problem report; no account, channel or message detail.
     getHealthSummary: () => {
       const status = auth.status();

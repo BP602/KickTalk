@@ -57,6 +57,14 @@ describe('chattersUpdatePayload message rate', () => {
     expect(chattersUpdatePayload({ sessionId, kick: lists, messagesPerSecond: rate }, both)).toBeNull();
   });
 
+  it.each([
+    { chatters: [null], stvUsers: [] },
+    { chatters: [{ id: 1, username: 42 }], stvUsers: [] },
+    { chatters: [], stvUsers: [{ kickId: '1', username: 'a', displayName: null }] },
+  ])('rejects Kick lists whose entries lack the searched names %#', (lists) => {
+    expect(chattersUpdatePayload({ sessionId, kick: lists }, both)).toBeNull();
+  });
+
   it('rejects an update with nothing in it', () => {
     expect(chattersUpdatePayload({ sessionId }, both)).toBeNull();
   });

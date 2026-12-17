@@ -619,14 +619,14 @@ it("tells EventSub the account's access and the channels it moderates while the 
   expect(moderatedChannels).toHaveBeenCalledTimes(1);
   expect(calls(first).at(-1)).toEqual(access(account.id, true, "301", "302"));
 
-  // The list is refreshed every 15 minutes; a failed refresh means no moderated channels.
+  // The list is refreshed every 15 minutes; a failed refresh keeps the last list.
   moderatedChannels.mockResolvedValueOnce(["303"]);
   await vi.advanceTimersByTimeAsync(15 * 60_000);
   expect(calls(first).at(-1)).toEqual(access(account.id, true, "303"));
   moderatedChannels.mockRejectedValueOnce(new Error("private detail"));
   await vi.advanceTimersByTimeAsync(15 * 60_000);
   expect(moderatedChannels).toHaveBeenCalledTimes(3);
-  expect(calls(first).at(-1)).toEqual(access(account.id, true));
+  expect(calls(first).at(-1)).toEqual(access(account.id, true, "303"));
 
   // Every status change re-applies access, and opting out stops refreshing and drops the list.
   await vi.advanceTimersByTimeAsync(15 * 60_000);
@@ -997,6 +997,8 @@ it("reports each send as attempted and then accepted or rejected, and an uncerta
     "room_closed",
     "account_changed",
   ]);
+  // The refused room is not open in main, so it is not attributed.
+  expect(named("recordSendFailed")[0]).toEqual({ broadcasterId: undefined, kind: "regular", errorType: "room_closed" });
   expect(JSON.stringify(calls)).not.toMatch(/hello|secret upstream|first_user|"101"/);
 });
 

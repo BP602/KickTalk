@@ -173,6 +173,14 @@ describe("Twitch hydrate retry", () => {
     expect(JSON.stringify(payloads)).not.toMatch(/token|abc123|viewer|twitch:/);
   });
 
+  it("reports main's code from an Electron invoke rejection, which carries it only in the message", async () => {
+    const h = await boot();
+    h.bridge.badges.mockRejectedValue(new Error("Error invoking remote method 'twitch:badges': Error: rate_limited"));
+    await h.get().retryTwitchConnection(ID);
+    await h.elapse(0);
+    expect(h.recordFailure.mock.calls.map(([p]) => [p.part, p.errorType])).toEqual([["badges", "rate_limited"]]);
+  });
+
   it("numbers parts that fail in the same round alike and codes rejections without a code as other", async () => {
     const h = await boot();
     h.bridge.badges.mockRejectedValue(new Error("no code"));

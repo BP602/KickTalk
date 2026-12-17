@@ -55,6 +55,8 @@ const HYDRATE_PARTS = new Set(["resolve", "history", "badges", "stv"]);
 // rejection `code`, never a message. Main maps codes it does not know to "other".
 const ERROR_CODE = /^[A-Za-z0-9_.-]{1,40}$/;
 const errorType = (code) => (typeof code === "string" && ERROR_CODE.test(code) ? code : "other");
+// Electron drops custom error fields across `invoke`; main's sanitized code is the last word of the rejection message.
+const rejectionCode = (error) => error?.code ?? /Error: ([a-z0-9_]+)$/.exec(error?.message ?? "")?.[1];
 const HISTORY_UNAVAILABLE = "Twitch chat history is unavailable.";
 // Expected outcomes that are not failures: the user has not opted in, or the room or account went away.
 const QUIET_HISTORY = new Set(["disabled", "unauthenticated", "room_closed", "account_changed"]);
@@ -372,7 +374,7 @@ export function createTwitchSlice(set, get) {
       (error) => {
         settled = true;
         if (!current()) return;
-        if (!gap) hydrateFailed(transport, lease, revision, "history", error?.code);
+        if (!gap) hydrateFailed(transport, lease, revision, "history", rejectionCode(error));
         set((state) => {
           if (state.twitchStates[id]?.state === "disconnected") return state;
           if (gap) return editGapNotice(state, id, gap.noticeId, GAP_HISTORY_UNAVAILABLE) ?? state;
@@ -507,7 +509,7 @@ export function createTwitchSlice(set, get) {
           (resolved) => {
             if (current() && resolved?.id === broadcasterId) set((state) => patchRoomMetadata(state, id, resolved));
           },
-          (error) => fail("resolve", error?.code),
+          (error) => fail("resolve", rejectionCode(error)),
         )
       : Promise.resolve();
     if (parts.has("history")) {
@@ -520,7 +522,7 @@ export function createTwitchSlice(set, get) {
         (badges) => {
           if (current()) set((state) => ({ twitchBadges: { ...state.twitchBadges, [id]: badges } }));
         },
-        (error) => fail("badges", error?.code),
+        (error) => fail("badges", rejectionCode(error)),
       );
     }
     // 7TV global and channel sets for the Twitch account, as Kick rooms keep theirs in `channel7TVEmotes`.
@@ -537,7 +539,7 @@ export function createTwitchSlice(set, get) {
             set((state) => ({ twitchStvEmotes: { ...state.twitchStvEmotes, [id]: sets } }));
           if (failed) fail("stv", "failed");
         },
-        (error) => fail("stv", error?.code),
+        (error) => fail("stv", rejectionCode(error)),
       );
     }
   }

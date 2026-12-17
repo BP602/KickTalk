@@ -297,6 +297,24 @@ describe('main IPC handlers', () => {
       expect(main.webContents.send).toHaveBeenCalledWith('autoUpdater:dismiss');
     });
 
+    it('lets only the Settings window turn on third-party Twitch chat history', () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const [main] = h.instances;
+      const enable = { key: 'twitch', value: { recentMessages: true } };
+
+      expect(() => h.invokeFrom('store:set', mainRendererEvent(main), enable)).toThrow(/only be enabled in Settings/);
+      expect(() => h.invokeFrom('store:set', mainRendererEvent(main), { key: { twitch: { recentMessages: true } } }))
+        .toThrow(TypeError);
+      expect(h.store.store.twitch?.recentMessages).not.toBe(true);
+
+      h.invoke('settingsDialog:open', { data: null });
+      const settings = h.instances.at(-1);
+      settings.webContents.mainFrame.url = pathToFileURL(join(mainDir, '../renderer/settings.html')).href;
+      h.invokeFrom('store:set', mainRendererEvent(settings), enable);
+      expect(h.store.store.twitch.recentMessages).toBe(true);
+    });
+
     it('throws for a general payload that is not an object instead of applying it', () => {
       const h = createHarness();
       h.api.createWindow();
@@ -846,11 +864,17 @@ describe('main IPC handlers', () => {
   describe('Twitch hydrate diagnostics', () => {
     const channel = 'telemetry:runtime-event';
     const hydrate = { kind: 'twitch_hydrate_failure', broadcasterId: '12345', part: 'history', attempt: 2, exhausted: false, errorType: 'timeout' };
+    // Main attributes hydrate failures only to rooms it has open.
+    const openRoom = (h) => {
+      const event = mainRendererEvent(h.instances[0]);
+      h.invokeFrom('twitch:setRooms', event, ['12345']);
+      return event;
+    };
 
     it('exports only the room, part and bounded codes, and honors sender validation and consent', () => {
       const h = createHarness();
       h.api.createWindow();
-      const event = mainRendererEvent(h.instances[0]);
+      const event = openRoom(h);
       expect(h.invokeFrom(channel, event, hydrate)).toBe(false);
       expect(() => h.invokeFrom(channel, foreignEvent(), hydrate)).toThrow('restricted');
       h.telemetry.enabled = true;
@@ -869,9 +893,9 @@ describe('main IPC handlers', () => {
     it('rejects an invalid payload without a span', () => {
       const h = createHarness({ telemetryEnabled: true });
       h.api.createWindow();
-      const event = mainRendererEvent(h.instances[0]);
+      const event = openRoom(h);
       for (const payload of [
-        { ...hydrate, broadcasterId: 'streamer' }, { ...hydrate, broadcasterId: '0' }, { ...hydrate, broadcasterId: 12345 },
+        { ...hydrate, broadcasterId: '54321' }, { ...hydrate, broadcasterId: 'streamer' }, { ...hydrate, broadcasterId: '0' }, { ...hydrate, broadcasterId: 12345 },
         { ...hydrate, part: 'chat' }, { ...hydrate, attempt: 0 }, { ...hydrate, attempt: '2' },
         { ...hydrate, exhausted: 'yes' }, { ...hydrate, broadcasterId: undefined },
       ]) expect(h.invokeFrom(channel, event, payload)).toBe(false);
@@ -882,7 +906,7 @@ describe('main IPC handlers', () => {
       let elapsed = 0;
       const h = createHarness({ telemetryEnabled: true, elapsedNow: () => elapsed });
       h.api.createWindow();
-      const event = mainRendererEvent(h.instances[0]);
+      const event = openRoom(h);
       expect(h.invokeFrom(channel, event, hydrate)).toBe(true);
       expect(h.invokeFrom(channel, event, { ...hydrate, attempt: 3 })).toBe(false);
       expect(h.invokeFrom(channel, event, { ...hydrate, exhausted: true })).toBe(true);
