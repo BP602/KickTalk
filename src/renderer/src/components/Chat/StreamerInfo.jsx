@@ -15,6 +15,7 @@ import Predictions from "./Predictions";
 import { convertDateToHumanReadable } from "../../utils/ChatUtils";
 import StreamerCardImage from "./StreamerCardImage";
 import StreamTitle from "./StreamTitle";
+import ConsoleWaveform from "./ConsoleWaveform";
 import { viewersLabel } from "../../utils/viewersLabel";
 import { channelUrl } from "./PlatformLogo";
 import { combinedLive } from "../../utils/chatDisplay";
@@ -89,6 +90,7 @@ const StreamerInfo = memo(
       if (predictionsEnabled && signedIn && slug) refreshPrediction(chatroomId, slug);
     }, [predictionsEnabled, signedIn, slug, chatroomId, refreshPrediction]);
 
+    const isConsole = settings?.customTheme?.current === "console";
     const canModerate = userChatroomInfo?.is_broadcaster || userChatroomInfo?.is_moderator || userChatroomInfo?.is_super_admin;
     // A combined room names the platform on each browser action; twitchRoom is set only for a combined pair.
     // Stream actions show only for a platform that is live.
@@ -111,6 +113,17 @@ const StreamerInfo = memo(
             <div className="chatStreamerInfoContent">
               <span className="streamerName">{streamerData?.user?.username}</span>
               {platforms}
+              {isConsole && (
+                <ChattersButton
+                  chatroomId={chatroomId}
+                  streamerData={streamerData}
+                  userChatroomInfo={userChatroomInfo}
+                  channel7TVEmotes={allStvEmotes}
+                  twitchRoom={twitchRoom}
+                  kickViewers={viewers}
+                  consoleStyle
+                />
+              )}
             </div>
 
             <div
@@ -162,16 +175,19 @@ const StreamerInfo = memo(
                 </IconButton>
               )}
 
-              <ChattersButton
-                chatroomId={chatroomId}
-                streamerData={streamerData}
-                userChatroomInfo={userChatroomInfo}
-                channel7TVEmotes={allStvEmotes}
-                twitchRoom={twitchRoom}
-                kickViewers={viewers}
-                showStatus={settings?.customTheme?.current === "swiss"}
-                live={combinedLive(streamerData ? isStreamerLive === true : undefined, ...(twitchRoom ? [twitchRoom.live] : []))}
-              />
+              {!isConsole && (
+                <ChattersButton
+                  chatroomId={chatroomId}
+                  streamerData={streamerData}
+                  userChatroomInfo={userChatroomInfo}
+                  channel7TVEmotes={allStvEmotes}
+                  twitchRoom={twitchRoom}
+                  kickViewers={viewers}
+                  showStatus={settings?.customTheme?.current === "swiss"}
+                  live={combinedLive(streamerData ? isStreamerLive === true : undefined, ...(twitchRoom ? [twitchRoom.live] : []))}
+                />
+              )}
+              {isConsole && <ConsoleWaveform kickId={chatroomId} twitchId={twitchRoom?.id} />}
 
               {twitchEvents.buttons}
 

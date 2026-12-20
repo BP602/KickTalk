@@ -785,6 +785,145 @@
   --poll-timer-fill: var(--slider-thumb);
 }
 
+/* Console Theme */
+[data-theme="console"] {
+  --console-navy: #14325c;
+  --console-navy-deep: #0e2444;
+  --console-navy-light: #1c4478;
+  --console-orange: #ea520f;
+  --console-orange-hover: #f2611f;
+  --console-orange-active: #cc440a;
+  --console-blue: #1a73e8;
+  --console-green: #22b84c;
+  --console-chrome: #d8d9dd;
+  --console-chrome-top: #e2e3e6;
+  --console-chrome-bottom: #ccced3;
+  --console-rail: #e7e8eb;
+  --console-surface: #ffffff;
+  --console-row-alt: #f5f7fa;
+  --console-row-hover: #edf2f8;
+  --console-rule: #9ba5b4;
+  --console-rule-subtle: #c8cfd9;
+  --console-rule-strong: #687385;
+  --console-ink: #12151c;
+  --console-ink-secondary: #374151;
+  --console-ink-muted: #5b6472;
+  --console-sans: "IBM Plex Sans", "Inter", sans-serif;
+  --console-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+
+  --font-family: var(--console-sans);
+  --radius-01: 0;
+  --radius-02: 0;
+  --radius-03: 0;
+  --radius-04: 0;
+
+  --scrollbar-primary: #8a94a4;
+  --scrollbar-secondary: #687385;
+  --scrollbar-track: #e6e8ec;
+  --scrollbar-thumb: #9ba5b4;
+
+  /* Loader */
+  --loader-bg: #e7e8eb;
+
+  /* Tooltip */
+  --tooltip-bg: #14325c;
+  --tooltip-border: #0e2444;
+  --tooltip-text: #ffffff;
+
+  /* Slider */
+  --slider-track: #bfc6d2;
+  --slider-range: var(--console-navy);
+  --slider-thumb: var(--console-orange);
+  --slider-thumb-border: var(--console-navy-deep);
+
+  /* Update */
+  --update-btn-bg: var(--console-orange);
+
+  /* Switch */
+  --switch-checked: var(--console-navy);
+  --switch-unchecked: #9ba5b4;
+
+  /* Navbar */
+  --navbar-bg: var(--console-rail);
+
+  /* Pin & Poll */
+  --pin-poll-message-bg: #f1f4f8;
+  --pin-poll-message-border: 1px solid var(--console-rule);
+  --pin-poll-text: var(--console-ink-secondary);
+
+  /* Chat */
+  --bg-primary: var(--console-surface);
+  --bg-secondary: #e8ecf2;
+  --bg-tertiary: #f1f3f6;
+  --bg-input: #ffffff;
+  --bg-hover: #e3e8f0;
+  --bg-active: #d3dce8;
+  --bg-selected: #dce6f5;
+  --bg-overlay: rgba(231, 232, 235, 0.96);
+  --bg-dialog: #f5f6f8;
+  --bg-dialog-secondary: #eceef2;
+  --bg-dialog-tertiary: #e3e6ec;
+  --bg-error: #fdeeee;
+
+  --text-primary: var(--console-ink);
+  --text-secondary: var(--console-ink-secondary);
+  --text-tertiary: var(--console-ink-muted);
+  --text-muted: #7c8696;
+  --text-accent: var(--console-navy);
+  --text-success: #168a38;
+
+  --border-primary: var(--console-rule-subtle);
+  --border-secondary: var(--console-rule);
+  --border-hover: var(--console-rule-strong);
+  --border-bg-hover: rgba(18, 21, 28, 0.06);
+  --border-focus: var(--console-navy);
+  --border-dialog: var(--console-rule);
+
+  --dropdown-bg: #ffffff;
+  --dropdown-border: var(--console-rule);
+  --dropdown-item-bg: #edf1f7;
+
+  --highlight-bg: var(--notification-bg-color, rgba(234, 82, 15, 0.14));
+  --shadow-primary: 0 1px 2px rgba(18, 21, 28, 0.08);
+  --shadow-secondary: 0 1px 3px rgba(18, 21, 28, 0.12);
+  --shadow-elevated: 0 6px 20px rgba(18, 21, 28, 0.16);
+  --shadow-dialog: 0 6px 18px rgba(18, 21, 28, 0.18);
+
+  --message-bg: #ffffff;
+  --message-bg-hover: var(--console-row-hover);
+
+  --btn-primary-bg: var(--console-orange);
+  --btn-primary-text: #ffffff;
+  --btn-primary-hover: var(--console-orange-hover);
+  --btn-secondary-bg: #e7eaf0;
+  --btn-secondary-border: var(--console-rule);
+
+  --input-bg: #ffffff;
+  --input-focus: #ffffff;
+  --input-caret: var(--console-orange);
+
+  --overlay-rgb: 0, 0, 0;
+
+  --text-soft: var(--text-secondary);
+  --accent-solid: var(--console-navy);
+  --accent-solid-border: var(--console-navy-deep);
+  --input-focus-border: var(--console-navy);
+  --update-btn-text: #ffffff;
+  --poll-bg: #f3f5f8;
+  --poll-border: var(--console-rule);
+  --poll-border-hover: var(--console-rule-strong);
+  --poll-option-bg: #ffffff;
+  --poll-option-hover: #edf2f8;
+  --poll-option-btn-border: var(--console-rule-subtle);
+  --poll-option-btn-hover: var(--console-navy);
+  --poll-option-selected-bg: #dce6f5;
+  --poll-option-selected-border: var(--console-navy);
+  --poll-option-label: var(--console-ink-secondary);
+  --poll-vote-bg: var(--console-orange);
+  --poll-vote-text: #ffffff;
+  --poll-timer-fill: var(--console-navy);
+}
+
 /* Light Theme */
 [data-theme="light"] {
   --scrollbar-primary: #9aa0a6;

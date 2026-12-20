@@ -1,0 +1,136 @@
+[data-theme="console"] {
+  .chatBody .chatMessageItem:not(.dialogChatMessageItem) {
+    --console-row-pad-x: 12px;
+    margin: 0;
+    padding: 3px var(--console-row-pad-x);
+    border-bottom: 1px solid var(--console-rule-subtle);
+    background-color: var(--console-surface) !important;
+    color: var(--console-ink);
+    font-family: var(--console-sans);
+    font-size: 14.5px;
+    line-height: 1.45;
+    border-radius: 0;
+
+    &:not(.highlighted):hover {
+      background-color: var(--console-row-hover) !important;
+    }
+
+    &.highlighted {
+      background-color: var(--highlight-bg) !important;
+    }
+
+    .chatMessageContainer {
+      display: block;
+      position: relative;
+      min-width: 0;
+      padding-right: 40px;
+
+      &:has(> .chatMessageUser > .chatMessageTimestamp) {
+        padding-right: 78px;
+      }
+
+      > .chatMessageUser {
+        display: inline;
+
+        > .chatMessageTimestamp {
+          position: absolute;
+          right: 0;
+          top: 2px;
+          margin: 0;
+          font-family: var(--console-mono);
+          font-size: 12.5px;
+          font-variant-numeric: tabular-nums;
+          color: var(--console-ink-muted);
+          opacity: 1;
+          white-space: nowrap;
+        }
+
+        > .chatMessageBadges {
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          vertical-align: -3px;
+          margin-right: 6px;
+
+          > .chatroomBadge {
+            margin-right: 0;
+
+            > .chatroomBadgeIcon {
+              width: 17px;
+              height: 17px;
+            }
+          }
+        }
+
+        > .chatMessageUsername {
+          display: inline;
+          font-weight: 700;
+          font-size: 14.5px;
+          margin-right: 6px;
+          // Keep dark-background neon chat colors legible on white rows.
+          filter: contrast(1.08) brightness(0.86);
+
+          &::after {
+            content: ":";
+          }
+        }
+      }
+
+      > .chatMessageContent {
+        display: inline;
+        color: var(--console-ink);
+        font-family: var(--console-mono);
+        font-size: 13.5px;
+        letter-spacing: -0.01em;
+      }
+    }
+
+    .chatMessageReply > .chatMessageReplyText {
+      opacity: 0.72;
+      color: var(--console-ink-secondary);
+      font-size: 12px;
+      margin-bottom: 2px;
+
+      .chatMessageReplyTextSenderUsername {
+        color: var(--console-navy);
+      }
+    }
+
+    .chatMessageContainer > .chatMessageActions {
+      top: 50%;
+      right: 76px;
+      transform: translateY(-50%);
+      background: #ffffff;
+      border: 1px solid var(--console-rule);
+      box-shadow: 0 1px 4px rgba(18, 21, 28, 0.14);
+
+      > button {
+        padding: 3px 5px;
+        color: var(--console-ink-secondary);
+
+        &:hover {
+          background: var(--console-row-hover);
+          color: var(--console-navy);
+        }
+      }
+    }
+
+    .chatMessageContainer:not(:has(> .chatMessageUser > .chatMessageTimestamp)) > .chatMessageActions {
+      right: 6px;
+    }
+
+    &.old .chatMessageTimestamp,
+    &.deleted .chatMessageTimestamp {
+      opacity: 0.45;
+    }
+
+    .chatMessageContent a {
+      color: var(--console-blue);
+    }
+  }
+
+  // Subtle zebra tinting across virtualized message rows using Virtuoso's item index attribute.
+  .chatBody [data-index]:nth-child(even) .chatMessageItem:not(.dialogChatMessageItem, .highlighted) {
+    background-color: var(--console-row-alt) !important;
+  }
+}

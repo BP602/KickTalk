@@ -6,6 +6,7 @@ import react from '@vitejs/plugin-react';
 // Add a new DOM test here; it is excluded from the node project automatically.
 const jsdomTests = [
   'tests/addPairedChat.test.jsx',
+  'tests/consoleTheme.test.jsx',
   'tests/platformComposer.test.jsx',
   'tests/twitchHeader.test.jsx',
   'tests/swissLiveStatus.test.jsx',

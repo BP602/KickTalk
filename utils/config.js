@@ -227,6 +227,7 @@ const schema = {
       },
       swissTimestampFormat: { type: "string", enum: TIMESTAMP_FORMATS },
       swissShowChatPerformance: { type: "boolean" },
+      consoleTimestampFormat: { type: "string", enum: TIMESTAMP_FORMATS },
     },
     default: {
       current: "default",

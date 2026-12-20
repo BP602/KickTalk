@@ -5,6 +5,10 @@
 @use "./swissNavigation";
 @use "./swissMessages";
 @use "./swissInput";
+@use "./console";
+@use "./consoleNavigation";
+@use "./consoleMessages";
+@use "./consoleInput";
 @import "./themes.css";
 
 @font-face {

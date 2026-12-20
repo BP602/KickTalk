@@ -1,0 +1,281 @@
+[data-theme="console"] .chatNavigation {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 var(--console-rail-width);
+  width: var(--console-rail-width);
+  background: var(--console-rail);
+  border-right: 1px solid var(--console-rule);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.7);
+  min-height: 0;
+
+  .dialogBackgroundOverlay {
+    position: fixed;
+  }
+
+  .navbarContainer {
+    flex: 1 1 auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    width: 100%;
+    min-height: 0;
+    max-height: none;
+    overflow-x: hidden;
+    overflow-y: auto;
+    background: transparent;
+    padding: 8px 0;
+
+    &::-webkit-scrollbar {
+      width: 4px;
+      height: 4px;
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background: var(--console-rule);
+    }
+
+    &::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    > .chatroomsList {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: 100%;
+      padding: 0 6px;
+      gap: 0;
+
+      .chatroomsContainer {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        width: 100%;
+        gap: 8px;
+
+        > div {
+          width: 100%;
+          display: flex;
+          justify-content: center;
+        }
+      }
+    }
+  }
+
+  .chatroomStreamer {
+    position: relative;
+    width: 56px;
+    min-width: 56px;
+    height: 56px;
+    min-height: 56px;
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+    align-items: center;
+    border: 2px solid #8a94a4;
+    border-radius: 5px;
+    background: #141820;
+    color: #ffffff;
+    box-shadow: 0 1px 2px rgba(18, 21, 28, 0.16);
+    overflow: hidden;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+
+    &:hover {
+      border-color: var(--console-navy);
+      box-shadow: 0 2px 6px rgba(20, 50, 92, 0.28);
+    }
+
+    &.chatroomStreamerActive {
+      border: 3px solid var(--console-blue);
+      box-shadow: 0 0 0 1px rgba(26, 115, 232, 0.35), 0 2px 6px rgba(26, 115, 232, 0.28);
+    }
+
+    &.chatroomStreamerSplit {
+      border: 3px solid var(--console-orange);
+      box-shadow: 0 0 0 1px rgba(234, 82, 15, 0.35), 0 2px 6px rgba(234, 82, 15, 0.28);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--console-navy);
+      outline-offset: 2px;
+    }
+
+    &[data-platform="kick"]:not(:has(.profileImage)) {
+      background: #111610;
+      color: #53fc18;
+    }
+
+    &[data-platform="twitch"]:not(:has(.profileImage)) {
+      background: #1c102d;
+      color: #a855f7;
+    }
+
+    .streamerInfo {
+      width: 100%;
+      height: 100%;
+      justify-content: center;
+      align-items: center;
+      gap: 0;
+      padding: 0;
+
+      .tabIdentity {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .profileImage {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        border-radius: 2px;
+        filter: none;
+        opacity: 1;
+      }
+
+      /* Hide text label when avatar is present; show compact monogram fallback if no avatar exists */
+      .tabName {
+        display: none;
+      }
+
+      &:not(:has(.profileImage)) .tabName {
+        display: block;
+        max-width: 48px;
+        font: 700 12px/1 var(--console-sans);
+        color: #ffffff;
+        text-align: center;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .tabPlatformLogos {
+        position: absolute;
+        right: 2px;
+        bottom: 2px;
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        padding: 2px;
+        border-radius: 2px;
+        background: rgba(14, 18, 26, 0.85);
+
+        .platformLogo {
+          opacity: 1;
+        }
+
+        .platformLogo-kick {
+          color: #53fc18;
+        }
+
+        .platformLogo-twitch {
+          color: #a855f7;
+        }
+      }
+
+      .unreadCountIndicator:not(.hasUnread) {
+        display: none;
+      }
+
+      .unreadCountIndicator.hasUnread {
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: 8px;
+        height: 8px;
+        margin: 0;
+        border-radius: 50%;
+        background: var(--console-orange);
+        box-shadow: 0 0 0 1.5px #ffffff;
+      }
+
+      .chatroomRenameInput {
+        width: 48px;
+        min-width: 0;
+      }
+    }
+
+    .kickConnectionControls {
+      position: absolute;
+      left: 2px;
+      bottom: 2px;
+      background: rgba(14, 18, 26, 0.88);
+      border-radius: 2px;
+      color: #ffffff;
+    }
+
+    .closeChatroomTooltip {
+      position: absolute;
+      top: 1px;
+      right: 1px;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 3;
+    }
+
+    .closeChatroom {
+      inline-size: 18px;
+      min-inline-size: 18px;
+      block-size: 18px;
+      min-block-size: 18px;
+      padding: 0;
+      background: rgba(18, 21, 28, 0.85);
+      color: #ffffff;
+      border-radius: 2px;
+
+      svg {
+        width: 11px;
+        height: 11px;
+        fill: currentColor;
+      }
+
+      &:hover {
+        background: #d93025;
+      }
+    }
+
+    &:is(:hover, :focus-visible, :has(:focus-visible)) {
+      .closeChatroomTooltip {
+        opacity: 1;
+        pointer-events: auto;
+      }
+    }
+  }
+
+  /* Compact and wrap variants keep the same clean vertical icon rail */
+  .navbarContainer.wrapChatroomList,
+  .navbarContainer.compactChatroomList {
+    max-height: none;
+
+    > .chatroomsList {
+      padding: 0 6px;
+      flex-direction: column;
+      align-items: center;
+      flex-wrap: nowrap;
+
+      .chatroomsContainer {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: 8px;
+      }
+    }
+
+    .chatroomStreamer {
+      width: 56px;
+      min-width: 56px;
+      height: 56px;
+      min-height: 56px;
+      padding: 0;
+
+      .streamerInfo .profileImage {
+        width: 100%;
+        height: 100%;
+      }
+    }
+  }
+}

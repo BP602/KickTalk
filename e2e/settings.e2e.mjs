@@ -52,12 +52,22 @@ test('tab images and theme persist across reload in the isolated store', async (
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'swiss');
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'swiss');
+
+  await selector.press('ArrowDown');
+  await reopened.getByRole('option', { name: 'Console' }).click();
+  await waitFor('console theme persisted', () => readStore(profile).customTheme?.current === 'console');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'console');
+  await expect(page.locator('.consoleStatusBar')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'console');
+  await expect(page.locator('.consoleStatusBar')).toBeVisible();
   await expect(page.locator('.emptyAddRoom')).toBeVisible();
 
   await selector.press('ArrowDown');
   await reopened.getByRole('option', { name: 'Default' }).click();
   await expect(title).toHaveCSS('font-family', originalFont);
   await expect(page.locator('.chatroomsEmptyState')).toHaveCSS('background-image', 'none');
+  await expect(page.locator('html')).not.toHaveAttribute('data-theme', 'console');
   await reopened.getByRole('button', { name: 'Tabs', exact: true }).click();
   await expect(reopened.getByRole('switch', { name: TOGGLE_LABEL })).toHaveAttribute('aria-checked', 'false');
 });

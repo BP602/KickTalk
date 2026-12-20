@@ -8,6 +8,7 @@ import { MAIN_COMPOSER_ID } from "../components/Chat/composerIdentity";
 import Navbar from "../components/Navbar";
 import { findChatroomId } from "../utils/liveNotifications";
 import TitleBar from "../components/TitleBar";
+import ConsoleStatusBar from "../components/ConsoleStatusBar";
 import Mentions from "../components/Dialogs/Mentions";
 import SplitPaneChat from "../components/SplitPaneChat";
 import AddChatroomDialog from "../components/AddChatroomDialog";
@@ -97,6 +98,17 @@ const ChatPage = () => {
   const [addChatroomOpen, setAddChatroomOpen] = useState(false);
   const kickUsername = localStorage.getItem("kickUsername");
   const kickId = localStorage.getItem("kickId");
+  const isConsole = settings?.customTheme?.current === "console";
+  const [appVersion, setAppVersion] = useState("");
+  useEffect(() => {
+    let active = true;
+    window.app?.getAppInfo?.().then((info) => {
+      if (active && info?.appVersion) setAppVersion(info.appVersion);
+    }).catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Pane sizes live in a ref: dragging must not re-render the chats. Each render derives the sizes for
   // the current panes from the last layout, so adding or removing a pane keeps the other sizes.
@@ -142,13 +154,15 @@ const ChatPage = () => {
   }, []);
   const paneCount = paneKeys.length;
   const groupMinWidth =
-    paneCount > 1 ? paneCount * MIN_PANE_WIDTH_PX + (paneCount - 1) * RESIZE_HANDLE_WIDTH_PX : undefined;
+    !isConsole && paneCount > 1 ? paneCount * MIN_PANE_WIDTH_PX + (paneCount - 1) * RESIZE_HANDLE_WIDTH_PX : undefined;
   // No floor until the width is measured: a guessed floor would clamp a restored layout.
-  const minPaneSize = minPaneSizePercent(
-    contentWidth && Math.max(contentWidth, groupMinWidth ?? 0),
-    paneCount,
-    RESIZE_HANDLE_WIDTH_PX,
-  );
+  const minPaneSize = isConsole
+    ? Math.min(20, Math.floor(100 / Math.max(1, paneCount)))
+    : minPaneSizePercent(
+        contentWidth && Math.max(contentWidth, groupMinWidth ?? 0),
+        paneCount,
+        RESIZE_HANDLE_WIDTH_PX,
+      );
 
   // The library only nudges one panel at a time when a minimum grows, which fails when several panes are
   // below it at once. Re-apply the chosen sizes so every constraint is validated together.
@@ -343,10 +357,14 @@ const ChatPage = () => {
     });
   });
 
+  const shownRoomCount =
+    (activeChatroomId && activeChatroomId !== "mentions" ? 1 : 0) + splitPaneChatrooms.length;
+
   return (
     <div className="chatPageContainer">
       <TitleBar
         swiss={settings?.customTheme?.current === "swiss"}
+        isConsole={isConsole}
         mentionsOpen={activeChatroomId === "mentions"}
         onToggleMentions={toggleMentions}
         onToggleAddChatroom={() => setAddChatroomOpen((open) => !open)}
@@ -364,10 +382,11 @@ const ChatPage = () => {
 
         <div className="chatContent" ref={contentRef} onDoubleClick={handlePanelsDoubleClick}>
           <PanelGroup
+            key={isConsole ? "console-vertical" : "default-horizontal"}
             ref={groupRef}
-            direction="horizontal"
+            direction={isConsole ? "vertical" : "horizontal"}
             className="chatPanels"
-            style={{ minWidth: groupMinWidth }}
+            style={groupMinWidth ? { minWidth: groupMinWidth } : undefined}
             onLayout={(sizes) => handleLayout(paneKeys, sizes)}>
             {/* The library uses a panel id as the element's DOM id; "main" would match the app root's #main styles. */}
             <Panel
@@ -402,8 +421,8 @@ const ChatPage = () => {
               ) : (
                 <div className="chatroomsEmptyState">
                   <h1>No Chatrooms</h1>
-                  {["cobalt", "swiss"].includes(settings?.customTheme?.current) ? (
-                    <button className="emptyAddRoom" aria-haspopup="dialog" onClick={() => setAddChatroomOpen(true)}>
+                  {["cobalt", "swiss", "console"].includes(settings?.customTheme?.current) ? (
+                    <button type="button" className="emptyAddRoom" aria-haspopup="dialog" onClick={() => setAddChatroomOpen(true)}>
                       Add chatroom <kbd>Ctrl + T</kbd>
                     </button>
                   ) : (
@@ -440,6 +459,7 @@ const ChatPage = () => {
           </PanelGroup>
         </div>
       </div>
+      {isConsole && <ConsoleStatusBar shownRoomCount={shownRoomCount} appVersion={appVersion} />}
     </div>
   );
 };

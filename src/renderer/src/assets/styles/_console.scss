@@ -1,0 +1,681 @@
+[data-theme="console"] {
+  --console-rail-width: 72px;
+  --console-titlebar-height: 44px;
+  --console-statusbar-height: 36px;
+
+  .chatPageContainer {
+    background: var(--console-rail);
+    color: var(--console-ink);
+  }
+
+  /* ── Top Window Title Bar ────────────────────────────────────────────────── */
+  .titleBar {
+    min-height: var(--console-titlebar-height);
+    height: var(--console-titlebar-height);
+    padding-inline: 14px 6px;
+    background: linear-gradient(180deg, var(--console-chrome-top) 0%, var(--console-chrome) 55%, var(--console-chrome-bottom) 100%);
+    border-bottom: 1px solid var(--console-rule);
+    color: var(--console-ink);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  }
+
+  .titleBarLeft {
+    gap: 12px;
+    flex: 1 1 auto;
+
+    span {
+      opacity: 1;
+      margin: 0;
+    }
+
+    .consoleBrandMark {
+      flex: none;
+      width: 22px;
+      height: 22px;
+      background: linear-gradient(180deg, #f6621c 0%, var(--console-orange) 100%);
+      border-radius: 3px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 2px rgba(0, 0, 0, 0.2);
+    }
+
+    .titleBarBrand {
+      font: 800 22px/1 var(--console-sans);
+      letter-spacing: 0.04em;
+      color: var(--console-ink);
+    }
+
+    .titleBarVersion {
+      font: 600 14px/1 var(--console-mono);
+      color: var(--console-ink-secondary);
+      letter-spacing: 0.03em;
+    }
+
+    .consoleBrandDivider {
+      width: 1px;
+      height: 20px;
+      background: var(--console-rule-strong);
+      flex: none;
+    }
+
+    .consoleBrandTagline {
+      font: 500 13px/1 var(--console-mono);
+      letter-spacing: 0.12em;
+      color: var(--console-ink-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+
+  .titleBarRight {
+    flex: 0 0 auto;
+  }
+
+  .titleBarControls {
+    gap: 2px;
+
+    .titleBarIconSlot .cds--btn--ghost {
+      color: var(--console-ink-secondary);
+
+      svg {
+        fill: currentColor;
+      }
+
+      &:hover,
+      &:focus-visible {
+        background: rgba(20, 50, 92, 0.12);
+        color: var(--console-navy);
+      }
+    }
+
+    > button {
+      width: 34px;
+      height: 30px;
+      color: var(--console-ink);
+      border-radius: 2px;
+
+      svg {
+        fill: currentColor;
+      }
+
+      &:hover {
+        background: rgba(18, 21, 28, 0.1);
+      }
+
+      &.close:hover {
+        background: #d93025;
+        color: #ffffff;
+      }
+    }
+  }
+
+  /* ── Main Shell: Left Vertical Channel Rail + Stacked Panes ─────────────── */
+  .chatWrapper {
+    flex-direction: row;
+    background: var(--console-rail);
+  }
+
+  .chatContent {
+    min-width: 0;
+    padding: 8px 10px 8px 8px;
+    overflow: hidden;
+    background: var(--console-rail);
+  }
+
+  .chatPanels {
+    height: 100%;
+    width: 100%;
+
+    > [data-panel] {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+  }
+
+  /* Vertical resize handle between stacked console modules */
+  .resize-handle {
+    width: 100%;
+    height: 8px;
+    background: transparent;
+    cursor: row-resize;
+    position: relative;
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset: -3px 0;
+      z-index: 1;
+    }
+
+    &::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 50%;
+      height: 2px;
+      transform: translateY(-50%);
+      background: linear-gradient(90deg, transparent, rgba(26, 115, 232, 0.25) 15%, rgba(26, 115, 232, 0.35) 50%, rgba(26, 115, 232, 0.25) 85%, transparent);
+      transition: background 0.15s ease, height 0.15s ease;
+    }
+
+    &:hover::after,
+    &:active::after {
+      height: 3px;
+      background: var(--console-blue);
+    }
+  }
+
+  /* ── Framed Pane Container ───────────────────────────────────────────────── */
+  .splitPaneChat,
+  .splitPaneChatContent {
+    background: transparent;
+  }
+
+  .chatPanels .chatContainer {
+    --chat-header-height: 44px;
+    --chat-composer-gap: 0px;
+    --chat-line-height: 26px;
+    --chat-emote-size: 24px;
+    --scrollbar-width: 10px;
+    container-type: inline-size;
+
+    background: var(--console-surface);
+    border: 1px solid var(--console-rule);
+    border-radius: 3px;
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.85),
+      0 2px 5px rgba(18, 21, 28, 0.08);
+  }
+
+  .chatPanels .chatBody {
+    margin-top: var(--chat-header-height);
+    padding: 0;
+    background: var(--console-surface);
+  }
+
+  .chatBody .chatMessageScroller {
+    mask-image: none;
+
+    &::-webkit-scrollbar {
+      width: var(--scrollbar-width);
+    }
+
+    &::-webkit-scrollbar-track {
+      background: var(--scrollbar-track);
+      border-left: 1px solid var(--console-rule-subtle);
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background-color: var(--scrollbar-thumb);
+      border: 2px solid var(--scrollbar-track);
+
+      &:hover,
+      &:active {
+        background-color: var(--console-navy);
+      }
+    }
+  }
+
+  .chatBody .chatHeaderSpacer {
+    height: 0;
+  }
+
+  .chatBody .chatComposerSpacer {
+    height: 4px;
+  }
+
+  .chatPanels .chatContainer > .scrollToBottomBtn {
+    bottom: 12px;
+    background: var(--console-navy);
+    border: 1px solid var(--console-navy-deep);
+    color: #ffffff;
+    backdrop-filter: none;
+
+    &:hover,
+    &:focus-visible {
+      background: var(--console-navy-light);
+      color: #ffffff;
+    }
+  }
+
+  /* ── Deep Navy Channel Header Bar ────────────────────────────────────────── */
+  .chatPanels .chatStreamerInfo {
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: var(--chat-header-height);
+    min-height: var(--chat-header-height);
+    padding: 0 10px 0 12px;
+    gap: 10px;
+    background: linear-gradient(180deg, var(--console-navy-light) 0%, var(--console-navy) 52%, var(--console-navy-deep) 100%);
+    border-bottom: 1px solid var(--console-navy-deep);
+    color: #ffffff;
+
+    &::before {
+      display: none;
+    }
+
+    .chatStreamerInfoContent {
+      flex: 0 0 auto;
+      gap: 10px;
+      align-items: center;
+
+      .streamerName {
+        order: 2;
+        font: 700 21px/1 var(--console-sans);
+        letter-spacing: -0.015em;
+        color: #ffffff;
+        opacity: 1;
+      }
+
+      .platformStatuses {
+        order: 1;
+        gap: 6px;
+      }
+
+      > :has(.chattersBtn) {
+        order: 3;
+      }
+
+      .chattersBtn.cds--btn--icon-only {
+        order: 3;
+        inline-size: auto;
+        min-inline-size: 0;
+        block-size: 26px;
+        min-block-size: 26px;
+        padding: 0 10px 0 10px;
+        margin-left: 2px;
+        border-left: 1px solid rgba(255, 255, 255, 0.3);
+        opacity: 1;
+        color: #ffffff;
+
+        &:hover,
+        &:focus-visible {
+          background: rgba(255, 255, 255, 0.12);
+        }
+      }
+
+      .consoleViewers {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font: 600 13.5px/1 var(--console-sans);
+        font-variant-numeric: tabular-nums;
+        color: #f3f7ff;
+        white-space: nowrap;
+
+        svg {
+          fill: #cfe0f7;
+          flex: none;
+        }
+      }
+
+      .platformStatuses .platformStatus.cds--btn--ghost {
+        inline-size: 24px;
+        min-inline-size: 24px;
+        block-size: 24px;
+        min-block-size: 24px;
+        border-radius: 3px;
+        padding: 0;
+
+        &[data-platform="kick"] {
+          background: #53fc18;
+          color: #0b1608;
+        }
+
+        &[data-platform="twitch"] {
+          background: #7c3aed;
+          color: #ffffff;
+        }
+
+        .platformLogo {
+          opacity: 1;
+          color: inherit;
+        }
+
+        .platformStatusDot {
+          right: 1px;
+          bottom: 1px;
+          box-shadow: 0 0 0 1.5px var(--console-navy);
+        }
+      }
+    }
+
+    .chatStreamerLiveStatus {
+      justify-content: flex-start;
+      text-align: left;
+      min-width: 0;
+      padding-left: 10px;
+      border-left: 1px solid rgba(255, 255, 255, 0.2);
+
+      > .chatStreamerLiveStatusTitle {
+        color: rgba(210, 226, 248, 0.72);
+        font: 400 12.5px/1.2 var(--console-sans);
+        opacity: 1;
+      }
+    }
+
+    .chatStreamerInfoActions {
+      flex: 0 0 auto;
+      gap: 6px;
+      align-items: center;
+      color: #ffffff;
+
+      .chatMinorIconBtn.cds--btn--ghost {
+        opacity: 0.88;
+        color: #e6effc;
+
+        svg {
+          fill: currentColor;
+        }
+
+        &:hover,
+        &:focus-visible {
+          opacity: 1;
+          background: rgba(255, 255, 255, 0.14);
+          color: #ffffff;
+
+          svg {
+            fill: currentColor;
+          }
+        }
+      }
+
+      .consoleWaveform {
+        order: -1;
+        display: inline-flex;
+        align-items: center;
+        width: clamp(110px, 20cqw, 230px);
+        height: 24px;
+        padding-right: 10px;
+        margin-right: 2px;
+        border-right: 1px solid rgba(255, 255, 255, 0.28);
+
+        svg {
+          width: 100%;
+          height: 100%;
+          overflow: visible;
+        }
+
+        .consoleWaveformAxis {
+          stroke: rgba(255, 255, 255, 0.16);
+          stroke-width: 1;
+        }
+
+        .consoleWaveformLine {
+          fill: none;
+          stroke: #eef5ff;
+          stroke-width: 1.6;
+          stroke-linecap: round;
+          stroke-linejoin: round;
+        }
+      }
+    }
+
+    .chatStreamerCard {
+      background: #ffffff;
+      border: 1px solid var(--console-rule);
+      color: var(--console-ink);
+      backdrop-filter: none;
+    }
+  }
+
+  /* ── Pinned Messages, Polls, Predictions on light surface ───────────────── */
+  .pinnedMessage,
+  .poll,
+  .prediction {
+    background: #f3f6fa;
+    border: 1px solid var(--console-rule-subtle);
+    color: var(--console-ink);
+    backdrop-filter: none;
+  }
+
+  /* ── Composer sits in document flow below messages ──────────────────────── */
+  .chatPanels .chatBoxContainer {
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    inset: auto;
+    flex: none;
+    background: #f3f4f6;
+    border-top: 1px solid var(--console-rule);
+  }
+
+  .chatPerformance {
+    background: #eceef2;
+    border-top: 1px solid var(--console-rule-subtle);
+    color: var(--console-ink-secondary);
+    font-family: var(--console-mono);
+    font-size: 11px;
+  }
+
+  /* ── Bottom Console Telemetry Status Bar ────────────────────────────────── */
+  .consoleStatusBar {
+    flex: none;
+    height: var(--console-statusbar-height);
+    padding-inline: 12px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: linear-gradient(180deg, var(--console-chrome-top) 0%, var(--console-chrome) 55%, var(--console-chrome-bottom) 100%);
+    border-top: 1px solid var(--console-rule);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+    color: var(--console-ink);
+    font: 600 12px/1 var(--console-mono);
+    letter-spacing: 0.03em;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+
+  .consoleStatusGroup {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .consoleStatusDivider {
+    width: 1px;
+    height: 16px;
+    background: var(--console-rule-strong);
+    flex: none;
+  }
+
+  .consoleStatusConnection {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+
+    .consoleStatusLamp {
+      width: 12px;
+      height: 12px;
+      border-radius: 2px;
+      background: #8b95a5;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    }
+
+    &[data-state="connected"] .consoleStatusLamp {
+      background: var(--console-green);
+      box-shadow: 0 0 0 1px rgba(17, 114, 44, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    }
+
+    &[data-state="connecting"] .consoleStatusLamp {
+      background: #e59a1a;
+    }
+
+    strong {
+      font-weight: 700;
+      color: var(--console-ink);
+    }
+  }
+
+  .consoleStatusPlatforms {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    white-space: nowrap;
+  }
+
+  .consoleStatusLabel {
+    color: var(--console-ink-secondary);
+    font-weight: 600;
+  }
+
+  .consolePlatformBadge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--console-sans);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--console-ink);
+
+    .consolePlatformGlyph {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 18px;
+      height: 18px;
+      border-radius: 3px;
+
+      .platformLogo {
+        opacity: 1;
+        color: inherit;
+      }
+    }
+
+    .consolePlatformGlyph-kick {
+      background: #53fc18;
+      color: #0b1608;
+    }
+
+    .consolePlatformGlyph-twitch {
+      background: #7c3aed;
+      color: #ffffff;
+    }
+
+    .consolePlatformCheck {
+      color: #15803d;
+    }
+
+    &[data-state="signed-out"],
+    &[data-state="disconnected"],
+    &[data-state="idle"] {
+      opacity: 0.6;
+    }
+  }
+
+  .consoleStatusMetric {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+
+    strong {
+      font-weight: 700;
+      color: var(--console-ink);
+    }
+  }
+
+  .consoleStatusVersion {
+    flex: none;
+    padding-left: 12px;
+    border-left: 1px solid var(--console-rule-strong);
+    color: var(--console-ink);
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  /* ── Empty State ─────────────────────────────────────────────────────────── */
+  .chatroomsEmptyState {
+    background: var(--console-surface);
+    border: 1px solid var(--console-rule);
+    border-radius: 3px;
+    color: var(--console-ink);
+
+    h1 {
+      font: 700 28px/1.2 var(--console-sans);
+      color: var(--console-navy);
+      letter-spacing: -0.02em;
+    }
+
+    .emptyAddRoom {
+      font: 600 13px/1 var(--console-mono);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      background: var(--console-orange);
+      color: #ffffff;
+      border: 1px solid var(--console-orange-active);
+      border-radius: 3px;
+      padding: 11px 18px;
+      cursor: pointer;
+
+      kbd {
+        font: inherit;
+        margin-left: 18px;
+        opacity: 0.88;
+      }
+
+      &:hover,
+      &:focus-visible {
+        background: var(--console-orange-hover);
+        outline: 2px solid var(--console-navy);
+        outline-offset: 1px;
+      }
+    }
+  }
+
+  /* ── Settings & Dialog Polish on Light Console Surface ──────────────────── */
+  .settingsDialogWrapper {
+    background: #eceef2;
+    color: var(--console-ink);
+    border-color: var(--console-rule);
+
+    .settingsDialogHeader {
+      background: linear-gradient(180deg, var(--console-chrome-top), var(--console-chrome-bottom));
+      border-bottom: 1px solid var(--console-rule);
+
+      h2 {
+        color: var(--console-ink);
+        font-weight: 700;
+      }
+    }
+
+    .settingsSectionHeader h4 {
+      color: var(--console-navy);
+      font-weight: 700;
+    }
+  }
+
+  /* ── Responsive Collapse ────────────────────────────────────────────────── */
+  @media (max-width: 720px) {
+    .titleBarLeft .consoleBrandDivider,
+    .titleBarLeft .consoleBrandTagline {
+      display: none;
+    }
+
+    .consoleStatusBar .consoleStatusRate,
+    .consoleStatusBar .consoleStatusVersion {
+      display: none;
+    }
+  }
+
+  @container (max-width: 680px) {
+    .chatPanels .chatStreamerInfo {
+      .chatStreamerLiveStatus {
+        display: none;
+      }
+    }
+  }
+
+  @container (max-width: 480px) {
+    .chatPanels .chatStreamerInfo {
+      .chatStreamerInfoActions .consoleWaveform {
+        display: none;
+      }
+    }
+  }
+}
