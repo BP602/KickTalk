@@ -98,11 +98,13 @@ const ChatPane = ({
 
   const pairedTwitchId = pair?.twitchId;
   const timeline = `${chatroomId}/${pairedTwitchId ?? ""}`;
-  const swiss = settings?.customTheme?.current === "swiss";
-  const isConsole = settings?.customTheme?.current === "console";
-  const messageSettings = useMemo(() => swiss || isConsole
+  const themeId = settings?.customTheme?.current;
+  const swiss = themeId === "swiss";
+  const isConsole = themeId === "console";
+  const timestampTheme = swiss || isConsole || themeId === "liquid-glass";
+  const messageSettings = useMemo(() => timestampTheme
     ? { ...settings, general: { ...settings.general, timestampFormat: chatTimestampFormat(settings) } }
-    : settings, [settings, swiss, isConsole]);
+    : settings, [settings, timestampTheme]);
   const showPerformance = chatPerformanceEnabled(settings);
   const meter = useMemo(() => (showPerformance ? createChatMeter() : null), [showPerformance, timeline]);
   // A combined room shows both connections beside the Kick name; StreamerInfo is memoized, so keep the element stable.

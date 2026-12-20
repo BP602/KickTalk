@@ -924,6 +924,131 @@
   --poll-timer-fill: var(--console-navy);
 }
 
+/* Liquid Glass Theme */
+[data-theme="liquid-glass"] {
+  --lg-blue: #0a84ff;
+  --lg-blue-deep: #0066e6;
+  --lg-blue-soft: rgba(10, 132, 255, 0.14);
+  --lg-live: #2ecc40;
+  --lg-ink: #11131a;
+  --lg-ink-secondary: #4b5263;
+  --lg-ink-muted: #767d8e;
+  --lg-glass: rgba(255, 255, 255, 0.56);
+  --lg-glass-strong: rgba(255, 255, 255, 0.78);
+  --lg-glass-card: rgba(255, 255, 255, 0.86);
+  --lg-glass-pill: rgba(255, 255, 255, 0.68);
+  --lg-glass-border: rgba(255, 255, 255, 0.82);
+  --lg-glass-edge: rgba(114, 138, 178, 0.22);
+  --lg-rule: rgba(15, 23, 42, 0.08);
+  --lg-shadow: 0 12px 34px rgba(56, 78, 128, 0.12), 0 2px 8px rgba(56, 78, 128, 0.07);
+  --lg-pill-shadow: 0 4px 14px rgba(48, 72, 118, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --lg-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "IBM Plex Sans", sans-serif;
+
+  --font-family: var(--lg-sans);
+  --radius-01: 8px;
+  --radius-02: 12px;
+  --radius-03: 18px;
+  --radius-04: 26px;
+
+  --scrollbar-primary: rgba(17, 19, 26, 0.22);
+  --scrollbar-secondary: rgba(17, 19, 26, 0.36);
+  --scrollbar-track: transparent;
+  --scrollbar-thumb: rgba(17, 19, 26, 0.18);
+
+  --loader-bg: #eef2fb;
+
+  --tooltip-bg: rgba(255, 255, 255, 0.94);
+  --tooltip-border: rgba(114, 138, 178, 0.28);
+  --tooltip-text: var(--lg-ink);
+
+  --slider-track: rgba(17, 19, 26, 0.14);
+  --slider-range: var(--lg-blue);
+  --slider-thumb: #ffffff;
+  --slider-thumb-border: var(--lg-blue);
+
+  --update-btn-bg: var(--lg-blue);
+  --update-btn-text: #ffffff;
+
+  --switch-checked: var(--lg-blue);
+  --switch-unchecked: rgba(17, 19, 26, 0.22);
+
+  --navbar-bg: transparent;
+
+  --pin-poll-message-bg: rgba(255, 255, 255, 0.84);
+  --pin-poll-message-border: 1px solid rgba(114, 138, 178, 0.22);
+  --pin-poll-text: var(--lg-ink-secondary);
+
+  --bg-primary: #f6f8fd;
+  --bg-secondary: rgba(255, 255, 255, 0.72);
+  --bg-tertiary: rgba(255, 255, 255, 0.56);
+  --bg-input: rgba(242, 245, 252, 0.88);
+  --bg-hover: rgba(10, 132, 255, 0.08);
+  --bg-active: rgba(10, 132, 255, 0.16);
+  --bg-selected: rgba(10, 132, 255, 0.18);
+  --bg-overlay: rgba(248, 250, 255, 0.92);
+  --bg-dialog: rgba(252, 253, 255, 0.96);
+  --bg-dialog-secondary: rgba(242, 246, 253, 0.94);
+  --bg-dialog-tertiary: rgba(232, 238, 249, 0.94);
+  --bg-error: rgba(255, 59, 48, 0.12);
+
+  --text-primary: var(--lg-ink);
+  --text-secondary: var(--lg-ink-secondary);
+  --text-tertiary: var(--lg-ink-muted);
+  --text-muted: #8b92a3;
+  --text-accent: var(--lg-blue);
+  --text-success: #169c36;
+
+  --border-primary: var(--lg-rule);
+  --border-secondary: rgba(114, 138, 178, 0.24);
+  --border-hover: rgba(10, 132, 255, 0.34);
+  --border-bg-hover: rgba(17, 19, 26, 0.05);
+  --border-focus: var(--lg-blue);
+  --border-dialog: rgba(114, 138, 178, 0.28);
+
+  --dropdown-bg: rgba(255, 255, 255, 0.96);
+  --dropdown-border: rgba(114, 138, 178, 0.28);
+  --dropdown-item-bg: rgba(10, 132, 255, 0.09);
+
+  --highlight-bg: var(--notification-bg-color, rgba(10, 132, 255, 0.12));
+  --shadow-primary: 0 2px 10px rgba(56, 78, 128, 0.08);
+  --shadow-secondary: 0 6px 20px rgba(56, 78, 128, 0.12);
+  --shadow-elevated: 0 14px 36px rgba(56, 78, 128, 0.16);
+  --shadow-dialog: 0 16px 40px rgba(42, 60, 102, 0.18);
+
+  --message-bg: transparent;
+  --message-bg-hover: rgba(10, 132, 255, 0.05);
+
+  --btn-primary-bg: var(--lg-blue);
+  --btn-primary-text: #ffffff;
+  --btn-primary-hover: #0074eb;
+  --btn-secondary-bg: rgba(255, 255, 255, 0.78);
+  --btn-secondary-border: rgba(114, 138, 178, 0.26);
+
+  --input-bg: rgba(240, 244, 251, 0.85);
+  --input-focus: rgba(255, 255, 255, 0.96);
+  --input-caret: var(--lg-blue);
+
+  --overlay-rgb: 15, 23, 42;
+
+  --text-soft: var(--text-secondary);
+  --accent-solid: var(--lg-blue);
+  --accent-solid-border: var(--lg-blue-deep);
+  --input-focus-border: var(--lg-blue);
+  --poll-bg: rgba(255, 255, 255, 0.88);
+  --poll-border: rgba(114, 138, 178, 0.24);
+  --poll-border-hover: rgba(10, 132, 255, 0.36);
+  --poll-option-bg: rgba(246, 248, 253, 0.9);
+  --poll-option-hover: rgba(10, 132, 255, 0.08);
+  --poll-option-btn-border: rgba(114, 138, 178, 0.22);
+  --poll-option-btn-hover: var(--lg-blue);
+  --poll-option-selected-bg: rgba(10, 132, 255, 0.14);
+  --poll-option-selected-border: var(--lg-blue);
+  --poll-option-label: var(--lg-ink-secondary);
+  --poll-vote-bg: var(--lg-blue);
+  --poll-vote-text: #ffffff;
+  --poll-timer-fill: var(--lg-blue);
+}
+
 /* Light Theme */
 [data-theme="light"] {
   --scrollbar-primary: #9aa0a6;

@@ -36,8 +36,9 @@ import { useShallow } from "zustand/react/shallow";
 import { EmoteNode } from "./EmoteNode";
 import EmoteImage from "../../Cosmetics/EmoteImage";
 import { kickEmoteInputRegex, CHAT_ERROR_CODES } from "@utils/constants";
-import { ArrowElbowDownLeftIcon, XIcon, LockIcon, CaretDownIcon } from "@phosphor-icons/react";
+import { XIcon, LockIcon, CaretDownIcon } from "@phosphor-icons/react";
 import PlatformLogo from "../PlatformLogo";
+import SendButton from "../SendButton";
 import InfoBar from "./InfoBar";
 import ChatModeIndicator from "./ChatModeIndicator";
 import { getChatModes } from "./chatModes";
@@ -982,18 +983,17 @@ const KeyHandler = ({
 
       <ChatterSuggestions suggestions={chatterSuggestions} selectedIndex={selectedChatterIndex} onSelect={insertChatterMention} />
       {showSend && (
-        <button
+        <SendButton
+          theme={showSend}
           type="button"
-          className={`${showSend}Send`}
           aria-label="Send message"
           title="Send message"
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             submitContent(editor.getEditorState().read($rootTextContent));
             editor.focus();
-          }}>
-          {showSend === "console" ? "SEND" : <ArrowElbowDownLeftIcon size={40} aria-hidden="true" />}
-        </button>
+          }}
+        />
       )}
     </>
   );
@@ -1337,12 +1337,17 @@ const ChatInput = memo(
     const sendReply = useChatStore((state) => state.sendReply);
     const chatroom = useChatStore(useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)));
     const isConsole = settings?.customTheme?.current === "console" && !replyThreadSessionId;
+    const isLiquidGlass = settings?.customTheme?.current === "liquid-glass" && !replyThreadSessionId;
     // The real channel, not the tab nickname (`displayName`), so the destination survives a rename.
     const kickChannelName = chatroom?.username || "";
     const resolvedPlaceholder =
-      isConsole && placeholder === "Send a message..." && kickChannelName
-        ? `Type a message to ${kickChannelName}...`
-        : placeholder;
+      placeholder !== "Send a message..." || !kickChannelName
+        ? placeholder
+        : isConsole
+          ? `Type a message to ${kickChannelName}...`
+          : isLiquidGlass
+            ? `Message #${kickChannelName}`
+            : placeholder;
     const replyDataRef = useRef(null);
     // Themed chrome (platform block, Send button) belongs to the chat panels, not the reply thread dialog.
     const swiss = settings?.customTheme?.current === "swiss" && !replyThreadSessionId;
@@ -1727,7 +1732,7 @@ const ChatInput = memo(
               onSendThreadReply={replyThreadSessionId ? handleSendThreadReply : undefined}
               getReplyData={getReplyData}
               clearReplyData={clearReplyData}
-              showSend={swiss ? "swiss" : isConsole ? "console" : false}
+              showSend={swiss ? "swiss" : isConsole ? "console" : isLiquidGlass ? "liquid-glass" : false}
             />
             <EmoteTransformer chatroomId={chatroomId} />
             {!replyThreadSessionId && (

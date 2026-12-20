@@ -33,6 +33,7 @@ import ModActionsView from "./ModActionsView";
 import TwitchEventMessage from "./TwitchEventMessage";
 import SystemMessage from "./SystemMessage";
 import LinkPreviews from "./LinkPreviews";
+import SenderAvatar from "./SenderAvatar";
 import TwitchChatGif from "./TwitchChatGif";
 import { twitchGifUrl } from "../../../../../utils/twitchChatGif.js";
 import { needsTwitchMessageEdit, twitchFailureReasonText } from "../../utils/twitchSendFailures";
@@ -663,6 +664,9 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
         )}
 
         <span className="chatMessageContainer">
+          {!isDialog && settings?.customTheme?.current === "liquid-glass" && (
+            <SenderAvatar src={sender?.avatar} username={name} color={color} />
+          )}
           <div className="chatMessageUser">
             {timestampFormat !== "disabled" && timestamp && <span className="chatMessageTimestamp">{timestamp}</span>}
             {quickModTools && (

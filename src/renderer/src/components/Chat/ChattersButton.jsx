@@ -159,6 +159,8 @@ export default function ChattersButton({
   showStatus = false,
   live,
   consoleStyle = false,
+  liquidGlassStyle = false,
+  isLive = false,
 }) {
   const [showRate, setShowRate] = useState(false);
   const twitchSignedIn = useChatStore((state) => Boolean(twitchRoom && state.twitchStatus.account));
@@ -217,6 +219,11 @@ export default function ChattersButton({
         <span className="swissStatus" data-live={live} aria-hidden="true">
           {status}
           {viewerCount && <span className="swissViewers">/ &nbsp;{viewerCount}</span>}
+        </span>
+      ) : liquidGlassStyle ? (
+        <span className="lgHeaderViewers" aria-hidden="true">
+          <span className={isLive || viewers !== null ? "lgLiveDot isLive" : "lgLiveDot"} />
+          <span>{viewerCount ?? "Chatters"}</span>
         </span>
       ) : (
         <>

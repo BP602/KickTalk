@@ -13,6 +13,7 @@ vi.mock("../src/renderer/src/providers/SettingsProvider", () => ({
 vi.mock("../src/renderer/src/utils/stvChannelPresence", () => ({ useStvPresenceTracking: () => {} }));
 vi.mock("../src/renderer/src/components/TitleBar", () => ({ default: () => null }));
 vi.mock("../src/renderer/src/components/ConsoleStatusBar", () => ({ default: () => null }));
+vi.mock("../src/renderer/src/components/Updater", () => ({ default: () => null }));
 vi.mock("../src/renderer/src/components/Dialogs/Mentions", () => ({ default: () => null }));
 vi.mock("../src/renderer/src/components/SplitPaneChat", () => ({ default: () => null }));
 vi.mock("../src/renderer/src/components/AddChatroomDialog", () => ({ default: () => null }));
@@ -60,9 +61,10 @@ describe("ChatPage theme switching", () => {
     fireEvent.change(screen.getByLabelText("composer"), { target: { value: "unsent correction" } });
     expect(mounts.chat).toBe(1);
 
-    for (const theme of ["console", "swiss", "default"]) {
+    for (const theme of ["console", "liquid-glass", "swiss", "default"]) {
       settingsRef.value = withTheme(theme);
       act(() => rerender(<ChatPage />));
+      expect(screen.getAllByLabelText("composer")).toHaveLength(1);
       expect(screen.getByLabelText("composer").value).toBe("unsent correction");
     }
     expect(mounts.chat).toBe(1);

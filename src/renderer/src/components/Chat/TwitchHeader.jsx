@@ -3,7 +3,9 @@ import { useEffect, useState } from "react";
 import { IconButton } from "@carbon/react";
 import { viewersLabel } from "../../utils/viewersLabel";
 import { combinedLive } from "../../utils/chatDisplay";
-import { MagnifyingGlassIcon, PushPinIcon, Sword, XIcon } from "@phosphor-icons/react";
+import { DotsThreeIcon, MagnifyingGlassIcon, PushPinIcon, Sword, XIcon } from "@phosphor-icons/react";
+import TabAvatar from "../Navbar/TabAvatar";
+import SplitPaneDropButton from "../SplitPaneDropButton";
 import useChatStore from "../../providers/ChatProvider";
 import ChattersButton from "./ChattersButton";
 import PlatformLogo, { PLATFORM_NAMES, channelUrl } from "./PlatformLogo";
@@ -76,7 +78,9 @@ const modViewUrl = (login) => `https://www.twitch.tv/moderator/${encodeURICompon
 // A Twitch-only room's header, laid out like the Kick header (StreamerInfo): name and connection, title, actions.
 const TwitchHeader = ({ twitchRoom, settings, updateSettings, onSearch, onRefreshEmotes, showCloseButton, closeLabel = "Close split pane", onClose }) => {
   const { buttons, cards } = useTwitchEventCards(twitchRoom, settings);
+  const swiss = settings?.customTheme?.current === "swiss";
   const isConsole = settings?.customTheme?.current === "console";
+  const isLiquidGlass = settings?.customTheme?.current === "liquid-glass";
   const name = twitchRoom.displayName || twitchRoom.username;
   const live = twitchRoom.live !== false;
   const login = twitchRoom.slug || twitchRoom.username;
@@ -99,16 +103,38 @@ const TwitchHeader = ({ twitchRoom, settings, updateSettings, onSearch, onRefres
     updateSettings?.("moderation", { ...settings?.moderation, quickModTools: !settings?.moderation?.quickModTools });
   };
 
+  const nameLink = (
+    <a className="streamerName" href={url} target="_blank" rel="noreferrer" title={`Open ${name} on Twitch`}>
+      {name}
+    </a>
+  );
+  const statuses = <PlatformStatuses twitchRoomId={twitchRoom.id} twitchChannel={login} outlined={swiss} />;
+
   return (
     <ContextMenu>
       <ContextMenuTrigger>
         <div className="chatStreamerInfo twitchStreamerInfo">
           <div className="chatStreamerInfoContent">
-            <a className="streamerName" href={url} target="_blank" rel="noreferrer" title={`Open ${name} on Twitch`}>
-              {name}
-            </a>
-            <PlatformStatuses twitchRoomId={twitchRoom.id} twitchChannel={login} outlined={settings?.customTheme?.current === "swiss"} />
-            {isConsole && <ChattersButton twitchRoom={twitchRoom} consoleStyle />}
+            {isLiquidGlass ? (
+              <>
+                <span className="lgHeaderAvatar">
+                  <TabAvatar src={twitchRoom.avatar} alt={`${name}'s Twitch profile`} />
+                </span>
+                <div className="lgHeaderIdentity">
+                  <div className="lgHeaderNameRow">
+                    {nameLink}
+                    {statuses}
+                  </div>
+                  <ChattersButton twitchRoom={twitchRoom} liquidGlassStyle isLive={streamLive} />
+                </div>
+              </>
+            ) : (
+              <>
+                {nameLink}
+                {statuses}
+                {isConsole && <ChattersButton twitchRoom={twitchRoom} consoleStyle />}
+              </>
+            )}
           </div>
           <div
             className="chatStreamerLiveStatus"
@@ -139,7 +165,9 @@ const TwitchHeader = ({ twitchRoom, settings, updateSettings, onSearch, onRefres
                 <Sword size={20} aria-hidden="true" />
               </IconButton>
             )}
-            {!isConsole && <ChattersButton twitchRoom={twitchRoom} showStatus={settings?.customTheme?.current === "swiss"} live={combinedLive(twitchRoom.live)} />}
+            {!isConsole && !isLiquidGlass && (
+              <ChattersButton twitchRoom={twitchRoom} showStatus={swiss} live={combinedLive(twitchRoom.live)} />
+            )}
             {isConsole && <ConsoleWaveform twitchId={twitchRoom.id} />}
             {buttons}
             {pin && (
@@ -154,15 +182,39 @@ const TwitchHeader = ({ twitchRoom, settings, updateSettings, onSearch, onRefres
                 <PushPinIcon weight={showPin ? "fill" : "regular"} size={14} aria-hidden="true" />
               </IconButton>
             )}
-            <IconButton
-              kind="ghost"
-              size="sm"
-              label="Search Chat History"
-              align="bottom-end"
-              className="chatMinorIconBtn"
-              onClick={onSearch}>
-              <MagnifyingGlassIcon size={14} aria-hidden="true" />
-            </IconButton>
+            {isLiquidGlass ? (
+              <div className="lgHeaderActionPill">
+                <IconButton
+                  kind="ghost"
+                  size="sm"
+                  label="Search Chat History"
+                  align="bottom-end"
+                  className="chatMinorIconBtn lgHeaderPillBtn"
+                  onClick={onSearch}>
+                  <MagnifyingGlassIcon size={17} weight="regular" aria-hidden="true" />
+                </IconButton>
+                <SplitPaneDropButton />
+                <IconButton
+                  kind="ghost"
+                  size="sm"
+                  label="Refresh Emotes"
+                  align="bottom-end"
+                  className="chatMinorIconBtn lgHeaderPillBtn"
+                  onClick={onRefreshEmotes}>
+                  <DotsThreeIcon size={19} weight="bold" aria-hidden="true" />
+                </IconButton>
+              </div>
+            ) : (
+              <IconButton
+                kind="ghost"
+                size="sm"
+                label="Search Chat History"
+                align="bottom-end"
+                className="chatMinorIconBtn"
+                onClick={onSearch}>
+                <MagnifyingGlassIcon size={14} aria-hidden="true" />
+              </IconButton>
+            )}
             {showCloseButton && (
               <IconButton
                 kind="ghost"

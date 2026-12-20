@@ -16,6 +16,7 @@ export const THEME_OPTIONS = [
   { value: "cobalt", label: "Cobalt Phosphor" },
   { value: "swiss", label: "Swiss Modernist" },
   { value: "console", label: "Console" },
+  { value: "liquid-glass", label: "Liquid Glass" },
 ];
 
 // Chat settings

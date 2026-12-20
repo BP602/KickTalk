@@ -6,7 +6,17 @@ import ChattersButton from "./ChattersButton";
 import { useViewerCount } from "./hooks/useViewerCount";
 import { useStreamlink } from "./hooks/useStreamlink";
 import { useTwitchEventCards } from "./hooks/useTwitchEventCards";
-import { ChartBarHorizontalIcon, CoinsIcon, PushPinIcon, Sword, XIcon } from "@phosphor-icons/react";
+import {
+  ChartBarHorizontalIcon,
+  CoinsIcon,
+  DotsThreeIcon,
+  MagnifyingGlassIcon,
+  PushPinIcon,
+  Sword,
+  XIcon,
+} from "@phosphor-icons/react";
+import TabAvatar from "../Navbar/TabAvatar";
+import SplitPaneDropButton from "../SplitPaneDropButton";
 import Pin from "./Pin";
 import TwitchPin from "./TwitchPin";
 import { useTwitchPin } from "./hooks/useTwitchPin";
@@ -91,6 +101,8 @@ const StreamerInfo = memo(
     }, [predictionsEnabled, signedIn, slug, chatroomId, refreshPrediction]);
 
     const isConsole = settings?.customTheme?.current === "console";
+    const isLiquidGlass = settings?.customTheme?.current === "liquid-glass";
+    const streamerName = <span className="streamerName">{streamerData?.user?.username}</span>;
     const canModerate = userChatroomInfo?.is_broadcaster || userChatroomInfo?.is_moderator || userChatroomInfo?.is_super_admin;
     // A combined room names the platform on each browser action; twitchRoom is set only for a combined pair.
     // Stream actions show only for a platform that is live.
@@ -111,18 +123,48 @@ const StreamerInfo = memo(
         <ContextMenuTrigger>
           <div className="chatStreamerInfo">
             <div className="chatStreamerInfoContent">
-              <span className="streamerName">{streamerData?.user?.username}</span>
-              {platforms}
-              {isConsole && (
-                <ChattersButton
-                  chatroomId={chatroomId}
-                  streamerData={streamerData}
-                  userChatroomInfo={userChatroomInfo}
-                  channel7TVEmotes={allStvEmotes}
-                  twitchRoom={twitchRoom}
-                  kickViewers={viewers}
-                  consoleStyle
-                />
+              {isLiquidGlass ? (
+                <>
+                  <span className="lgHeaderAvatar">
+                    <TabAvatar
+                      src={streamerData?.user?.profile_pic}
+                      alt={`${streamerData?.user?.username || "channel"}'s profile`}
+                      chatroomId={chatroomId}
+                    />
+                  </span>
+                  <div className="lgHeaderIdentity">
+                    <div className="lgHeaderNameRow">
+                      {streamerName}
+                      {platforms}
+                    </div>
+                    <ChattersButton
+                      chatroomId={chatroomId}
+                      streamerData={streamerData}
+                      userChatroomInfo={userChatroomInfo}
+                      channel7TVEmotes={allStvEmotes}
+                      twitchRoom={twitchRoom}
+                      kickViewers={viewers}
+                      liquidGlassStyle
+                      isLive={isStreamerLive}
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  {streamerName}
+                  {platforms}
+                  {isConsole && (
+                    <ChattersButton
+                      chatroomId={chatroomId}
+                      streamerData={streamerData}
+                      userChatroomInfo={userChatroomInfo}
+                      channel7TVEmotes={allStvEmotes}
+                      twitchRoom={twitchRoom}
+                      kickViewers={viewers}
+                      consoleStyle
+                    />
+                  )}
+                </>
               )}
             </div>
 
@@ -175,7 +217,7 @@ const StreamerInfo = memo(
                 </IconButton>
               )}
 
-              {!isConsole && (
+              {!isConsole && !isLiquidGlass && (
                 <ChattersButton
                   chatroomId={chatroomId}
                   streamerData={streamerData}
@@ -188,6 +230,29 @@ const StreamerInfo = memo(
                 />
               )}
               {isConsole && <ConsoleWaveform kickId={chatroomId} twitchId={twitchRoom?.id} />}
+              {isLiquidGlass && (
+                <div className="lgHeaderActionPill">
+                  <IconButton
+                    kind="ghost"
+                    size="sm"
+                    label="Search Chat History"
+                    align="bottom-end"
+                    className="chatMinorIconBtn lgHeaderPillBtn"
+                    onClick={handleSearch}>
+                    <MagnifyingGlassIcon size={17} weight="regular" aria-hidden="true" />
+                  </IconButton>
+                  <SplitPaneDropButton />
+                  <IconButton
+                    kind="ghost"
+                    size="sm"
+                    label="Refresh Emotes"
+                    align="bottom-end"
+                    className="chatMinorIconBtn lgHeaderPillBtn"
+                    onClick={onRefreshEmotes}>
+                    <DotsThreeIcon size={19} weight="bold" aria-hidden="true" />
+                  </IconButton>
+                </div>
+              )}
 
               {twitchEvents.buttons}
 
