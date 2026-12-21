@@ -249,8 +249,15 @@ $panel: #0b1736;
       }
     }
 
+    // The picker must open over the channel banner (z-index 10) and stay inside short windows: 150px is the
+    // title bar, tab row, composer and performance strip in a narrow window, so it stops at the pane's top.
+    &:has(.emoteDialog.show) {
+      z-index: 11;
+    }
+
     .emoteDialog {
       right: 0;
+      height: clamp(96px, calc(100vh - 150px), 280px);
       border: 1px solid $rule;
       border-radius: 0;
       background: $panel;

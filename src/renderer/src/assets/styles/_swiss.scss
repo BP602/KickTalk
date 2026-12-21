@@ -135,9 +135,17 @@
     container-type: inline-size;
     --chat-line-height: calc(31 * var(--su));
     --chat-emote-size: var(--chat-line-height);
-    --chat-header-height: min(25vh, 200 * var(--su));
     --chat-composer-gap: 0px;
     --scrollbar-width: 7px;
+  }
+
+  // The banner shrinks with the window but never below its name line plus the rows under it. Set on the
+  // header and the log (not the container) so `cqw` resolves against the pane; the breakpoints below
+  // update the name size and row tracks.
+  .chatPanels :is(.chatStreamerInfo, .chatBody) {
+    --swiss-name-size: min(7.5cqw, 94 * var(--su), 11vh);
+    --swiss-header-tracks: calc(49 * var(--su));
+    --chat-header-height: max(min(25vh, 200 * var(--su)), calc(var(--swiss-name-size) * 1.24 + var(--swiss-header-tracks)));
   }
 
   // The engraving and console are opaque: only the log scrolls, including its native track.
@@ -185,7 +193,7 @@
 
     .streamerName {
       margin-left: -0.035em;
-      font: 800 min(7.5cqw, 94 * var(--su), 11vh)/1.24 var(--swiss-sans);
+      font: 800 var(--swiss-name-size)/1.24 var(--swiss-sans);
       letter-spacing: -0.035em;
       transform: translateY(0.055em) scaleY(1.13);
       padding-right: 0.03em;
@@ -341,13 +349,13 @@
   }
 
   @container (max-width: 900px) {
+    .chatPanels :is(.chatStreamerInfo, .chatBody) { --swiss-name-size: min(10cqw, 11vh); }
     .chatPanels .chatStreamerInfo {
       --gutter: 12px;
       &::before {
         background: linear-gradient(90deg, #061131 3%, #06113188 45%, transparent 80%),
           var(--swiss-art) 80% center / cover no-repeat;
       }
-      .streamerName { font-size: min(10cqw, 11vh); }
       .chatStreamerInfoContent { max-width: 96%; }
       .platformStatuses {
         margin-top: 0;
@@ -361,6 +369,7 @@
   }
 
   @container (max-width: 520px) {
+    .chatPanels :is(.chatStreamerInfo, .chatBody) { --swiss-header-tracks: 54px; }
     .chatPanels .chatStreamerInfo {
       padding-bottom: 3px;
       grid-template-rows: 1fr 30px 21px;

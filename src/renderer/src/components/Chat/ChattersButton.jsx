@@ -158,7 +158,10 @@ export default function ChattersButton({ chatroomId, streamerData, userChatroomI
   const viewerCount = viewers === null ? null : `${viewers.toLocaleString()} ${viewers === 1 ? "viewer" : "viewers"}`;
   const paired = chatroomId != null && twitchRoom;
   const source = paired && !hasBothCounts ? (kickViewers !== null ? "Kick: " : "Twitch: ") : "";
-  const label = viewerCount === null ? "Chatters" : `Chatters (${source}${viewerCount}${hasBothCounts ? " across Kick and Twitch" : ""})`;
+  const chattersLabel = viewerCount === null ? "Chatters" : `Chatters (${source}${viewerCount}${hasBothCounts ? " across Kick and Twitch" : ""})`;
+  // `live` is true, false or undefined (not yet known). The visible status word is not part of Carbon's accessible name.
+  const status = live === true ? "LIVE" : live === false ? "OFFLINE" : "—";
+  const label = showStatus ? `${chattersLabel}, ${live === true ? "live" : live === false ? "offline" : "live status unknown"}` : chattersLabel;
   const onClick = () => {
     const kick = chatroomId == null ? null : {
       chatroomId,
@@ -189,8 +192,8 @@ export default function ChattersButton({ chatroomId, streamerData, userChatroomI
       onClick={onClick}
       className={viewers === null ? "chattersBtn chatMinorIconBtn" : "chattersBtn chattersBtnWithCount chatMinorIconBtn"}>
       {showStatus ? (
-        <span className="swissStatus" data-live={live}>
-          {live ? "LIVE" : "OFFLINE"}
+        <span className="swissStatus" data-live={live} aria-hidden="true">
+          {status}
           {viewerCount && <span className="swissViewers">/ &nbsp;{viewerCount}</span>}
         </span>
       ) : (

@@ -2,6 +2,7 @@ import "@assets/styles/components/Chat/PairedChat.scss";
 import { useEffect, useState } from "react";
 import { IconButton } from "@carbon/react";
 import { viewersLabel } from "../../utils/viewersLabel";
+import { combinedLive } from "../../utils/chatDisplay";
 import { MagnifyingGlassIcon, PushPinIcon, Sword, XIcon } from "@phosphor-icons/react";
 import useChatStore from "../../providers/ChatProvider";
 import ChattersButton from "./ChattersButton";
@@ -135,7 +136,7 @@ const TwitchHeader = ({ twitchRoom, settings, updateSettings, onSearch, onRefres
                 <Sword size={20} aria-hidden="true" />
               </IconButton>
             )}
-            <ChattersButton twitchRoom={twitchRoom} showStatus={settings?.customTheme?.current === "swiss"} live={streamLive} />
+            <ChattersButton twitchRoom={twitchRoom} showStatus={settings?.customTheme?.current === "swiss"} live={combinedLive(twitchRoom.live)} />
             {buttons}
             {pin && (
               <IconButton
