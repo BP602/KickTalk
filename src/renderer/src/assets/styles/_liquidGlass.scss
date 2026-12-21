@@ -369,8 +369,9 @@
       width: var(--scrollbar-width);
     }
 
+    // Not the `background` shorthand: it would reset the shared marker `background-image`.
     &::-webkit-scrollbar-track {
-      background: transparent;
+      background-color: transparent;
     }
 
     &::-webkit-scrollbar-thumb {
