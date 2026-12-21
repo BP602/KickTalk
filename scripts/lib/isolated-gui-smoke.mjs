@@ -3,7 +3,7 @@
 // session is the isolated Gamescope compositor, so a window cannot open on the maintainer's desktop.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
@@ -31,10 +31,62 @@ export function assertIsolatedDisplay(env = process.env) {
 //   - Gamescope (default): the app gets only the gamescope-* Wayland socket.
 //   - Xvfb: the app gets only the DISPLAY of the Xvfb started for this run by scripts/e2e-isolated.mjs --xvfb or
 //     scripts/xvfb-smoke.mjs. Those remove the inherited DISPLAY and WAYLAND_DISPLAY and pass the Xvfb display as
-//     KT_E2E_XVFB_DISPLAY. Xvfb needs no GPU device nodes, so the app also runs with --disable-gpu.
+//     KT_E2E_XVFB_DISPLAY and its pid as KT_XVFB_PID. A display name alone proves nothing (it could name the desktop's
+//     X server), so the pid must hold that display's listening socket, be an Xvfb, and be a child of one of this
+//     process's ancestors, which is the runner. Xvfb needs no GPU device nodes, so the app also runs with --disable-gpu.
 export const XVFB_ISOLATION = 'headless-xvfb';
 
-export function isolatedDisplay(env = process.env) {
+const parentPid = (pid, read) => {
+  const stat = read(`/proc/${pid}/stat`).toString();
+  return Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]);
+};
+
+const procSystem = {
+  read: file => readFileSync(file),
+  readdir: dir => readdirSync(dir),
+  readlink: file => readlinkSync(file),
+  selfPid: process.pid,
+};
+
+// Throws unless `env` names an Xvfb that the isolated runner started for this process tree. `system` is injectable.
+export function verifyRunnerXvfb(env = process.env, system = {}) {
+  const { read, readdir, readlink, selfPid } = { ...procSystem, ...system };
+  const display = /^:(\d+)$/.exec(env.KT_E2E_XVFB_DISPLAY || '')?.[1];
+  const pid = /^\d+$/.test(env.KT_XVFB_PID || '') ? Number(env.KT_XVFB_PID) : 0;
+  if (!display || pid <= 1) {
+    throw new Error('GUI smoke refused: KT_E2E_XVFB_DISPLAY and KT_XVFB_PID must name the Xvfb started by scripts/xvfb-smoke.mjs or npm run test:e2e -- --xvfb.');
+  }
+  const refuse = why => { throw new Error(`GUI smoke refused: display :${display} is not an Xvfb started by the isolated runner (${why}).`); };
+  const attempt = (what, probe) => {
+    try { return probe(); } catch { return refuse(`cannot verify ${what}`); }
+  };
+  // The display's listening socket must be held open by the named pid.
+  const socketPath = `/tmp/.X11-unix/X${display}`;
+  const inodes = new Set(attempt('the socket table', () => read('/proc/net/unix').toString().split('\n'))
+    .map(line => line.trim().split(/\s+/))
+    .filter(columns => columns.length >= 8 && columns[7].replace(/^@/, '') === socketPath)
+    .map(columns => columns[6]));
+  const held = attempt('its open sockets', () => readdir(`/proc/${pid}/fd`)
+    .map(fd => { try { return readlink(`/proc/${pid}/fd/${fd}`); } catch { return ''; } }));
+  if (!held.some(target => /^socket:\[(\d+)\]$/.test(target) && inodes.has(/\d+/.exec(target)[0]))) {
+    refuse('that process does not hold its socket');
+  }
+  const argv = attempt('its process', () => read(`/proc/${pid}/cmdline`).toString().split('\0'));
+  if (!/^Xvfb/.test(path.basename(argv[0])) || !argv.includes('-displayfd') || argv[argv.indexOf('-nolisten') + 1] !== 'tcp') {
+    refuse('process is not a runner-style Xvfb');
+  }
+  const runner = attempt('its parent', () => parentPid(pid, read));
+  const ancestors = new Set();
+  let at = attempt('this process', () => parentPid(selfPid, read));
+  while (at > 1 && !ancestors.has(at)) {
+    ancestors.add(at);
+    const next = at;
+    at = attempt('an ancestor', () => parentPid(next, read));
+  }
+  if (!ancestors.has(runner)) refuse('its parent is not an ancestor of this process');
+}
+
+export function isolatedDisplay(env = process.env, options) {
   if (env.KT_SMOKE_DISPLAY_ISOLATION !== XVFB_ISOLATION) {
     assertIsolatedDisplay(env);
     return { kind: 'gamescope', appEnv: {}, args: ['--ozone-platform=wayland'] };
@@ -42,9 +94,7 @@ export function isolatedDisplay(env = process.env) {
   if (env.DISPLAY || env.WAYLAND_DISPLAY) {
     throw new Error('GUI smoke refused: DISPLAY and WAYLAND_DISPLAY must be unset in Xvfb mode; run it through scripts/xvfb-smoke.mjs or npm run test:e2e -- --xvfb.');
   }
-  if (!/^:\d+$/.test(env.KT_E2E_XVFB_DISPLAY || '')) {
-    throw new Error('GUI smoke refused: KT_E2E_XVFB_DISPLAY must name the Xvfb display started by scripts/xvfb-smoke.mjs or npm run test:e2e -- --xvfb.');
-  }
+  verifyRunnerXvfb(env, options);
   return { kind: 'xvfb', appEnv: { DISPLAY: env.KT_E2E_XVFB_DISPLAY }, args: ['--ozone-platform=x11', '--disable-gpu'] };
 }
 
@@ -63,12 +113,13 @@ export function startXvfb({ executable = process.env.KT_XVFB || 'Xvfb', env }) {
     server.once('exit', (code, signal) => reject(new Error(`Xvfb exited before reporting a display (code=${code} signal=${signal})`)));
     server.stdio[3].on('data', chunk => {
       written += chunk;
-      if (written.includes('\n')) resolve({ server, display: `:${written.trim()}` });
+      if (written.includes('\n')) resolve({ server, display: `:${written.trim()}`, pid: server.pid });
     });
   });
 }
 
 export async function stopXvfb(server) {
+  if (server.exitCode !== null || server.signalCode !== null) return;
   const exited = once(server, 'exit');
   server.kill('SIGTERM');
   await exited;

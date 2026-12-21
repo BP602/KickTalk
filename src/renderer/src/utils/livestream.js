@@ -4,7 +4,7 @@ import { isDeniedThumbnailUrl } from "@utils/services/kick/liveThumbnail";
 // that is not evidence of a different broadcast.
 const sameBroadcast = (saved, next) => saved?.id == null || next?.id == null || String(saved.id) === String(next.id);
 
-const usableThumbnail = (thumbnail) => (thumbnail?.url && !isDeniedThumbnailUrl(thumbnail.url) ? thumbnail : null);
+export const usableThumbnail = (thumbnail) => (thumbnail?.url && !isDeniedThumbnailUrl(thumbnail.url) ? thumbnail : null);
 
 // A full channel payload (initial or refreshed room info) answers for the thumbnail: a saved one is never
 // kept when the payload has none, and nothing saved from an earlier broadcast is carried over.

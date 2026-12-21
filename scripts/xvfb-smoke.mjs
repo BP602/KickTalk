@@ -13,15 +13,26 @@ const env = { ...process.env };
 delete env.DISPLAY;
 delete env.WAYLAND_DISPLAY;
 
-const { server, display } = await startXvfb({ env });
+const { server, display, pid } = await startXvfb({ env });
+let run;
+// A termination request reaches the driver, which stops its app and exits; the display goes down after it.
+const forward = signal => () => run?.kill(signal);
+const forwardTerm = forward('SIGTERM');
+const forwardInt = forward('SIGINT');
+process.on('SIGTERM', forwardTerm);
+process.on('SIGINT', forwardInt);
 try {
-  const run = spawn(process.execPath, [driver, ...driverArgs], {
+  run = spawn(process.execPath, [driver, ...driverArgs], {
     cwd: REPO,
-    env: { ...env, KT_SMOKE_DISPLAY_ISOLATION: XVFB_ISOLATION, KT_E2E_XVFB_DISPLAY: display },
+    env: { ...env, KT_SMOKE_DISPLAY_ISOLATION: XVFB_ISOLATION, KT_E2E_XVFB_DISPLAY: display, KT_XVFB_PID: String(pid) },
     stdio: 'inherit',
   });
-  const [code] = await once(run, 'exit');
-  process.exitCode = code ?? 1;
+  // The app has no display without Xvfb; end the run rather than leave it hanging.
+  server.once('exit', () => run.kill('SIGTERM'));
+  const [code, signal] = await once(run, 'exit');
+  process.exitCode = code ?? (signal === 'SIGTERM' ? 143 : 130);
 } finally {
+  process.off('SIGTERM', forwardTerm);
+  process.off('SIGINT', forwardInt);
   await stopXvfb(server);
 }

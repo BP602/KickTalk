@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { chatroomErrorHandler, getChatSendFailure } from "../utils/chatErrors";
 import { announceWentLive, isPartnerLive, playNotificationAudio } from "../utils/liveNotifications";
 import { withRefreshedProfilePic } from "../utils/chatroomProfile";
-import { livestreamFromEvent, livestreamFromRoomInfo } from "../utils/livestream";
+import { livestreamFromEvent, livestreamFromRoomInfo, usableThumbnail } from "../utils/livestream";
 import { noteNetworkRecovered } from "../utils/networkRecovery";
 import { startPageLifecycleTelemetry } from "../telemetry/pageLifecycleTelemetry";
 import { createChatPipelineWatchdog } from "../telemetry/chatPipeline";
@@ -308,39 +308,70 @@ const announcedLivestreams = new Map();
 // Kick's go-live events carry no thumbnail, and it can take a while after the stream starts for one to exist.
 // Ask for the channel's room info again (which carries the loadable v1 thumbnail) until the live room has one.
 const THUMBNAIL_REFRESH_DELAYS_MS = [5_000, 30_000, 90_000];
-// chatroom id -> pending refresh timer
+// chatroom id -> the one refresh chain for its current broadcast. The chain's owner object holds the pending
+// timer and stays registered from the first wait until the chain ends, so only the owner retries or clears.
 const thumbnailRefreshes = new Map();
 
-const refreshMissingLiveThumbnail = (get, chatroomId, attempt = 0) => {
-  const key = String(chatroomId);
-  const room = get().chatrooms.find((candidate) => String(candidate.id) === key);
-  const livestream = room?.streamerData?.livestream;
-  const done = !isKickRoom(room) || !room.isStreamerLive || !livestream || livestream.thumbnail?.url
-    || attempt >= THUMBNAIL_REFRESH_DELAYS_MS.length;
-  if (done) {
-    clearTimeout(thumbnailRefreshes.get(key));
-    thumbnailRefreshes.delete(key);
-    return;
-  }
-  // Repeated events during the wait must not stack timers; a retry (attempt > 0) replaces its own entry.
-  if (attempt === 0 && thumbnailRefreshes.has(key)) return;
+const findKickRoom = (get, chatroomId) =>
+  get().chatrooms.find((room) => String(room.id) === String(chatroomId));
 
-  thumbnailRefreshes.set(key, setTimeout(async () => {
-    thumbnailRefreshes.delete(key);
+const sameBroadcastId = (a, b) => a == null || b == null || String(a) === String(b);
+
+// A refresh is still wanted while its broadcast is live in the room and has no thumbnail yet.
+const needsLiveThumbnail = (room, owner) => {
+  const livestream = room?.streamerData?.livestream;
+  return isKickRoom(room) && Boolean(room.isStreamerLive) && Boolean(livestream) && !livestream.thumbnail?.url
+    && sameBroadcastId(owner.broadcastId, livestream.id);
+};
+
+const endThumbnailRefresh = (chatroomId, owner = thumbnailRefreshes.get(String(chatroomId))) => {
+  if (!owner) return;
+  owner.ended = true;
+  clearTimeout(owner.timer);
+  if (thumbnailRefreshes.get(String(chatroomId)) === owner) thumbnailRefreshes.delete(String(chatroomId));
+};
+
+// Ends a refresh whose room has gone offline, been removed, or already got a thumbnail from another update.
+const endObsoleteThumbnailRefresh = (get, chatroomId) => {
+  const owner = thumbnailRefreshes.get(String(chatroomId));
+  if (owner && !needsLiveThumbnail(findKickRoom(get, chatroomId), owner)) endThumbnailRefresh(chatroomId, owner);
+};
+
+const scheduleThumbnailRefresh = (get, chatroomId, owner, attempt) => {
+  owner.timer = setTimeout(async () => {
+    if (owner.ended) return;
+    const room = findKickRoom(get, chatroomId);
+    if (!needsLiveThumbnail(room, owner)) return endThumbnailRefresh(chatroomId, owner);
     try {
       const info = await window.app.kick.getChannelChatroomInfo(room.streamerData.slug);
-      const current = get().chatrooms.find((candidate) => String(candidate.id) === key);
+      if (owner.ended) return;
       const fresh = info?.livestream;
-      const currentId = current?.streamerData?.livestream?.id;
-      if (current?.isStreamerLive && fresh?.is_live && fresh.thumbnail?.url
-        && (currentId == null || String(fresh.id) === String(currentId))) {
-        get().handleStreamStatus(chatroomId, { livestream: fresh }, true);
+      const current = findKickRoom(get, chatroomId);
+      if (!needsLiveThumbnail(current, owner)) return endThumbnailRefresh(chatroomId, owner);
+      if (fresh?.is_live && sameBroadcastId(fresh.id, current.streamerData.livestream.id)) {
+        get().setLiveThumbnail(chatroomId, fresh.thumbnail);
+        if (!needsLiveThumbnail(findKickRoom(get, chatroomId), owner)) return endThumbnailRefresh(chatroomId, owner);
       }
     } catch (error) {
       console.error("[LiveThumbnail]: Failed to refresh the live thumbnail:", error);
     }
-    refreshMissingLiveThumbnail(get, chatroomId, attempt + 1);
-  }, THUMBNAIL_REFRESH_DELAYS_MS[attempt]));
+    if (owner.ended) return;
+    if (attempt + 1 >= THUMBNAIL_REFRESH_DELAYS_MS.length) return endThumbnailRefresh(chatroomId, owner);
+    scheduleThumbnailRefresh(get, chatroomId, owner, attempt + 1);
+  }, THUMBNAIL_REFRESH_DELAYS_MS[attempt]);
+};
+
+const refreshMissingLiveThumbnail = (get, chatroomId) => {
+  const room = findKickRoom(get, chatroomId);
+  const livestream = room?.streamerData?.livestream;
+  const running = thumbnailRefreshes.get(String(chatroomId));
+  // Repeated events for the broadcast being refreshed leave its chain alone; another broadcast replaces it.
+  if (running && needsLiveThumbnail(room, running)) return;
+  if (running) endThumbnailRefresh(chatroomId, running);
+  const owner = { broadcastId: livestream?.id ?? null, timer: null, ended: false };
+  if (!needsLiveThumbnail(room, owner)) return;
+  thumbnailRefreshes.set(String(chatroomId), owner);
+  scheduleThumbnailRefresh(get, chatroomId, owner, 0);
 };
 
 // Applies a live push event and announces it only if it flipped the room from offline to live.
@@ -2169,6 +2200,7 @@ const useChatStore = create((set, get) => ({
 
   removeChatroom: (chatroomId) => {
     pendingEmoteRefreshes.delete(chatroomId);
+    endThumbnailRefresh(chatroomId);
     const twitchRoom = isTwitchRoomId(chatroomId);
     (get().messages[chatroomId] || []).forEach(cancelConfirmationTimeout);
     // Kick realtime has separate cleanup; 7TV tracks Twitch rooms through their loaded sets.
@@ -2717,6 +2749,7 @@ const useChatStore = create((set, get) => ({
         return room;
       }),
     }));
+    endObsoleteThumbnailRefresh(get, chatroomId);
     if (connectionManager?.chatrooms.has(String(chatroomId))) {
       void connectionManager.kickRealtime.addChatroom(updatedChatroom);
     }
@@ -2725,6 +2758,28 @@ const useChatStore = create((set, get) => ({
     const savedChatrooms = JSON.parse(localStorage.getItem("chatrooms")) || [];
     const updatedChatrooms = savedChatrooms.map((room) => (String(room.id) === String(chatroomId) ? updatedChatroom : room));
     localStorage.setItem("chatrooms", JSON.stringify(updatedChatrooms));
+  },
+
+  // Gives a live room its thumbnail without touching any other livestream field, so a delayed answer cannot undo a
+  // newer title or viewer update. A room that already has one, or is no longer live, is left as it is.
+  setLiveThumbnail: (chatroomId, thumbnail) => {
+    const room = get().chatrooms.find((candidate) => String(candidate.id) === String(chatroomId));
+    const livestream = room?.streamerData?.livestream;
+    const usable = usableThumbnail(thumbnail);
+    if (!isKickRoom(room) || !room.isStreamerLive || !livestream || livestream.thumbnail?.url || !usable) return false;
+
+    const updatedChatroom = {
+      ...room,
+      streamerData: { ...room.streamerData, livestream: { ...livestream, thumbnail: usable } },
+    };
+    set((state) => ({
+      chatrooms: state.chatrooms.map((candidate) => (String(candidate.id) === String(chatroomId) ? updatedChatroom : candidate)),
+    }));
+    const savedChatrooms = JSON.parse(localStorage.getItem("chatrooms")) || [];
+    localStorage.setItem("chatrooms", JSON.stringify(
+      savedChatrooms.map((saved) => (String(saved.id) === String(chatroomId) ? updatedChatroom : saved)),
+    ));
+    return true;
   },
 
   setInitialChatroomInfo: (chatroomId, chatroomData) => {
@@ -2774,6 +2829,7 @@ const useChatStore = create((set, get) => ({
       return room;
     });
     localStorage.setItem("chatrooms", JSON.stringify(updatedChatrooms));
+    endObsoleteThumbnailRefresh(get, chatroomId);
 
     const modeFlags = {
       emotes_mode: Boolean(chatroomData?.chatroom?.emotes_mode),

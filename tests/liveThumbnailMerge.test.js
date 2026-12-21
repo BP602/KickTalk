@@ -199,15 +199,105 @@ describe('chat store livestream thumbnail', () => {
     expect(thumbnail()).toBeUndefined();
   });
 
-  it('does not refresh a stream that already ended', async () => {
+  it('does not request anything for a stream that already ended', async () => {
     useChatStore.setState({ chatrooms: [room(null)] });
     kick.getChannelChatroomInfo.mockResolvedValue(roomInfo({ id: 2, is_live: true, thumbnail: { url: WORKING } }));
 
     await goLive({ id: 2 });
     useChatStore.getState().handleStreamStatus(ROOM, { livestream: { id: 2 } }, false);
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(300_000);
 
+    expect(kick.getChannelChatroomInfo).not.toHaveBeenCalled();
     expect(useChatStore.getState().chatrooms[0].isStreamerLive).toBe(false);
     expect(useChatStore.getState().chatrooms[0].streamerData.livestream).toBeNull();
+  });
+
+  it('does not request anything for a room that was removed', async () => {
+    useChatStore.setState({ chatrooms: [room(null)] });
+    kick.getChannelChatroomInfo.mockResolvedValue(roomInfo({ id: 2, is_live: true, thumbnail: { url: WORKING } }));
+
+    await goLive({ id: 2 });
+    useChatStore.setState({ chatrooms: [] });
+    await vi.advanceTimersByTimeAsync(300_000);
+
+    expect(kick.getChannelChatroomInfo).not.toHaveBeenCalled();
+  });
+
+  it('does not request anything once another update supplied the thumbnail', async () => {
+    useChatStore.setState({ chatrooms: [room(null)] });
+    kick.getChannelChatroomInfo.mockResolvedValue(roomInfo({ id: 2, is_live: true, thumbnail: { url: OLD } }));
+
+    await goLive({ id: 2 });
+    useChatStore.getState().setInitialChatroomInfo(ROOM, roomInfo({ id: 2, is_live: true, thumbnail: { url: WORKING } }));
+    await vi.advanceTimersByTimeAsync(300_000);
+
+    expect(kick.getChannelChatroomInfo).not.toHaveBeenCalled();
+    expect(thumbnail().url).toBe(WORKING);
+  });
+
+  it('keeps one refresh chain for a broadcast even when a live event arrives while its request is in flight', async () => {
+    useChatStore.setState({ chatrooms: [room(null)] });
+    let answer;
+    kick.getChannelChatroomInfo.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    kick.getChannelChatroomInfo.mockResolvedValue(roomInfo({ id: 2, is_live: true }));
+
+    await goLive({ id: 2 });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(kick.getChannelChatroomInfo).toHaveBeenCalledTimes(1);
+
+    await goLive({ id: 2, session_title: 'during the request' });
+    answer(roomInfo({ id: 2, is_live: true }));
+    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.advanceTimersByTimeAsync(90_000);
+    await vi.advanceTimersByTimeAsync(300_000);
+
+    // One chain: 5 s, 30 s, 90 s. A second chain would add requests.
+    expect(kick.getChannelChatroomInfo).toHaveBeenCalledTimes(3);
+  });
+
+  it('a new broadcast replaces the previous broadcast refresh', async () => {
+    useChatStore.setState({ chatrooms: [room(null)] });
+    kick.getChannelChatroomInfo.mockResolvedValue(roomInfo({ id: 3, is_live: true, thumbnail: { url: WORKING } }));
+
+    await goLive({ id: 2 });
+    await goLive({ id: 3 });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(300_000);
+
+    expect(kick.getChannelChatroomInfo).toHaveBeenCalledTimes(1);
+    expect(thumbnail().url).toBe(WORKING);
+  });
+
+  it('applies only the thumbnail, so a newer realtime title is not reverted by the delayed answer', async () => {
+    useChatStore.setState({ chatrooms: [room(null)] });
+    let answer;
+    kick.getChannelChatroomInfo.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+
+    await goLive({ id: 2, session_title: 'at go-live', viewer_count: 1 });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await useChatStore.getState().handleKickChannel(ROOM, {
+      event: 'App\\Events\\LivestreamUpdated',
+      data: JSON.stringify({ livestream: { id: 2, session_title: 'newer title' } }),
+    });
+    answer(roomInfo({ id: 2, is_live: true, session_title: 'at go-live', viewer_count: 1, thumbnail: { url: WORKING } }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    const livestream = useChatStore.getState().chatrooms[0].streamerData.livestream;
+    expect(livestream.session_title).toBe('newer title');
+    expect(livestream.thumbnail.url).toBe(WORKING);
+  });
+
+  it('does not overwrite a thumbnail that arrived while the request was in flight', async () => {
+    useChatStore.setState({ chatrooms: [room(null)] });
+    let answer;
+    kick.getChannelChatroomInfo.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+
+    await goLive({ id: 2 });
+    await vi.advanceTimersByTimeAsync(5_000);
+    useChatStore.getState().setInitialChatroomInfo(ROOM, roomInfo({ id: 2, is_live: true, thumbnail: { url: WORKING } }));
+    answer(roomInfo({ id: 2, is_live: true, thumbnail: { url: OLD } }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(thumbnail().url).toBe(WORKING);
   });
 });

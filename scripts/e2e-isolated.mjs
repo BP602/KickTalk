@@ -38,11 +38,11 @@ async function runSpec(spec, report) {
       ...GAMESCOPE, 'env', 'KT_SMOKE_DISPLAY_ISOLATION=headless-gamescope', `PLAYWRIGHT_JSON_OUTPUT_NAME=${report}`, ...playwright,
     ], { cwd: REPO, env, stdio: 'inherit' });
   }
-  const { server, display } = await startXvfb({ env });
+  const { server, display, pid } = await startXvfb({ env });
   try {
     return spawnSync(playwright[0], playwright.slice(1), {
       cwd: REPO,
-      env: { ...env, KT_SMOKE_DISPLAY_ISOLATION: XVFB_ISOLATION, KT_E2E_XVFB_DISPLAY: display, PLAYWRIGHT_JSON_OUTPUT_NAME: report },
+      env: { ...env, KT_SMOKE_DISPLAY_ISOLATION: XVFB_ISOLATION, KT_E2E_XVFB_DISPLAY: display, KT_XVFB_PID: String(pid), PLAYWRIGHT_JSON_OUTPUT_NAME: report },
       stdio: 'inherit',
     });
   } finally {
