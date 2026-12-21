@@ -74,7 +74,9 @@ jobs:
           MAIN_VITE_OTEL_EXPORTER_OTLP_TRACES_HEADERS: ${{ secrets.MAIN_VITE_OTEL_EXPORTER_OTLP_TRACES_HEADERS }}
           MAIN_VITE_OTEL_SERVICE_NAME: kicktalk
 
-          # Production telemetry configuration
+          # Production telemetry configuration. Only MAIN_VITE_* values are compiled into the app (src/main/index.js maps
+          # them to OTEL_* at startup); the plain OTEL_* values below affect this build step only. The packaged app
+          # takes service.version from package.json and defaults service.namespace to kicktalk.
           OTEL_RESOURCE_ATTRIBUTES: deployment.environment=production,service.namespace=kicktalk,service.version=${{ github.ref_name }}
           OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
           OTEL_NODE_RESOURCE_DETECTORS: env,host,os,serviceinstance

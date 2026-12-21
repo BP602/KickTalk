@@ -57,18 +57,17 @@ import { createRuntimeTelemetry } from "./services/runtimeTelemetry.cjs";
 import { createTwitchTelemetry } from "./services/twitchTelemetry.cjs";
 import { createRealtimeSessionProvider } from "./services/kickRealtimeSession.cjs";
 import { telemetryHealth, createConsentExporter, configurationReason } from "./services/telemetryHealth.cjs";
+import { composeResourceAttributes } from "./services/telemetryResource.cjs";
 const appVersion = app.getVersion();
 // Fresh per app process; correlates power, navigation, HTTP and renderer traces without account or host identity.
 const appSessionId = require('node:crypto').randomUUID();
 // Resource detection happens during SDK startup, not after it.
-const resourceAttributes = (process.env.OTEL_RESOURCE_ATTRIBUTES || '')
-  .split(',').map((value) => value.trim()).filter(Boolean)
-  .filter((value) => !value.startsWith('service.version=') && !value.startsWith('app.session.id='));
-resourceAttributes.push(`service.version=${appVersion}`, `app.session.id=${appSessionId}`);
-if (!resourceAttributes.some((value) => value.startsWith('service.name='))) {
-  resourceAttributes.push(`service.name=${process.env.OTEL_SERVICE_NAME || 'kicktalk'}`);
-}
-process.env.OTEL_RESOURCE_ATTRIBUTES = resourceAttributes.join(',');
+process.env.OTEL_RESOURCE_ATTRIBUTES = composeResourceAttributes({
+  existing: process.env.OTEL_RESOURCE_ATTRIBUTES,
+  serviceName: process.env.OTEL_SERVICE_NAME,
+  version: appVersion,
+  sessionId: appSessionId,
+});
 
 // Use the same normalized runtime configuration for the SDK and renderer relay.
 const getOtelRelayConfig = () => {
