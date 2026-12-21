@@ -201,8 +201,9 @@
       width: var(--scrollbar-width);
     }
 
+    // background-color only: the shorthand would reset the mention / own-message tick image the shared rule draws.
     &::-webkit-scrollbar-track {
-      background: var(--scrollbar-track);
+      background-color: var(--scrollbar-track);
       border-left: 1px solid var(--console-rule-subtle);
     }
 
