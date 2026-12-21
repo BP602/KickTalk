@@ -94,8 +94,13 @@ jobs:
           retention-days: 14
 
   macos:
-    name: macOS (DMG)
-    runs-on: macos-latest
+    name: macOS (DMG, ${{ matrix.runner }})
+    # macos-latest is arm64, and its hosted pool sometimes never acquires the job. The Intel runner also covers the x64 DMG.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - name: Checkout repository
@@ -146,7 +151,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: packaged-smoke-macos
+          name: packaged-smoke-${{ matrix.runner }}
           path: ${{ env.SMOKE_ROOT }}
           if-no-files-found: warn
           retention-days: 14
