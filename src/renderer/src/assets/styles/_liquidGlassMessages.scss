@@ -112,8 +112,9 @@
       color: var(--lg-ink);
       word-break: break-word;
 
+      // MessageParser colours links inline with a pale green made for dark themes; it vanishes on the glass.
       a {
-        color: var(--lg-blue-deep);
+        color: var(--lg-blue-deep) !important;
       }
     }
 
