@@ -6,10 +6,10 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {
-  REPO, assertIsolatedDisplay, captureScreenshot, debugPorts, exposeChatStore, runIsolatedGui, sleep,
+  REPO, captureScreenshot, debugPorts, exposeChatStore, isolatedDisplay, runIsolatedGui, sleep,
 } from '../lib/isolated-gui-smoke.mjs';
 
-assertIsolatedDisplay();
+isolatedDisplay();
 const label = process.argv[2] || 'streamer-card';
 const ports = debugPorts({ page: 9346, inspect: 9347 });
 const avatar = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="#4a8"/></svg>');
@@ -115,6 +115,40 @@ const summary = await runIsolatedGui({
       assert(Math.abs(c[0].ratio - 16 / 9) < 0.02, `${name}: box ratio ${c[0].ratio} is not 16:9`);
     }
     assert(new Set([report.cases.liveThumb[0].width, report.cases.wide[0].width, report.cases.tall[0].width]).size === 1, 'card image widths differ');
+    // Live room info goes through the store's real merge. Payloads are shaped like getChannelChatroomInfo output:
+    // the v1 thumbnail (loadable) replaces the stream.kick.com one, or no thumbnail key at all.
+    const applyRoomInfo = livestream => page.evaluate(`(()=>{window.__fixtureStore.getState().setInitialChatroomInfo(1,{slug:'livecard',livestream:${JSON.stringify(livestream)}});return true;})()`);
+    const savedThumbnail = () => page.evaluate(`window.__fixtureStore.getState().chatrooms[0].streamerData.livestream?.thumbnail ?? null`);
+    const V1 = 'https://avatars.fixture.invalid/live/v1-720.webp?versionId=v1';
+    // Harry: a stale denied v2 thumbnail is saved and the channel has a (default) banner; v1 supplies the thumbnail.
+    await hover(false);
+    await setLive(DEAD, LIVE); await sleep(500);
+    await applyRoomInfo({ id: 5, is_live: true, session_title: 'Fixture stream', created_at: new Date().toISOString(), thumbnail: { url: V1 } });
+    await sleep(1000);
+    report.cases.harryShape = await hover(true); await shot('card-harry-v1-thumbnail');
+    assert.equal(report.cases.harryShape.length, 1, 'harry: expected one card image');
+    assert.equal(report.cases.harryShape[0].src, V1, 'harry: v1 thumbnail not shown');
+    assert(report.cases.harryShape[0].naturalWidth > 0, 'harry: v1 thumbnail did not load');
+    await hover(false);
+    // Garek: no v2 thumbnail and no banner; v1 thumbnail is the only source.
+    await setLive(null, null); await sleep(500);
+    report.cases.garekEmpty = await hover(true); await shot('card-garek-no-sources');
+    assert.equal(report.cases.garekEmpty.length, 0, 'garek: image shown without any source');
+    await hover(false);
+    await applyRoomInfo({ id: 5, is_live: true, session_title: 'Fixture stream', created_at: new Date().toISOString(), thumbnail: { url: V1 } });
+    await sleep(1000);
+    report.cases.garekShape = await hover(true); await shot('card-garek-v1-thumbnail');
+    assert.equal(report.cases.garekShape.length, 1, 'garek: expected one card image');
+    assert.equal(report.cases.garekShape[0].src, V1, 'garek: v1 thumbnail not shown');
+    assert(report.cases.garekShape[0].naturalWidth > 0, 'garek: v1 thumbnail did not load');
+    await hover(false);
+    // Garek again with a stale saved thumbnail: room info without a thumbnail key clears it, so no broken image remains.
+    await setLive(DEAD, null); await sleep(500);
+    await applyRoomInfo({ id: 5, is_live: true, session_title: 'Fixture stream', created_at: new Date().toISOString() });
+    await sleep(1000);
+    report.cases.garekStaleCleared = { saved: await savedThumbnail(), images: await hover(true) }; await shot('card-garek-stale-cleared');
+    assert.equal(report.cases.garekStaleCleared.saved, null, 'garek: stale thumbnail survived the room info merge');
+    assert.equal(report.cases.garekStaleCleared.images.length, 0, 'garek: card still shows an image');
     report.requests = requests;
   },
 });
