@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { chatroomErrorHandler, getChatSendFailure } from "../utils/chatErrors";
 import { announceWentLive, isPartnerLive, playNotificationAudio } from "../utils/liveNotifications";
 import { withRefreshedProfilePic } from "../utils/chatroomProfile";
+import { livestreamFromEvent, livestreamFromRoomInfo } from "../utils/livestream";
 import { noteNetworkRecovered } from "../utils/networkRecovery";
 import { startPageLifecycleTelemetry } from "../telemetry/pageLifecycleTelemetry";
 import { createChatPipelineWatchdog } from "../telemetry/chatPipeline";
@@ -304,6 +305,44 @@ const confirmSend = (message) => {
 // chatroom id -> last livestream id announced as "went live", so repeated events stay silent
 const announcedLivestreams = new Map();
 
+// Kick's go-live events carry no thumbnail, and it can take a while after the stream starts for one to exist.
+// Ask for the channel's room info again (which carries the loadable v1 thumbnail) until the live room has one.
+const THUMBNAIL_REFRESH_DELAYS_MS = [5_000, 30_000, 90_000];
+// chatroom id -> pending refresh timer
+const thumbnailRefreshes = new Map();
+
+const refreshMissingLiveThumbnail = (get, chatroomId, attempt = 0) => {
+  const key = String(chatroomId);
+  const room = get().chatrooms.find((candidate) => String(candidate.id) === key);
+  const livestream = room?.streamerData?.livestream;
+  const done = !isKickRoom(room) || !room.isStreamerLive || !livestream || livestream.thumbnail?.url
+    || attempt >= THUMBNAIL_REFRESH_DELAYS_MS.length;
+  if (done) {
+    clearTimeout(thumbnailRefreshes.get(key));
+    thumbnailRefreshes.delete(key);
+    return;
+  }
+  // Repeated events during the wait must not stack timers; a retry (attempt > 0) replaces its own entry.
+  if (attempt === 0 && thumbnailRefreshes.has(key)) return;
+
+  thumbnailRefreshes.set(key, setTimeout(async () => {
+    thumbnailRefreshes.delete(key);
+    try {
+      const info = await window.app.kick.getChannelChatroomInfo(room.streamerData.slug);
+      const current = get().chatrooms.find((candidate) => String(candidate.id) === key);
+      const fresh = info?.livestream;
+      const currentId = current?.streamerData?.livestream?.id;
+      if (current?.isStreamerLive && fresh?.is_live && fresh.thumbnail?.url
+        && (currentId == null || String(fresh.id) === String(currentId))) {
+        get().handleStreamStatus(chatroomId, { livestream: fresh }, true);
+      }
+    } catch (error) {
+      console.error("[LiveThumbnail]: Failed to refresh the live thumbnail:", error);
+    }
+    refreshMissingLiveThumbnail(get, chatroomId, attempt + 1);
+  }, THUMBNAIL_REFRESH_DELAYS_MS[attempt]));
+};
+
 // Applies a live push event and announces it only if it flipped the room from offline to live.
 // Initial chatroom fetches call handleStreamStatus directly and never announce.
 const applyLiveEvent = (get, chatroomId, event) => {
@@ -311,6 +350,7 @@ const applyLiveEvent = (get, chatroomId, event) => {
   const previousRoom = state.chatrooms.find((room) => String(room.id) === String(chatroomId));
   const partnerLive = isPartnerLive(state, chatroomId);
   get().handleStreamStatus(chatroomId, event, true);
+  refreshMissingLiveThumbnail(get, chatroomId);
   announceWentLive({
     previousRoom,
     livestream: event?.livestream,
@@ -2665,9 +2705,7 @@ const useChatStore = create((set, get) => ({
       isStreamerLive: isLive,
       streamerData: {
         ...currentChatroom.streamerData,
-        livestream: isLive && event?.livestream
-          ? { ...currentChatroom.streamerData?.livestream, ...event.livestream }
-          : null,
+        livestream: isLive ? livestreamFromEvent(currentChatroom.streamerData?.livestream, event?.livestream) : null,
       },
     };
 
@@ -2712,9 +2750,7 @@ const useChatStore = create((set, get) => ({
             isStreamerLive: chatroomData?.livestream?.is_live,
             streamerData: {
               ...withRefreshedProfilePic(room.streamerData, chatroomData),
-              livestream: chatroomData?.livestream
-                ? { ...room.streamerData?.livestream, ...chatroomData?.livestream }
-                : null,
+              livestream: livestreamFromRoomInfo(room.streamerData?.livestream, chatroomData?.livestream),
             },
           };
         }
@@ -2731,9 +2767,7 @@ const useChatStore = create((set, get) => ({
           isStreamerLive: chatroomData?.livestream?.is_live,
           streamerData: {
             ...withRefreshedProfilePic(room.streamerData, chatroomData),
-            livestream: chatroomData?.livestream
-              ? { ...room.streamerData?.livestream, ...chatroomData?.livestream }
-              : null,
+            livestream: livestreamFromRoomInfo(room.streamerData?.livestream, chatroomData?.livestream),
           },
         };
       }

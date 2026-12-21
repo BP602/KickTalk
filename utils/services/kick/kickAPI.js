@@ -1,5 +1,6 @@
 import axios from "axios";
 import { kickClipIdPattern } from "../../constants";
+import { isDeniedThumbnailUrl } from "./liveThumbnail";
 const APIUrl = "https://kick.com";
 const KickTalkAPIUrl = "https://api.kicktalk.app";
 const rateLimitMap = new Map();
@@ -454,13 +455,8 @@ const getChannelInfo = async (channelName, { identityOnly = false } = {}) => {
   }
 };
 
-// The v2 channel payload points live thumbnails at stream.kick.com, which answers 403 AccessDenied.
-// The v1 payload carries the same livestream with a loadable images.kick.com thumbnail.
-const DENIED_THUMBNAIL_HOST = "stream.kick.com";
-
 const withoutDeniedThumbnail = (channel) => {
-  const v2Url = channel?.livestream?.thumbnail?.url;
-  if (URL.canParse(v2Url ?? "") && new URL(v2Url).hostname === DENIED_THUMBNAIL_HOST) {
+  if (isDeniedThumbnailUrl(channel?.livestream?.thumbnail?.url)) {
     return { ...channel, livestream: { ...channel.livestream, thumbnail: null } };
   }
   return channel;
@@ -477,11 +473,7 @@ const withWorkingLiveThumbnail = async (channelName, channel) => {
     // Fall through to the v2 value, minus the host known to deny it.
   }
 
-  const v2Url = channel.livestream.thumbnail?.url;
-  if (URL.canParse(v2Url ?? "") && new URL(v2Url).hostname === DENIED_THUMBNAIL_HOST) {
-    return { ...channel, livestream: { ...channel.livestream, thumbnail: null } };
-  }
-  return channel;
+  return withoutDeniedThumbnail(channel);
 };
 
 const getChannelChatroomInfo = async (channelName) => {

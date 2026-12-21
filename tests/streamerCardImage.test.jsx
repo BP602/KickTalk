@@ -110,3 +110,20 @@ it('renders nothing once every source has failed', () => {
     { role: 'channel_banner', host: 'kick_images', fallback: 'hidden', chatroomId: 42 },
   ]);
 });
+
+it('shows the thumbnail that arrives after a card with no image source, and nothing before it', () => {
+  const v1 = 'https://images.kick.com/video_thumbnails/synthetic/synthetic/720.webp?versionId=v1';
+  const { container, rerender } = render(<StreamerCardImage sources={[undefined, undefined]} alt="fixture" chatroomId={42} />);
+  expect(container.querySelector('.chatStreamerCardHeader')).toBeNull();
+  rerender(<StreamerCardImage sources={[v1, undefined]} alt="fixture" chatroomId={42} />);
+  expect([...container.querySelectorAll('img:not([hidden])')].map((img) => img.getAttribute('src'))).toEqual([v1]);
+});
+
+it('shows a replacement thumbnail after the earlier one failed', () => {
+  const v1 = 'https://images.kick.com/video_thumbnails/synthetic/synthetic/720.webp?versionId=v1';
+  const { container, rerender } = render(<StreamerCardImage sources={[thumb, banner]} alt="fixture" chatroomId={42} />);
+  fireEvent.error(container.querySelector(`img[src="${thumb}"]`));
+  rerender(<StreamerCardImage sources={[v1, banner]} alt="fixture" chatroomId={42} />);
+  fireEvent.load(container.querySelector(`img[src="${v1}"]`));
+  expect([...container.querySelectorAll('img:not([hidden])')].map((img) => img.getAttribute('src'))).toEqual([v1]);
+});
