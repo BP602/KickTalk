@@ -290,13 +290,21 @@
       display: none;
     }
 
+    // The identity (platform marks, name, viewers) gives way before any action is clipped: the name truncates
+    // first, then the viewer count shortens.
     .chatStreamerInfoContent {
-      flex: 0 0 auto;
+      flex: 0 1 auto;
+      min-width: 0;
       gap: 10px;
       align-items: center;
 
       .streamerName {
         order: 2;
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
         font: 700 21px/1 var(--console-sans);
         letter-spacing: -0.015em;
         color: #ffffff;
@@ -309,11 +317,13 @@
 
       .platformStatuses {
         order: 1;
+        flex: none;
         gap: 6px;
       }
 
       > :has(.chattersBtn) {
         order: 3;
+        flex: none;
       }
 
       .chattersBtn.cds--btn--icon-only {
@@ -346,6 +356,10 @@
         svg {
           fill: #cfe0f7;
           flex: none;
+        }
+
+        .consoleViewersCompact {
+          display: none;
         }
       }
 
@@ -715,6 +729,25 @@
       .chatStreamerInfoActions .consoleWaveform {
         display: none;
       }
+    }
+  }
+
+  // Narrow panes show the viewer count as "1.2K", and as the icon alone when tighter still.
+  @container (max-width: 460px) {
+    .chatPanels .chatStreamerInfo .consoleViewers {
+      .consoleViewersFull {
+        display: none;
+      }
+
+      .consoleViewersCompact {
+        display: inline;
+      }
+    }
+  }
+
+  @container (max-width: 300px) {
+    .chatPanels .chatStreamerInfo .consoleViewers .consoleViewersCompact {
+      display: none;
     }
   }
 }

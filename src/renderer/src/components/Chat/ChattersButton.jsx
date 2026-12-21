@@ -204,7 +204,14 @@ export default function ChattersButton({
       {consoleStyle ? (
         <span className="consoleViewers" aria-hidden="true">
           <UsersIcon size={14} weight="fill" />
-          <span>{viewerCount ?? "Chatters"}</span>
+          {viewers === null ? (
+            <span>Chatters</span>
+          ) : (
+            <>
+              <span className="consoleViewersFull">{viewerCount}</span>
+              <span className="consoleViewersCompact">{compactCount.format(viewers)}</span>
+            </>
+          )}
         </span>
       ) : showStatus ? (
         <span className="swissStatus" data-live={live} aria-hidden="true">
