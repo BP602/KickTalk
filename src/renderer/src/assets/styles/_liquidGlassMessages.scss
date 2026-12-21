@@ -136,13 +136,25 @@
       }
     }
 
+    // Everything after the content line stacks in the content column, below the avatar column.
+    .twitchSharedSource,
+    .twitchMessageTag,
+    .twitchPending,
+    .linkPreviews,
     .chatMessageFailure {
       grid-column: 2;
-      margin-top: 4px;
+      min-width: 0;
     }
 
-    .chatLinkPreviews {
-      grid-column: 2;
+    .twitchSharedSource,
+    .twitchMessageTag,
+    .twitchPending {
+      justify-self: start;
+      margin: 0;
+    }
+
+    .chatMessageFailure {
+      margin-top: 4px;
     }
   }
 
