@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isHighlightedMessage, isOwnMessage } from '../src/renderer/src/utils/messageIdentity';
+import { highlightRowStyle, isHighlightedMessage, isOwnMessage } from '../src/renderer/src/utils/messageIdentity';
 
 // Characterization of the highlight rule previously inline in Message.jsx
 // (shouldHighlightMessage). userId mirrors the kickId prop: a string from
@@ -110,5 +110,21 @@ describe('isOwnMessage', () => {
     expect(isOwnMessage(msg({ sender: { id: 7 } }), currentUser)).toBe(false);
     expect(isOwnMessage(msg({ sender: undefined }), currentUser)).toBe(false);
     expect(isOwnMessage(null, currentUser)).toBe(false);
+  });
+});
+
+describe('highlightRowStyle', () => {
+  it('keeps the saved colour as the inline background and exposes it as --chat-highlight-color', () => {
+    const style = highlightRowStyle(true, { r: 128, g: 0, b: 0, a: 1 });
+    expect(style.backgroundColor).toBe('rgba(128, 0, 0, 1)');
+    expect(style['--chat-highlight-color']).toBe('rgba(128, 0, 0, 1)');
+  });
+
+  it('leaves rows that are not highlighted transparent, with no colour variable', () => {
+    expect(highlightRowStyle(false, { r: 128, g: 0, b: 0, a: 1 })).toEqual({ backgroundColor: 'transparent' });
+  });
+
+  it('sets no colour variable when no colour is saved, so a theme falls back to its own tint', () => {
+    expect(highlightRowStyle(true, undefined)).toEqual({ backgroundColor: 'transparent' });
   });
 });

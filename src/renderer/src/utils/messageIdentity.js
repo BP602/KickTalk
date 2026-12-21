@@ -40,6 +40,28 @@ export const isHighlightedMessage = (message, { username, userId, notifications,
   return false;
 };
 
+const rgbaToCss = (rgba) => {
+  if (!rgba) return "transparent";
+  if (typeof rgba === "string") return rgba;
+  if (typeof rgba === "object" && rgba.r !== undefined) {
+    return `rgba(${rgba.r}, ${rgba.g}, ${rgba.b}, ${rgba.a})`;
+  }
+  return "transparent";
+};
+
+/**
+ * Inline style of a chat row. A highlighted row gets the mention colour saved in Settings as its background, and
+ * the same colour as `--chat-highlight-color` so a theme can render it differently (Liquid Glass tints the glass
+ * with it) without losing the user's choice. Other rows stay transparent.
+ */
+export const highlightRowStyle = (highlighted, backgroundRgba) => {
+  if (!highlighted) return { backgroundColor: "transparent" };
+  const color = rgbaToCss(backgroundRgba);
+  return color === "transparent"
+    ? { backgroundColor: color }
+    : { backgroundColor: color, "--chat-highlight-color": color };
+};
+
 /**
  * Whether a message was sent by the signed-in user. Identity comes from the
  * store's currentUser (getSelfInfo's data.id) — the same id space as

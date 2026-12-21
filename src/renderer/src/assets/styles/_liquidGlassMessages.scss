@@ -15,9 +15,15 @@
       background-color: rgba(10, 132, 255, 0.04) !important;
     }
 
-    // The saved mention colour arrives inline and wins; the theme colour only fills in when none is passed.
+    // The saved mention colour arrives inline (and as --chat-highlight-color). It is rendered as a tint of the glass
+    // rather than as-is: the default colour is opaque maroon, which dark ink cannot be read on. !important is needed
+    // to beat the inline background. With no saved colour the custom property below is invalid and the theme tint
+    // is used instead.
     &.highlighted {
-      background-color: var(--highlight-bg);
+      --lg-row-surface: #ffffff;
+      --lg-highlight-mix: 20%;
+      --lg-highlight-row: color-mix(in srgb, var(--chat-highlight-color) var(--lg-highlight-mix), var(--lg-row-surface));
+      background-color: var(--lg-highlight-row, var(--highlight-bg)) !important;
       border-radius: 14px;
       padding-inline: 10px;
       margin-inline: 16px;

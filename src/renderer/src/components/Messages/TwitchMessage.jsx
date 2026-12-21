@@ -8,6 +8,7 @@ import useCosmeticsStore from "../../providers/CosmeticsProvider";
 import { isTwitchId, twitchId } from "../../providers/twitchMessages";
 import { ComposerIdentityContext } from "../Chat/composerIdentity";
 import { getTimestampFormat } from "../../utils/ChatUtils";
+import { highlightRowStyle } from "../../utils/messageIdentity";
 import { stvEmoteIndex, useTwitchStvEmotes } from "../../utils/twitchStvEmotes";
 import { openTwitchReplyThread } from "../../utils/twitchReplyThread";
 import { openTwitchUserCard } from "../../utils/twitchUserCard";
@@ -74,15 +75,6 @@ const safeColor = (color) => (typeof color === "string" && COLOR_PATTERN.test(co
 
 const emoteUrl = (id, scale) =>
   `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(id)}/default/dark/${scale}`;
-
-const rgbaObjectToString = (rgba) => {
-  if (!rgba) return "transparent";
-  if (typeof rgba === "string") return rgba;
-  if (typeof rgba === "object" && rgba.r !== undefined) {
-    return `rgba(${rgba.r}, ${rgba.g}, ${rgba.b}, ${rgba.a})`;
-  }
-  return "transparent";
-};
 
 /**
  * The highlight rule for a Twitch row. Twitch mentions are decided by the Twitch transport (`isMention`, matched
@@ -651,9 +643,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
         state === "uncertain" && "uncertain",
         isDialog && "dialogChatMessageItem",
       )}
-      style={{
-        backgroundColor: highlighted ? rgbaObjectToString(settings?.notifications?.backgroundRgba) : "transparent",
-      }}
+      style={highlightRowStyle(highlighted, settings?.notifications?.backgroundRgba)}
       data-message-id={message?.id}
       data-platform="twitch"
       data-state={state}
