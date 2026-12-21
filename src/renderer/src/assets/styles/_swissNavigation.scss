@@ -1,0 +1,218 @@
+@function su($n) {
+  @return calc($n * var(--su));
+}
+
+[data-theme="swiss"] .chatNavigation {
+  --swiss-nav-line: color-mix(in srgb, var(--swiss-rule) 78%, transparent);
+
+  .swissChannels {
+    position: absolute;
+    top: su(92);
+    left: su(18);
+    display: grid;
+    grid-template-columns: su(131) auto;
+    align-items: center;
+    height: su(54);
+    --font-family: var(--swiss-mono);
+    font-size: su(15);
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    pointer-events: none;
+  }
+
+  .navbarContainer {
+    flex: 1 1 auto;
+    justify-content: start;
+    min-height: 0;
+    width: 100%;
+    background: none;
+    box-shadow: none;
+    &::-webkit-scrollbar { width: 4px; height: 4px; }
+    &::-webkit-scrollbar-thumb { background: var(--swiss-nav-line); }
+    &::-webkit-scrollbar-track { background: transparent; }
+
+    .chatroomsList,
+    .chatroomsList .chatroomsContainer {
+      gap: 0;
+      padding: 0;
+    }
+  }
+
+  .chatroomStreamer {
+    --avatar-width: #{su(55)};
+    --avatar-height: #{su(41)};
+    --row-height: #{su(51.5)};
+    --row-gap: #{su(16)};
+    gap: su(5);
+    height: var(--row-height);
+    min-height: 0;
+    min-width: 0;
+    padding-inline: su(20) su(17);
+    border-block-end: 1px solid var(--swiss-nav-line);
+    color: var(--text-primary);
+
+    &:is(:hover, .dragging) { background: var(--bg-hover); }
+    &.chatroomStreamerActive { background: var(--swiss-blue); color: white; }
+    &:focus-visible { outline: 2px solid white; outline-offset: -3px; }
+
+    .streamerInfo {
+      flex: 1;
+      min-width: 0;
+      gap: var(--row-gap);
+
+      .tabIdentity { margin: 0; }
+      .tabIdentity:not(:has(.profileImage)), .tabPlatformLogos, .unreadCountIndicator:not(.hasUnread) { display: none; }
+      .profileImage {
+        inline-size: var(--avatar-width);
+        block-size: var(--avatar-height);
+        border: 1px solid var(--swiss-nav-line);
+        filter: none;
+        opacity: 1;
+      }
+      .tabName {
+        min-width: 0;
+        max-width: none;
+        color: inherit;
+        font: 700 #{su(20)}/1.15 var(--swiss-sans);
+        letter-spacing: -0.018em;
+      }
+      .unreadCountIndicator.hasUnread { margin: 0; border-radius: 0; background: white; }
+      .chatroomRenameInput { flex: 1; inline-size: 100%; min-inline-size: 0; }
+    }
+
+    .kickConnectionControls { gap: 0; color: inherit; }
+    .kickConnectionControls:not([data-connection-state="failed"]) {
+      position: absolute;
+      left: su(20);
+      bottom: su(5);
+      background: var(--navbar-bg);
+      &[data-platform="twitch"] { left: calc(20 * var(--su) + var(--avatar-width) - 16px); }
+      .kickConnectionIndicator { width: 16px; height: 16px; }
+    }
+    .retryKickConnection { min-inline-size: 24px; padding: 0; }
+    .swissPlatformMark {
+      display: flex;
+      align-items: center;
+      .platformLogo { opacity: 1; }
+      .platformLogo-kick { color: #77f937; }
+      .platformLogo-twitch { color: #b08af5; }
+      svg { width: su(29); height: su(29); }
+    }
+
+    .closeChatroomTooltip {
+      position: absolute;
+      right: su(14);
+      top: 50%;
+      transform: translateY(-50%);
+      opacity: 0;
+      pointer-events: none;
+    }
+    .closeChatroom {
+      background: none;
+      color: inherit;
+      svg { fill: currentColor; }
+    }
+    &:is(:hover, :focus-visible, :has(:focus-visible)) {
+      .closeChatroomTooltip { opacity: 1; pointer-events: auto; }
+      .swissPlatformMark { opacity: 0; }
+    }
+  }
+
+  @media (min-width: 760px) {
+    .navbarContainer {
+      flex-direction: column;
+      align-items: stretch;
+      max-height: none;
+      overflow: hidden auto;
+      border-top: 1px solid var(--swiss-nav-line);
+
+      .chatroomsList {
+        flex: none;
+        display: block;
+        width: 100%;
+        .chatroomsContainer {
+          flex-flow: column nowrap;
+          align-items: stretch;
+          > div { min-width: 0; }
+          > div > span { display: block; }
+        }
+      }
+      &.compactChatroomList .chatroomsContainer {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(su(56), 1fr));
+        > div:has(.chatroomRenameInput, .retryKickConnection) { grid-column: 1 / -1; }
+      }
+    }
+
+    .navbarContainer:not(.compactChatroomList) .chatroomStreamerActive {
+      --row-height: #{su(66)};
+      --avatar-height: #{su(54)};
+
+      // Registration marks are decorative, not extra hit targets.
+      &::before, &::after {
+        content: "+" / "";
+        position: absolute;
+        left: su(5);
+        color: white;
+        font: 500 #{su(18)}/1 var(--swiss-mono);
+        text-shadow: calc(var(--swiss-rail) - 24 * var(--su)) 0;
+        pointer-events: none;
+      }
+      &::before { top: 0; }
+      &::after { bottom: 0; }
+    }
+  }
+
+  @media (max-width: 759px) {
+    .swissChannels { display: none; }
+    .navbarContainer {
+      flex: none;
+      border-bottom: 1px solid var(--swiss-nav-line);
+      &:has(.chatroomsContainer:empty) { display: none; }
+    }
+    .chatroomStreamer {
+      --row-height: #{su(46)};
+      --row-gap: #{su(10)};
+      --avatar-width: #{su(34)};
+      --avatar-height: #{su(28)};
+      min-width: max-content;
+      padding-inline: su(14);
+      border: 0;
+      border-right: 1px solid var(--swiss-nav-line);
+      .streamerInfo .tabName { font-size: 13px; }
+      .kickConnectionControls:not([data-connection-state="failed"]) {
+        left: 0;
+        bottom: 0;
+        &[data-platform="twitch"] { left: 20px; }
+      }
+      .swissPlatformMark svg { width: 16px; height: 16px; }
+      .closeChatroomTooltip { right: 3px; }
+    }
+  }
+
+  .navbarContainer.compactChatroomList .chatroomStreamer {
+    --avatar-width: #{su(44)};
+    --avatar-height: #{su(34)};
+    width: 100%;
+    min-width: su(56);
+    padding: 0;
+    gap: 0;
+    border-right: 1px solid var(--swiss-nav-line);
+    .streamerInfo {
+      justify-content: center;
+      gap: 0;
+      &:not(:has(.profileImage)) .tabName { display: block; font-size: 12px; }
+    }
+    .swissPlatformMark {
+      position: absolute;
+      inset: auto 1px 1px auto;
+      background: var(--navbar-bg);
+      svg { width: 14px; height: 14px; }
+    }
+    &:hover .swissPlatformMark { opacity: 1; }
+    &:has(.retryKickConnection, .chatroomRenameInput) {
+      min-width: min(100%, 150px);
+      .swissPlatformMark { display: none; }
+    }
+  }
+}

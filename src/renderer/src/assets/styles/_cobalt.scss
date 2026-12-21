@@ -1,0 +1,339 @@
+[data-theme="cobalt"] {
+  // One static raster for the window. Keep bloom and lens blur off the scrolling message list.
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: var(--z-05);
+    background: repeating-linear-gradient(#0003 0 1px, transparent 1px 3px), url("../images/cobalt-raster.webp");
+    opacity: 0.045;
+  }
+
+  .titleBar {
+    min-height: 38px;
+    background: linear-gradient(110deg, #102967, #071333 38%, #040919);
+    box-shadow: inset 0 -1px var(--border-primary), inset 0 1px #729dff66;
+  }
+
+  .titleBarLeft {
+    padding-inline-start: var(--space-04);
+
+    &::before {
+      content: "";
+      flex: none;
+      width: 18px;
+      height: 22px;
+      background: var(--text-primary);
+      clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
+    }
+
+    span {
+      opacity: 1;
+      color: var(--text-primary);
+      font: 600 var(--type-caption) var(--cobalt-mono);
+      text-transform: uppercase;
+      letter-spacing: 0.15em;
+      text-shadow: var(--cobalt-glow);
+    }
+  }
+
+  // Keep the horizon continuous across split panes. The opaque composer still covers rows beneath it.
+  .chatContent {
+    background:
+      linear-gradient(105deg, #010414f2 5%, #020923c2 70%, #030a23de),
+      var(--cobalt-knight) center / auto 100% no-repeat var(--bg-primary);
+  }
+
+  .splitPaneChat,
+  .chatContainer {
+    background: transparent;
+  }
+
+  // The list mask, spacer, and pinned cards all use the same height as the receiver.
+  .chatPanels .chatContainer {
+    --chat-header-height: clamp(88px, 16vh, 132px);
+    --chat-composer-gap: var(--space-03);
+    --source-inset: clamp(10px, 3vw, 20px);
+    container-type: inline-size;
+  }
+
+  .cobaltSources {
+    position: absolute;
+    top: calc((var(--chat-header-height) - 32px) * 0.16);
+    left: var(--source-inset);
+    z-index: 11;
+    display: flex;
+    gap: 1em;
+    pointer-events: none;
+    color: var(--text-secondary);
+    font: 600 10px/1.2 var(--cobalt-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.18em;
+    text-shadow: 0 1px 3px #010416;
+
+    strong {
+      margin-left: 0.5em;
+      padding: 1px 4px;
+      color: var(--btn-primary-text);
+      background: var(--btn-primary-bg);
+      box-shadow: 0 0 9px #286dff;
+      text-shadow: none;
+      letter-spacing: 0.06em;
+    }
+  }
+
+  .chatPanels .chatStreamerInfo {
+    --station-art: var(--cobalt-receiver) right 68% / min(112%, 540px) auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 1fr 32px;
+    gap: 0;
+    height: var(--chat-header-height);
+    padding-inline: var(--source-inset) 0;
+
+    &.twitchStreamerInfo {
+      --station-art: var(--cobalt-bust) right 37% / min(68%, 360px) auto;
+    }
+
+    // Leave the native scrollbar exposed; the artwork, but not the hit region, spans its track.
+    &::before {
+      background:
+        linear-gradient(to top, #040d24 31px, #4462a0 31px 32px, transparent 32px),
+        linear-gradient(90deg, #030718 0%, #04102a80 41%, transparent 70%),
+        var(--station-art) no-repeat var(--bg-primary);
+      box-shadow: inset 0 -1px var(--border-primary);
+      backdrop-filter: none;
+    }
+
+    .chatStreamerInfoContent {
+      grid-column: 1 / -1;
+      padding-top: 15px;
+
+      .streamerName {
+        font: 400 clamp(24px, 8cqw, 42px)/1.2 var(--cobalt-serif);
+        letter-spacing: -0.035em;
+        color: var(--text-primary);
+        text-shadow: 0 1px 4px #000, var(--cobalt-glow);
+        opacity: 1;
+      }
+    }
+
+    .chatStreamerLiveStatus {
+      justify-content: flex-start;
+      text-align: left;
+      margin-right: var(--space-03);
+
+      > .chatStreamerLiveStatusTitle {
+        font-size: var(--type-label);
+        opacity: 1;
+      }
+
+      &:empty::before {
+        content: "";
+        width: 100%;
+        height: 9px;
+        background:
+          repeating-linear-gradient(90deg, var(--text-accent) 0 1px, transparent 1px 24px),
+          repeating-linear-gradient(90deg, var(--border-secondary) 0 1px, transparent 1px 6px) left center / 100% 4px no-repeat;
+        mask-image: linear-gradient(90deg, #000, #0005);
+      }
+    }
+
+    .chatStreamerInfoActions .chatMinorIconBtn {
+      opacity: 0.95;
+    }
+  }
+
+  .chatMessageItem,
+  .chatInputBox,
+  .pinnedMessage,
+  .poll,
+  .prediction,
+  .replyThreadOriginalMessage,
+  .searchResultItemContent {
+    --font-family: inherit;
+    letter-spacing: 0.16px;
+  }
+
+  .chatMessageTimestamp {
+    --font-family: var(--cobalt-mono);
+    font-size: var(--type-caption);
+    letter-spacing: normal;
+  }
+
+  .chatBody .chatMessageItem {
+    padding-inline-start: var(--source-inset);
+    background-image: linear-gradient(#719fff14, #719fff14);
+    background-size: 100% 1px;
+    background-repeat: no-repeat;
+    background-position: bottom;
+
+    // Keep the exact highlight colour in the leading rail, with a darker wash under the text.
+    &.highlighted {
+      background-image: linear-gradient(90deg, transparent 4px, #040f2ebd 4px, #02091be6);
+      background-size: 100% 100%;
+    }
+
+    .chatMessageUsername {
+      --font-family: var(--cobalt-mono);
+      font-size: var(--type-label);
+    }
+
+    .chatMessageUser::after {
+      content: "";
+      align-self: center;
+      width: 4px;
+      height: 4px;
+      margin-inline: 8px 4px;
+      background: var(--text-accent);
+      transform: rotate(45deg);
+    }
+  }
+
+  .chatPanels .chatBoxContainer {
+    background: linear-gradient(#04091a, var(--bg-tertiary));
+    border-top: 1px solid var(--border-primary);
+    padding-top: var(--space-03);
+  }
+
+  .chatInputWrapper > .chatInputContainer {
+    min-height: 48px;
+    border: 1px solid var(--border-secondary);
+    border-radius: var(--radius-01);
+    background: #02081a;
+    box-shadow: inset 0 3px 8px #0009;
+
+    &:focus-within {
+      border-color: var(--input-focus-border);
+      box-shadow: inset 0 0 15px #194bff47, 0 0 8px #2c66ff66;
+    }
+
+    > .chatInputActions {
+      padding-inline: var(--space-02);
+      border-left: 1px solid var(--border-primary);
+      margin-block: 2px;
+    }
+
+    > .chatInputBox {
+      --font-family: var(--cobalt-mono);
+      font-size: var(--type-label);
+    }
+
+    .emoteBtn {
+      border-radius: 50%;
+      background: radial-gradient(ellipse at top, #284983, #091436);
+      box-shadow: inset 0 1px var(--border-secondary), 0 2px 3px #0008;
+    }
+  }
+
+  @media (max-width: 400px) {
+    .titleBarLeft span {
+      font-size: 11px;
+      letter-spacing: 0.04em;
+    }
+
+    .titleBarLeft::before {
+      display: none;
+    }
+  }
+
+  @container (max-width: 339px) {
+    .cobaltSources {
+      gap: 6px;
+      letter-spacing: 0.06em;
+    }
+
+    .chatPanels .chatStreamerInfo::before {
+      background-position: center, center, right top;
+    }
+
+    .chatStreamerInfoActions .cds--btn--icon-only:not(.chattersBtnWithCount) {
+      min-inline-size: 24px;
+      inline-size: 24px;
+      padding-inline: 4px;
+    }
+  }
+
+  @container (min-width: 340px) {
+    .chatInputContainer:not(:has(> .platformComposerToggle))::before {
+      content: "";
+      width: 9px;
+      height: 14px;
+      margin-right: 12px;
+      background: var(--text-accent);
+      clip-path: polygon(0 0, 100% 50%, 0 100%, 0 75%, 52% 50%, 0 25%);
+    }
+  }
+
+  .navbarDialogBody,
+  .authLoginContainer {
+    border-radius: var(--radius-03);
+    background: var(--bg-dialog);
+    box-shadow: var(--shadow-dialog);
+  }
+
+  .navbarDialogBody .navbarDialogOptions {
+    margin: calc(-1 * var(--space-04)) calc(-1 * var(--space-04)) 0;
+    padding: var(--space-05);
+    background: linear-gradient(90deg, #03081a 20%, #03081a66 85%), var(--cobalt-hand) right center / 68% auto no-repeat;
+  }
+
+  .navbarAddChatroomDialogHeadInfo h2,
+  .authLoginHeader,
+  .chatroomsEmptyState h1 {
+    font-family: var(--cobalt-serif);
+    font-weight: 400;
+    text-shadow: var(--cobalt-glow);
+  }
+
+  .chatroomsEmptyState {
+    position: relative;
+    justify-content: flex-end;
+    padding: var(--space-05) var(--space-06) clamp(28px, 9vh, 108px);
+    background:
+      linear-gradient(transparent 55%, var(--bg-primary) 81%),
+      var(--cobalt-knight) center 12% / auto 82% no-repeat var(--bg-primary);
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset: var(--space-04);
+      border: 1px solid var(--border-primary);
+      border-radius: var(--radius-04);
+      pointer-events: none;
+    }
+
+    h1 {
+      font-size: clamp(28px, 6vh, 64px);
+      line-height: 1.15;
+      letter-spacing: -0.035em;
+    }
+
+    .emptyAddRoom {
+      display: flex;
+      align-items: center;
+      gap: var(--space-05);
+      color: var(--btn-primary-text);
+      background: var(--btn-primary-bg);
+      padding: 10px var(--space-05);
+      border-radius: var(--radius-01);
+      box-shadow: 0 0 24px #205eff55;
+      font: 600 var(--type-label) var(--cobalt-mono);
+      cursor: pointer;
+
+      &:hover,
+      &:focus-visible {
+        background: var(--btn-primary-hover);
+        outline: 1px solid var(--text-accent);
+        outline-offset: 3px;
+      }
+
+      kbd {
+        font: var(--type-caption) var(--cobalt-mono);
+        padding-left: var(--space-04);
+        border-left: 1px solid var(--border-secondary);
+      }
+    }
+  }
+}

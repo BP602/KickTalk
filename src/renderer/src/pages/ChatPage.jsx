@@ -346,6 +346,7 @@ const ChatPage = () => {
   return (
     <div className="chatPageContainer">
       <TitleBar
+        swiss={settings?.customTheme?.current === "swiss"}
         mentionsOpen={activeChatroomId === "mentions"}
         onToggleMentions={toggleMentions}
         onToggleAddChatroom={() => setAddChatroomOpen((open) => !open)}
@@ -401,7 +402,13 @@ const ChatPage = () => {
               ) : (
                 <div className="chatroomsEmptyState">
                   <h1>No Chatrooms</h1>
-                  <p>Add a chatroom with "CTRL"+"t" or the + button in the title bar</p>
+                  {["cobalt", "swiss"].includes(settings?.customTheme?.current) ? (
+                    <button className="emptyAddRoom" aria-haspopup="dialog" onClick={() => setAddChatroomOpen(true)}>
+                      Add chatroom <kbd>Ctrl + T</kbd>
+                    </button>
+                  ) : (
+                    <p>Add a chatroom with "CTRL"+"t" or the + button in the title bar</p>
+                  )}
                 </div>
               )}
             </Panel>

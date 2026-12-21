@@ -20,9 +20,9 @@ const KickLogo = ({ size }) => (
   </svg>
 );
 
-const PlatformLogo = ({ platform, size = 14 }) => (
+const PlatformLogo = ({ platform, size = 14, outlined = false }) => (
   <span className={`platformLogo platformLogo-${platform}`} aria-hidden="true">
-    {platform === "twitch" ? <TwitchLogoIcon size={size} weight="fill" /> : <KickLogo size={size} />}
+    {platform === "twitch" ? <TwitchLogoIcon size={size} weight={outlined ? "bold" : "fill"} /> : <KickLogo size={size} />}
   </span>
 );
 

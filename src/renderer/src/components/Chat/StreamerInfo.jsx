@@ -168,6 +168,8 @@ const StreamerInfo = memo(
                 channel7TVEmotes={allStvEmotes}
                 twitchRoom={twitchRoom}
                 kickViewers={viewers}
+                showStatus={settings?.customTheme?.current === "swiss"}
+                live={Boolean(isStreamerLive || twitchRoom?.live)}
               />
 
               {twitchEvents.buttons}

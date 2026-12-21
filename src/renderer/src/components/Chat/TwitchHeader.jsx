@@ -23,7 +23,7 @@ const STATUS_LABELS = {
 
 // The platform logo is muted at rest; a dot flags a non-connected state or a gap.
 // Clicking it opens the channel on that platform; the tab's connection control retries.
-const PlatformStatus = ({ platform, roomId, channel }) => {
+const PlatformStatus = ({ platform, roomId, channel, outlined }) => {
   const connection = useChatStore((state) =>
     platform === "kick" ? state.kickConnectionStates?.[roomId] : state.twitchStates?.[roomId],
   );
@@ -51,7 +51,7 @@ const PlatformStatus = ({ platform, roomId, channel }) => {
         data-connection-state={state}
         data-gap={(!signedOut && connection?.gap) || undefined}
         onClick={channel ? () => window.open(channelUrl(platform, channel), "_blank") : undefined}>
-        <PlatformLogo platform={platform} size={14} />
+        <PlatformLogo platform={platform} size={14} outlined={outlined} />
         <span className="platformStatusDot" aria-hidden="true" />
       </IconButton>
       <span className="cds--visually-hidden" role="status" aria-atomic="true">
@@ -62,10 +62,10 @@ const PlatformStatus = ({ platform, roomId, channel }) => {
 };
 
 // The header's connection icons: Kick and/or Twitch, in that order. Channels are a Kick slug and a Twitch login.
-export const PlatformStatuses = ({ kickRoomId, kickChannel, twitchRoomId, twitchChannel }) => (
+export const PlatformStatuses = ({ kickRoomId, kickChannel, twitchRoomId, twitchChannel, outlined }) => (
   <div className="platformStatuses" role="group" aria-label="Chat connections">
     {kickRoomId != null && <PlatformStatus platform="kick" roomId={kickRoomId} channel={kickChannel} />}
-    {twitchRoomId != null && <PlatformStatus platform="twitch" roomId={twitchRoomId} channel={twitchChannel} />}
+    {twitchRoomId != null && <PlatformStatus platform="twitch" roomId={twitchRoomId} channel={twitchChannel} outlined={outlined} />}
   </div>
 );
 
@@ -104,7 +104,7 @@ const TwitchHeader = ({ twitchRoom, settings, updateSettings, onSearch, onRefres
             <a className="streamerName" href={url} target="_blank" rel="noreferrer" title={`Open ${name} on Twitch`}>
               {name}
             </a>
-            <PlatformStatuses twitchRoomId={twitchRoom.id} twitchChannel={login} />
+            <PlatformStatuses twitchRoomId={twitchRoom.id} twitchChannel={login} outlined={settings?.customTheme?.current === "swiss"} />
           </div>
           <div
             className="chatStreamerLiveStatus"
@@ -135,7 +135,7 @@ const TwitchHeader = ({ twitchRoom, settings, updateSettings, onSearch, onRefres
                 <Sword size={20} aria-hidden="true" />
               </IconButton>
             )}
-            <ChattersButton twitchRoom={twitchRoom} />
+            <ChattersButton twitchRoom={twitchRoom} showStatus={settings?.customTheme?.current === "swiss"} live={streamLive} />
             {buttons}
             {pin && (
               <IconButton

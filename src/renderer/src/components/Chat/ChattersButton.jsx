@@ -149,7 +149,7 @@ function RateLabel({ kickId, twitchId }) {
 }
 
 // Paired counts are summed, not deduplicated. Don't present an unavailable count as zero.
-export default function ChattersButton({ chatroomId, streamerData, userChatroomInfo, channel7TVEmotes, twitchRoom, kickViewers = null }) {
+export default function ChattersButton({ chatroomId, streamerData, userChatroomInfo, channel7TVEmotes, twitchRoom, kickViewers = null, showStatus = false, live }) {
   const [showRate, setShowRate] = useState(false);
   const twitchSignedIn = useChatStore((state) => Boolean(twitchRoom && state.twitchStatus.account));
   const twitchViewers = twitchSignedIn ? twitchViewerCount(twitchRoom) : null;
@@ -188,8 +188,17 @@ export default function ChattersButton({ chatroomId, streamerData, userChatroomI
       onBlur={() => setShowRate(false)}
       onClick={onClick}
       className={viewers === null ? "chattersBtn chatMinorIconBtn" : "chattersBtn chattersBtnWithCount chatMinorIconBtn"}>
-      {viewers !== null && <span className="chattersBtnCount" aria-hidden="true">{compactCount.format(viewers)}</span>}
-      <UserIcon size={14} aria-hidden="true" />
+      {showStatus ? (
+        <span className="swissStatus" data-live={live}>
+          {live ? "LIVE" : "OFFLINE"}
+          {viewerCount && <span className="swissViewers">/ &nbsp;{viewerCount}</span>}
+        </span>
+      ) : (
+        <>
+          {viewers !== null && <span className="chattersBtnCount" aria-hidden="true">{compactCount.format(viewers)}</span>}
+          <UserIcon size={14} aria-hidden="true" />
+        </>
+      )}
     </IconButton>
   );
 }

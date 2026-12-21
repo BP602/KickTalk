@@ -8,7 +8,7 @@ import SplitPaneDropButton from "./SplitPaneDropButton";
 import useChatStore from "../providers/ChatProvider";
 import { getLiveNotificationRoster } from "../utils/liveNotifications";
 
-const TitleBar = ({ mentionsOpen = false, onToggleMentions, onToggleAddChatroom }) => {
+const TitleBar = ({ mentionsOpen = false, onToggleMentions, onToggleAddChatroom, swiss }) => {
   const [appInfo, setAppInfo] = useState({});
   const currentUser = useChatStore((state) => state.currentUser);
   const kickProfileUnavailable = useChatStore((state) => state.kickProfileUnavailable);
@@ -49,7 +49,14 @@ const TitleBar = ({ mentionsOpen = false, onToggleMentions, onToggleAddChatroom 
   return (
     <div className="titleBar">
       <div className="titleBarLeft">
-        <span>KickTalk {appInfo.appVersion}</span>
+        {swiss ? (
+          <>
+            <span className="titleBarBrand">KickTalk</span>
+            <span className="titleBarVersion">v {appInfo.appVersion}</span>
+          </>
+        ) : (
+          <span className="titleBarBrand">KickTalk {appInfo.appVersion}</span>
+        )}
       </div>
 
       <Updater />

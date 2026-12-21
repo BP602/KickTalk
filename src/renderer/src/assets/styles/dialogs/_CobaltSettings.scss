@@ -1,0 +1,115 @@
+[data-theme="cobalt"] {
+  .settingsDialogWrapper {
+    --settings-hairline: var(--border-primary);
+    --settings-tint: #336cee20;
+    --settings-glass: linear-gradient(#12285a75, #080f27bd);
+    background:
+      linear-gradient(120deg, #04091af5 30%, #04091a99),
+      var(--cobalt-bust) right -65px bottom -145px / min(92vw, 780px) auto no-repeat var(--bg-dialog-secondary);
+  }
+
+  .settingsDialogHeader h2,
+  .settingsMenu .settingsMenuSection .settingsMenuSectionHeader h5 {
+    font: 500 11px/1.3 var(--cobalt-mono);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--text-accent);
+    overflow-wrap: anywhere;
+  }
+
+  .settingsDialogHeader h2 .settingsDialogVersion {
+    font: var(--type-caption) var(--cobalt-mono);
+    letter-spacing: normal;
+    color: var(--text-secondary);
+  }
+
+  .settingsMenu {
+    flex-basis: clamp(122px, 27%, 202px);
+    background: var(--settings-glass);
+    box-shadow: inset 0 1px var(--border-primary);
+
+    .settingsMenuSection .settingsMenuSectionItemBtn {
+      border-color: transparent;
+
+      &:hover:not(:disabled):not(.active) {
+        background: linear-gradient(90deg, var(--settings-tint), transparent);
+        border-color: var(--border-primary);
+      }
+
+      &:focus-visible {
+        outline: 1px solid var(--text-accent);
+        outline-offset: -2px;
+      }
+
+      &.active {
+        color: var(--btn-primary-text);
+        background: linear-gradient(#f8fcff, #b4d0ff);
+        border-color: var(--text-primary);
+        box-shadow: inset 0 -3px #6f9dea, var(--shadow-primary);
+      }
+    }
+  }
+
+  .settingsContent .settingsContentSection {
+    background: #04091ac7;
+
+    .settingsSectionHeader h4 {
+      font: 400 var(--type-title)/1.15 var(--cobalt-serif);
+      color: var(--text-primary);
+    }
+
+    // Only the first section gets a panorama, even on pages with several groups.
+    &:first-child .settingsSectionHeader {
+      justify-content: flex-end;
+      min-height: clamp(94px, 22vh, 156px);
+      margin: calc(-1 * var(--space-04)) calc(-1 * var(--space-04)) var(--space-04);
+      padding: var(--space-05);
+      background:
+        repeating-linear-gradient(#0003 0 1px, transparent 1px 3px),
+        linear-gradient(0deg, #010416b8, transparent 60%),
+        linear-gradient(90deg, #020617 8%, #020617b3 38%, transparent 76%),
+        var(--cobalt-hand) right 57% / min(86%, 540px) auto no-repeat var(--bg-primary);
+      border-bottom: 1px solid var(--border-secondary);
+
+      h4 {
+        font-size: clamp(24px, 4.5vw, 36px);
+        text-shadow: var(--cobalt-glow);
+      }
+
+      p {
+        color: var(--text-secondary);
+        line-height: 1.4;
+        text-shadow: 0 1px 3px #000, 0 0 8px #000;
+      }
+    }
+
+    .settingsItems .settingsItem :is(.settingSwitchItem, .settingSliderItem, .settingsTimestampFormat, .settingInputItem, .settingNumericItem) {
+      padding-block: var(--space-03);
+      background: var(--settings-glass);
+
+      &:hover,
+      &:focus-within {
+        border-color: var(--border-hover);
+        box-shadow: var(--shadow-primary);
+      }
+
+      &.active {
+        border-color: var(--border-secondary);
+        box-shadow: inset 2px 0 var(--text-accent);
+      }
+    }
+  }
+
+  .settingsCarbonDropdown {
+    inline-size: min(196px, 100%);
+  }
+
+  .settingsCarbonSliderValue {
+    font-family: var(--cobalt-mono);
+  }
+
+  .cds--slider__thumb,
+  .cds--slider__filled-track {
+    box-shadow: 0 0 10px var(--border-focus);
+  }
+}

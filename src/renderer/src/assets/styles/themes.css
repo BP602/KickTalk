@@ -272,6 +272,192 @@
   --poll-timer-fill: var(--slider-thumb);
 }
 
+/* Swiss Modernist */
+[data-theme="swiss"] {
+  --swiss-blue: #001bff;
+  --swiss-rule: #a6b0c5;
+  --swiss-sans: "Inter", sans-serif;
+  --swiss-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --font-family: var(--swiss-sans);
+  --scrollbar-primary: var(--swiss-blue);
+  --scrollbar-secondary: #2444ff;
+  --scrollbar-track: #142346;
+  --scrollbar-thumb: var(--swiss-blue);
+  --loader-bg: #050d25;
+  --navbar-bg: #07122e;
+  --bg-primary: #050d25;
+  --bg-secondary: #172646;
+  --bg-tertiary: #0c1937;
+  --bg-input: #182746;
+  --bg-hover: #1d335b;
+  --bg-active: #273f70;
+  --bg-selected: #1733d8;
+  --bg-overlay: #010720cf;
+  --bg-dialog: var(--bg-primary);
+  --bg-dialog-secondary: var(--navbar-bg);
+  --bg-dialog-tertiary: var(--bg-tertiary);
+  --bg-error: #351631;
+  --text-primary: #f3f5ff;
+  --text-secondary: #dce5f8;
+  --text-tertiary: #aebdde;
+  --text-muted: #8193b5;
+  --text-accent: #75abff;
+  --text-success: #55e8bf;
+  --text-soft: #dce5f8;
+  --border-primary: #75839e;
+  --border-secondary: var(--swiss-rule);
+  --border-hover: #c4d2ec;
+  --border-bg-hover: #becaff1f;
+  --border-focus: #6083ff;
+  --border-dialog: var(--border-primary);
+  --dropdown-bg: var(--bg-tertiary);
+  --dropdown-border: var(--border-primary);
+  --dropdown-item-bg: var(--bg-hover);
+  --highlight-bg: var(--notification-bg-color, #1d335b);
+  --shadow-primary: none;
+  --shadow-secondary: 0 3px 6px #030921;
+  --shadow-dialog: 0 8px 24px #02041599;
+  --message-bg-hover: var(--bg-hover);
+  --btn-primary-bg: var(--swiss-blue);
+  --btn-primary-text: white;
+  --btn-primary-hover: #2b43ff;
+  --btn-secondary-bg: var(--bg-secondary);
+  --btn-secondary-border: var(--swiss-rule);
+  --tooltip-bg: var(--bg-tertiary);
+  --tooltip-border: var(--border-primary);
+  --tooltip-text: var(--text-primary);
+  --slider-track: #324367;
+  --slider-range: #466aff;
+  --slider-thumb: #d3ddff;
+  --slider-thumb-border: var(--swiss-rule);
+  --switch-checked: #304bff;
+  --switch-unchecked: #415070;
+  --input-bg: var(--bg-input);
+  --input-focus: #203457;
+  --input-caret: #37caff;
+  --input-focus-border: var(--border-focus);
+  --accent-solid: var(--swiss-blue);
+  --accent-solid-border: var(--border-focus);
+  --update-btn-bg: var(--btn-primary-bg);
+  --update-btn-text: var(--btn-primary-text);
+  --pin-poll-message-bg: var(--bg-tertiary);
+  --pin-poll-message-border: 1px solid var(--swiss-rule);
+  --pin-poll-text: var(--text-secondary);
+  --poll-bg: var(--bg-tertiary);
+  --poll-border: var(--border-primary);
+  --poll-border-hover: var(--border-hover);
+  --poll-option-bg: var(--bg-input);
+  --poll-option-hover: var(--bg-hover);
+  --poll-option-btn-border: var(--border-primary);
+  --poll-option-btn-hover: var(--border-hover);
+  --poll-option-selected-bg: var(--bg-active);
+  --poll-option-selected-border: var(--text-accent);
+  --poll-option-label: var(--text-secondary);
+  --poll-vote-bg: var(--swiss-blue);
+  --poll-vote-text: white;
+  --poll-timer-fill: var(--slider-thumb);
+}
+
+/* Cobalt Phosphor */
+[data-theme="cobalt"] {
+  --radius-01: 3px;
+  --radius-02: 5px;
+  --radius-03: 8px;
+  --radius-04: 12px;
+  --font-family: "IBM Plex Sans", "Inter", sans-serif;
+  --cobalt-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --cobalt-serif: Georgia, "Times New Roman", serif;
+  --cobalt-glow: 0 0 5px #84bbff99, 0 0 18px #245fff;
+  --cobalt-hand: url("../images/cobalt-hand.webp");
+  --cobalt-knight: url("../images/cobalt-knight.webp");
+  --cobalt-receiver: url("../images/cobalt-receiver.webp");
+  --cobalt-bust: url("../images/cobalt-bust.webp");
+
+  --bg-primary: #01030b;
+  --bg-secondary: #12285a;
+  --bg-tertiary: #080f27;
+  --bg-input: #0c193c;
+  --bg-hover: #162f69;
+  --bg-active: #2247a8;
+  --bg-selected: #173887;
+  --bg-overlay: #010416ed;
+  --bg-dialog: linear-gradient(160deg, #102358, #050b23 60%, #030612);
+  --bg-dialog-secondary: #04091a;
+  --bg-dialog-tertiary: linear-gradient(#101f49, #080f27);
+  --bg-error: var(--bg-dialog-tertiary);
+  --navbar-bg: #050b20;
+  --loader-bg: var(--bg-primary);
+
+  --text-primary: #f3f8ff;
+  --text-secondary: #c3d8ff;
+  --text-tertiary: #92ace2;
+  --text-muted: #637caf;
+  --text-soft: #d7eaff;
+  --text-accent: #99caff;
+  --text-success: #a7e1ff;
+  --accent-solid: #315ff0;
+  --accent-solid-border: #8eb6ff;
+
+  --border-primary: #729dff45;
+  --border-secondary: #486abab;
+  --border-hover: #97c4ffaf;
+  --border-bg-hover: #528bff31;
+  --border-focus: #90baff95;
+  --border-dialog: #375ba8;
+  --dropdown-bg: #091435;
+  --dropdown-border: var(--border-secondary);
+  --dropdown-item-bg: var(--bg-secondary);
+  --tooltip-bg: #122558fa;
+  --tooltip-border: var(--border-secondary);
+  --tooltip-text: var(--text-primary);
+
+  --highlight-bg: var(--notification-bg-color, #305cf45c);
+  --message-bg-hover: #255be13b;
+  --shadow-primary: 0 0 12px #245fff38;
+  --shadow-secondary: 0 3px 8px #00051f;
+  --shadow-elevated: 0 12px 40px #000a;
+  --shadow-dialog: 0 0 0 1px var(--border-primary), 0 12px 32px #000b;
+
+  --btn-primary-bg: #b7d9ff;
+  --btn-primary-text: #071638;
+  --btn-primary-hover: #eefaff;
+  --btn-secondary-bg: var(--bg-secondary);
+  --btn-secondary-border: var(--border-secondary);
+  --update-btn-bg: var(--btn-primary-bg);
+  --update-btn-text: var(--btn-primary-text);
+  --switch-checked: var(--accent-solid);
+  --switch-unchecked: #364c78;
+  --slider-track: #324c84;
+  --slider-range: #598cff;
+  --slider-thumb: #d5ecff;
+  --slider-thumb-border: var(--text-accent);
+  --input-bg: var(--bg-input);
+  --input-focus: #122454;
+  --input-caret: var(--text-primary);
+  --input-focus-border: var(--text-accent);
+  --scrollbar-primary: #638de6;
+  --scrollbar-secondary: #2f4882;
+  --scrollbar-track: #1233784d;
+  --scrollbar-thumb: #84adff83;
+
+  --pin-poll-message-bg: linear-gradient(#102764f5, #080f27fa);
+  --pin-poll-message-border: 1px solid var(--border-secondary);
+  --pin-poll-text: var(--text-secondary);
+  --poll-bg: var(--pin-poll-message-bg);
+  --poll-border: var(--border-primary);
+  --poll-border-hover: var(--border-hover);
+  --poll-option-bg: var(--bg-input);
+  --poll-option-hover: var(--bg-hover);
+  --poll-option-btn-border: var(--border-secondary);
+  --poll-option-btn-hover: var(--border-hover);
+  --poll-option-selected-bg: var(--bg-selected);
+  --poll-option-selected-border: var(--text-accent);
+  --poll-option-label: var(--text-secondary);
+  --poll-vote-bg: var(--btn-primary-bg);
+  --poll-vote-text: var(--btn-primary-text);
+  --poll-timer-fill: var(--slider-thumb);
+}
+
 /* Dark Blue Theme */
 [data-theme="blue"] {
   --scrollbar-primary: #4a5568;

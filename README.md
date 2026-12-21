@@ -25,6 +25,14 @@ The [Carbon Design System](https://carbondesignsystem.com/) controls used in Set
 
 [PRIVACY.md](PRIVACY.md) lists what the app sends over the network. The Windows installer shows it during an interactive install, followed by options for automatic updates (on by default) and diagnostic telemetry (off by default). The app applies those choices once on its next start; Settings can change them afterwards. Silent installs and auto-updates skip both pages and leave existing settings unchanged.
 
+## Themes
+
+Choose **Settings → App → General → Theme → Swiss Modernist** for an engraved channel banner and a columnar chat log. Wide windows put channels on the left. The timestamp column and local performance strip start enabled; change them in **Chat → Appearance** and **Chat → Performance**. Swiss Modernist remembers those two choices separately.
+
+Choose **Settings → App → General → Theme → Cobalt Phosphor** for an illustrated CRT layout. Numbered chatrooms sit below the composer, or along the left edge in wide windows when tab wrapping is off. The header shows which platforms are live. The artwork and scanlines are static.
+
+Changing themes applies immediately and persists across restarts. Choose **Default** to return to the green interface with tabs at the top.
+
 ## UI scale
 
 Chat, tabs, Settings and dialogs use tighter spacing. Chat messages and drafts use IBM Plex Sans at 14 px with a 20 px line height at 100% zoom. The rest of the interface uses Inter.

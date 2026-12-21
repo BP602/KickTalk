@@ -2,7 +2,7 @@ import "../../assets/styles/components/Chat/Input.scss";
 import "../../assets/styles/components/Chat/TwitchInput.scss";
 import clsx from "clsx";
 import { IconButton } from "@carbon/react";
-import { CaretDownIcon, SmileyIcon, XIcon } from "@phosphor-icons/react";
+import { ArrowElbowDownLeftIcon, CaretDownIcon, SmileyIcon, XIcon } from "@phosphor-icons/react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import useChatStore from "../../providers/ChatProvider";
 import useClickOutside from "../../utils/useClickOutside";
@@ -260,6 +260,7 @@ export default function TwitchInput({
   onFinishEdit,
   sameReply,
   leading,
+  showSend = false,
   placeholder: defaultPlaceholder = "Send a message...",
 }) {
   const { id, broadcasterId } = room;
@@ -695,6 +696,18 @@ export default function TwitchInput({
             )}
           </div>
         </div>
+        {showSend && (
+          // A submit button runs the form's own submit handler, so it shares every guard with the Enter key.
+          <button
+            type="submit"
+            className="swissSend"
+            aria-label={edit ? "Send correction" : "Send message"}
+            title={edit ? "Send correction" : "Send message"}
+            disabled={!accountId}
+            onMouseDown={(event) => event.preventDefault()}>
+            <ArrowElbowDownLeftIcon size={40} aria-hidden="true" />
+          </button>
+        )}
       </div>
     </form>
   );

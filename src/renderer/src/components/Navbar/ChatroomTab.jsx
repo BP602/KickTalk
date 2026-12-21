@@ -141,6 +141,7 @@ const ChatroomTab = memo(
     const connectionDescription = connections.map((connection) => connection.description).join(". ");
 
     const streamlink = useStreamlink();
+    const swiss = settings?.customTheme?.current === "swiss";
 
     // A combined tab's switch covers both of its rooms.
     const liveNotificationIds = twitchChild ? [chatroom.id, twitchChild.id] : [chatroom.id];
@@ -316,6 +317,12 @@ const ChatroomTab = memo(
                           </div>
                         </TooltipProvider>
                       ),
+                  )}
+                  {swiss && (
+                    <span className="swissPlatformMark" aria-hidden="true">
+                      {hasKick && <PlatformLogo platform="kick" size={28} />}
+                      {twitchRoom && <PlatformLogo platform="twitch" size={30} outlined />}
+                    </span>
                   )}
                   <IconButton
                     kind="ghost"

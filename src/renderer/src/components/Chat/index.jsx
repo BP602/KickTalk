@@ -11,6 +11,7 @@ import { ComposerIdentityContext } from "./composerIdentity";
 import { chatRefreshInterval } from "@utils/chatRefresh";
 import { createChatFeed } from "./chatFeed";
 import { createChatMeter } from "./chatMeter";
+import { chatTimestampFormat, chatPerformanceEnabled } from "../../utils/chatDisplay";
 import ChatPerformance from "./ChatPerformance";
 import TwitchHeader, { PlatformStatuses } from "./TwitchHeader";
 import PlatformComposer from "./PlatformComposer";
@@ -97,22 +98,27 @@ const ChatPane = ({
 
   const pairedTwitchId = pair?.twitchId;
   const timeline = `${chatroomId}/${pairedTwitchId ?? ""}`;
-  const showPerformance = settings?.chatrooms?.showChatPerformance;
+  const swiss = settings?.customTheme?.current === "swiss";
+  const messageSettings = useMemo(() => swiss
+    ? { ...settings, general: { ...settings.general, timestampFormat: chatTimestampFormat(settings) } }
+    : settings, [settings, swiss]);
+  const showPerformance = chatPerformanceEnabled(settings);
   const meter = useMemo(() => (showPerformance ? createChatMeter() : null), [showPerformance, timeline]);
   // A combined room shows both connections beside the Kick name; StreamerInfo is memoized, so keep the element stable.
   const kickChannel = kickRoom?.streamerData?.slug ?? kickRoom?.slug;
   const twitchChannel = twitchRoom?.username;
   const platforms = useMemo(
     () =>
-      pairedTwitchId ? (
+      pairedTwitchId || (swiss && kickRoomId != null) ? (
         <PlatformStatuses
           kickRoomId={chatroomId}
+          outlined={swiss}
           kickChannel={kickChannel}
           twitchRoomId={pairedTwitchId}
           twitchChannel={twitchChannel}
         />
       ) : undefined,
-    [chatroomId, kickChannel, pairedTwitchId, twitchChannel],
+    [chatroomId, kickChannel, kickRoomId, pairedTwitchId, swiss, twitchChannel],
   );
 
   const subscriberBadges = kickRoom?.streamerData?.subscriber_badges ?? EMPTY_ROWS;
@@ -149,6 +155,12 @@ const ChatPane = ({
 
   return (
     <div className="chatContainer" ref={containerRef}>
+      {settings?.customTheme?.current === "cobalt" && (
+        <div className="cobaltSources">
+          {kickRoom && <span>Kick{kickRoom.isStreamerLive && <strong>Live</strong>}</span>}
+          {twitchRoom && <span>Twitch{twitchRoom.live && <strong>Live</strong>}</span>}
+        </div>
+      )}
       {kickRoom ? (
         <StreamerInfo
           streamerData={kickRoom.streamerData}
@@ -197,7 +209,7 @@ const ChatPane = ({
             userChatroomInfo={kickRoom?.userChatroomInfo}
             username={kickRoom ? kickUsername : undefined}
             userId={kickRoom ? kickId : undefined}
-            settings={settings}
+            settings={messageSettings}
             donators={donators}
           />
         </ComposerIdentityContext.Provider>

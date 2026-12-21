@@ -4,7 +4,7 @@ import { IconButton, Search } from "@carbon/react";
 import KickLogoFull from "../../../assets/logos/kickLogoFull.svg?asset";
 import { memo, useCallback, useState } from "react";
 import STVLogo from "../../../assets/logos/stvLogo.svg?asset";
-import { CaretDownIcon, GlobeIcon, LockIcon, UserIcon } from "@phosphor-icons/react";
+import { CaretDownIcon, GlobeIcon, LockIcon, SmileyIcon, UserIcon } from "@phosphor-icons/react";
 import useClickOutside from "../../../utils/useClickOutside";
 import KickLogoIcon from "../../../assets/logos/kickLogoIcon.svg?asset";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../Shared/Tooltip";
@@ -357,7 +357,7 @@ const KickEmoteDialog = memo(
 );
 
 const EmoteDialogs = memo(
-  ({ chatroomId, handleEmoteClick, userChatroomInfo }) => {
+  ({ chatroomId, handleEmoteClick, userChatroomInfo, swiss }) => {
     const kickEmotes = useAccessibleKickEmotes(chatroomId);
     const allStvEmotes = useAllStvEmotes(chatroomId);
 
@@ -371,7 +371,7 @@ const EmoteDialogs = memo(
 
     // Initialize random emotes array once when kickEmotes changes
     useEffect(() => {
-      if (!kickEmotes?.length) return;
+      if (swiss || !kickEmotes?.length) return;
 
       const newRandomEmotes = [];
       const globalSet = kickEmotes.find((set) => set.sectionKind === "emoji");
@@ -386,7 +386,7 @@ const EmoteDialogs = memo(
       if (newRandomEmotes.length > 0) {
         setCurrentHoverEmote(newRandomEmotes[Math.floor(Math.random() * newRandomEmotes.length)]);
       }
-    }, [kickEmotes]);
+    }, [kickEmotes, swiss]);
 
     const getRandomKickEmote = useCallback(() => {
       if (!randomEmotes.length) return;
@@ -417,17 +417,21 @@ const EmoteDialogs = memo(
               className="emoteBtn kickEmoteButton"
               isSelected={activeDialog === "kick"}
               aria-expanded={activeDialog === "kick"}
-              onMouseEnter={getRandomKickEmote}
+              onMouseEnter={swiss ? undefined : getRandomKickEmote}
               onClick={() => setActiveDialog(activeDialog === "kick" ? null : "kick")}>
-              <EmoteImage
-                type="kick"
-                id={currentHoverEmote?.id || "1730762"}
-                className="kickEmote emote"
-                alt=""
-                loading="lazy"
-                fetchpriority="low"
-                decoding="async"
-              />
+              {swiss ? (
+                <SmileyIcon size={24} aria-hidden="true" />
+              ) : (
+                <EmoteImage
+                  type="kick"
+                  id={currentHoverEmote?.id || "1730762"}
+                  className="kickEmote emote"
+                  alt=""
+                  loading="lazy"
+                  fetchpriority="low"
+                  decoding="async"
+                />
+              )}
             </IconButton>
           </div>
 
@@ -447,7 +451,7 @@ const EmoteDialogs = memo(
       </TooltipProvider>
     );
   },
-  (prev, next) => prev.chatroomId === next.chatroomId && prev.userChatroomInfo === next.userChatroomInfo,
+  (prev, next) => prev.chatroomId === next.chatroomId && prev.userChatroomInfo === next.userChatroomInfo && prev.swiss === next.swiss,
 );
 
 export default EmoteDialogs;

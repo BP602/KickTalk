@@ -35,6 +35,29 @@ test('tab images and theme persist across reload in the isolated store', async (
   const reopened = await windowMatching(electronApp, 'settings.html');
   await expect(reopened.getByRole('combobox', { name: 'Theme' })).toContainText('Blue');
   await expect(reopened.locator('html')).toHaveAttribute('data-theme', 'blue');
+
+  const selector = reopened.getByRole('combobox', { name: 'Theme' });
+  const title = page.locator('.titleBarBrand');
+  const originalFont = await title.evaluate(element => getComputedStyle(element).fontFamily);
+  await selector.press('ArrowDown');
+  await reopened.getByRole('option', { name: 'Cobalt Phosphor' }).click();
+  await waitFor('cobalt skin persisted', () => readStore(profile).customTheme?.current === 'cobalt');
+  await expect(title).not.toHaveCSS('font-family', originalFont);
+  await page.reload();
+  await expect(page.locator('.chatroomsEmptyState')).toHaveCSS('background-image', /url\(/);
+
+  await selector.press('ArrowDown');
+  await reopened.getByRole('option', { name: 'Swiss Modernist' }).click();
+  await waitFor('Swiss Modernist persisted', () => readStore(profile).customTheme?.current === 'swiss');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'swiss');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'swiss');
+  await expect(page.locator('.emptyAddRoom')).toBeVisible();
+
+  await selector.press('ArrowDown');
+  await reopened.getByRole('option', { name: 'Default' }).click();
+  await expect(title).toHaveCSS('font-family', originalFont);
+  await expect(page.locator('.chatroomsEmptyState')).toHaveCSS('background-image', 'none');
   await reopened.getByRole('button', { name: 'Tabs', exact: true }).click();
   await expect(reopened.getByRole('switch', { name: TOGGLE_LABEL })).toHaveAttribute('aria-checked', 'false');
 });
