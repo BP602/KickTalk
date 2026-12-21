@@ -1337,7 +1337,8 @@ const ChatInput = memo(
     const sendReply = useChatStore((state) => state.sendReply);
     const chatroom = useChatStore(useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)));
     const isConsole = settings?.customTheme?.current === "console" && !replyThreadSessionId;
-    const kickChannelName = chatroom?.displayName || chatroom?.username || "";
+    // The real channel, not the tab nickname (`displayName`), so the destination survives a rename.
+    const kickChannelName = chatroom?.username || "";
     const resolvedPlaceholder =
       isConsole && placeholder === "Send a message..." && kickChannelName
         ? `Type a message to ${kickChannelName}...`

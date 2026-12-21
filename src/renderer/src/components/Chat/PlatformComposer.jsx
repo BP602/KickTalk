@@ -132,8 +132,9 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
   const swiss = settings?.customTheme?.current === "swiss";
   const isConsole = settings?.customTheme?.current === "console";
   const login = target === "kick" ? currentUser?.username : account?.login;
-  const kickChannelName = kickRoom?.displayName || kickRoom?.username || "";
-  const twitchChannelName = twitchRoom?.displayName || twitchRoom?.username || "";
+  // The real channel, never the tab nickname (`displayName`): the destination must stay unambiguous after a rename.
+  const kickChannelName = kickRoom?.username || "";
+  const twitchChannelName = twitchRoom?.username || "";
   const activeChannelName = target === "kick" ? kickChannelName : twitchChannelName;
   const placeholderFor = (platform, channel) => {
     if (isConsole && channel) return `Type a message to ${channel}...`;
