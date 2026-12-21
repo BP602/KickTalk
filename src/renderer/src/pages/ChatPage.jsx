@@ -15,6 +15,7 @@ import SplitPaneChat from "../components/SplitPaneChat";
 import AddChatroomDialog from "../components/AddChatroomDialog";
 import { PanelGroup, Panel, PanelResizeHandle } from "react-resizable-panels";
 import { useStvPresenceTracking } from "../utils/stvChannelPresence";
+import { useSettingsOpenRequests } from "../utils/useSettingsDialog";
 import {
   MAIN_PANE_KEY,
   MIN_PANE_WIDTH_PX,
@@ -92,6 +93,8 @@ const ChatPage = () => {
     useShallow((state) => state.chatrooms.map((room) => room.streamerData?.user_id).filter(Boolean)),
   );
   useStvPresenceTracking(stvChannelIds);
+  // The tray's Settings item reaches every theme, including those without a title bar.
+  useSettingsOpenRequests();
 
   const [savedLayout] = useState(readSavedLayout);
   const [shownChatroomId, setActiveChatroomId] = useState(() => restoredMainChatroom(savedLayout));

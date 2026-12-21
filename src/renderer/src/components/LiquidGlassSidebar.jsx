@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { GearIcon, BellIcon, PlusIcon, SignInIcon } from "@phosphor-icons/react";
 import useChatStore from "../providers/ChatProvider";
-import { getLiveNotificationRoster } from "../utils/liveNotifications";
+import { useOpenSettings } from "../utils/useSettingsDialog";
 import Updater from "./Updater";
 
 export const LiquidGlassSidebarHeader = ({ onToggleAddChatroom }) => {
@@ -55,14 +55,7 @@ export const LiquidGlassSidebarFooter = ({ mentionsOpen = false, onToggleMention
   const kickProfileUnavailable = useChatStore((state) => state.kickProfileUnavailable);
   const twitchAccountId = useChatStore((state) => state.twitchStatus?.account?.id);
 
-  const openSettings = useCallback(() => {
-    const { chatrooms, pairs } = useChatStore.getState();
-    return window.app.settingsDialog.open({
-      userData: currentUser,
-      kickUnavailable: kickProfileUnavailable,
-      rooms: getLiveNotificationRoster(chatrooms, pairs),
-    });
-  }, [currentUser, kickProfileUnavailable]);
+  const openSettings = useOpenSettings();
 
   const handleAuthBtn = useCallback((event) => {
     window.app.authDialog.open({ cords: [event.clientX, event.clientY] });
