@@ -142,6 +142,7 @@ const ChatroomTab = memo(
 
     const streamlink = useStreamlink();
     const swiss = settings?.customTheme?.current === "swiss";
+    const isConsole = settings?.customTheme?.current === "console";
 
     // A combined tab's switch covers both of its rooms.
     const liveNotificationIds = twitchChild ? [chatroom.id, twitchChild.id] : [chatroom.id];
@@ -179,6 +180,8 @@ const ChatroomTab = memo(
       );
     }, [chatroom.id, index]);
 
+    const inSplitPane = useChatStore((state) => state.splitPaneChatrooms.includes(chatroom.id));
+    const consolePlatform = hasKick && !twitchRoom ? "kick" : !hasKick && twitchRoom ? "twitch" : "paired";
     const platformLabel = twitchRoom ? (hasKick ? " (Kick and Twitch)" : " (Twitch)") : "";
     const isLive = hasKick ? chatroom?.isStreamerLive || twitchChild?.live : chatroom.live;
     const kickOnlyMenu = hasKick && !twitchRoom;
@@ -197,6 +200,8 @@ const ChatroomTab = memo(
                 <div
                   role="tab"
                   tabIndex={0}
+                  title={isConsole ? name : undefined}
+                  data-platform={isConsole ? consolePlatform : undefined}
                   aria-selected={chatroom.id === currentChatroomId}
                   aria-label={`Chatroom ${name}${platformLabel}`}
                   aria-describedby={[
@@ -215,6 +220,7 @@ const ChatroomTab = memo(
                   className={clsx(
                     "chatroomStreamer",
                     chatroom.id === currentChatroomId && "chatroomStreamerActive",
+                    isConsole && inSplitPane && "chatroomStreamerSplit",
                     isLive && "chatroomStreamerLive",
                     isDragging && "dragging",
                     unreadCount > 0 && chatroom.id !== currentChatroomId && "hasUnread",

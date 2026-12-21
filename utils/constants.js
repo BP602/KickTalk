@@ -15,6 +15,7 @@ export const THEME_OPTIONS = [
   { value: "red", label: "Red" },
   { value: "cobalt", label: "Cobalt Phosphor" },
   { value: "swiss", label: "Swiss Modernist" },
+  { value: "console", label: "Console" },
 ];
 
 // Chat settings

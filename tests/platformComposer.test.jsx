@@ -150,6 +150,25 @@ it("sends only the visible Swiss draft and keeps an over-limit Kick draft for ed
   expect(kick.textContent).toBe("");
 });
 
+it.each([
+  ["default", undefined, "Message #kick_channel on Kick", "Message #twitch_channel on Twitch"],
+  ["console", "console", "Type a message to kick_channel...", "Type a message to twitch_channel..."],
+])("addresses the real channel, not the tab nickname, in the %s theme", (_name, theme, kickHint, twitchHint) => {
+  useChatStore.setState({
+    chatrooms: [
+      { ...kickRoom, displayName: "My Tab" },
+      { ...twitchRoom, displayName: "Twitch Nick" },
+      otherRoom,
+    ],
+  });
+  const view = render(<CombinedComposer theme={theme} />);
+  expect(view.getByText(kickHint)).toBeTruthy();
+  choose(view, "twitch");
+  expect(twitchText(view).getAttribute("placeholder")).toBe(twitchHint);
+  expect(view.queryByText(/My Tab|Twitch Nick/)).toBeNull();
+  expect(view.container.innerHTML).not.toMatch(/My Tab|Twitch Nick/);
+});
+
 it("keeps independent Kick and Twitch drafts after changing the visible destination", async () => {
   const view = render(<CombinedComposer />);
   const kickField = view.container.querySelector(".chatInput");

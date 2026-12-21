@@ -1,0 +1,333 @@
+// Console composer bar: [Platform + Channel Selector] | [White Input Field + Emotes] | [Orange SEND Button]
+//
+// The editor track never drops below --console-editor-min. When the pane is too narrow for that plus the badge,
+// SEND and the emote / mode / counter group, the group moves to a row of its own under the editor.
+$console-editor-min: 120px;
+
+@mixin console-composer-wrapped($container) {
+  #{$container} {
+    grid-template-columns: auto minmax($console-editor-min, 1fr) auto;
+    row-gap: 4px;
+
+    &::before {
+      grid-area: 1 / 2 / 2 / 3;
+    }
+
+    > .consoleSend {
+      grid-area: 1 / 3;
+    }
+
+    > .chatInputActions {
+      grid-area: 2 / 1 / 3 / -1;
+      justify-self: stretch;
+      justify-content: flex-end;
+      min-width: 0;
+      padding: 0 2px;
+    }
+
+    > .reply-capture-error {
+      grid-area: 3 / 1 / 4 / -1;
+    }
+  }
+}
+
+[data-theme="console"] .chatPanels .chatBoxContainer {
+  .chatInputWrapper {
+    align-items: stretch;
+    padding: var(--console-composer-pad-y) 10px;
+    background: linear-gradient(180deg, #f3f4f6 0%, #e9ebef 100%);
+  }
+
+  .chatInputInfoBar:not(:empty) {
+    margin-bottom: 6px;
+  }
+
+  .chatInputInfoBar > :is(.chatInfoBar, .replyInputContainer, .chatTelemetryPrompt) {
+    top: 0;
+    margin-bottom: 0;
+    border: 1px solid var(--console-rule);
+    border-radius: 3px;
+    background: #ffffff;
+    color: var(--console-ink);
+    box-shadow: none;
+  }
+
+  .inputSuggestionsWrapper {
+    border: 1px solid var(--console-rule);
+    border-radius: 3px;
+    background: #ffffff;
+    color: var(--console-ink);
+    box-shadow: var(--shadow-dialog);
+  }
+
+  .chatInputWrapper > .chatInputContainer {
+    display: grid;
+    grid-template-columns: auto minmax($console-editor-min, 1fr) auto auto;
+    align-items: stretch;
+    gap: 8px;
+    min-height: var(--console-control-height);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+
+    &:focus-within {
+      border: 0;
+      box-shadow: none;
+    }
+
+    // White framed text input box spans the Lexical/textarea input + inline actions (emotes/counter).
+    &::before {
+      content: "";
+      grid-area: 1 / 2 / 2 / 4;
+      z-index: 0;
+      background: #ffffff;
+      border: 1px solid var(--console-rule);
+      border-radius: 3px;
+      box-shadow: inset 0 1px 2px rgba(18, 21, 28, 0.06);
+      pointer-events: none;
+    }
+
+    &:has(> .chatInputBox:focus-within)::before {
+      border-color: var(--console-navy);
+      box-shadow: 0 0 0 1px rgba(20, 50, 92, 0.18), inset 0 1px 2px rgba(18, 21, 28, 0.06);
+    }
+
+    > .platformComposerToggle,
+    > .consoleChannelBadge {
+      grid-area: 1 / 1;
+      z-index: 1;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 118px;
+      max-width: 180px;
+      height: var(--console-control-height);
+      padding: 0 10px 0 8px;
+      background: linear-gradient(180deg, #ffffff 0%, #f1f3f6 100%);
+      border: 1px solid var(--console-rule);
+      border-radius: 3px;
+      color: var(--console-ink);
+      font: 700 13.5px/1 var(--console-sans);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+      user-select: none;
+
+      .consoleChannelGlyph {
+        flex: none;
+        width: 20px;
+        height: 20px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 3px;
+
+        .platformLogo {
+          opacity: 1;
+          color: inherit;
+        }
+      }
+
+      .consoleChannelGlyph-kick {
+        background: #53fc18;
+        color: #0b1608;
+      }
+
+      .consoleChannelGlyph-twitch {
+        background: #7c3aed;
+        color: #ffffff;
+      }
+
+      .consoleChannelName {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        text-align: left;
+        color: var(--console-ink);
+      }
+
+      .consoleChannelCaret {
+        flex: none;
+        color: var(--console-ink-secondary);
+      }
+    }
+
+    > .platformComposerToggle {
+      cursor: pointer;
+
+      &:hover:not(:disabled) {
+        border-color: var(--console-navy);
+        background: #ffffff;
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--console-navy);
+        outline-offset: 1px;
+      }
+
+      &:disabled {
+        cursor: not-allowed;
+        opacity: 0.65;
+      }
+    }
+
+    > .chatInputBox {
+      grid-area: 1 / 2;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      min-width: 0;
+      margin: 0;
+      padding: calc((var(--console-control-height) - 24px) / 2) 4px calc((var(--console-control-height) - 24px) / 2) 12px;
+      font-family: var(--console-mono);
+      font-size: 13.5px;
+      line-height: 1.4;
+
+      > div:not(.chatInputPlaceholder) {
+        width: 100%;
+        min-width: 0;
+      }
+
+      .chatInput {
+        color: var(--console-ink);
+        caret-color: var(--console-orange);
+        font: inherit;
+      }
+
+      .twitchInputField {
+        color: var(--console-ink);
+        padding-right: 6px;
+
+        &::placeholder {
+          color: var(--console-ink-muted);
+        }
+      }
+
+      .chatInputPlaceholder {
+        color: var(--console-ink-muted);
+        font-family: var(--console-mono);
+      }
+    }
+
+    > .chatInputActions {
+      grid-area: 1 / 3;
+      z-index: 1;
+      align-self: center;
+      gap: 4px;
+      padding: 0 6px 0 2px;
+      color: var(--console-ink-secondary);
+
+      .emoteBtn.cds--btn {
+        color: var(--console-ink-secondary);
+
+        img:not(.emote) {
+          filter: brightness(0) opacity(0.72);
+        }
+
+        &:hover,
+        &.cds--btn--selected {
+          background: var(--console-row-hover);
+          color: var(--console-navy);
+
+          img:not(.emote) {
+            filter: brightness(0) opacity(0.95);
+          }
+        }
+      }
+
+      .emoteDialog {
+        right: 0;
+        border: 1px solid var(--console-rule);
+        border-radius: 3px;
+        background: #ffffff;
+        color: var(--console-ink);
+        box-shadow: var(--shadow-dialog);
+      }
+    }
+
+    > .reply-capture-error {
+      grid-area: 2 / 1 / 3 / -1;
+    }
+
+    > .consoleSend {
+      grid-area: 1 / 4;
+      z-index: 1;
+      min-width: 88px;
+      height: var(--console-control-height);
+      padding: 0 18px;
+      // White text needs 4.5:1 on the darkest and the lightest stop: 4.87 / 6.08 at rest, 4.66 / 5.76 on hover.
+      background: linear-gradient(180deg, #c9440a 0%, #b03a06 100%);
+      border: 1px solid #8f2c04;
+      border-radius: 3px;
+      color: #ffffff;
+      font: 700 13.5px/1 var(--console-sans);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      cursor: pointer;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 1px 2px rgba(18, 21, 28, 0.14);
+
+      &:hover:not(:disabled) {
+        background: linear-gradient(180deg, #cd470b 0%, #b83a04 100%);
+      }
+
+      &:active:not(:disabled) {
+        background: #a63203;
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--console-navy);
+        outline-offset: 1px;
+      }
+
+      &:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
+      }
+    }
+  }
+
+  // A long draft scrolls inside the editor rather than growing over the whole pane in a short window.
+  @media (max-height: 340px) {
+    .chatInputWrapper > .chatInputContainer > .chatInputBox {
+      .chatInput,
+      .twitchInputField {
+        max-height: 3 * 1.4em;
+        overflow-y: auto;
+      }
+    }
+  }
+
+  @container (max-width: 520px) {
+    .chatInputWrapper > .chatInputContainer {
+      > .platformComposerToggle,
+      > .consoleChannelBadge {
+        min-width: 0;
+        padding: 0 8px;
+
+        .consoleChannelName,
+        .consoleChannelCaret {
+          display: none;
+        }
+      }
+
+      > .consoleSend {
+        min-width: 66px;
+        padding: 0 12px;
+      }
+    }
+  }
+
+  // Too narrow for editor + emotes on one row. A mode indicator or length counter needs more room than the
+  // emote buttons alone, so rooms showing them wrap earlier.
+  @container (max-width: 350px) {
+    @include console-composer-wrapped(".chatInputWrapper > .chatInputContainer");
+  }
+
+  @container (max-width: 430px) {
+    @include console-composer-wrapped(
+      ".chatInputWrapper > .chatInputContainer:has(> .chatInputActions :is(.chatModeIndicatorSlot, .chatInputCounter))"
+    );
+  }
+}

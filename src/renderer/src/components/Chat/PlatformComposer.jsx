@@ -130,16 +130,34 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
   };
 
   const swiss = settings?.customTheme?.current === "swiss";
+  const isConsole = settings?.customTheme?.current === "console";
   const login = target === "kick" ? currentUser?.username : account?.login;
-  const placeholderFor = (platform, channel) =>
-    pair && channel ? `Message #${channel} on ${PLATFORM_NAMES[platform]}` : "Send a message...";
+  // The real channel, never the tab nickname (`displayName`): the destination must stay unambiguous after a rename.
+  const kickChannelName = kickRoom?.username || "";
+  const twitchChannelName = twitchRoom?.username || "";
+  const activeChannelName = target === "kick" ? kickChannelName : twitchChannelName;
+  const placeholderFor = (platform, channel) => {
+    if (isConsole && channel) return `Type a message to ${channel}...`;
+    return pair && channel ? `Message #${channel} on ${PLATFORM_NAMES[platform]}` : "Send a message...";
+  };
 
   const toggle = useMemo(() => {
     if (!pair) {
       // A lone Twitch room has nothing to switch to; the themed composer still names its destination.
-      return swiss ? (
-        <span className="swissPlatformIndicator" role="img" aria-label="Sending to Twitch">
-          <PlatformLogo platform="twitch" size={16} outlined />
+      if (swiss) {
+        return (
+          <span className="swissPlatformIndicator" role="img" aria-label="Sending to Twitch">
+            <PlatformLogo platform="twitch" size={16} outlined />
+          </span>
+        );
+      }
+      return isConsole ? (
+        <span className="consoleChannelBadge" role="img" aria-label={`Sending to ${twitchChannelName} on Twitch`}>
+          <span className="consoleChannelGlyph consoleChannelGlyph-twitch" aria-hidden="true">
+            <PlatformLogo platform="twitch" size={14} />
+          </span>
+          <span className="consoleChannelName">{twitchChannelName}</span>
+          <CaretDownIcon className="consoleChannelCaret" size={11} weight="fill" aria-hidden="true" />
         </span>
       ) : null;
     }
@@ -159,11 +177,23 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
         disabled={locked}
         onClick={switchTarget}
       >
-        <PlatformLogo platform={target} size={16} outlined={swiss} />
-        {swiss && <CaretDownIcon className="swissToggleCaret" size={16} weight="bold" aria-hidden="true" />}
+        {isConsole ? (
+          <>
+            <span className={`consoleChannelGlyph consoleChannelGlyph-${target}`} aria-hidden="true">
+              <PlatformLogo platform={target} size={14} />
+            </span>
+            <span className="consoleChannelName">{activeChannelName}</span>
+            <CaretDownIcon className="consoleChannelCaret" size={11} weight="fill" aria-hidden="true" />
+          </>
+        ) : (
+          <>
+            <PlatformLogo platform={target} size={16} outlined={swiss} />
+            {swiss && <CaretDownIcon className="swissToggleCaret" size={16} weight="bold" aria-hidden="true" />}
+          </>
+        )}
       </button>
     );
-  }, [pair, swiss, target, editing, replyPlatform, login, switchTarget]);
+  }, [pair, swiss, isConsole, target, editing, replyPlatform, login, switchTarget, twitchChannelName, activeChannelName]);
 
   return (
     // `display: contents` keeps the wrapper out of the layout; it only scopes the keyboard shortcut.
@@ -180,7 +210,7 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
             onReplyChange={onKickReplyChange}
             onDraftChange={onKickDraftChange}
             leading={toggle}
-            placeholder={placeholderFor("kick", kickRoom?.username)}
+            placeholder={placeholderFor("kick", kickChannelName)}
           />
         </div>
       )}
@@ -197,8 +227,8 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
           onDraftChange={editing ? undefined : onTwitchDraftChange}
           sameReply={!editing || parentId === twitchReply?.id}
           leading={toggle}
-          showSend={swiss}
-          placeholder={placeholderFor("twitch", twitchRoom.username)}
+          showSend={swiss ? "swiss" : isConsole ? "console" : false}
+          placeholder={placeholderFor("twitch", twitchChannelName)}
         />
       </div>
     </div>

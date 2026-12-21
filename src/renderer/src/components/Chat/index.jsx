@@ -99,9 +99,10 @@ const ChatPane = ({
   const pairedTwitchId = pair?.twitchId;
   const timeline = `${chatroomId}/${pairedTwitchId ?? ""}`;
   const swiss = settings?.customTheme?.current === "swiss";
-  const messageSettings = useMemo(() => swiss
+  const isConsole = settings?.customTheme?.current === "console";
+  const messageSettings = useMemo(() => swiss || isConsole
     ? { ...settings, general: { ...settings.general, timestampFormat: chatTimestampFormat(settings) } }
-    : settings, [settings, swiss]);
+    : settings, [settings, swiss, isConsole]);
   const showPerformance = chatPerformanceEnabled(settings);
   const meter = useMemo(() => (showPerformance ? createChatMeter() : null), [showPerformance, timeline]);
   // A combined room shows both connections beside the Kick name; StreamerInfo is memoized, so keep the element stable.
@@ -109,7 +110,7 @@ const ChatPane = ({
   const twitchChannel = twitchRoom?.username;
   const platforms = useMemo(
     () =>
-      pairedTwitchId || (swiss && kickRoomId != null) ? (
+      pairedTwitchId || ((swiss || isConsole) && kickRoomId != null) ? (
         <PlatformStatuses
           kickRoomId={chatroomId}
           outlined={swiss}
@@ -118,7 +119,7 @@ const ChatPane = ({
           twitchChannel={twitchChannel}
         />
       ) : undefined,
-    [chatroomId, kickChannel, kickRoomId, pairedTwitchId, swiss, twitchChannel],
+    [chatroomId, isConsole, kickChannel, kickRoomId, pairedTwitchId, swiss, twitchChannel],
   );
 
   const subscriberBadges = kickRoom?.streamerData?.subscriber_badges ?? EMPTY_ROWS;

@@ -36,7 +36,7 @@ import { useShallow } from "zustand/react/shallow";
 import { EmoteNode } from "./EmoteNode";
 import EmoteImage from "../../Cosmetics/EmoteImage";
 import { kickEmoteInputRegex, CHAT_ERROR_CODES } from "@utils/constants";
-import { ArrowElbowDownLeftIcon, XIcon, LockIcon } from "@phosphor-icons/react";
+import { ArrowElbowDownLeftIcon, XIcon, LockIcon, CaretDownIcon } from "@phosphor-icons/react";
 import PlatformLogo from "../PlatformLogo";
 import InfoBar from "./InfoBar";
 import ChatModeIndicator from "./ChatModeIndicator";
@@ -335,6 +335,7 @@ const ChatterSuggestions = memo(
   },
 );
 
+// `showSend` names the themed Send button style ("swiss" or "console"); falsy renders none.
 const KeyHandler = ({
   chatroomId,
   onSendMessage,
@@ -983,7 +984,7 @@ const KeyHandler = ({
       {showSend && (
         <button
           type="button"
-          className="swissSend"
+          className={`${showSend}Send`}
           aria-label="Send message"
           title="Send message"
           onMouseDown={(event) => event.preventDefault()}
@@ -991,7 +992,7 @@ const KeyHandler = ({
             submitContent(editor.getEditorState().read($rootTextContent));
             editor.focus();
           }}>
-          <ArrowElbowDownLeftIcon size={40} aria-hidden="true" />
+          {showSend === "console" ? "SEND" : <ArrowElbowDownLeftIcon size={40} aria-hidden="true" />}
         </button>
       )}
     </>
@@ -1335,6 +1336,13 @@ const ChatInput = memo(
     const sendMessage = useChatStore((state) => state.sendMessage);
     const sendReply = useChatStore((state) => state.sendReply);
     const chatroom = useChatStore(useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)));
+    const isConsole = settings?.customTheme?.current === "console" && !replyThreadSessionId;
+    // The real channel, not the tab nickname (`displayName`), so the destination survives a rename.
+    const kickChannelName = chatroom?.username || "";
+    const resolvedPlaceholder =
+      isConsole && placeholder === "Send a message..." && kickChannelName
+        ? `Type a message to ${kickChannelName}...`
+        : placeholder;
     const replyDataRef = useRef(null);
     // Themed chrome (platform block, Send button) belongs to the chat panels, not the reply thread dialog.
     const swiss = settings?.customTheme?.current === "swiss" && !replyThreadSessionId;
@@ -1674,11 +1682,20 @@ const ChatInput = memo(
         </div>
         <div className="chatInputContainer">
           {leading ??
-            (swiss && (
+            ((swiss && (
               <span className="swissPlatformIndicator" role="img" aria-label="Sending to Kick">
                 <PlatformLogo platform="kick" size={16} />
               </span>
-            ))}
+            )) ||
+            (isConsole && (
+              <span className="consoleChannelBadge" role="img" aria-label={`Sending to ${kickChannelName || "Kick"} on Kick`}>
+                <span className="consoleChannelGlyph consoleChannelGlyph-kick" aria-hidden="true">
+                  <PlatformLogo platform="kick" size={14} />
+                </span>
+                <span className="consoleChannelName">{kickChannelName}</span>
+                <CaretDownIcon className="consoleChannelCaret" size={11} weight="fill" aria-hidden="true" />
+              </span>
+            )))}
           <LexicalComposer key={`composer-${chatroomId}`} initialConfig={initialConfig}>
             <div className="chatInputBox">
               <PlainTextPlugin
@@ -1689,7 +1706,7 @@ const ChatInput = memo(
                       className="chatInput"
                       enterKeyHint="send"
                       aria-placeholder={"Enter message..."}
-                      placeholder={<div className="chatInputPlaceholder">{placeholder}</div>}
+                      placeholder={<div className="chatInputPlaceholder">{resolvedPlaceholder}</div>}
                       spellCheck={false}
                     />
                   </div>
@@ -1710,7 +1727,7 @@ const ChatInput = memo(
               onSendThreadReply={replyThreadSessionId ? handleSendThreadReply : undefined}
               getReplyData={getReplyData}
               clearReplyData={clearReplyData}
-              showSend={swiss}
+              showSend={swiss ? "swiss" : isConsole ? "console" : false}
             />
             <EmoteTransformer chatroomId={chatroomId} />
             {!replyThreadSessionId && (

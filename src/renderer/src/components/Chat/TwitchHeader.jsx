@@ -8,6 +8,7 @@ import useChatStore from "../../providers/ChatProvider";
 import ChattersButton from "./ChattersButton";
 import PlatformLogo, { PLATFORM_NAMES, channelUrl } from "./PlatformLogo";
 import StreamTitle from "./StreamTitle";
+import ConsoleWaveform from "./ConsoleWaveform";
 import { useStreamlink } from "./hooks/useStreamlink";
 import { useTwitchEventCards } from "./hooks/useTwitchEventCards";
 import { useTwitchPin } from "./hooks/useTwitchPin";
@@ -75,6 +76,7 @@ const modViewUrl = (login) => `https://www.twitch.tv/moderator/${encodeURICompon
 // A Twitch-only room's header, laid out like the Kick header (StreamerInfo): name and connection, title, actions.
 const TwitchHeader = ({ twitchRoom, settings, updateSettings, onSearch, onRefreshEmotes, showCloseButton, closeLabel = "Close split pane", onClose }) => {
   const { buttons, cards } = useTwitchEventCards(twitchRoom, settings);
+  const isConsole = settings?.customTheme?.current === "console";
   const name = twitchRoom.displayName || twitchRoom.username;
   const live = twitchRoom.live !== false;
   const login = twitchRoom.slug || twitchRoom.username;
@@ -106,6 +108,7 @@ const TwitchHeader = ({ twitchRoom, settings, updateSettings, onSearch, onRefres
               {name}
             </a>
             <PlatformStatuses twitchRoomId={twitchRoom.id} twitchChannel={login} outlined={settings?.customTheme?.current === "swiss"} />
+            {isConsole && <ChattersButton twitchRoom={twitchRoom} consoleStyle />}
           </div>
           <div
             className="chatStreamerLiveStatus"
@@ -136,7 +139,8 @@ const TwitchHeader = ({ twitchRoom, settings, updateSettings, onSearch, onRefres
                 <Sword size={20} aria-hidden="true" />
               </IconButton>
             )}
-            <ChattersButton twitchRoom={twitchRoom} showStatus={settings?.customTheme?.current === "swiss"} live={combinedLive(twitchRoom.live)} />
+            {!isConsole && <ChattersButton twitchRoom={twitchRoom} showStatus={settings?.customTheme?.current === "swiss"} live={combinedLive(twitchRoom.live)} />}
+            {isConsole && <ConsoleWaveform twitchId={twitchRoom.id} />}
             {buttons}
             {pin && (
               <IconButton

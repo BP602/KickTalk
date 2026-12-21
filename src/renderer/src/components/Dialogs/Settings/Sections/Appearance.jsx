@@ -18,6 +18,7 @@ const optionToString = (item) => item?.label ?? "";
 
 const AppearanceSection = ({ settingsData, onChange }) => {
   const swiss = settingsData?.customTheme?.current === "swiss";
+  const isConsole = settingsData?.customTheme?.current === "console";
   const timestampFormat = chatTimestampFormat(settingsData);
   return (
     <div className="settingsContentSection">
@@ -37,6 +38,7 @@ const AppearanceSection = ({ settingsData, onChange }) => {
               <SettingsInfo label="Show Timestamps">
                 <p>Display timestamps next to chat messages (12-hour vs 24-hour, with/without seconds)</p>
                 {swiss && <p>Swiss Modernist remembers this setting separately.</p>}
+                {isConsole && <p>Console remembers this setting separately.</p>}
               </SettingsInfo>
             </div>
 
@@ -54,6 +56,7 @@ const AppearanceSection = ({ settingsData, onChange }) => {
               onChange={({ selectedItem }) => {
                 if (!selectedItem) return;
                 if (swiss) onChange("customTheme", { ...settingsData.customTheme, swissTimestampFormat: selectedItem.value });
+                else if (isConsole) onChange("customTheme", { ...settingsData.customTheme, consoleTimestampFormat: selectedItem.value });
                 else onChange("general", { ...settingsData?.general, timestampFormat: selectedItem.value });
               }}
             />

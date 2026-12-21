@@ -698,14 +698,15 @@ export default function TwitchInput({
         </div>
         {showSend && (
           // A submit button runs the form's own submit handler, so it shares every guard with the Enter key.
+          // `showSend` names the themed button style: "swiss" or "console".
           <button
             type="submit"
-            className="swissSend"
+            className={`${showSend}Send`}
             aria-label={edit ? "Send correction" : "Send message"}
             title={edit ? "Send correction" : "Send message"}
             disabled={!accountId}
             onMouseDown={(event) => event.preventDefault()}>
-            <ArrowElbowDownLeftIcon size={40} aria-hidden="true" />
+            {showSend === "console" ? "SEND" : <ArrowElbowDownLeftIcon size={40} aria-hidden="true" />}
           </button>
         )}
       </div>

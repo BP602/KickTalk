@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { IconButton } from "@carbon/react";
-import { UserIcon } from "@phosphor-icons/react";
+import { UserIcon, UsersIcon } from "@phosphor-icons/react";
 import useChatStore, { roomRates } from "../../providers/ChatProvider";
 import { getStvPresence, subscribeStvPresence } from "../../utils/stvChannelPresence";
 import { observedTwitchChatters } from "../Dialogs/chatterSections";
@@ -149,7 +149,17 @@ function RateLabel({ kickId, twitchId }) {
 }
 
 // Paired counts are summed, not deduplicated. Don't present an unavailable count as zero.
-export default function ChattersButton({ chatroomId, streamerData, userChatroomInfo, channel7TVEmotes, twitchRoom, kickViewers = null, showStatus = false, live }) {
+export default function ChattersButton({
+  chatroomId,
+  streamerData,
+  userChatroomInfo,
+  channel7TVEmotes,
+  twitchRoom,
+  kickViewers = null,
+  showStatus = false,
+  live,
+  consoleStyle = false,
+}) {
   const [showRate, setShowRate] = useState(false);
   const twitchSignedIn = useChatStore((state) => Boolean(twitchRoom && state.twitchStatus.account));
   const twitchViewers = twitchSignedIn ? twitchViewerCount(twitchRoom) : null;
@@ -191,7 +201,19 @@ export default function ChattersButton({ chatroomId, streamerData, userChatroomI
       onBlur={() => setShowRate(false)}
       onClick={onClick}
       className={viewers === null ? "chattersBtn chatMinorIconBtn" : "chattersBtn chattersBtnWithCount chatMinorIconBtn"}>
-      {showStatus ? (
+      {consoleStyle ? (
+        <span className="consoleViewers" aria-hidden="true">
+          <UsersIcon size={14} weight="fill" />
+          {viewers === null ? (
+            <span>Chatters</span>
+          ) : (
+            <>
+              <span className="consoleViewersFull">{viewerCount}</span>
+              <span className="consoleViewersCompact">{compactCount.format(viewers)}</span>
+            </>
+          )}
+        </span>
+      ) : showStatus ? (
         <span className="swissStatus" data-live={live} aria-hidden="true">
           {status}
           {viewerCount && <span className="swissViewers">/ &nbsp;{viewerCount}</span>}

@@ -8,6 +8,7 @@ import { MAIN_COMPOSER_ID } from "../components/Chat/composerIdentity";
 import Navbar from "../components/Navbar";
 import { findChatroomId } from "../utils/liveNotifications";
 import TitleBar from "../components/TitleBar";
+import ConsoleStatusBar from "../components/ConsoleStatusBar";
 import Mentions from "../components/Dialogs/Mentions";
 import SplitPaneChat from "../components/SplitPaneChat";
 import AddChatroomDialog from "../components/AddChatroomDialog";
@@ -31,6 +32,8 @@ const NO_PAIRS = [];
 
 // Matches `.resize-handle { width: var(--space-02) }`.
 const RESIZE_HANDLE_WIDTH_PX = 4;
+// Matches `.resize-handle { height }` of the Console theme, whose panes stack vertically.
+const CONSOLE_HANDLE_HEIGHT_PX = 8;
 const LAYOUT_SAVE_DELAY_MS = 150;
 
 // The main room saved with the split layout, if it can be shown next to the restored splits.
@@ -97,6 +100,17 @@ const ChatPage = () => {
   const [addChatroomOpen, setAddChatroomOpen] = useState(false);
   const kickUsername = localStorage.getItem("kickUsername");
   const kickId = localStorage.getItem("kickId");
+  const isConsole = settings?.customTheme?.current === "console";
+  const [appVersion, setAppVersion] = useState("");
+  useEffect(() => {
+    let active = true;
+    window.app?.getAppInfo?.().then((info) => {
+      if (active && info?.appVersion) setAppVersion(info.appVersion);
+    }).catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Pane sizes live in a ref: dragging must not re-render the chats. Each render derives the sizes for
   // the current panes from the last layout, so adding or removing a pane keeps the other sizes.
@@ -140,15 +154,37 @@ const ChatPage = () => {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  // Console stacks its panes. Each keeps `--console-pane-min-height` (header, composer and a couple of log rows,
+  // smaller in short windows); when the window is too short for all of them the pane area scrolls vertically.
+  const [consoleArea, setConsoleArea] = useState({ height: 0, minPane: 0 });
+  useLayoutEffect(() => {
+    const element = contentRef.current;
+    if (!isConsole || !element) return undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      const height = Math.round(entry.contentRect.height / 8) * 8;
+      const minPane = parseFloat(getComputedStyle(element).getPropertyValue("--console-pane-min-height")) || 0;
+      setConsoleArea((area) => (area.height === height && area.minPane === minPane ? area : { height, minPane }));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [isConsole]);
   const paneCount = paneKeys.length;
   const groupMinWidth =
-    paneCount > 1 ? paneCount * MIN_PANE_WIDTH_PX + (paneCount - 1) * RESIZE_HANDLE_WIDTH_PX : undefined;
-  // No floor until the width is measured: a guessed floor would clamp a restored layout.
-  const minPaneSize = minPaneSizePercent(
-    contentWidth && Math.max(contentWidth, groupMinWidth ?? 0),
-    paneCount,
-    RESIZE_HANDLE_WIDTH_PX,
-  );
+    !isConsole && paneCount > 1 ? paneCount * MIN_PANE_WIDTH_PX + (paneCount - 1) * RESIZE_HANDLE_WIDTH_PX : undefined;
+  const consoleMinHeight = consoleArea.minPane * paneCount + (paneCount - 1) * CONSOLE_HANDLE_HEIGHT_PX;
+  // No floor until the size is measured: a guessed floor would clamp a restored layout.
+  const minPaneSize = isConsole
+    ? minPaneSizePercent(
+        consoleArea.minPane && Math.max(consoleArea.height, consoleMinHeight),
+        paneCount,
+        CONSOLE_HANDLE_HEIGHT_PX,
+        consoleArea.minPane,
+      )
+    : minPaneSizePercent(
+        contentWidth && Math.max(contentWidth, groupMinWidth ?? 0),
+        paneCount,
+        RESIZE_HANDLE_WIDTH_PX,
+      );
 
   // The library only nudges one panel at a time when a minimum grows, which fails when several panes are
   // below it at once. Re-apply the chosen sizes so every constraint is validated together.
@@ -169,7 +205,7 @@ const ChatPage = () => {
   useEffect(() => {
     if (splitPaneChatrooms.length > previousSplitCountRef.current) {
       const element = contentRef.current;
-      element?.scrollTo({ left: element.scrollWidth });
+      element?.scrollTo(isConsole ? { top: element.scrollHeight } : { left: element.scrollWidth });
     }
     previousSplitCountRef.current = splitPaneChatrooms.length;
   }, [splitPaneChatrooms.length]);
@@ -343,10 +379,14 @@ const ChatPage = () => {
     });
   });
 
+  const shownRoomCount =
+    (activeChatroomId && activeChatroomId !== "mentions" ? 1 : 0) + splitPaneChatrooms.length;
+
   return (
     <div className="chatPageContainer">
       <TitleBar
         swiss={settings?.customTheme?.current === "swiss"}
+        isConsole={isConsole}
         mentionsOpen={activeChatroomId === "mentions"}
         onToggleMentions={toggleMentions}
         onToggleAddChatroom={() => setAddChatroomOpen((open) => !open)}
@@ -365,9 +405,9 @@ const ChatPage = () => {
         <div className="chatContent" ref={contentRef} onDoubleClick={handlePanelsDoubleClick}>
           <PanelGroup
             ref={groupRef}
-            direction="horizontal"
+            direction={isConsole ? "vertical" : "horizontal"}
             className="chatPanels"
-            style={{ minWidth: groupMinWidth }}
+            style={isConsole ? { "--console-pane-count": paneCount } : groupMinWidth ? { minWidth: groupMinWidth } : undefined}
             onLayout={(sizes) => handleLayout(paneKeys, sizes)}>
             {/* The library uses a panel id as the element's DOM id; "main" would match the app root's #main styles. */}
             <Panel
@@ -402,8 +442,8 @@ const ChatPage = () => {
               ) : (
                 <div className="chatroomsEmptyState">
                   <h1>No Chatrooms</h1>
-                  {["cobalt", "swiss"].includes(settings?.customTheme?.current) ? (
-                    <button className="emptyAddRoom" aria-haspopup="dialog" onClick={() => setAddChatroomOpen(true)}>
+                  {["cobalt", "swiss", "console"].includes(settings?.customTheme?.current) ? (
+                    <button type="button" className="emptyAddRoom" aria-haspopup="dialog" onClick={() => setAddChatroomOpen(true)}>
                       Add chatroom <kbd>Ctrl + T</kbd>
                     </button>
                   ) : (
@@ -440,6 +480,7 @@ const ChatPage = () => {
           </PanelGroup>
         </div>
       </div>
+      {isConsole && <ConsoleStatusBar shownRoomCount={shownRoomCount} appVersion={appVersion} />}
     </div>
   );
 };
