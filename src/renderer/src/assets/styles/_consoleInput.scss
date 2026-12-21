@@ -1,4 +1,36 @@
 // Console composer bar: [Platform + Channel Selector] | [White Input Field + Emotes] | [Orange SEND Button]
+//
+// The editor track never drops below --console-editor-min. When the pane is too narrow for that plus the badge,
+// SEND and the emote / mode / counter group, the group moves to a row of its own under the editor.
+$console-editor-min: 120px;
+
+@mixin console-composer-wrapped($container) {
+  #{$container} {
+    grid-template-columns: auto minmax($console-editor-min, 1fr) auto;
+    row-gap: 4px;
+
+    &::before {
+      grid-area: 1 / 2 / 2 / 3;
+    }
+
+    > .consoleSend {
+      grid-area: 1 / 3;
+    }
+
+    > .chatInputActions {
+      grid-area: 2 / 1 / 3 / -1;
+      justify-self: stretch;
+      justify-content: flex-end;
+      min-width: 0;
+      padding: 0 2px;
+    }
+
+    > .reply-capture-error {
+      grid-area: 3 / 1 / 4 / -1;
+    }
+  }
+}
+
 [data-theme="console"] .chatPanels .chatBoxContainer {
   .chatInputWrapper {
     align-items: stretch;
@@ -30,7 +62,7 @@
 
   .chatInputWrapper > .chatInputContainer {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-columns: auto minmax($console-editor-min, 1fr) auto auto;
     align-items: stretch;
     gap: 8px;
     min-height: var(--console-control-height);
@@ -285,5 +317,17 @@
         padding: 0 12px;
       }
     }
+  }
+
+  // Too narrow for editor + emotes on one row. A mode indicator or length counter needs more room than the
+  // emote buttons alone, so rooms showing them wrap earlier.
+  @container (max-width: 350px) {
+    @include console-composer-wrapped(".chatInputWrapper > .chatInputContainer");
+  }
+
+  @container (max-width: 430px) {
+    @include console-composer-wrapped(
+      ".chatInputWrapper > .chatInputContainer:has(> .chatInputActions :is(.chatModeIndicatorSlot, .chatInputCounter))"
+    );
   }
 }
