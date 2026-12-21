@@ -2,6 +2,7 @@
 // Drivers start Electron only through spawnIsolatedElectron() or runIsolatedGui(). Both refuse to run unless the
 // session is the isolated Gamescope compositor, so a window cannot open on the maintainer's desktop.
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -24,6 +25,53 @@ export function assertIsolatedDisplay(env = process.env) {
   if (!/^gamescope-/.test(env.WAYLAND_DISPLAY || '')) {
     throw new Error('GUI smoke refused: WAYLAND_DISPLAY must be a gamescope-* socket; refusing the maintainer desktop display.');
   }
+}
+
+// The isolated display a GUI run uses; anything else is refused.
+//   - Gamescope (default): the app gets only the gamescope-* Wayland socket.
+//   - Xvfb: the app gets only the DISPLAY of the Xvfb started for this run by scripts/e2e-isolated.mjs --xvfb or
+//     scripts/xvfb-smoke.mjs. Those remove the inherited DISPLAY and WAYLAND_DISPLAY and pass the Xvfb display as
+//     KT_E2E_XVFB_DISPLAY. Xvfb needs no GPU device nodes, so the app also runs with --disable-gpu.
+export const XVFB_ISOLATION = 'headless-xvfb';
+
+export function isolatedDisplay(env = process.env) {
+  if (env.KT_SMOKE_DISPLAY_ISOLATION !== XVFB_ISOLATION) {
+    assertIsolatedDisplay(env);
+    return { kind: 'gamescope', appEnv: {}, args: ['--ozone-platform=wayland'] };
+  }
+  if (env.DISPLAY || env.WAYLAND_DISPLAY) {
+    throw new Error('GUI smoke refused: DISPLAY and WAYLAND_DISPLAY must be unset in Xvfb mode; run it through scripts/xvfb-smoke.mjs or npm run test:e2e -- --xvfb.');
+  }
+  if (!/^:\d+$/.test(env.KT_E2E_XVFB_DISPLAY || '')) {
+    throw new Error('GUI smoke refused: KT_E2E_XVFB_DISPLAY must name the Xvfb display started by scripts/xvfb-smoke.mjs or npm run test:e2e -- --xvfb.');
+  }
+  return { kind: 'xvfb', appEnv: { DISPLAY: env.KT_E2E_XVFB_DISPLAY }, args: ['--ozone-platform=x11', '--disable-gpu'] };
+}
+
+// Starts a private Xvfb that listens on no TCP port. Resolves once it has written its display number to fd 3, which
+// it does only after it accepts connections. `env` must not carry DISPLAY or WAYLAND_DISPLAY.
+export function startXvfb({ executable = process.env.KT_XVFB || 'Xvfb', env }) {
+  return new Promise((resolve, reject) => {
+    const server = spawn(executable, ['-displayfd', '3', '-screen', '0', '1280x900x24', '-nolisten', 'tcp', '-extension', 'GLX'], {
+      env,
+      stdio: ['ignore', 'ignore', 'inherit', 'pipe'],
+    });
+    let written = '';
+    server.once('error', error => reject(error.code === 'ENOENT'
+      ? new Error(`${executable} not found: install Xvfb (Fedora: xorg-x11-server-Xvfb) or set KT_XVFB to its path`)
+      : error));
+    server.once('exit', (code, signal) => reject(new Error(`Xvfb exited before reporting a display (code=${code} signal=${signal})`)));
+    server.stdio[3].on('data', chunk => {
+      written += chunk;
+      if (written.includes('\n')) resolve({ server, display: `:${written.trim()}` });
+    });
+  });
+}
+
+export async function stopXvfb(server) {
+  const exited = once(server, 'exit');
+  server.kill('SIGTERM');
+  await exited;
 }
 
 // Debug ports come from the caller's defaults unless KT_SMOKE_PAGE_PORT / KT_SMOKE_INSPECT_PORT override them.
@@ -111,9 +159,9 @@ export function spawnIsolatedElectron({
   root, cwd = root, executable = path.join(root, 'node_modules', 'electron', 'dist', 'electron'),
   args, env = {}, logPath, append = false,
 }) {
-  assertIsolatedDisplay();
+  const display = isolatedDisplay();
   const childEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !DROPPED_ENV.test(key)));
-  Object.assign(childEnv, env);
+  Object.assign(childEnv, display.appEnv, env);
   // Detached so the app owns a process group; teardown signals only that group.
   const child = spawn(executable, args, { cwd, env: childEnv, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const log = createWriteStream(logPath, { flags: append ? 'a' : 'w' });
@@ -176,7 +224,7 @@ async function stopIsolatedApp({ child, main, ports, report }) {
 // connections, the driver body, then teardown that kills only this app's process group and verifies debug ports.
 // The driver's body receives { main, page, child, dir, report, media } and records its results in report.
 export async function runIsolatedGui({ root, label, ports, config, electronArgs = [], media, body }) {
-  assertIsolatedDisplay();
+  const display = isolatedDisplay();
   const entry = path.join(root, 'out', 'main', 'index.js');
   if (!existsSync(entry)) throw new Error('out/main/index.js is missing; run npx electron-vite build first');
   const dir = path.join(root, '.scratch', 'acceptance', label);
@@ -197,7 +245,7 @@ export async function runIsolatedGui({ root, label, ports, config, electronArgs 
       cwd: dir,
       args: [
         entry, `--user-data-dir=${profile}`, '--remote-debugging-address=127.0.0.1',
-        `--remote-debugging-port=${ports.page}`, `--inspect=127.0.0.1:${ports.inspect}`, '--ozone-platform=wayland',
+        `--remote-debugging-port=${ports.page}`, `--inspect=127.0.0.1:${ports.inspect}`, ...display.args,
         ...electronArgs,
       ],
       env: { TMPDIR: dir, NODE_ENV: 'production' },
