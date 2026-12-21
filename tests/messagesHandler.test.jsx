@@ -123,6 +123,7 @@ beforeEach(() => {
   };
   useChatStore.setState({
     messages: {},
+    chatters: {},
     chatrooms: [{ id: ROOM, username: SLUG }],
     currentUser: { id: 9, username: 'me' },
   });
@@ -466,11 +467,13 @@ describe('support event text', () => {
 });
 
 describe('raid and host events from the chat store', () => {
-  // Captured ChatMoveToSupportedChannelEvent sample (scripts/event-collection/kick-event-definitions-2025-09-16.md):
-  // `channel` is channel-one (673 viewers) and `hosted` is channel-two (888 viewers).
+  // ChatMoveToSupportedChannelEvent in the captured shape (scripts/event-collection/kick-event-definitions-2025-09-16.md), names anonymised.
+  // Kick publishes it on the raiding channel's own `channel.<id>` feed: `channel` is the raider (channel-one, this room),
+  // `hosted` and the top-level `slug` are the channel being raided (channel-two). `hosted.viewers_count` is the raid size.
   const raidSample = {
     channel: {
       id: 9001,
+      user_id: 9101,
       slug: 'channel-one',
       current_livestream: { is_live: true, viewer_count: 673 },
     },
@@ -484,15 +487,25 @@ describe('raid and host events from the chat store', () => {
     },
   };
 
-  // Bug: the raider and target are swapped. channel-one raids channel-two, but the row reads "channel-two is raiding channel-one".
-  // Repro: ChatProvider.handleChatMoveToSupportedChannelEvent maps `hosted` to the raider and `channel` to the target,
-  // and SupportEventMessage renders that raider first. Card: "Fix: Raid events show raider and target the wrong way round".
-  it.fails('raid rows name the raiding channel first and the channel it raids second', async () => {
+  it('raid rows name the raiding channel first, the channel it raids second, and the raid size', async () => {
     await useChatStore.getState().handleChatMoveToSupportedChannelEvent(ROOM, raidSample);
     const { container } = renderList(useChatStore.getState().messages[ROOM]);
 
-    expect(rowTexts(container)).toHaveLength(1);
-    expect(rowTexts(container)[0]).toMatch(/^channel-one is raiding channel-two/);
+    expect(rowTexts(container)).toEqual(['channel-one is raiding channel-two with 888 viewers!']);
+  });
+
+  it('attributes the raid row, chatter and log entry to the raiding channel, and opens its user card', async () => {
+    await useChatStore.getState().handleChatMoveToSupportedChannelEvent(ROOM, raidSample);
+    const [row] = useChatStore.getState().messages[ROOM];
+
+    expect(row.sender).toEqual({ id: 9101, username: 'channel-one' });
+    expect(useChatStore.getState().chatters[ROOM]).toEqual([{ id: 9101, username: 'channel-one' }]);
+    expect(window.app.logs.add).toHaveBeenCalledWith(expect.objectContaining({ chatroomId: ROOM, userId: 9101 }));
+
+    const { getByText } = renderList([row]);
+    fireEvent.click(getByText('channel-one'));
+
+    expect(window.app.kick.getUserChatroomInfo).toHaveBeenCalledWith(SLUG, 'channel-one');
   });
 
   it('records no raid row when raid events are turned off', async () => {

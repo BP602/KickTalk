@@ -201,8 +201,9 @@ const SupportEventMessage = memo(({ message, handleOpenUserDialog, eventVisibili
     }
 
     if (eventType === "raid") {
-      const raider = metadata.hosted?.username || metadata.hosted_channel?.username || username;
-      const targetChannel = metadata.current_channel?.slug || metadata.channel?.slug || metadata.channel?.user?.username || null;
+      // `channel` is the raiding channel (the room the event arrived in); `hosted` / `slug` is the channel it raids.
+      const raider = metadata.channel?.slug || username;
+      const targetChannel = metadata.hosted?.username || metadata.hosted?.slug || metadata.slug || null;
       const viewers = metadata.hosted?.viewers_count ?? metadata.number_viewers ?? metadata.channel?.current_livestream?.viewer_count ?? null;
 
       return {

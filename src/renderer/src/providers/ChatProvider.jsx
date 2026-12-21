@@ -3824,17 +3824,18 @@ const useChatStore = create((set, get) => ({
       return;
     }
 
+    // Kick delivers this on the raiding channel's own `channel.<id>` feed: `channel` is the raider (this room's
+    // channel) and `hosted` / `slug` is the channel being raided. `hosted.viewers_count` is the raid size.
+    const raider = parsedEvent?.channel;
     const raidMessage = {
       id: crypto.randomUUID(),
       type: "raid",
       chatroom_id: chatroomId,
       timestamp: new Date().toISOString(),
-      sender: { username: parsedEvent?.hosted?.username },
+      sender: { id: raider?.user_id, username: raider?.slug },
       metadata: {
         ...parsedEvent,
         type: 'raid',
-        hosted_channel: parsedEvent?.hosted,
-        current_channel: parsedEvent?.channel
       },
     };
 
