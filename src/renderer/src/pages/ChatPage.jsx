@@ -9,11 +9,13 @@ import Navbar from "../components/Navbar";
 import { findChatroomId } from "../utils/liveNotifications";
 import TitleBar from "../components/TitleBar";
 import ConsoleStatusBar from "../components/ConsoleStatusBar";
+import { LiquidGlassSidebarFooter, LiquidGlassSidebarHeader } from "../components/LiquidGlassSidebar";
 import Mentions from "../components/Dialogs/Mentions";
 import SplitPaneChat from "../components/SplitPaneChat";
 import AddChatroomDialog from "../components/AddChatroomDialog";
 import { PanelGroup, Panel, PanelResizeHandle } from "react-resizable-panels";
 import { useStvPresenceTracking } from "../utils/stvChannelPresence";
+import { useSettingsOpenRequests } from "../utils/useSettingsDialog";
 import {
   MAIN_PANE_KEY,
   MIN_PANE_WIDTH_PX,
@@ -91,6 +93,8 @@ const ChatPage = () => {
     useShallow((state) => state.chatrooms.map((room) => room.streamerData?.user_id).filter(Boolean)),
   );
   useStvPresenceTracking(stvChannelIds);
+  // The tray's Settings item reaches every theme, including those without a title bar.
+  useSettingsOpenRequests();
 
   const [savedLayout] = useState(readSavedLayout);
   const [shownChatroomId, setActiveChatroomId] = useState(() => restoredMainChatroom(savedLayout));
@@ -101,6 +105,7 @@ const ChatPage = () => {
   const kickUsername = localStorage.getItem("kickUsername");
   const kickId = localStorage.getItem("kickId");
   const isConsole = settings?.customTheme?.current === "console";
+  const isLiquidGlass = settings?.customTheme?.current === "liquid-glass";
   const [appVersion, setAppVersion] = useState("");
   useEffect(() => {
     let active = true;
@@ -384,21 +389,32 @@ const ChatPage = () => {
 
   return (
     <div className="chatPageContainer">
-      <TitleBar
-        swiss={settings?.customTheme?.current === "swiss"}
-        isConsole={isConsole}
-        mentionsOpen={activeChatroomId === "mentions"}
-        onToggleMentions={toggleMentions}
-        onToggleAddChatroom={() => setAddChatroomOpen((open) => !open)}
-      />
+      {!isLiquidGlass && (
+        <TitleBar
+          swiss={settings?.customTheme?.current === "swiss"}
+          isConsole={isConsole}
+          mentionsOpen={activeChatroomId === "mentions"}
+          onToggleMentions={toggleMentions}
+          onToggleAddChatroom={() => setAddChatroomOpen((open) => !open)}
+        />
+      )}
       <div className="chatWrapper">
         <div className="chatNavigation">
+          {isLiquidGlass && (
+            <LiquidGlassSidebarHeader onToggleAddChatroom={() => setAddChatroomOpen((open) => !open)} />
+          )}
           <Navbar
             currentChatroomId={activeChatroomId}
             onSelectChatroom={handleChatroomSwitch}
             selectedChatroomId={targetSplitId ?? activeChatroomId}
             onTabSelect={handleTabSelect}
           />
+          {isLiquidGlass && (
+            <LiquidGlassSidebarFooter
+              mentionsOpen={activeChatroomId === "mentions"}
+              onToggleMentions={toggleMentions}
+            />
+          )}
           <AddChatroomDialog open={addChatroomOpen} onOpenChange={setAddChatroomOpen} onChatroomAdded={handleChatroomSwitch} />
         </div>
 
@@ -442,7 +458,7 @@ const ChatPage = () => {
               ) : (
                 <div className="chatroomsEmptyState">
                   <h1>No Chatrooms</h1>
-                  {["cobalt", "swiss", "console"].includes(settings?.customTheme?.current) ? (
+                  {["cobalt", "swiss", "console", "liquid-glass"].includes(settings?.customTheme?.current) ? (
                     <button type="button" className="emptyAddRoom" aria-haspopup="dialog" onClick={() => setAddChatroomOpen(true)}>
                       Add chatroom <kbd>Ctrl + T</kbd>
                     </button>

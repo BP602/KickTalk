@@ -131,6 +131,7 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
 
   const swiss = settings?.customTheme?.current === "swiss";
   const isConsole = settings?.customTheme?.current === "console";
+  const isLiquidGlass = settings?.customTheme?.current === "liquid-glass";
   const login = target === "kick" ? currentUser?.username : account?.login;
   // The real channel, never the tab nickname (`displayName`): the destination must stay unambiguous after a rename.
   const kickChannelName = kickRoom?.username || "";
@@ -138,6 +139,7 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
   const activeChannelName = target === "kick" ? kickChannelName : twitchChannelName;
   const placeholderFor = (platform, channel) => {
     if (isConsole && channel) return `Type a message to ${channel}...`;
+    if (isLiquidGlass && channel) return pair ? `Message #${channel} on ${PLATFORM_NAMES[platform]}` : `Message #${channel}`;
     return pair && channel ? `Message #${channel} on ${PLATFORM_NAMES[platform]}` : "Send a message...";
   };
 
@@ -227,7 +229,7 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
           onDraftChange={editing ? undefined : onTwitchDraftChange}
           sameReply={!editing || parentId === twitchReply?.id}
           leading={toggle}
-          showSend={swiss ? "swiss" : isConsole ? "console" : false}
+          showSend={swiss ? "swiss" : isConsole ? "console" : isLiquidGlass ? "liquid-glass" : false}
           placeholder={placeholderFor("twitch", twitchChannelName)}
         />
       </div>

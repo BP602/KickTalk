@@ -9,6 +9,7 @@ import useChatStore from "../../providers/ChatProvider";
 import { ComposerIdentityContext } from "../Chat/composerIdentity";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../Shared/Tooltip";
 import LinkPreviews from "./LinkPreviews";
+import SenderAvatar from "./SenderAvatar";
 import { useKickMuteAction } from "../../utils/useKickMuteAction";
 
 // Mounted only while the tooltip is open, so nothing ticks for the rest of the list.
@@ -153,6 +154,7 @@ const RegularMessage = memo(
     // The user dialog lists one person's messages: each row shows when it was sent instead of repeating their name
     // and badges, so it keeps a time even with chat timestamps off.
     const isDialog = type === "dialog";
+    const isLiquidGlass = !isDialog && settings?.customTheme?.current === "liquid-glass";
     const timestampFormat = settings?.general?.timestampFormat;
     const shownTimestampFormat = isDialog && (!timestampFormat || timestampFormat === "disabled") ? "h:mm a" : timestampFormat;
     const timestamp = useMemo(
@@ -240,6 +242,13 @@ const RegularMessage = memo(
       <span className={clsx("chatMessageContainer", {
         deleted: message.deleted
       })}>
+        {isLiquidGlass && (
+          <SenderAvatar
+            src={message?.sender?.profile_pic}
+            username={message?.sender?.username}
+            color={message?.sender?.identity?.color}
+          />
+        )}
         <div className="chatMessageUser">
           {shownTimestampFormat !== "disabled" && timestamp && (
             <span className="chatMessageTimestamp" title={isDialog ? new Date(message.created_at).toLocaleString() : undefined}>

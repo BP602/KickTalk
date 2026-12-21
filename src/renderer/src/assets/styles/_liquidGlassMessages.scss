@@ -1,0 +1,186 @@
+// Liquid Glass two-line avatar chat rows: circular avatar left, [Username] [Badges] [HH:mm] top line, message text below.
+[data-theme="liquid-glass"] {
+  .chatBody .chatMessageItem:not(.dialogChatMessageItem) {
+    position: relative;
+    margin: 0 22px;
+    padding: 10px 4px;
+    border-bottom: 1px solid var(--lg-rule);
+    background-color: transparent;
+    border-radius: 0;
+    transition: background-color 0.12s ease;
+
+    // Rows carry an inline background (transparent, or the mention colour saved in Settings). The hover tint
+    // must beat the inline transparent, so it is important, but only on rows that are not mentions.
+    &:hover:not(.highlighted) {
+      background-color: rgba(10, 132, 255, 0.04) !important;
+    }
+
+    // The saved mention colour arrives inline (and as --chat-highlight-color). It is rendered as a tint of the glass
+    // rather than as-is: the default colour is opaque maroon, which dark ink cannot be read on. !important is needed
+    // to beat the inline background. With no saved colour the custom property below is invalid and the theme tint
+    // is used instead.
+    &.highlighted {
+      --lg-row-surface: #ffffff;
+      --lg-highlight-mix: 20%;
+      --lg-highlight-row: color-mix(in srgb, var(--chat-highlight-color) var(--lg-highlight-mix), var(--lg-row-surface));
+      background-color: var(--lg-highlight-row, var(--highlight-bg)) !important;
+      border-radius: 14px;
+      padding-inline: 10px;
+      margin-inline: 16px;
+
+      // A saved colour can be darker than the glass; the muted ink is only guaranteed on the glass itself.
+      .chatMessageTimestamp,
+      .chatMessageReplyText {
+        color: var(--lg-ink-secondary);
+      }
+
+      .chatMessageContent a {
+        color: #004aa8 !important;
+      }
+    }
+
+    .chatMessageContainer {
+      display: grid;
+      grid-template-columns: 40px minmax(0, 1fr);
+      column-gap: 12px;
+      row-gap: 2px;
+      align-items: start;
+      width: 100%;
+    }
+
+    .lgSenderAvatar {
+      grid-column: 1;
+      grid-row: 1 / span 2;
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 1.5px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 2px 6px rgba(17, 19, 26, 0.12);
+      align-self: center;
+      display: block;
+    }
+
+    .lgSenderAvatarFallback {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+      font: 700 13px/1 var(--lg-sans);
+      letter-spacing: 0.02em;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+      user-select: none;
+    }
+
+    .chatMessageUser {
+      grid-column: 2;
+      grid-row: 1;
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      line-height: 1.25;
+      margin: 0;
+    }
+
+    .chatMessageUsername {
+      order: 1;
+      font: 700 14.5px/1.2 var(--lg-sans);
+      letter-spacing: -0.01em;
+
+      &::after {
+        display: none;
+      }
+    }
+
+    .chatMessageBadges {
+      order: 2;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin: 0;
+    }
+
+    .chatMessageTimestamp {
+      order: 3;
+      margin: 0 0 0 2px;
+      font: 500 12.5px/1.2 var(--lg-sans);
+      font-variant-numeric: tabular-nums;
+      color: var(--lg-ink-muted);
+      opacity: 1;
+    }
+
+    .chatMessageContent {
+      grid-column: 2;
+      grid-row: 2;
+      display: block;
+      font: 400 15px/1.38 var(--lg-sans);
+      color: var(--lg-ink);
+      word-break: break-word;
+
+      // MessageParser colours links inline with a pale green made for dark themes; it vanishes on the glass.
+      a {
+        color: var(--lg-blue-deep) !important;
+      }
+    }
+
+    .chatMessageReply {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+
+      .chatMessageReplyText {
+        padding-left: 52px;
+        font-size: 12.5px;
+        color: var(--lg-ink-muted);
+      }
+    }
+
+    .chatMessageActions {
+      top: 8px;
+      right: 6px;
+      background: rgba(255, 255, 255, 0.94);
+      border: 1px solid rgba(114, 138, 178, 0.25);
+      border-radius: 999px;
+      box-shadow: var(--lg-pill-shadow);
+      padding: 2px 4px;
+
+      .chatMessageActionButton {
+        color: var(--lg-ink-secondary);
+        border-radius: 50%;
+
+        &:hover {
+          background: rgba(10, 132, 255, 0.12);
+          color: var(--lg-blue);
+        }
+      }
+    }
+
+    // Everything after the content line stacks in the content column, below the avatar column.
+    .twitchSharedSource,
+    .twitchMessageTag,
+    .twitchPending,
+    .linkPreviews,
+    .chatMessageFailure {
+      grid-column: 2;
+      min-width: 0;
+    }
+
+    .twitchSharedSource,
+    .twitchMessageTag,
+    .twitchPending {
+      justify-self: start;
+      margin: 0;
+    }
+
+    .chatMessageFailure {
+      margin-top: 4px;
+    }
+  }
+
+  .chatBody .chatMessageItem.supportEvent,
+  .chatBody .chatMessageItem .systemMessage {
+    font-family: var(--lg-sans);
+    color: var(--lg-ink-secondary);
+  }
+}

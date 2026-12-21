@@ -1,9 +1,16 @@
-// Swiss and Console start with the full-seconds log; other themes keep the general setting.
+// Swiss, Console and Liquid Glass pick their own default timestamp format; other themes use the general setting.
 export const chatTimestampFormat = (settings) => {
-  const theme = settings?.customTheme;
-  if (theme?.current === "swiss") return theme.swissTimestampFormat ?? "hh:mm:ss";
-  if (theme?.current === "console") return theme.consoleTimestampFormat ?? "hh:mm:ss";
-  return settings?.general?.timestampFormat;
+  const customTheme = settings?.customTheme;
+  switch (customTheme?.current) {
+    case "swiss":
+      return customTheme.swissTimestampFormat ?? "hh:mm:ss";
+    case "console":
+      return customTheme.consoleTimestampFormat ?? "hh:mm:ss";
+    case "liquid-glass":
+      return customTheme.liquidGlassTimestampFormat ?? "hh:mm";
+    default:
+      return settings?.general?.timestampFormat;
+  }
 };
 
 // Live once any platform is live; offline only once every platform is known to be offline; otherwise unknown.

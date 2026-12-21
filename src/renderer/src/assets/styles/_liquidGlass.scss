@@ -1,0 +1,595 @@
+[data-theme="liquid-glass"] {
+  --lg-sidebar-width: 248px;
+  --lg-gap: 14px;
+  --lg-shell-pad: 14px;
+
+  .chatPageContainer {
+    color: var(--lg-ink);
+    background-color: #e9effb;
+    // Soft iridescent macOS Liquid Glass wallpaper field beneath the frosted glass panels.
+    background-image:
+      radial-gradient(62% 52% at 12% 16%, rgba(164, 206, 255, 0.78) 0%, rgba(164, 206, 255, 0) 68%),
+      radial-gradient(54% 48% at 86% 12%, rgba(226, 198, 255, 0.72) 0%, rgba(226, 198, 255, 0) 70%),
+      radial-gradient(48% 55% at 54% 42%, rgba(255, 224, 204, 0.56) 0%, rgba(255, 224, 204, 0) 68%),
+      radial-gradient(60% 56% at 84% 88%, rgba(255, 214, 186, 0.78) 0%, rgba(255, 214, 186, 0) 70%),
+      radial-gradient(52% 54% at 18% 84%, rgba(154, 216, 255, 0.72) 0%, rgba(154, 216, 255, 0) 68%),
+      linear-gradient(128deg, #d7e8ff 0%, #f1eafc 38%, #fbe9ef 70%, #e5f0ff 100%);
+  }
+
+  .chatWrapper {
+    flex-direction: row;
+    gap: var(--lg-gap);
+    padding: var(--lg-shell-pad);
+    background: transparent;
+  }
+
+  // Panes keep a minimum width, so a pane area too narrow for them scrolls sideways (base ChatPage.scss).
+  // The cards' shadows hang below the panes: the padding keeps them inside the scroll box.
+  .chatContent {
+    min-width: 0;
+    background: transparent;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: var(--lg-shell-pad);
+    margin-bottom: calc(-1 * var(--lg-shell-pad));
+  }
+
+  .chatPanels {
+    height: 100%;
+    width: 100%;
+    gap: 0;
+
+    > [data-panel] {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+  }
+
+  .resize-handle {
+    width: 10px;
+    background: transparent;
+
+    &::after {
+      width: 3px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.45);
+    }
+
+    &:hover::after,
+    &:active::after {
+      background: var(--lg-blue);
+    }
+  }
+
+  .splitPaneChat,
+  .splitPaneChatContent {
+    background: transparent;
+  }
+
+  /* ── Pane Container: Floating Glass Header Pill + Glass Feed/Composer Card ─ */
+  .chatPanels .chatContainer {
+    --chat-header-height: 82px;
+    --chat-composer-gap: 0px;
+    --chat-line-height: 22px;
+    --chat-emote-size: 24px;
+    --scrollbar-width: 7px;
+    // The header compacts to the pane's width, not the window's: a split pane is narrow in a wide window.
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    background: transparent;
+    overflow: visible;
+  }
+
+  /* ── Floating Glass Channel Header Pill ─────────────────────────────────── */
+  .chatPanels .chatStreamerInfo {
+    position: relative;
+    inset: auto;
+    flex: none;
+    height: var(--chat-header-height);
+    min-height: var(--chat-header-height);
+    padding: 0 18px 0 16px;
+    gap: 14px;
+    border-radius: 30px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.5) 100%);
+    backdrop-filter: blur(26px) saturate(165%);
+    border: 1px solid var(--lg-glass-border);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.96),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.35),
+      var(--lg-shadow);
+    color: var(--lg-ink);
+    -webkit-app-region: drag;
+
+    &::before {
+      display: none;
+    }
+
+    button,
+    a,
+    input,
+    .lgHeaderActionPill,
+    .chatStreamerInfoContent,
+    .chatStreamerInfoActions {
+      -webkit-app-region: no-drag;
+    }
+
+    .chatStreamerInfoContent {
+      flex: 0 1 auto;
+      min-width: 0;
+      gap: 14px;
+      align-items: center;
+    }
+
+    .lgHeaderAvatar {
+      flex: none;
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      overflow: hidden;
+      background: #141720;
+      border: 2px solid rgba(255, 255, 255, 0.88);
+      box-shadow: 0 4px 12px rgba(17, 19, 26, 0.16);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+
+      .profileImage {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+    }
+
+    .lgHeaderIdentity {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .lgHeaderNameRow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .streamerName {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font: 700 28px/1.05 var(--lg-sans);
+      letter-spacing: -0.025em;
+      color: var(--lg-ink);
+      opacity: 1;
+    }
+
+    .platformStatuses {
+      flex: none;
+      gap: 4px;
+    }
+
+    .platformStatuses .platformStatus.cds--btn--ghost {
+      inline-size: 20px;
+      min-inline-size: 20px;
+      block-size: 20px;
+      min-block-size: 20px;
+      border-radius: 6px;
+      padding: 0;
+
+      &[data-platform="kick"] {
+        color: #16a34a;
+      }
+
+      &[data-platform="twitch"] {
+        color: #7c3aed;
+      }
+
+      .platformLogo {
+        opacity: 0.92;
+      }
+    }
+
+    .chattersBtn.cds--btn--icon-only {
+      inline-size: auto;
+      min-inline-size: 0;
+      block-size: auto;
+      min-block-size: 0;
+      padding: 2px 6px 2px 0;
+      border-radius: 999px;
+      opacity: 1;
+      color: var(--lg-ink-secondary);
+
+      &:hover,
+      &:focus-visible {
+        background: rgba(17, 19, 26, 0.05);
+        color: var(--lg-ink);
+      }
+    }
+
+    .lgHeaderViewers {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font: 500 14.5px/1.15 var(--lg-sans);
+      font-variant-numeric: tabular-nums;
+      color: var(--lg-ink-secondary);
+      white-space: nowrap;
+    }
+
+    .lgLiveDot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #9ca3af;
+      flex: none;
+
+      &.isLive {
+        background: var(--lg-live);
+        box-shadow: 0 0 0 2px rgba(46, 204, 64, 0.22);
+      }
+    }
+
+    .chatStreamerLiveStatus {
+      justify-content: flex-start;
+      text-align: left;
+      padding-left: 4px;
+
+      > .chatStreamerLiveStatusTitle {
+        font: 400 13.5px/1.25 var(--lg-sans);
+        color: var(--lg-ink-muted);
+        // The shared header rests at 0.55 opacity; that would drop the muted ink below 4.5:1.
+        opacity: 1;
+      }
+    }
+
+    .chatStreamerInfoActions {
+      flex: 0 0 auto;
+      gap: 8px;
+      align-items: center;
+
+      .chatMinorIconBtn.cds--btn--ghost,
+      .chatStreamerInfoModeratorBtn.cds--btn--ghost {
+        color: var(--lg-blue-deep);
+        opacity: 0.92;
+        border-radius: 999px;
+
+        svg {
+          fill: currentColor;
+        }
+
+        &:hover,
+        &:focus-visible {
+          opacity: 1;
+          background: rgba(10, 132, 255, 0.12);
+          color: var(--lg-blue);
+
+          svg {
+            fill: currentColor;
+          }
+        }
+      }
+    }
+
+    .lgHeaderActionPill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 44px;
+      padding: 0 8px;
+      border-radius: 999px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.84) 0%, rgba(255, 255, 255, 0.58) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      box-shadow: var(--lg-pill-shadow);
+
+      .lgHeaderPillBtn.cds--btn--ghost,
+      .titleBarSplitBtn.cds--btn--ghost {
+        inline-size: 36px;
+        min-inline-size: 36px;
+        block-size: 36px;
+        min-block-size: 36px;
+        border-radius: 50%;
+        color: var(--lg-blue-deep);
+        opacity: 1;
+
+        svg {
+          fill: currentColor;
+        }
+
+        &:hover,
+        &:focus-visible {
+          background: rgba(10, 132, 255, 0.12);
+          color: var(--lg-blue);
+        }
+      }
+
+      > .cds--popover-container:last-child .lgHeaderPillBtn {
+        color: var(--lg-ink);
+
+        &:hover,
+        &:focus-visible {
+          color: var(--lg-ink);
+          background: rgba(17, 19, 26, 0.08);
+        }
+      }
+    }
+
+    .chatStreamerCard {
+      background: rgba(255, 255, 255, 0.94);
+      border: 1px solid rgba(114, 138, 178, 0.25);
+      border-radius: 18px;
+      color: var(--lg-ink);
+      backdrop-filter: blur(22px);
+      box-shadow: var(--lg-shadow);
+    }
+  }
+
+  /* ── Unified Main Glass Card: Chat Feed + Docked Composer ───────────────── */
+  .chatPanels .chatBody {
+    margin-top: 0;
+    padding: 0;
+    flex: 1 1 auto;
+    min-height: 0;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0.78) 100%);
+    backdrop-filter: blur(26px) saturate(150%);
+    border: 1px solid var(--lg-glass-border);
+    border-bottom: 0;
+    border-radius: 26px 26px 0 0;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.98),
+      0 14px 34px rgba(56, 78, 128, 0.11);
+  }
+
+  .chatPanels .chatBoxContainer {
+    position: relative;
+    inset: auto;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(248, 250, 255, 0.72) 100%);
+    backdrop-filter: blur(26px) saturate(150%);
+    border: 1px solid var(--lg-glass-border);
+    border-top: 0;
+    border-radius: 0 0 26px 26px;
+    box-shadow:
+      inset 0 -1px 0 rgba(255, 255, 255, 0.7),
+      0 14px 34px rgba(56, 78, 128, 0.11);
+    margin-top: -12px;
+  }
+
+  .chatBody .chatMessageScroller {
+    mask-image: none;
+
+    &::-webkit-scrollbar {
+      width: var(--scrollbar-width);
+    }
+
+    // Not the `background` shorthand: it would reset the shared marker `background-image`.
+    &::-webkit-scrollbar-track {
+      background-color: transparent;
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+      border-radius: 999px;
+
+      &:hover {
+        background: var(--scrollbar-secondary);
+      }
+    }
+  }
+
+  .chatBody .chatHeaderSpacer {
+    height: 8px;
+  }
+
+  .chatBody .chatComposerSpacer {
+    height: 8px;
+  }
+
+  .chatPanels .chatContainer > .scrollToBottomBtn {
+    bottom: 76px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid rgba(114, 138, 178, 0.28);
+    color: var(--lg-ink);
+    box-shadow: var(--lg-pill-shadow);
+    backdrop-filter: blur(18px);
+
+    &:hover,
+    &:focus-visible {
+      background: var(--lg-blue);
+      border-color: var(--lg-blue);
+      color: #ffffff;
+    }
+  }
+
+  .pinnedMessage,
+  .poll,
+  .prediction {
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.88);
+    border: 1px solid rgba(114, 138, 178, 0.22);
+    color: var(--lg-ink);
+    backdrop-filter: blur(20px);
+    box-shadow: var(--lg-pill-shadow);
+  }
+
+  .chatPerformance {
+    background: rgba(255, 255, 255, 0.7);
+    border-top: 1px solid var(--lg-rule);
+    color: var(--lg-ink-secondary);
+  }
+
+  /* ── Empty State ─────────────────────────────────────────────────────────── */
+  .chatroomsEmptyState {
+    border-radius: 26px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.82) 0%, rgba(255, 255, 255, 0.64) 100%);
+    backdrop-filter: blur(26px);
+    border: 1px solid var(--lg-glass-border);
+    box-shadow: var(--lg-shadow);
+    color: var(--lg-ink);
+
+    h1 {
+      font: 700 28px/1.2 var(--lg-sans);
+      letter-spacing: -0.02em;
+      color: var(--lg-ink);
+    }
+
+    .emptyAddRoom {
+      font: 600 14px/1 var(--lg-sans);
+      background: linear-gradient(180deg, #1b93ff 0%, var(--lg-blue) 100%);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      border-radius: 999px;
+      padding: 12px 22px;
+      cursor: pointer;
+      box-shadow: 0 8px 20px rgba(10, 132, 255, 0.28);
+
+      kbd {
+        font: 500 12px/1 var(--lg-sans);
+        margin-left: 14px;
+        opacity: 0.86;
+      }
+
+      &:hover,
+      &:focus-visible {
+        background: linear-gradient(180deg, #2d9dff 0%, var(--lg-blue-deep) 100%);
+        outline: 2px solid rgba(10, 132, 255, 0.35);
+        outline-offset: 2px;
+      }
+    }
+  }
+
+  /* ── Settings & Dialog Polish ────────────────────────────────────────────── */
+  .settingsDialogWrapper {
+    background: linear-gradient(160deg, #eef4ff 0%, #f6f1fc 55%, #f9f2f0 100%);
+    color: var(--lg-ink);
+
+    .settingsDialogHeader {
+      background: rgba(255, 255, 255, 0.72);
+      backdrop-filter: blur(20px);
+      border-bottom: 1px solid var(--lg-rule);
+    }
+  }
+
+  // A narrow pane compacts its header: smaller type and controls, no stream title, then no avatar. Controls
+  // that still do not fit wrap onto a second row, so none is ever clipped.
+  @container (max-width: 520px) {
+    .chatPanels .chatStreamerInfo {
+      height: auto;
+      min-height: 64px;
+      padding: 6px 12px;
+      gap: 8px;
+      border-radius: 24px;
+
+      .chatStreamerLiveStatus {
+        display: none;
+      }
+
+      .chatStreamerInfoContent {
+        flex: 1 1 0;
+        min-width: 72px;
+        gap: 8px;
+      }
+
+      .lgHeaderAvatar {
+        width: 40px;
+        height: 40px;
+      }
+
+      .streamerName {
+        font-size: 21px;
+      }
+
+      .lgHeaderViewers {
+        font-size: 13px;
+      }
+
+      .chatStreamerInfoActions {
+        flex: 0 1 auto;
+        min-width: 0;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 4px;
+      }
+
+      .lgHeaderActionPill {
+        height: 36px;
+        padding: 0 4px;
+        gap: 2px;
+
+        .lgHeaderPillBtn.cds--btn--ghost,
+        .titleBarSplitBtn.cds--btn--ghost {
+          inline-size: 30px;
+          min-inline-size: 30px;
+          block-size: 30px;
+          min-block-size: 30px;
+        }
+      }
+    }
+  }
+
+  @container (max-width: 340px) {
+    .chatPanels .chatStreamerInfo {
+      min-height: 52px;
+      padding: 4px 8px;
+      gap: 6px;
+      border-radius: 20px;
+
+      .lgHeaderAvatar {
+        display: none;
+      }
+
+      .streamerName {
+        font-size: 17px;
+      }
+
+      .lgHeaderViewers {
+        gap: 5px;
+        font-size: 12px;
+      }
+
+      .platformStatuses .platformStatus.cds--btn--ghost {
+        inline-size: 18px;
+        min-inline-size: 18px;
+        block-size: 18px;
+        min-block-size: 18px;
+      }
+
+      .lgHeaderActionPill {
+        height: 32px;
+        padding: 0 2px;
+
+        .lgHeaderPillBtn.cds--btn--ghost,
+        .titleBarSplitBtn.cds--btn--ghost {
+          inline-size: 28px;
+          min-inline-size: 28px;
+          block-size: 28px;
+          min-block-size: 28px;
+        }
+      }
+    }
+  }
+
+  @media (max-width: 820px) {
+    --lg-sidebar-width: 204px;
+
+    .chatPanels .chatStreamerInfo .chatStreamerLiveStatus {
+      display: none;
+    }
+  }
+
+  // Too narrow for a 204px sidebar beside a usable chat: the sidebar becomes an icon rail (_liquidGlassNavigation).
+  @media (max-width: 640px) {
+    --lg-sidebar-width: 64px;
+    --lg-gap: 8px;
+    --lg-shell-pad: 8px;
+  }
+}

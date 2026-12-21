@@ -1,0 +1,555 @@
+// Liquid Glass left floating frosted glass sidebar with macOS traffic lights, Channels list, and bottom pills.
+[data-theme="liquid-glass"] .chatNavigation {
+  flex: none;
+  width: var(--lg-sidebar-width);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 14px 14px;
+  gap: 10px;
+  border-radius: 26px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.44) 100%);
+  backdrop-filter: blur(28px) saturate(165%);
+  border: 1px solid var(--lg-glass-border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.35),
+    var(--lg-shadow);
+  overflow: hidden;
+
+  .lgSidebarHeader {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    -webkit-app-region: drag;
+
+    button {
+      -webkit-app-region: no-drag;
+    }
+  }
+
+  .lgWindowControls {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding-left: 2px;
+  }
+
+  .lgTrafficDot {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    padding: 0;
+    cursor: pointer;
+    transition: transform 0.12s ease, filter 0.12s ease;
+
+    &:hover {
+      filter: brightness(0.92);
+      transform: scale(1.06);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--lg-blue);
+      outline-offset: 2px;
+    }
+  }
+
+  .lgTrafficClose {
+    background: #ff5f57;
+  }
+
+  .lgTrafficMinimize {
+    background: #febc2e;
+  }
+
+  .lgTrafficMaximize {
+    background: #28c840;
+  }
+
+  .lgBrandRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 2px 0;
+  }
+
+  .lgBrandTitle {
+    font: 800 30px/1 var(--lg-sans);
+    letter-spacing: -0.03em;
+    color: var(--lg-ink);
+  }
+
+  // The update notice is a floating toast under the title bar elsewhere; in the sidebar it takes its own row.
+  .updater {
+    position: static;
+    transform: none;
+    min-width: 0;
+
+    .cds--btn {
+      border-radius: 18px;
+    }
+  }
+
+  .lgChannelsHeading {
+    padding: 2px 4px 0;
+    font: 500 13.5px/1.2 var(--lg-sans);
+    color: var(--lg-ink-secondary);
+  }
+
+  .lgCircleButton {
+    flex: none;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(255, 255, 255, 0.62) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.94);
+    box-shadow: var(--lg-pill-shadow);
+    color: var(--lg-ink);
+    cursor: pointer;
+    transition: background 0.14s ease, transform 0.12s ease, color 0.14s ease;
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.96);
+      transform: translateY(-1px);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--lg-blue);
+      outline-offset: 2px;
+    }
+
+    &[aria-pressed="true"] {
+      background: linear-gradient(180deg, #1b93ff 0%, var(--lg-blue) 100%);
+      color: #ffffff;
+      border-color: rgba(255, 255, 255, 0.45);
+    }
+  }
+
+  .navbarContainer {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    padding: 0;
+    align-items: flex-start;
+    justify-content: flex-start;
+    overflow-x: hidden;
+    overflow-y: auto;
+    background: transparent;
+
+    &::-webkit-scrollbar {
+      width: 5px;
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background: rgba(17, 19, 26, 0.16);
+      border-radius: 999px;
+    }
+  }
+
+  > .navbarContainer > .chatroomsList {
+    width: 100%;
+    padding: 0;
+    flex-direction: column;
+    align-items: stretch;
+
+    .chatroomsContainer {
+      width: 100%;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 4px;
+      padding: 2px 0;
+
+      > div {
+        width: 100%;
+      }
+    }
+  }
+
+  .chatroomStreamer {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+    height: 48px;
+    min-height: 48px;
+    padding: 0 14px 0 8px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--lg-ink);
+    justify-content: space-between;
+    transition: background 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+
+    &:not(.chatroomStreamerLive) {
+      .profileImage {
+        filter: none;
+        opacity: 1;
+      }
+
+      &:not(:hover, :focus-within) .tabName {
+        color: var(--lg-ink);
+      }
+    }
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.48);
+      border-color: rgba(255, 255, 255, 0.65);
+    }
+
+    &.chatroomStreamerActive {
+      // White text needs 4.5:1 on both stops (4.58 and 5.8).
+      background: linear-gradient(180deg, #1470ee 0%, #0a5fd6 100%);
+      border-color: rgba(255, 255, 255, 0.42);
+      color: #ffffff;
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.42),
+        0 8px 18px rgba(10, 96, 214, 0.32);
+
+      .streamerInfo .tabName {
+        color: #ffffff;
+        font-weight: 600;
+      }
+
+      .streamerInfo .tabPlatformLogos .platformLogo-kick {
+        color: #53fc18;
+      }
+
+      .streamerInfo .tabPlatformLogos .platformLogo-twitch {
+        color: #ffffff;
+      }
+
+      .closeChatroom {
+        color: rgba(255, 255, 255, 0.9);
+      }
+    }
+
+    .streamerInfo {
+      width: 100%;
+      flex: 1 1 auto;
+      min-width: 0;
+      gap: 10px;
+      align-items: center;
+
+      // Unwrap tabIdentity so avatar stays left, name in middle, platform logo right.
+      .tabIdentity {
+        display: contents;
+      }
+
+      .profileImage {
+        order: 1;
+        flex: none;
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        object-fit: cover;
+        border: 1.5px solid rgba(255, 255, 255, 0.85);
+        box-shadow: 0 2px 6px rgba(17, 19, 26, 0.14);
+      }
+
+      .tabName {
+        order: 2;
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font: 600 15.5px/1.2 var(--lg-sans);
+        letter-spacing: -0.01em;
+        color: var(--lg-ink);
+      }
+
+      .tabIdentity:has(> .profileImage) .tabPlatformLogos,
+      .tabPlatformLogos {
+        order: 3;
+        position: static;
+        inset: auto;
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 0;
+        visibility: visible;
+        background: transparent;
+        box-shadow: none;
+
+        .platformLogo {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: 17px;
+          height: 17px;
+          opacity: 1;
+
+          svg {
+            width: 17px;
+            height: 17px;
+          }
+        }
+
+        .platformLogo-kick {
+          color: #24d118;
+        }
+
+        .platformLogo-twitch {
+          color: #7c3aed;
+        }
+      }
+    }
+
+    .kickConnectionControls {
+      position: absolute;
+      left: 32px;
+      bottom: 4px;
+      pointer-events: auto;
+      background: rgba(255, 255, 255, 0.9);
+      border-radius: 999px;
+      box-shadow: 0 1px 4px rgba(17, 19, 26, 0.16);
+      transform: scale(0.75);
+      transform-origin: bottom left;
+    }
+
+    .closeChatroomTooltip {
+      position: absolute;
+      right: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      opacity: 0;
+      transition: opacity 0.12s ease;
+    }
+
+    &:hover .closeChatroomTooltip,
+    &:focus-within .closeChatroomTooltip {
+      opacity: 1;
+    }
+
+    &:hover .tabPlatformLogos {
+      opacity: 0;
+    }
+
+    &.hasUnread:not(.chatroomStreamerActive)::after {
+      content: "";
+      position: absolute;
+      left: 3px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--lg-blue);
+    }
+  }
+
+  .lgSidebarFooter {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 6px;
+  }
+
+  .lgSettingsPill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 16px;
+    border-radius: 999px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(255, 255, 255, 0.62) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.94);
+    box-shadow: var(--lg-pill-shadow);
+    color: var(--lg-ink);
+    font: 600 14.5px/1 var(--lg-sans);
+    cursor: pointer;
+    transition: background 0.14s ease, transform 0.12s ease;
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.96);
+      transform: translateY(-1px);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--lg-blue);
+      outline-offset: 2px;
+    }
+  }
+}
+
+// Icon rail: the window controls, add button, channel avatars and footer actions stacked in a narrow column.
+// Labels stay in the DOM for assistive tech and are only visually hidden.
+@mixin lg-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  [data-theme="liquid-glass"] .chatNavigation {
+    align-items: center;
+    padding: 10px 8px 8px;
+    gap: 8px;
+    border-radius: 22px;
+
+    .lgSidebarHeader {
+      width: 100%;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .lgWindowControls {
+      gap: 4px;
+      padding-left: 0;
+    }
+
+    .lgTrafficDot {
+      width: 11px;
+      height: 11px;
+    }
+
+    .lgBrandRow {
+      justify-content: center;
+      padding: 0;
+    }
+
+    .lgBrandTitle,
+    .lgChannelsHeading {
+      @include lg-visually-hidden;
+    }
+
+    .lgCircleButton,
+    .lgSettingsPill {
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      justify-content: center;
+    }
+
+    .lgSettingsPill span {
+      @include lg-visually-hidden;
+    }
+
+    .lgSidebarFooter {
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 2px;
+    }
+
+    // A pending update keeps its button; only the version and label shrink away.
+    .updater {
+      align-self: center;
+    }
+
+    .updater .cds--btn {
+      inline-size: 34px;
+      min-inline-size: 0;
+      block-size: 34px;
+      min-block-size: 0;
+      padding: 0;
+      border-radius: 50%;
+      justify-content: center;
+
+      span,
+      h4 {
+        @include lg-visually-hidden;
+      }
+
+      // The title bar stretches this row full width so the label and icon sit apart; with the label hidden the
+      // icon would stay at the start edge instead of the button's centre.
+      .updaterMainContent {
+        width: auto;
+        justify-content: center;
+        gap: 0;
+      }
+    }
+
+    > .navbarContainer > .chatroomsList .chatroomsContainer {
+      align-items: center;
+    }
+
+    .chatroomStreamer {
+      width: 44px;
+      height: 44px;
+      min-height: 44px;
+      padding: 0;
+      margin-inline: auto;
+      justify-content: center;
+
+      .streamerInfo {
+        flex: none;
+        width: auto;
+        justify-content: center;
+
+        // Matches the specificity of the sidebar rule that shows the logo; otherwise the logo stays in the flow and
+        // pushes the avatar off the tab's centre.
+        .tabIdentity:has(> .profileImage) .tabPlatformLogos,
+        .tabPlatformLogos {
+          display: none;
+        }
+      }
+
+      // The remove button overlays the avatar's corner on hover or focus.
+      .closeChatroomTooltip {
+        right: 0;
+        top: 0;
+        transform: none;
+      }
+
+      .closeChatroom.cds--btn--icon-only {
+        inline-size: 20px;
+        min-inline-size: 0;
+        block-size: 20px;
+        min-block-size: 0;
+        padding: 0;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.95);
+        color: var(--lg-ink);
+
+        svg {
+          width: 12px;
+          height: 12px;
+        }
+      }
+
+      // The name is the avatar's alternative, or the tab's initial when tab images are off.
+      .tabName {
+        flex: none;
+      }
+
+      .tabIdentity:has(> .profileImage) ~ .tabName,
+      .unreadCountIndicator {
+        @include lg-visually-hidden;
+      }
+
+      .tabIdentity:not(:has(> .profileImage)) ~ .tabName {
+        display: block;
+        width: 1.4em;
+        text-align: center;
+        font-size: 0;
+
+        &::first-letter {
+          font: 700 17px/1 var(--lg-sans);
+          text-transform: uppercase;
+        }
+      }
+
+      .kickConnectionControls {
+        left: 28px;
+        bottom: 2px;
+      }
+
+      &.hasUnread:not(.chatroomStreamerActive)::after {
+        left: 2px;
+      }
+    }
+  }
+}

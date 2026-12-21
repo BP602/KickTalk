@@ -2,7 +2,7 @@ import "@assets/styles/components/Chat/Message.scss";
 import { memo, useCallback, useContext, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { useShallow } from "zustand/shallow";
-import { isHighlightedMessage } from "../../utils/messageIdentity";
+import { highlightRowStyle, isHighlightedMessage } from "../../utils/messageIdentity";
 
 import useChatStore from "../../providers/ChatProvider";
 import { ComposerIdentityContext } from "../Chat/composerIdentity";
@@ -150,15 +150,6 @@ const MessageComponent = ({
     },
     [allStvEmotes, chatroomId, chatroomName, getUserStyle, message?.sender, senderStyle, subscriberBadges, userChatroomInfo, username],
   );
-
-  const rgbaObjectToString = (rgba) => {
-    if (!rgba) return "transparent";
-    if (typeof rgba === "string") return rgba;
-    if (typeof rgba === "object" && rgba.r !== undefined) {
-      return `rgba(${rgba.r}, ${rgba.g}, ${rgba.b}, ${rgba.a})`;
-    }
-    return "transparent";
-  };
 
   const parsedMetadata = useMemo(() => {
     if (typeof message?.metadata === "string") {
@@ -341,9 +332,7 @@ const MessageComponent = ({
         message.isOptimistic && message.state === "failed" && "failed",
         isSupportEvent && "supportEvent",
       )}
-      style={{
-        backgroundColor: shouldHighlightMessage ? rgbaObjectToString(settings?.notifications?.backgroundRgba) : "transparent",
-      }}
+      style={highlightRowStyle(shouldHighlightMessage, settings?.notifications?.backgroundRgba)}
       ref={messageRef}>
       {(message.type === "message" || type === "replyThread") && (
         <RegularMessage

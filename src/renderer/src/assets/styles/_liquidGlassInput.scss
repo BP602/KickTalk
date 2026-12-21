@@ -1,0 +1,244 @@
+// Liquid Glass pill composer bar: frosted pill input + emoji button + circular blue up-arrow send button.
+[data-theme="liquid-glass"] .chatPanels .chatBoxContainer {
+  .chatInputWrapper {
+    align-items: stretch;
+    padding: 12px 16px 14px;
+    background: transparent;
+  }
+
+  .chatInputInfoBar:not(:empty) {
+    margin-bottom: 8px;
+  }
+
+  .chatInputInfoBar > :is(.chatInfoBar, .replyInputContainer, .chatTelemetryPrompt) {
+    top: 0;
+    margin-bottom: 0;
+    border-radius: 18px;
+    border: 1px solid rgba(114, 138, 178, 0.24);
+    background: rgba(255, 255, 255, 0.9);
+    color: var(--lg-ink);
+    box-shadow: var(--lg-pill-shadow);
+  }
+
+  .inputSuggestionsWrapper {
+    border-radius: 18px;
+    border: 1px solid rgba(114, 138, 178, 0.25);
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(22px);
+    color: var(--lg-ink);
+    box-shadow: var(--lg-shadow);
+  }
+
+  .chatInputWrapper > .chatInputContainer {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+
+    &:focus-within {
+      border: 0;
+      box-shadow: none;
+    }
+
+    // Soft glass pill spanning input box + inline emote/counter actions.
+    &::before {
+      content: "";
+      grid-area: 1 / 2 / 2 / 4;
+      z-index: 0;
+      height: 100%;
+      min-height: 44px;
+      border-radius: 999px;
+      background: linear-gradient(180deg, rgba(242, 245, 252, 0.88) 0%, rgba(255, 255, 255, 0.78) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.94);
+      box-shadow:
+        inset 0 1px 2px rgba(56, 78, 128, 0.08),
+        0 2px 10px rgba(56, 78, 128, 0.07);
+      pointer-events: none;
+    }
+
+    &:has(> .chatInputBox:focus-within)::before {
+      background: rgba(255, 255, 255, 0.96);
+      border-color: rgba(10, 132, 255, 0.55);
+      box-shadow:
+        0 0 0 3px rgba(10, 132, 255, 0.14),
+        inset 0 1px 2px rgba(56, 78, 128, 0.05);
+    }
+
+    > .platformComposerToggle {
+      grid-area: 1 / 1;
+      z-index: 1;
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(246, 248, 253, 0.76) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.95);
+      box-shadow: var(--lg-pill-shadow);
+      color: var(--lg-ink);
+      cursor: pointer;
+
+      &:hover:not(:disabled) {
+        background: #ffffff;
+        color: var(--lg-blue);
+      }
+    }
+
+    > .chatInputBox {
+      grid-area: 1 / 2;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      min-width: 0;
+      margin: 0;
+      padding: 8px 6px 8px 18px;
+      font-family: var(--lg-sans);
+      font-size: 15px;
+      line-height: 1.35;
+
+      > div:not(.chatInputPlaceholder) {
+        width: 100%;
+        min-width: 0;
+      }
+
+      .chatInput,
+      .twitchInputField {
+        color: var(--lg-ink);
+        caret-color: var(--lg-blue);
+        font: inherit;
+      }
+
+      .twitchInputField::placeholder,
+      .chatInputPlaceholder {
+        color: var(--lg-ink-muted);
+      }
+    }
+
+    > .chatInputActions {
+      grid-area: 1 / 3;
+      z-index: 1;
+      align-self: center;
+      gap: 4px;
+      padding: 0 10px 0 4px;
+      color: var(--lg-ink-secondary);
+
+      .emoteBtn.cds--btn {
+        color: var(--lg-ink-secondary);
+        border-radius: 50%;
+
+        svg {
+          fill: currentColor;
+        }
+
+        img:not(.emote) {
+          filter: brightness(0) opacity(0.68);
+        }
+
+        &:hover,
+        &.cds--btn--selected {
+          background: rgba(10, 132, 255, 0.1);
+          color: var(--lg-blue);
+
+          img:not(.emote) {
+            filter: brightness(0) opacity(0.95);
+          }
+        }
+      }
+
+      .emoteDialog {
+        right: 0;
+        border-radius: 20px;
+        border: 1px solid rgba(114, 138, 178, 0.26);
+        background: rgba(255, 255, 255, 0.96);
+        backdrop-filter: blur(22px);
+        color: var(--lg-ink);
+        box-shadow: var(--lg-shadow);
+      }
+    }
+
+    > .reply-capture-error {
+      grid-area: 2 / 1 / 3 / -1;
+    }
+
+    > .lgSendButton {
+      grid-area: 1 / 4;
+      z-index: 1;
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(180deg, #2796ff 0%, #0a7aff 100%);
+      border: 1px solid rgba(255, 255, 255, 0.45);
+      color: #ffffff;
+      cursor: pointer;
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.42),
+        0 6px 16px rgba(10, 122, 255, 0.34);
+      transition: transform 0.12s ease, filter 0.12s ease;
+
+      &:hover:not(:disabled) {
+        filter: brightness(1.05);
+        transform: translateY(-1px);
+      }
+
+      &:active:not(:disabled) {
+        transform: translateY(0);
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--lg-blue);
+        outline-offset: 2px;
+      }
+
+      &:disabled {
+        cursor: not-allowed;
+        opacity: 0.45;
+      }
+    }
+  }
+}
+
+// A narrow pane tightens the composer so the field keeps most of the row.
+@container (max-width: 340px) {
+  [data-theme="liquid-glass"] .chatPanels .chatBoxContainer .chatInputWrapper {
+    padding: 8px 10px 10px;
+
+    > .chatInputContainer {
+      gap: 6px;
+      min-height: 38px;
+
+      &::before {
+        min-height: 38px;
+      }
+
+      > .platformComposerToggle {
+        width: 34px;
+        height: 34px;
+      }
+
+      > .chatInputBox {
+        padding: 6px 4px 6px 12px;
+        font-size: 14px;
+      }
+
+      > .chatInputActions {
+        gap: 2px;
+        padding: 0 6px 0 2px;
+      }
+
+      > .lgSendButton {
+        width: 36px;
+        height: 36px;
+      }
+    }
+  }
+}

@@ -6,7 +6,7 @@ import "@assets/styles/components/TitleBar.scss";
 import Updater from "./Updater";
 import SplitPaneDropButton from "./SplitPaneDropButton";
 import useChatStore from "../providers/ChatProvider";
-import { getLiveNotificationRoster } from "../utils/liveNotifications";
+import { useOpenSettings } from "../utils/useSettingsDialog";
 
 const TitleBar = ({ mentionsOpen = false, onToggleMentions, onToggleAddChatroom, swiss, isConsole = false }) => {
   const [appInfo, setAppInfo] = useState({});
@@ -29,16 +29,7 @@ const TitleBar = ({ mentionsOpen = false, onToggleMentions, onToggleAddChatroom,
     }
   }, [currentUser, cacheCurrentUser]);
 
-  const openSettings = useCallback(() => {
-    const { chatrooms, pairs } = useChatStore.getState();
-    return window.app.settingsDialog.open({
-      userData: currentUser,
-      kickUnavailable: kickProfileUnavailable,
-      rooms: getLiveNotificationRoster(chatrooms, pairs),
-    });
-  }, [currentUser, kickProfileUnavailable]);
-
-  useEffect(() => window.app?.settingsDialog?.onOpenRequest?.(openSettings), [openSettings]);
+  const openSettings = useOpenSettings();
 
   const handleAuthBtn = useCallback((e) => {
     const cords = [e.clientX, e.clientY];
