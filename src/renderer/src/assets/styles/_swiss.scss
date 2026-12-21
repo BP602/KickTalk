@@ -400,4 +400,26 @@
       .chatStreamerInfoContent { max-width: 100%; }
     }
   }
+
+  // Short windows: the stacked banner would take the whole log, so name, actions and title share one row.
+  // Last in the file so it overrides the width breakpoints above.
+  @media (max-height: 340px) {
+    .chatPanels :is(.chatStreamerInfo, .chatBody) {
+      --swiss-name-size: min(10cqw, 11vh);
+      --chat-header-height: calc(var(--swiss-name-size) * 1.24 + 6px);
+    }
+    .chatPanels .chatStreamerInfo {
+      padding-bottom: 3px;
+      grid-template-columns: minmax(0, auto) auto minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
+      column-gap: 10px;
+      .chatStreamerInfoContent { grid-area: 1 / 1; align-self: center; max-width: none; min-width: 0; }
+      .platformStatuses { margin-top: 0; }
+      .chatStreamerInfoActions { grid-area: 1 / 2; align-self: center; flex-wrap: nowrap; }
+      .chatStreamerLiveStatus { grid-area: 1 / 3; align-self: center; margin: 0; padding: 0; border: 0; max-width: 100%; }
+      .swissViewers { display: none; }
+    }
+    // One line of readings; what does not fit is clipped rather than wrapped into the log's space.
+    .chatPerformance { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; min-height: 0; padding: 2px 8px; }
+  }
 }
