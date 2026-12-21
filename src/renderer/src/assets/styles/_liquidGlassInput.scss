@@ -206,3 +206,39 @@
     }
   }
 }
+
+// A narrow pane tightens the composer so the field keeps most of the row.
+@container (max-width: 340px) {
+  [data-theme="liquid-glass"] .chatPanels .chatBoxContainer .chatInputWrapper {
+    padding: 8px 10px 10px;
+
+    > .chatInputContainer {
+      gap: 6px;
+      min-height: 38px;
+
+      &::before {
+        min-height: 38px;
+      }
+
+      > .platformComposerToggle {
+        width: 34px;
+        height: 34px;
+      }
+
+      > .chatInputBox {
+        padding: 6px 4px 6px 12px;
+        font-size: 14px;
+      }
+
+      > .chatInputActions {
+        gap: 2px;
+        padding: 0 6px 0 2px;
+      }
+
+      > .lgSendButton {
+        width: 36px;
+        height: 36px;
+      }
+    }
+  }
+}

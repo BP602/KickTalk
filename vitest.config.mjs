@@ -9,6 +9,7 @@ const jsdomTests = [
   'tests/chatPageThemeSwitch.test.jsx',
   'tests/consoleTheme.test.jsx',
   'tests/liquidGlassTheme.test.jsx',
+  'tests/streamerInfoThemeMarkup.test.jsx',
   'tests/platformComposer.test.jsx',
   'tests/twitchHeader.test.jsx',
   'tests/swissLiveStatus.test.jsx',

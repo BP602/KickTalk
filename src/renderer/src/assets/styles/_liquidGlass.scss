@@ -23,10 +23,15 @@
     background: transparent;
   }
 
+  // Panes keep a minimum width, so a pane area too narrow for them scrolls sideways (base ChatPage.scss).
+  // The cards' shadows hang below the panes: the padding keeps them inside the scroll box.
   .chatContent {
     min-width: 0;
     background: transparent;
-    overflow: visible;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: var(--lg-shell-pad);
+    margin-bottom: calc(-1 * var(--lg-shell-pad));
   }
 
   .chatPanels {
@@ -69,6 +74,8 @@
     --chat-line-height: 22px;
     --chat-emote-size: 24px;
     --scrollbar-width: 7px;
+    // The header compacts to the pane's width, not the window's: a split pane is narrow in a wide window.
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -110,7 +117,8 @@
     }
 
     .chatStreamerInfoContent {
-      flex: 0 0 auto;
+      flex: 0 1 auto;
+      min-width: 0;
       gap: 14px;
       align-items: center;
     }
@@ -152,6 +160,10 @@
     }
 
     .streamerName {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
       font: 700 28px/1.05 var(--lg-sans);
       letter-spacing: -0.025em;
       color: var(--lg-ink);
@@ -159,6 +171,7 @@
     }
 
     .platformStatuses {
+      flex: none;
       gap: 4px;
     }
 
@@ -464,11 +477,117 @@
     }
   }
 
+  // A narrow pane compacts its header: smaller type and controls, no stream title, then no avatar. Controls
+  // that still do not fit wrap onto a second row, so none is ever clipped.
+  @container (max-width: 520px) {
+    .chatPanels .chatStreamerInfo {
+      height: auto;
+      min-height: 64px;
+      padding: 6px 12px;
+      gap: 8px;
+      border-radius: 24px;
+
+      .chatStreamerLiveStatus {
+        display: none;
+      }
+
+      .chatStreamerInfoContent {
+        flex: 1 1 0;
+        min-width: 72px;
+        gap: 8px;
+      }
+
+      .lgHeaderAvatar {
+        width: 40px;
+        height: 40px;
+      }
+
+      .streamerName {
+        font-size: 21px;
+      }
+
+      .lgHeaderViewers {
+        font-size: 13px;
+      }
+
+      .chatStreamerInfoActions {
+        flex: 0 1 auto;
+        min-width: 0;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 4px;
+      }
+
+      .lgHeaderActionPill {
+        height: 36px;
+        padding: 0 4px;
+        gap: 2px;
+
+        .lgHeaderPillBtn.cds--btn--ghost,
+        .titleBarSplitBtn.cds--btn--ghost {
+          inline-size: 30px;
+          min-inline-size: 30px;
+          block-size: 30px;
+          min-block-size: 30px;
+        }
+      }
+    }
+  }
+
+  @container (max-width: 340px) {
+    .chatPanels .chatStreamerInfo {
+      min-height: 52px;
+      padding: 4px 8px;
+      gap: 6px;
+      border-radius: 20px;
+
+      .lgHeaderAvatar {
+        display: none;
+      }
+
+      .streamerName {
+        font-size: 17px;
+      }
+
+      .lgHeaderViewers {
+        gap: 5px;
+        font-size: 12px;
+      }
+
+      .platformStatuses .platformStatus.cds--btn--ghost {
+        inline-size: 18px;
+        min-inline-size: 18px;
+        block-size: 18px;
+        min-block-size: 18px;
+      }
+
+      .lgHeaderActionPill {
+        height: 32px;
+        padding: 0 2px;
+
+        .lgHeaderPillBtn.cds--btn--ghost,
+        .titleBarSplitBtn.cds--btn--ghost {
+          inline-size: 28px;
+          min-inline-size: 28px;
+          block-size: 28px;
+          min-block-size: 28px;
+        }
+      }
+    }
+  }
+
   @media (max-width: 820px) {
     --lg-sidebar-width: 204px;
 
     .chatPanels .chatStreamerInfo .chatStreamerLiveStatus {
       display: none;
     }
+  }
+
+  // Too narrow for a 204px sidebar beside a usable chat: the sidebar becomes an icon rail (_liquidGlassNavigation).
+  @media (max-width: 640px) {
+    --lg-sidebar-width: 64px;
+    --lg-gap: 8px;
+    --lg-shell-pad: 8px;
   }
 }

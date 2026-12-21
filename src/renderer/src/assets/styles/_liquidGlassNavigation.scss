@@ -82,6 +82,17 @@
     color: var(--lg-ink);
   }
 
+  // The update notice is a floating toast under the title bar elsewhere; in the sidebar it takes its own row.
+  .updater {
+    position: static;
+    transform: none;
+    min-width: 0;
+
+    .cds--btn {
+      border-radius: 18px;
+    }
+  }
+
   .lgChannelsHeading {
     padding: 2px 4px 0;
     font: 500 13.5px/1.2 var(--lg-sans);
@@ -364,6 +375,169 @@
     &:focus-visible {
       outline: 2px solid var(--lg-blue);
       outline-offset: 2px;
+    }
+  }
+}
+
+// Icon rail: the window controls, add button, channel avatars and footer actions stacked in a narrow column.
+// Labels stay in the DOM for assistive tech and are only visually hidden.
+@mixin lg-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  [data-theme="liquid-glass"] .chatNavigation {
+    align-items: center;
+    padding: 10px 8px 8px;
+    gap: 8px;
+    border-radius: 22px;
+
+    .lgSidebarHeader {
+      width: 100%;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .lgWindowControls {
+      gap: 4px;
+      padding-left: 0;
+    }
+
+    .lgTrafficDot {
+      width: 11px;
+      height: 11px;
+    }
+
+    .lgBrandRow {
+      justify-content: center;
+      padding: 0;
+    }
+
+    .lgBrandTitle,
+    .lgChannelsHeading {
+      @include lg-visually-hidden;
+    }
+
+    .lgCircleButton,
+    .lgSettingsPill {
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      justify-content: center;
+    }
+
+    .lgSettingsPill span {
+      @include lg-visually-hidden;
+    }
+
+    .lgSidebarFooter {
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 2px;
+    }
+
+    // A pending update keeps its button; only the version and label shrink away.
+    .updater {
+      align-self: center;
+    }
+
+    .updater .cds--btn {
+      inline-size: 34px;
+      min-inline-size: 0;
+      block-size: 34px;
+      min-block-size: 0;
+      padding: 0;
+      border-radius: 50%;
+      justify-content: center;
+
+      span,
+      h4 {
+        @include lg-visually-hidden;
+      }
+    }
+
+    > .navbarContainer > .chatroomsList .chatroomsContainer {
+      align-items: center;
+    }
+
+    .chatroomStreamer {
+      width: 44px;
+      height: 44px;
+      min-height: 44px;
+      padding: 0;
+      margin-inline: auto;
+      justify-content: center;
+
+      .streamerInfo {
+        flex: none;
+        width: auto;
+        justify-content: center;
+      }
+
+      .tabPlatformLogos {
+        display: none;
+      }
+
+      // The remove button overlays the avatar's corner on hover or focus.
+      .closeChatroomTooltip {
+        right: 0;
+        top: 0;
+        transform: none;
+      }
+
+      .closeChatroom.cds--btn--icon-only {
+        inline-size: 20px;
+        min-inline-size: 0;
+        block-size: 20px;
+        min-block-size: 0;
+        padding: 0;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.95);
+        color: var(--lg-ink);
+
+        svg {
+          width: 12px;
+          height: 12px;
+        }
+      }
+
+      // The name is the avatar's alternative, or the tab's initial when tab images are off.
+      .tabName {
+        flex: none;
+      }
+
+      .tabIdentity:has(> .profileImage) ~ .tabName,
+      .unreadCountIndicator {
+        @include lg-visually-hidden;
+      }
+
+      .tabIdentity:not(:has(> .profileImage)) ~ .tabName {
+        display: block;
+        width: 1.4em;
+        text-align: center;
+        font-size: 0;
+
+        &::first-letter {
+          font: 700 17px/1 var(--lg-sans);
+          text-transform: uppercase;
+        }
+      }
+
+      .kickConnectionControls {
+        left: 28px;
+        bottom: 2px;
+      }
+
+      &.hasUnread:not(.chatroomStreamerActive)::after {
+        left: 2px;
+      }
     }
   }
 }

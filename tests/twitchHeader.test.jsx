@@ -185,3 +185,27 @@ it("shows no viewer count when offline or when Twitch gave none", () => {
     cleanup();
   }
 });
+
+// Liquid Glass wraps the name and status in extra elements that only its stylesheet lays out; any other theme
+// would stack the platform status under the name.
+const WRAPPERS = ".lgHeaderIdentity, .lgHeaderNameRow, .lgHeaderAvatar, .lgHeaderActionPill";
+
+it("renders the name and platform status as flat siblings outside Liquid Glass", () => {
+  for (const settings of [{}, { customTheme: { current: "swiss" } }, { customTheme: { current: "cobalt" } }]) {
+    const view = header(room, { settings });
+    const content = view.container.querySelector(".chatStreamerInfoContent");
+    expect(view.container.querySelector(WRAPPERS)).toBeNull();
+    expect([...content.children].map((child) => child.className.split(" ")[0])).toEqual(
+      expect.arrayContaining(["streamerName", "platformStatuses"]),
+    );
+    cleanup();
+  }
+});
+
+it("wraps the name row and actions in Liquid Glass only", () => {
+  const view = header(room, { settings: { customTheme: { current: "liquid-glass" } } });
+  const content = view.container.querySelector(".chatStreamerInfoContent");
+  expect(content.querySelector(":scope > .lgHeaderAvatar")).not.toBeNull();
+  expect(content.querySelector(":scope > .lgHeaderIdentity > .lgHeaderNameRow > .streamerName")).not.toBeNull();
+  expect(view.container.querySelector(".lgHeaderActionPill")).not.toBeNull();
+});
