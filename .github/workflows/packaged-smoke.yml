@@ -1,0 +1,152 @@
+name: Packaged smoke
+
+# Builds the Windows (NSIS + portable) and macOS (DMG) packages unsigned, installs them the way a user would, launches
+# the installed binary and runs scripts/packaged-smoke.mjs against it. No secrets are passed: the telemetry endpoint is
+# unset, nothing is published, and there is no login. Results land in each job's step summary and in the
+# packaged-smoke-* artifacts (screenshots, app logs, report.json).
+#
+# Runs on demand and on pushes to ci/packaged-smoke only. It is not part of the release flow (build.yml) or CI (ci.yml).
+on:
+  workflow_dispatch:
+    inputs:
+      channels:
+        description: 'Comma-separated public Kick channels for the chat check (default: a list of large channels)'
+        required: false
+        default: ''
+      chat_timeout:
+        description: 'Seconds to wait for inbound chat rows'
+        required: false
+        default: '120'
+      strict_chat:
+        description: 'Fail the job when no chat rows render (default: report as a soft failure)'
+        type: boolean
+        required: false
+        default: false
+  push:
+    branches: [ci/packaged-smoke]
+
+permissions:
+  contents: read
+
+env:
+  IBM_TELEMETRY_DISABLED: 'true'
+  SMOKE_ROOT: smoke-out
+  KT_SMOKE_CHANNELS: ${{ inputs.channels }}
+  KT_SMOKE_STRICT_CHAT: ${{ inputs.strict_chat && '1' || '0' }}
+  CHAT_TIMEOUT: ${{ inputs.chat_timeout || '120' }}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows (NSIS + portable)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build unsigned NSIS and portable packages
+        shell: bash
+        env:
+          USE_HARD_LINKS: 'false'
+        run: |
+          mkdir -p "$SMOKE_ROOT"
+          rm -rf dist
+          if npm run build && npx --no-install electron-builder --win nsis portable --x64 --publish never; then
+            node scripts/packaged-smoke.mjs item --root "$SMOKE_ROOT" --label windows-build --id build \
+              --title 'Unsigned NSIS + portable build (electron-builder --publish never, no secrets)' --status pass --detail "$(printf '%s ' dist/*.exe)"
+          else
+            node scripts/packaged-smoke.mjs item --root "$SMOKE_ROOT" --label windows-build --id build \
+              --title 'Unsigned NSIS + portable build (electron-builder --publish never, no secrets)' --status fail --detail 'npm run build or electron-builder failed; see the step log'
+            exit 1
+          fi
+
+      - name: Install, launch and smoke test
+        shell: pwsh
+        run: ./scripts/packaged-smoke/windows.ps1
+
+      - name: Summarize results
+        if: always()
+        shell: bash
+        run: node scripts/packaged-smoke.mjs report --root "$SMOKE_ROOT" --expect windows-build,windows-nsis,windows-portable --enforce
+
+      - name: Upload screenshots, logs and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: packaged-smoke-windows
+          path: ${{ env.SMOKE_ROOT }}
+          if-no-files-found: warn
+          retention-days: 14
+
+  macos:
+    name: macOS (DMG)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build unsigned DMG for the runner architecture
+        shell: bash
+        env:
+          USE_HARD_LINKS: 'false'
+        run: |
+          mkdir -p "$SMOKE_ROOT"
+          rm -rf dist
+          case "$(uname -m)" in
+            arm64) arch=--arm64 ;;
+            x86_64) arch=--x64 ;;
+            *) echo "unsupported architecture $(uname -m)"; exit 1 ;;
+          esac
+          if npm run build && npx --no-install electron-builder --mac dmg "$arch" --publish never; then
+            node scripts/packaged-smoke.mjs item --root "$SMOKE_ROOT" --label macos-build --id build \
+              --title "Unsigned DMG build ($arch, electron-builder --publish never, no secrets)" --status pass --detail "$(printf '%s ' dist/*.dmg)"
+          else
+            node scripts/packaged-smoke.mjs item --root "$SMOKE_ROOT" --label macos-build --id build \
+              --title "Unsigned DMG build ($arch, electron-builder --publish never, no secrets)" --status fail --detail 'npm run build or electron-builder failed; see the step log'
+            exit 1
+          fi
+
+      - name: Mount DMG, copy to a temporary Applications folder, launch and smoke test
+        shell: bash
+        run: ./scripts/packaged-smoke/macos.sh
+
+      - name: Summarize results
+        if: always()
+        shell: bash
+        run: node scripts/packaged-smoke.mjs report --root "$SMOKE_ROOT" --expect macos-build,macos-dmg --enforce
+
+      - name: Upload screenshots, logs and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: packaged-smoke-macos
+          path: ${{ env.SMOKE_ROOT }}
+          if-no-files-found: warn
+          retention-days: 14
