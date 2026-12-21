@@ -20,10 +20,9 @@ export const isHighlightedMessage = (message, { username, userId, notifications,
     return false;
   }
 
-  if (notifications?.background) {
-    if (message?.metadata?.original_sender?.id == userId && message?.sender?.id != userId) {
-      return true;
-    }
+  // A missing reply author must not match a signed-out viewer's null ID.
+  if (notifications?.background && userId != null && message?.metadata?.original_sender?.id == userId && message?.sender?.id != userId) {
+    return true;
   }
 
   const mentionRegex = notifications?.background ? createMentionRegex(username) : null;
