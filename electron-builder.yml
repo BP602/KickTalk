@@ -8,6 +8,8 @@ files:
   - "!**/.github/**"
   - "!**/.git/**"
   - "!dist/**"
+  - "!.scratch/**"
+  - "!.worktrees/**"
   - "!docs/**"
   - "!manual-tests/**"
   - "!tests/**"
