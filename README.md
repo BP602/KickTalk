@@ -501,6 +501,26 @@ Playwright e2e specs for the built app live in `e2e/*.e2e.mjs` (shell launch, si
 
 Gamescope needs the GPU device nodes (`/dev/dri`) even for Lavapipe; without them, for example in a sandbox, it aborts at startup with `vkAllocateMemory failed (VkResult: -2)`. There, run `npm run test:e2e -- --xvfb` (spec prefixes still apply). Each spec then gets a private Xvfb that picks a free display number itself and listens on no TCP port. The app receives only that `DISPLAY` and runs with `--ozone-platform=x11 --disable-gpu`; the inherited `DISPLAY` and `WAYLAND_DISPLAY` are removed. The runner uses `Xvfb` from `PATH` (Fedora: `xorg-x11-server-Xvfb`); set `KT_XVFB` to use another binary.
 
+### Kick API contract check
+
+`npm run check:kick-contract` requests a few public channels from kick.com and compares what comes back with what the app reads. It is read-only and unauthenticated: no account, cookie, token or message is sent or stored (requests carry only `Accept` and a generic `User-Agent`), and nothing is written to disk. It runs by hand and is not part of CI or `npm test`, because it depends on Kick's live state.
+
+```bash
+npm run check:kick-contract                         # default sample of three channels
+npm run check:kick-contract -- somechannel other    # or pick channels (slugs)
+npm run check:kick-contract -- --require-live --allow-mitigated --json
+```
+
+Per channel it requests the v2 payload (`/api/v2/channels/<slug>`), the v1 payload (the app's thumbnail fallback) and the emote sets (`/emotes/<slug>`), one request at a time with a short pause and a 10 s timeout (`--delay`, `--timeout`). It checks the HTTP status and content type, every field the app reads and its type, and that each image URL among them loads (HEAD, then GET; 2xx and `image/*`): profile picture, banner, subscriber badges, live thumbnail, and an emote image. The expected shape is the declarative `SPEC` in `scripts/lib/kick-contract.mjs`, written from what `kickAPI.js` and its consumers read; each field names its reader. Change it with the code that reads a field.
+
+The output is a diff: `-` is what the app reads, `+` is what Kick returned, with notes where v1 and v2 disagree (`followers_count` vs `followersCount`, `verified` as boolean vs object). Exit status is 1 when anything fails, 2 for bad arguments.
+
+- **FAIL**: Kick no longer matches the app. A missing or retyped field, a non-200 endpoint or an image that does not load is something the app depends on. Find the reader in `SPEC`, then fix the app or the spec.
+- **MITIGATED**: an image failed, but the app already replaces it and the replacement loads. The case today is the v2 `livestream.thumbnail.url` on `stream.kick.com`, which answered 403 for every live channel on 2026-11-03; `withWorkingLiveThumbnail` takes the v1 thumbnail instead. It still exits 1, so a change on Kick's side stays visible; `--allow-mitigated` exits 0 when these are the only failures.
+- **warning**: the run could not exercise something. No sampled channel was live, so livestream fields and thumbnails went unchecked (`--require-live` makes that a failure), or a live channel carried no thumbnail URL in v2 or v1, so the card shows the banner.
+
+A failure can also be Kick rate limiting or blocking the machine running the check, or a channel that ended its stream mid-run. Re-run with a longer `--delay` or other channels before concluding the contract changed. The Vitest regression `tests/kickContract.test.js` feeds the checker fixtures and a loopback server; it never contacts Kick.
+
 ### Kick realtime transport cutover
 
 The `fix/kick-realtime` branch replaces the rejected hosted Pusher connection with Kick's current Centrifugo transport. Main owns one `centrifuge@5.7.4` client, discovers its gateway and obtains connection/private-channel JWTs. The preload bridge exposes only desired rooms, explicit retry and normalized state/publication events. The old shared/per-room Pusher modules and obsolete replay script are removed; 7TV remains independent.
