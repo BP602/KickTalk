@@ -382,7 +382,6 @@ const ChatPage = () => {
 
         <div className="chatContent" ref={contentRef} onDoubleClick={handlePanelsDoubleClick}>
           <PanelGroup
-            key={isConsole ? "console-vertical" : "default-horizontal"}
             ref={groupRef}
             direction={isConsole ? "vertical" : "horizontal"}
             className="chatPanels"
