@@ -202,6 +202,25 @@ it("renders the name and platform status as flat siblings outside Liquid Glass",
   }
 });
 
+it("disables Refresh Emotes in the toolbar and the menu when no refresh is available", () => {
+  const onRefreshEmotes = vi.fn();
+  const settings = { customTheme: { current: "liquid-glass" } };
+
+  const signedOut = header(room, { settings });
+  const disabledButton = signedOut.getByRole("button", { name: "Refresh Emotes" });
+  expect(disabledButton.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(disabledButton);
+  expect(menuLabels(signedOut)).toContain("Refresh Emotes");
+  expect(screen.getByRole("menuitem", { name: "Refresh Emotes" }).getAttribute("aria-disabled")).toBe("true");
+  signedOut.unmount();
+
+  const signedIn = header(room, { settings, onRefreshEmotes });
+  const button = signedIn.getByRole("button", { name: "Refresh Emotes" });
+  expect(button.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(button);
+  expect(onRefreshEmotes).toHaveBeenCalledTimes(1);
+});
+
 it("wraps the name row and actions in Liquid Glass only", () => {
   const view = header(room, { settings: { customTheme: { current: "liquid-glass" } } });
   const content = view.container.querySelector(".chatStreamerInfoContent");

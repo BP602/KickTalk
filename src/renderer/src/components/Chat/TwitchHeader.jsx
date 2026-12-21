@@ -200,6 +200,7 @@ const TwitchHeader = ({ twitchRoom, settings, updateSettings, onSearch, onRefres
                   label="Refresh Emotes"
                   align="bottom-end"
                   className="chatMinorIconBtn lgHeaderPillBtn"
+                  disabled={!onRefreshEmotes}
                   onClick={onRefreshEmotes}>
                   <DotsThreeIcon size={19} weight="bold" aria-hidden="true" />
                 </IconButton>
