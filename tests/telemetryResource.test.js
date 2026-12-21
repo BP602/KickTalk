@@ -32,6 +32,24 @@ describe('main telemetry resource attributes', () => {
     });
   });
 
+  it.each([
+    ['whitespace around the key', ' service.namespace = custom '],
+    ['a percent-encoded key', 'service%2Enamespace=custom'],
+    ['a percent-encoded value', 'service.namespace=cus%74om'],
+  ])('keeps an explicit namespace override written with %s', (_, entry) => {
+    const result = composeResourceAttributes({ existing: entry, version: '2.1.0', sessionId: 's' });
+    expect(result.split(',').filter((value) => /service(\.|%2E)namespace/i.test(value.split('=')[0].trim()))).toHaveLength(1);
+    expect(result).not.toContain('service.namespace=kicktalk');
+  });
+
+  it('replaces a build-time version or session ID written with spaces or encoding', () => {
+    const result = composeResourceAttributes({
+      existing: ' service.version = v0.0.0 ,app%2Esession%2Eid=old', version: '2.1.0', sessionId: 's',
+    });
+    expect(result).not.toMatch(/v0\.0\.0|old/);
+    expect(parse(result)).toMatchObject({ 'service.version': '2.1.0', 'app.session.id': 's' });
+  });
+
   it('falls back to the default service name when nothing is configured', () => {
     expect(parse(composeResourceAttributes({ version: '2.1.0', sessionId: 's' }))['service.name']).toBe('kicktalk');
   });
