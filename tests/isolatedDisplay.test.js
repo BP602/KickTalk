@@ -15,6 +15,7 @@ const files = (overrides = {}) => ({
   '/proc/150/fd/0': 'pipe:[11]',
   '/proc/150/fd/7': 'socket:[5001]',
   '/proc/150/fd/8': 'socket:[5002]',
+  '/proc/150/exe': '/usr/bin/Xvfb',
   '/proc/150/cmdline': '/usr/bin/Xvfb\0-displayfd\x003\0-screen\x000\x001280x900x24\0-nolisten\0tcp\0-extension\0GLX\0',
   '/proc/150/stat': stat(150, 100),
   '/proc/300/stat': stat(300, 200),
@@ -61,9 +62,17 @@ describe('Xvfb display provisioned by the isolated runner', () => {
     expect(verify(files(), { KT_E2E_XVFB_DISPLAY: ':98' })).toThrow(/does not hold its socket/);
   });
 
+  it('identifies Xvfb by its resolved executable, so a KT_XVFB symlink with another name is accepted', () => {
+    const viaSymlink = files({ '/proc/150/cmdline': '/opt/tools/my-display\0-displayfd\x003\0-nolisten\0tcp\0' });
+    expect(verify(viaSymlink)).not.toThrow();
+    // A binary that merely calls itself Xvfb is not one.
+    const impostor = files({ '/proc/150/exe': '/usr/libexec/Xorg', '/proc/150/cmdline': 'Xvfb\0-displayfd\x003\0-nolisten\0tcp\0' });
+    expect(verify(impostor)).toThrow(/not a runner-style Xvfb/);
+  });
+
   it('refuses a pid that is not a runner-style Xvfb', () => {
-    expect(verify(files({ '/proc/150/cmdline': '/usr/libexec/Xorg\0:99\0-nolisten\0tcp\0' }))).toThrow(/not a runner-style Xvfb/);
-    expect(verify(files({ '/proc/150/cmdline': 'Xvfb\0:99\0' }))).toThrow(/not a runner-style Xvfb/);
+    expect(verify(files({ '/proc/150/exe': '/usr/libexec/Xorg' }))).toThrow(/not a runner-style Xvfb/);
+    expect(verify(files({ '/proc/150/cmdline': '/usr/bin/Xvfb\0:99\0' }))).toThrow(/not a runner-style Xvfb/);
   });
 
   it('refuses an Xvfb the runner did not start for this process tree', () => {
@@ -74,6 +83,7 @@ describe('Xvfb display provisioned by the isolated runner', () => {
 
   it('refuses when the process table cannot be read', () => {
     expect(verify(files({ '/proc/150/cmdline': undefined }))).toThrow(/cannot verify/);
+    expect(verify(files({ '/proc/150/exe': undefined }))).toThrow(/cannot verify/);
     expect(verify(files({ '/proc/net/unix': undefined }))).toThrow(/cannot verify/);
   });
 

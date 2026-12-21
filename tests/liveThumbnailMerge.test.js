@@ -268,6 +268,25 @@ describe('chat store livestream thumbnail', () => {
     expect(thumbnail().url).toBe(WORKING);
   });
 
+  it('pins the broadcast id when the identified go-live copy follows an id-less one, so the next broadcast gets a fresh chain', async () => {
+    useChatStore.setState({ chatrooms: [room(null)] });
+    kick.getChannelChatroomInfo.mockResolvedValue(roomInfo({ id: 2, is_live: true }));
+
+    await goLive({ session_title: 'copy without id' });
+    await goLive({ id: 2, session_title: 'identified copy' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(kick.getChannelChatroomInfo).toHaveBeenCalledTimes(2);
+
+    // The next broadcast starts while the first chain waits for its last (90 s) retry.
+    kick.getChannelChatroomInfo.mockResolvedValue(roomInfo({ id: 3, is_live: true, thumbnail: { url: WORKING } }));
+    await goLive({ id: 3 });
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(kick.getChannelChatroomInfo).toHaveBeenCalledTimes(3);
+    expect(thumbnail().url).toBe(WORKING);
+  });
+
   it('applies only the thumbnail, so a newer realtime title is not reverted by the delayed answer', async () => {
     useChatStore.setState({ chatrooms: [room(null)] });
     let answer;

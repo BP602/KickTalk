@@ -366,7 +366,11 @@ const refreshMissingLiveThumbnail = (get, chatroomId) => {
   const livestream = room?.streamerData?.livestream;
   const running = thumbnailRefreshes.get(String(chatroomId));
   // Repeated events for the broadcast being refreshed leave its chain alone; another broadcast replaces it.
-  if (running && needsLiveThumbnail(room, running)) return;
+  // A go-live copy without the id can start the chain; pin the id as soon as an event carries it.
+  if (running && needsLiveThumbnail(room, running)) {
+    running.broadcastId ??= livestream.id ?? null;
+    return;
+  }
   if (running) endThumbnailRefresh(chatroomId, running);
   const owner = { broadcastId: livestream?.id ?? null, timer: null, ended: false };
   if (!needsLiveThumbnail(room, owner)) return;

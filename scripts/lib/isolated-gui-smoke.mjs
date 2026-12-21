@@ -71,8 +71,10 @@ export function verifyRunnerXvfb(env = process.env, system = {}) {
   if (!held.some(target => /^socket:\[(\d+)\]$/.test(target) && inodes.has(/\d+/.exec(target)[0]))) {
     refuse('that process does not hold its socket');
   }
+  // The kernel's resolved executable, not argv[0]: a symlink with another name (KT_XVFB) still runs the Xvfb binary.
+  const executable = attempt('its executable', () => readlink(`/proc/${pid}/exe`));
   const argv = attempt('its process', () => read(`/proc/${pid}/cmdline`).toString().split('\0'));
-  if (!/^Xvfb/.test(path.basename(argv[0])) || !argv.includes('-displayfd') || argv[argv.indexOf('-nolisten') + 1] !== 'tcp') {
+  if (!/^Xvfb/.test(path.basename(executable)) || !argv.includes('-displayfd') || argv[argv.indexOf('-nolisten') + 1] !== 'tcp') {
     refuse('process is not a runner-style Xvfb');
   }
   const runner = attempt('its parent', () => parentPid(pid, read));
@@ -99,21 +101,30 @@ export function isolatedDisplay(env = process.env, options) {
 }
 
 // Starts a private Xvfb that listens on no TCP port. Resolves once it has written its display number to fd 3, which
-// it does only after it accepts connections. `env` must not carry DISPLAY or WAYLAND_DISPLAY.
-export function startXvfb({ executable = process.env.KT_XVFB || 'Xvfb', env }) {
+// it does only after it accepts connections. `env` must not carry DISPLAY or WAYLAND_DISPLAY. With `detached` it runs
+// in its own process group, so a Ctrl-C aimed at the run does not take the display down before the app has been
+// stopped; the caller then owns stopping it. Aborting `signal` stops the server and rejects.
+export function startXvfb({ executable = process.env.KT_XVFB || 'Xvfb', env, signal, detached = false }) {
   return new Promise((resolve, reject) => {
     const server = spawn(executable, ['-displayfd', '3', '-screen', '0', '1280x900x24', '-nolisten', 'tcp', '-extension', 'GLX'], {
       env,
+      detached,
       stdio: ['ignore', 'ignore', 'inherit', 'pipe'],
     });
     let written = '';
+    const aborted = () => { server.kill('SIGTERM'); reject(signal.reason ?? new Error('Xvfb start aborted')); };
+    if (signal?.aborted) aborted();
+    else signal?.addEventListener('abort', aborted, { once: true });
     server.once('error', error => reject(error.code === 'ENOENT'
       ? new Error(`${executable} not found: install Xvfb (Fedora: xorg-x11-server-Xvfb) or set KT_XVFB to its path`)
       : error));
-    server.once('exit', (code, signal) => reject(new Error(`Xvfb exited before reporting a display (code=${code} signal=${signal})`)));
+    server.once('exit', (code, signalName) => reject(new Error(`Xvfb exited before reporting a display (code=${code} signal=${signalName})`)));
     server.stdio[3].on('data', chunk => {
       written += chunk;
-      if (written.includes('\n')) resolve({ server, display: `:${written.trim()}`, pid: server.pid });
+      if (written.includes('\n')) {
+        signal?.removeEventListener('abort', aborted);
+        resolve({ server, display: `:${written.trim()}`, pid: server.pid });
+      }
     });
   });
 }
@@ -284,12 +295,17 @@ export async function runIsolatedGui({ root, label, ports, config, electronArgs 
   writeFileSync(path.join(profile, 'config.json'), JSON.stringify(config));
   const report = { label, ports, startedAt: Date.now() };
   const mediaServer = media ? await startMediaServer(media.port, media.handler) : null;
-  const onSignal = () => { stopIsolatedApp({ child, main, ports, report }).finally(() => process.exit(143)); };
+  // One teardown, however many signals arrive (Ctrl-C reaches the wrapper and this driver together) and whether a
+  // signal or the end of the body asks for it. The handlers stay until it is done, so a repeat cannot kill the driver
+  // before the app's process group is stopped.
+  let tearingDown;
+  const teardown = () => (tearingDown ??= stopIsolatedApp({ child, main, ports, report }));
+  const onSignal = () => { teardown().finally(() => process.exit(143)); };
   let child;
   let main;
   let page;
-  process.once('SIGTERM', onSignal);
-  process.once('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+  process.on('SIGINT', onSignal);
   try {
     child = spawnIsolatedElectron({
       root,
@@ -313,9 +329,9 @@ export async function runIsolatedGui({ root, label, ports, config, electronArgs 
     console.error(error.stack);
     process.exitCode = 1;
   } finally {
+    await teardown();
     process.off('SIGTERM', onSignal);
     process.off('SIGINT', onSignal);
-    await stopIsolatedApp({ child, main, ports, report });
     main?.close();
     page?.close();
     mediaServer?.close();
