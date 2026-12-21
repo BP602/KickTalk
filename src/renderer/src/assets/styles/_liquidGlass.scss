@@ -244,7 +244,8 @@
       > .chatStreamerLiveStatusTitle {
         font: 400 13.5px/1.25 var(--lg-sans);
         color: var(--lg-ink-muted);
-        opacity: 0.85;
+        // The shared header rests at 0.55 opacity; that would drop the muted ink below 4.5:1.
+        opacity: 1;
       }
     }
 
