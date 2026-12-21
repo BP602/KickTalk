@@ -5,19 +5,32 @@
     margin: 0 22px;
     padding: 10px 4px;
     border-bottom: 1px solid var(--lg-rule);
-    background-color: transparent !important;
+    background-color: transparent;
     border-radius: 0;
     transition: background-color 0.12s ease;
 
-    &:hover {
+    // Rows carry an inline background (transparent, or the mention colour saved in Settings). The hover tint
+    // must beat the inline transparent, so it is important, but only on rows that are not mentions.
+    &:hover:not(.highlighted) {
       background-color: rgba(10, 132, 255, 0.04) !important;
     }
 
+    // The saved mention colour arrives inline and wins; the theme colour only fills in when none is passed.
     &.highlighted {
-      background-color: var(--highlight-bg) !important;
+      background-color: var(--highlight-bg);
       border-radius: 14px;
       padding-inline: 10px;
       margin-inline: 16px;
+
+      // A saved colour can be darker than the glass; the muted ink is only guaranteed on the glass itself.
+      .chatMessageTimestamp,
+      .chatMessageReplyText {
+        color: var(--lg-ink-secondary);
+      }
+
+      .chatMessageContent a {
+        color: #004aa8 !important;
+      }
     }
 
     .chatMessageContainer {
