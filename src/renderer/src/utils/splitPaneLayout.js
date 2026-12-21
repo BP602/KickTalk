@@ -99,12 +99,12 @@ export const evenNeighbourSizes = (sizes, handleIndex) => {
   return next;
 };
 
-// Minimum pane size in percent so no pane gets narrower than MIN_PANE_WIDTH_PX in a group of
-// `groupWidth` px holding `count` panes separated by `handleWidth` px resize handles.
-export const minPaneSizePercent = (groupWidth, count, handleWidth) => {
-  if (count < 2 || !groupWidth) return 0;
-  const panelArea = groupWidth - (count - 1) * handleWidth;
-  return Math.min(100 / count, (MIN_PANE_WIDTH_PX * 100) / panelArea);
+// Minimum pane size in percent so no pane gets narrower than `minPanePx` (MIN_PANE_WIDTH_PX by default) in a
+// group of `groupSize` px holding `count` panes separated by `handleSize` px resize handles.
+export const minPaneSizePercent = (groupSize, count, handleSize, minPanePx = MIN_PANE_WIDTH_PX) => {
+  if (count < 2 || !groupSize) return 0;
+  const panelArea = groupSize - (count - 1) * handleSize;
+  return Math.min(100 / count, (minPanePx * 100) / panelArea);
 };
 
 const LAYOUT_STORAGE_KEY = "splitPaneLayout";

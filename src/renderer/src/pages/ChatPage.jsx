@@ -32,6 +32,8 @@ const NO_PAIRS = [];
 
 // Matches `.resize-handle { width: var(--space-02) }`.
 const RESIZE_HANDLE_WIDTH_PX = 4;
+// Matches `.resize-handle { height }` of the Console theme, whose panes stack vertically.
+const CONSOLE_HANDLE_HEIGHT_PX = 8;
 const LAYOUT_SAVE_DELAY_MS = 150;
 
 // The main room saved with the split layout, if it can be shown next to the restored splits.
@@ -152,12 +154,32 @@ const ChatPage = () => {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  // Console stacks its panes. Each keeps `--console-pane-min-height` (header, composer and a couple of log rows,
+  // smaller in short windows); when the window is too short for all of them the pane area scrolls vertically.
+  const [consoleArea, setConsoleArea] = useState({ height: 0, minPane: 0 });
+  useLayoutEffect(() => {
+    const element = contentRef.current;
+    if (!isConsole || !element) return undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      const height = Math.round(entry.contentRect.height / 8) * 8;
+      const minPane = parseFloat(getComputedStyle(element).getPropertyValue("--console-pane-min-height")) || 0;
+      setConsoleArea((area) => (area.height === height && area.minPane === minPane ? area : { height, minPane }));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [isConsole]);
   const paneCount = paneKeys.length;
   const groupMinWidth =
     !isConsole && paneCount > 1 ? paneCount * MIN_PANE_WIDTH_PX + (paneCount - 1) * RESIZE_HANDLE_WIDTH_PX : undefined;
-  // No floor until the width is measured: a guessed floor would clamp a restored layout.
+  const consoleMinHeight = consoleArea.minPane * paneCount + (paneCount - 1) * CONSOLE_HANDLE_HEIGHT_PX;
+  // No floor until the size is measured: a guessed floor would clamp a restored layout.
   const minPaneSize = isConsole
-    ? Math.min(20, Math.floor(100 / Math.max(1, paneCount)))
+    ? minPaneSizePercent(
+        consoleArea.minPane && Math.max(consoleArea.height, consoleMinHeight),
+        paneCount,
+        CONSOLE_HANDLE_HEIGHT_PX,
+        consoleArea.minPane,
+      )
     : minPaneSizePercent(
         contentWidth && Math.max(contentWidth, groupMinWidth ?? 0),
         paneCount,
@@ -183,7 +205,7 @@ const ChatPage = () => {
   useEffect(() => {
     if (splitPaneChatrooms.length > previousSplitCountRef.current) {
       const element = contentRef.current;
-      element?.scrollTo({ left: element.scrollWidth });
+      element?.scrollTo(isConsole ? { top: element.scrollHeight } : { left: element.scrollWidth });
     }
     previousSplitCountRef.current = splitPaneChatrooms.length;
   }, [splitPaneChatrooms.length]);
@@ -385,7 +407,7 @@ const ChatPage = () => {
             ref={groupRef}
             direction={isConsole ? "vertical" : "horizontal"}
             className="chatPanels"
-            style={groupMinWidth ? { minWidth: groupMinWidth } : undefined}
+            style={isConsole ? { "--console-pane-count": paneCount } : groupMinWidth ? { minWidth: groupMinWidth } : undefined}
             onLayout={(sizes) => handleLayout(paneKeys, sizes)}>
             {/* The library uses a panel id as the element's DOM id; "main" would match the app root's #main styles. */}
             <Panel

@@ -2,6 +2,23 @@
   --console-rail-width: 72px;
   --console-titlebar-height: 44px;
   --console-statusbar-height: 36px;
+  --console-header-height: 44px;
+  --console-control-height: 36px;
+  --console-composer-pad-y: 8px;
+  --console-content-pad: 8px 10px 8px 8px;
+  // Header, composer, borders and a couple of log rows. Stacked panes never get smaller; the pane area scrolls instead.
+  --console-pane-min-height: 180px;
+
+  // Short windows compact the chrome so the log keeps a few rows.
+  @media (max-height: 340px) {
+    --console-titlebar-height: 34px;
+    --console-statusbar-height: 26px;
+    --console-header-height: 32px;
+    --console-control-height: 30px;
+    --console-composer-pad-y: 4px;
+    --console-content-pad: 4px 6px 4px 4px;
+    --console-pane-min-height: 176px;
+  }
 
   .chatPageContainer {
     background: var(--console-rail);
@@ -116,14 +133,31 @@
 
   .chatContent {
     min-width: 0;
-    padding: 8px 10px 8px 8px;
-    overflow: hidden;
+    padding: var(--console-content-pad);
+    overflow-x: hidden;
+    overflow-y: auto;
     background: var(--console-rail);
+
+    &::-webkit-scrollbar {
+      width: 8px;
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background: var(--console-rule-strong);
+    }
+
+    &::-webkit-scrollbar-track {
+      background: transparent;
+    }
   }
 
   .chatPanels {
     height: 100%;
     width: 100%;
+    // Every pane keeps its minimum (plus the 8px resize handles between them); a shorter area scrolls.
+    min-height: calc(
+      var(--console-pane-min-height) * var(--console-pane-count, 1) + 8px * (var(--console-pane-count, 1) - 1)
+    );
 
     > [data-panel] {
       display: flex;
@@ -173,7 +207,7 @@
   }
 
   .chatPanels .chatContainer {
-    --chat-header-height: 44px;
+    --chat-header-height: var(--console-header-height);
     --chat-composer-gap: 0px;
     --chat-line-height: 26px;
     --chat-emote-size: 24px;
@@ -267,6 +301,10 @@
         letter-spacing: -0.015em;
         color: #ffffff;
         opacity: 1;
+
+        @media (max-height: 340px) {
+          font-size: 18px;
+        }
       }
 
       .platformStatuses {

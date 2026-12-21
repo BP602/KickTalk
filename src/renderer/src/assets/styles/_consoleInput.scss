@@ -2,7 +2,7 @@
 [data-theme="console"] .chatPanels .chatBoxContainer {
   .chatInputWrapper {
     align-items: stretch;
-    padding: 8px 10px;
+    padding: var(--console-composer-pad-y) 10px;
     background: linear-gradient(180deg, #f3f4f6 0%, #e9ebef 100%);
   }
 
@@ -33,7 +33,7 @@
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     align-items: stretch;
     gap: 8px;
-    min-height: 36px;
+    min-height: var(--console-control-height);
     margin: 0;
     padding: 0;
     border: 0;
@@ -71,7 +71,7 @@
       gap: 7px;
       min-width: 118px;
       max-width: 180px;
-      height: 36px;
+      height: var(--console-control-height);
       padding: 0 10px 0 8px;
       background: linear-gradient(180deg, #ffffff 0%, #f1f3f6 100%);
       border: 1px solid var(--console-rule);
@@ -148,7 +148,7 @@
       align-items: center;
       min-width: 0;
       margin: 0;
-      padding: 6px 4px 6px 12px;
+      padding: calc((var(--console-control-height) - 24px) / 2) 4px calc((var(--console-control-height) - 24px) / 2) 12px;
       font-family: var(--console-mono);
       font-size: 13.5px;
       line-height: 1.4;
@@ -223,7 +223,7 @@
       grid-area: 1 / 4;
       z-index: 1;
       min-width: 88px;
-      height: 36px;
+      height: var(--console-control-height);
       padding: 0 18px;
       // White text needs 4.5:1 on the darkest and the lightest stop: 4.87 / 6.08 at rest, 4.66 / 5.76 on hover.
       background: linear-gradient(180deg, #c9440a 0%, #b03a06 100%);
@@ -252,6 +252,17 @@
       &:disabled {
         cursor: not-allowed;
         opacity: 0.5;
+      }
+    }
+  }
+
+  // A long draft scrolls inside the editor rather than growing over the whole pane in a short window.
+  @media (max-height: 340px) {
+    .chatInputWrapper > .chatInputContainer > .chatInputBox {
+      .chatInput,
+      .twitchInputField {
+        max-height: 3 * 1.4em;
+        overflow-y: auto;
       }
     }
   }
