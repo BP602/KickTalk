@@ -149,7 +149,7 @@ function RateLabel({ kickId, twitchId }) {
 }
 
 // Paired counts are summed, not deduplicated. Don't present an unavailable count as zero.
-export default function ChattersButton({ chatroomId, streamerData, userChatroomInfo, channel7TVEmotes, twitchRoom, kickViewers = null }) {
+export default function ChattersButton({ chatroomId, streamerData, userChatroomInfo, channel7TVEmotes, twitchRoom, kickViewers = null, showStatus = false, live }) {
   const [showRate, setShowRate] = useState(false);
   const twitchSignedIn = useChatStore((state) => Boolean(twitchRoom && state.twitchStatus.account));
   const twitchViewers = twitchSignedIn ? twitchViewerCount(twitchRoom) : null;
@@ -158,7 +158,10 @@ export default function ChattersButton({ chatroomId, streamerData, userChatroomI
   const viewerCount = viewers === null ? null : `${viewers.toLocaleString()} ${viewers === 1 ? "viewer" : "viewers"}`;
   const paired = chatroomId != null && twitchRoom;
   const source = paired && !hasBothCounts ? (kickViewers !== null ? "Kick: " : "Twitch: ") : "";
-  const label = viewerCount === null ? "Chatters" : `Chatters (${source}${viewerCount}${hasBothCounts ? " across Kick and Twitch" : ""})`;
+  const chattersLabel = viewerCount === null ? "Chatters" : `Chatters (${source}${viewerCount}${hasBothCounts ? " across Kick and Twitch" : ""})`;
+  // `live` is true, false or undefined (not yet known). The visible status word is not part of Carbon's accessible name.
+  const status = live === true ? "LIVE" : live === false ? "OFFLINE" : "—";
+  const label = showStatus ? `${chattersLabel}, ${live === true ? "live" : live === false ? "offline" : "live status unknown"}` : chattersLabel;
   const onClick = () => {
     const kick = chatroomId == null ? null : {
       chatroomId,
@@ -188,8 +191,17 @@ export default function ChattersButton({ chatroomId, streamerData, userChatroomI
       onBlur={() => setShowRate(false)}
       onClick={onClick}
       className={viewers === null ? "chattersBtn chatMinorIconBtn" : "chattersBtn chattersBtnWithCount chatMinorIconBtn"}>
-      {viewers !== null && <span className="chattersBtnCount" aria-hidden="true">{compactCount.format(viewers)}</span>}
-      <UserIcon size={14} aria-hidden="true" />
+      {showStatus ? (
+        <span className="swissStatus" data-live={live} aria-hidden="true">
+          {status}
+          {viewerCount && <span className="swissViewers">/ &nbsp;{viewerCount}</span>}
+        </span>
+      ) : (
+        <>
+          {viewers !== null && <span className="chattersBtnCount" aria-hidden="true">{compactCount.format(viewers)}</span>}
+          <UserIcon size={14} aria-hidden="true" />
+        </>
+      )}
     </IconButton>
   );
 }

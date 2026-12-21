@@ -7,7 +7,18 @@ export const kickEmoteInputRegex = /(?:^|\s)(:(?<emoteCase1>\w{3,}):)|(?:^|\s)(?
 export const mentionRegex = /(?:^|[^A-Za-z0-9_-])(@(?<username>[A-Za-z0-9_-]{3,}))(?:[,.])?(?![A-Za-z0-9_-])/g;
 export const kickClipRegex = /^https?:\/\/(www\.)?kick\.com\/.*\/clips\/.*/i;
 
+export const THEME_OPTIONS = [
+  { value: "default", label: "Default" },
+  { value: "dark", label: "Dark" },
+  { value: "blue", label: "Blue" },
+  { value: "purple", label: "Purple" },
+  { value: "red", label: "Red" },
+  { value: "cobalt", label: "Cobalt Phosphor" },
+  { value: "swiss", label: "Swiss Modernist" },
+];
+
 // Chat settings
+export const TIMESTAMP_FORMATS = ["disabled", "h:mm", "hh:mm", "h:mm a", "hh:mm a", "h:mm:ss", "hh:mm:ss", "h:mm:ss a", "hh:mm:ss a"];
 export const DEFAULT_CHAT_HISTORY_LENGTH = 400;
 export const DEFAULT_SCROLL_SEEK_VELOCITY = 700;
 // Settings > Chatroom muting sliders: percent faded until the message row is hovered.

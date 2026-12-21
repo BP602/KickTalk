@@ -1,6 +1,6 @@
 import Store from "electron-store";
 import { CHAT_REFRESH_STOPS } from "./chatRefresh.js";
-import { ROOM_LIMITS } from "./constants.js";
+import { ROOM_LIMITS, THEME_OPTIONS, TIMESTAMP_FORMATS } from "./constants.js";
 
 const schema = {
   kickId: {
@@ -28,7 +28,7 @@ const schema = {
       },
       timestampFormat: {
         type: "string",
-        enum: ["disabled", "h:mm", "hh:mm", "h:mm a", "hh:mm a", "h:mm:ss", "hh:mm:ss", "h:mm:ss a", "hh:mm:ss a"],
+        enum: TIMESTAMP_FORMATS,
         default: "disabled",
       },
     },
@@ -222,9 +222,11 @@ const schema = {
     properties: {
       current: {
         type: "string",
-        enum: ["default", "dark", "blue", "purple", "red"],
+        enum: THEME_OPTIONS.map(({ value }) => value),
         default: "default",
       },
+      swissTimestampFormat: { type: "string", enum: TIMESTAMP_FORMATS },
+      swissShowChatPerformance: { type: "boolean" },
     },
     default: {
       current: "default",

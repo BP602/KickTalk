@@ -8,6 +8,7 @@ const jsdomTests = [
   'tests/addPairedChat.test.jsx',
   'tests/platformComposer.test.jsx',
   'tests/twitchHeader.test.jsx',
+  'tests/swissLiveStatus.test.jsx',
   'tests/chattersTwitchUser.test.jsx',
   'tests/twitchRows.test.jsx',
   'tests/twitchModeration.test.jsx',

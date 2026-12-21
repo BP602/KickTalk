@@ -2,14 +2,7 @@ import { Dropdown, Toggle } from "@carbon/react";
 import SettingsInfo from "./SettingsInfo";
 import SettingsSlider from "./SettingsSlider";
 import clsx from "clsx";
-
-const THEME_OPTIONS = [
-  { value: "default", label: "Default" },
-  { value: "dark", label: "Dark" },
-  { value: "blue", label: "Blue" },
-  { value: "purple", label: "Purple" },
-  { value: "red", label: "Red" },
-];
+import { THEME_OPTIONS } from "@utils/constants";
 
 const GeneralSection = ({ settingsData, onChange }) => {
   const selectedTheme = THEME_OPTIONS.find(({ value }) => value === settingsData?.customTheme?.current) ?? THEME_OPTIONS[0];

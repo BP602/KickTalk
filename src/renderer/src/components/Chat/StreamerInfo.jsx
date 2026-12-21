@@ -17,6 +17,7 @@ import StreamerCardImage from "./StreamerCardImage";
 import StreamTitle from "./StreamTitle";
 import { viewersLabel } from "../../utils/viewersLabel";
 import { channelUrl } from "./PlatformLogo";
+import { combinedLive } from "../../utils/chatDisplay";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -168,6 +169,8 @@ const StreamerInfo = memo(
                 channel7TVEmotes={allStvEmotes}
                 twitchRoom={twitchRoom}
                 kickViewers={viewers}
+                showStatus={settings?.customTheme?.current === "swiss"}
+                live={combinedLive(streamerData ? isStreamerLive === true : undefined, ...(twitchRoom ? [twitchRoom.live] : []))}
               />
 
               {twitchEvents.buttons}

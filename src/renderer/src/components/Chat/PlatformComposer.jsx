@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CaretDownIcon } from "@phosphor-icons/react";
 import useChatStore from "../../providers/ChatProvider";
 import ChatInput from "./Input";
 import TwitchInput from "./TwitchInput";
@@ -128,12 +129,20 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
     switchTarget();
   };
 
+  const swiss = settings?.customTheme?.current === "swiss";
   const login = target === "kick" ? currentUser?.username : account?.login;
   const placeholderFor = (platform, channel) =>
     pair && channel ? `Message #${channel} on ${PLATFORM_NAMES[platform]}` : "Send a message...";
 
   const toggle = useMemo(() => {
-    if (!pair) return null;
+    if (!pair) {
+      // A lone Twitch room has nothing to switch to; the themed composer still names its destination.
+      return swiss ? (
+        <span className="swissPlatformIndicator" role="img" aria-label="Sending to Twitch">
+          <PlatformLogo platform="twitch" size={16} outlined />
+        </span>
+      ) : null;
+    }
     const name = PLATFORM_NAMES[target];
     const locked = Boolean(editing || replyPlatform);
     const label = editing
@@ -150,10 +159,11 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
         disabled={locked}
         onClick={switchTarget}
       >
-        <PlatformLogo platform={target} size={16} />
+        <PlatformLogo platform={target} size={16} outlined={swiss} />
+        {swiss && <CaretDownIcon className="swissToggleCaret" size={16} weight="bold" aria-hidden="true" />}
       </button>
     );
-  }, [pair, target, editing, replyPlatform, login, switchTarget]);
+  }, [pair, swiss, target, editing, replyPlatform, login, switchTarget]);
 
   return (
     // `display: contents` keeps the wrapper out of the layout; it only scopes the keyboard shortcut.
@@ -187,6 +197,7 @@ function TwitchEnabledComposer({ chatroomId, composerId, settings, autoFocus, tw
           onDraftChange={editing ? undefined : onTwitchDraftChange}
           sameReply={!editing || parentId === twitchReply?.id}
           leading={toggle}
+          showSend={swiss}
           placeholder={placeholderFor("twitch", twitchRoom.username)}
         />
       </div>

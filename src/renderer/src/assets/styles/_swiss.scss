@@ -1,0 +1,425 @@
+[data-theme="swiss"] {
+  // One unit on the 1568 × 882 layout grid. Keep type legible on small screens.
+  --su: clamp(0.72px, min(0.06377551vw, 0.11337868vh), 1.2px);
+  --swiss-rail: calc(280 * var(--su));
+  --swiss-art: url("../images/swiss-engraving.webp");
+
+  .chatWrapper {
+    flex-direction: row;
+  }
+
+  .chatContent {
+    min-width: 0;
+  }
+
+  .chatNavigation {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex-basis: var(--swiss-rail);
+    width: var(--swiss-rail);
+    padding-block: calc(146 * var(--su)) calc(102 * var(--su));
+    border-right: 1px solid var(--swiss-rule);
+    background: linear-gradient(160deg, #08132f, #040d26);
+  }
+
+  .dialogBackgroundOverlay {
+    position: fixed;
+  }
+
+  .titleBar {
+    position: absolute;
+    inset: 0 0 auto;
+    min-height: 0;
+    height: calc(34 * var(--su));
+    background: transparent;
+    z-index: var(--z-01);
+  }
+
+  .titleBarLeft,
+  .titleBarRight {
+    display: contents;
+  }
+
+  .titleBarLeft span {
+    position: fixed;
+    opacity: 1;
+    color: var(--text-primary);
+    margin: 0;
+  }
+
+  .titleBarBrand {
+    inset: calc(11 * var(--su)) auto auto calc(9 * var(--su));
+    width: calc(264 * var(--su));
+    height: calc(85 * var(--su));
+    background: url("../images/swiss-wordmark.webp") center / contain no-repeat;
+    text-indent: 100%;
+    -webkit-app-region: drag;
+  }
+
+  .titleBarLeft .titleBarVersion {
+    left: calc(149 * var(--su));
+    bottom: calc(36 * var(--su));
+    width: calc(114 * var(--su));
+    text-align: right;
+    border-left: 1px solid var(--swiss-rule);
+    font: 500 calc(16 * var(--su))/1.4 var(--swiss-mono);
+    letter-spacing: 0.05em;
+  }
+
+  .titleBarControls {
+    position: absolute;
+    right: 3px;
+    top: 3px;
+    width: auto;
+    height: max(26px, calc(31 * var(--su)));
+    background: var(--bg-primary);
+    border: 1px solid var(--swiss-rule);
+
+    > button {
+      width: max(32px, calc(40 * var(--su)));
+      height: 100%;
+      color: white;
+
+      svg { width: 19px; height: 19px; }
+    }
+
+    .titleBarIconSlot {
+      position: fixed;
+      left: calc(11 * var(--su));
+      bottom: calc(27 * var(--su));
+
+      .cds--btn--icon-only {
+        --size: calc(42 * var(--su));
+        width: var(--size);
+        height: var(--size);
+        min-inline-size: 0;
+        min-block-size: 0;
+        padding: 0;
+        justify-content: center;
+        color: var(--text-primary);
+
+        svg { width: calc(25 * var(--su)); height: calc(25 * var(--su)); }
+      }
+
+      &:has(.titleBarMentionsBtn, .titleBarSignInBtn) { left: calc(77 * var(--su)); }
+      &:has(.titleBarSignInBtn):has(~ .titleBarIconSlot .titleBarMentionsBtn) { left: calc(44 * var(--su)); }
+      &:has(.titleBarAddChatroomBtn) {
+        left: calc(228 * var(--su));
+        top: calc(97 * var(--su));
+        bottom: auto;
+      }
+      &:has(.titleBarSplitBtn) {
+        left: calc(var(--swiss-rail) + 13 * var(--su));
+        top: 0;
+        bottom: auto;
+
+        @media (min-width: 760px) {
+          .titleBarSplitBtn {
+            height: calc(32 * var(--su));
+            svg { display: none; }
+            &::before {
+              content: "";
+              width: calc(23 * var(--su));
+              aspect-ratio: 1;
+              background: linear-gradient(currentColor 0 0) center / 100% 1px no-repeat,
+                linear-gradient(currentColor 0 0) center / 1px 100% no-repeat;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  .chatPanels .chatContainer {
+    container-type: inline-size;
+    --chat-line-height: calc(31 * var(--su));
+    --chat-emote-size: var(--chat-line-height);
+    --chat-composer-gap: 0px;
+    --scrollbar-width: 7px;
+  }
+
+  // The banner shrinks with the window but never below its name line plus the rows under it. Set on the
+  // header and the log (not the container) so `cqw` resolves against the pane; the breakpoints below
+  // update the name size and row tracks.
+  .chatPanels :is(.chatStreamerInfo, .chatBody) {
+    --swiss-name-size: min(7.5cqw, 94 * var(--su), 11vh);
+    --swiss-header-tracks: calc(49 * var(--su));
+    --chat-header-height: max(min(25vh, 200 * var(--su)), calc(var(--swiss-name-size) * 1.24 + var(--swiss-header-tracks)));
+  }
+
+  // The engraving and console are opaque: only the log scrolls, including its native track.
+  .chatPanels .chatBody {
+    margin-top: var(--chat-header-height);
+    padding: calc(12 * var(--su)) 4px calc(2 * var(--su)) 0;
+  }
+
+  .chatBody .chatMessageScroller {
+    mask-image: none;
+    &::-webkit-scrollbar { width: var(--scrollbar-width); }
+    &::-webkit-scrollbar-thumb { background-color: var(--swiss-blue); }
+    &::-webkit-scrollbar-track { background-color: var(--scrollbar-track); }
+  }
+
+  .chatBody .chatHeaderSpacer { height: 0; }
+  .chatBody .chatComposerSpacer { height: calc(10 * var(--su)); }
+  .chatPanels .chatContainer .scrollToBottomBtn { bottom: 12px; }
+
+  .chatPanels .chatStreamerInfo {
+    --gutter: calc(25 * var(--su));
+    right: 0;
+    height: var(--chat-header-height);
+    padding: 0 var(--gutter) calc(17 * var(--su));
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: 1fr calc(32 * var(--su));
+    gap: 0;
+    border-bottom: 1px solid var(--swiss-rule);
+    text-shadow: 0 1px 4px #010619;
+
+    &::before {
+      right: 0;
+      background: var(--swiss-art) right center / 100% 100% no-repeat var(--navbar-bg);
+      backdrop-filter: none;
+    }
+
+    .chatStreamerInfoContent {
+      grid-column: 1 / -1;
+      align-self: end;
+      gap: calc(17 * var(--su));
+      width: fit-content;
+      max-width: 80%;
+    }
+
+    .streamerName {
+      margin-left: -0.035em;
+      font: 800 var(--swiss-name-size)/1.24 var(--swiss-sans);
+      letter-spacing: -0.035em;
+      transform: translateY(0.055em) scaleY(1.13);
+      padding-right: 0.03em;
+      color: white;
+      opacity: 1;
+      text-shadow: 0 2px 6px #000b22, 0 0 18px #000b22;
+    }
+
+    .platformStatuses {
+      gap: calc(28 * var(--su));
+      margin-top: calc(22 * var(--su));
+      &:has([data-platform="kick"]) [data-platform="twitch"]::before {
+        content: "";
+        position: absolute;
+        left: calc(-14 * var(--su));
+        height: 75%;
+        border-left: 1px solid var(--swiss-rule);
+      }
+    }
+
+    .platformStatus.cds--btn--ghost {
+      --size: min(7cqw, 40 * var(--su));
+      inline-size: var(--size);
+      min-inline-size: var(--size);
+      block-size: var(--size);
+      min-block-size: var(--size);
+      .platformStatusDot { right: 0; bottom: 0; }
+      .platformLogo { opacity: 1; color: #87fc37; }
+      .platformLogo-twitch { color: #b690ff; }
+      svg { width: var(--size); height: var(--size); }
+    }
+
+    .chatStreamerInfoActions {
+      grid-area: 2 / 1;
+      justify-content: start;
+      .chatMinorIconBtn { opacity: 1; }
+    }
+
+    .chattersBtn.cds--btn--icon-only {
+      inline-size: auto;
+      padding: 0;
+      border: none;
+      color: white;
+    }
+
+    .swissStatus,
+    .swissViewers,
+    .chatStreamerLiveStatusTitle,
+    .chatStreamerLiveStatusTitleText {
+      font: 500 max(12px, calc(16 * var(--su)))/1.35 var(--swiss-mono);
+      letter-spacing: -0.01em;
+      color: white;
+      opacity: 1;
+    }
+
+    .swissStatus {
+      display: flex;
+      align-items: center;
+      gap: calc(11 * var(--su));
+      white-space: nowrap;
+      &::before {
+        content: "";
+        width: calc(11 * var(--su));
+        aspect-ratio: 1;
+        background: var(--text-muted);
+        border-radius: 50%;
+      }
+      &[data-live="true"]::before { background: #61f1ca; }
+    }
+
+    .swissViewers { margin-left: calc(7 * var(--su)); }
+
+    .chatStreamerLiveStatus {
+      grid-area: 2 / 2;
+      justify-content: start;
+      align-self: center;
+      margin-left: calc(30 * var(--su));
+      padding-left: calc(17 * var(--su));
+      border-left: 1px solid var(--swiss-rule);
+      max-width: 45cqw;
+    }
+  }
+
+  .chatPanels .chatBoxContainer {
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    inset: auto;
+    flex: none;
+  }
+
+  .chatPerformance {
+    order: 1;
+    min-height: calc(51 * var(--su));
+    border-top: 1px solid var(--swiss-rule);
+    padding: 4px calc(22 * var(--su)) calc(13 * var(--su));
+    gap: 0 min(4cqw, 45 * var(--su));
+    align-items: center;
+    align-content: center;
+    color: var(--text-primary);
+    --font-family: var(--swiss-mono);
+    font: 500 max(11px, calc(16 * var(--su)))/1.4 var(--font-family);
+
+    &::after {
+      content: "";
+      margin-left: auto;
+      width: calc(70 * var(--su));
+      height: calc(17 * var(--su));
+      border-left: 1px solid var(--swiss-rule);
+      background: linear-gradient(currentColor 0 0) right bottom / 3px 100% no-repeat,
+        linear-gradient(currentColor 0 0) right 7px bottom / 3px 80% no-repeat,
+        linear-gradient(currentColor 0 0) right 14px bottom / 3px 60% no-repeat,
+        linear-gradient(currentColor 0 0) right 21px bottom / 3px 40% no-repeat,
+        linear-gradient(currentColor 0 0) right 28px bottom / 3px 20% no-repeat;
+    }
+  }
+
+  .chatroomsEmptyState {
+    background: var(--swiss-art) right top / auto min(200px, 24vh) no-repeat;
+    padding: min(200px, 24vh) 12px 0;
+    h1 { font-size: clamp(32px, 6vw, 88px); letter-spacing: -0.07em; }
+    .emptyAddRoom {
+      font: 500 15px var(--swiss-mono);
+      background: var(--swiss-blue);
+      padding: 16px 21px;
+      cursor: pointer;
+      kbd { font: inherit; margin-left: 32px; }
+      &:is(:hover, :focus-visible) { outline: 1px solid white; }
+    }
+  }
+
+  .settingsDialogWrapper .settingsSectionHeader h4 {
+    font: 800 28px var(--swiss-sans);
+    letter-spacing: -0.055em;
+  }
+
+  @media (max-width: 759px) {
+    .titleBar { position: relative; height: 34px; flex: none; background: var(--navbar-bg); }
+    .titleBarLeft .titleBarVersion { display: none; }
+    .titleBarBrand { left: 3px; top: 0; width: min(108px, 100vw - 235px); height: 34px; }
+    .titleBarControls {
+      border: 0;
+      height: 32px;
+      top: 0;
+      .titleBarIconSlot,
+      .titleBarIconSlot:has(.titleBarAddChatroomBtn, .titleBarSplitBtn) {
+        position: static;
+        .cds--btn--icon-only { --size: 28px; }
+      }
+    }
+    .chatWrapper { flex-direction: column; }
+    .chatNavigation { width: 100%; flex-basis: auto; padding: 0; border-right: none; }
+  }
+
+  @container (max-width: 900px) {
+    .chatPanels :is(.chatStreamerInfo, .chatBody) { --swiss-name-size: min(10cqw, 11vh); }
+    .chatPanels .chatStreamerInfo {
+      --gutter: 12px;
+      &::before {
+        background: linear-gradient(90deg, #061131 3%, #06113188 45%, transparent 80%),
+          var(--swiss-art) 80% center / cover no-repeat;
+      }
+      .chatStreamerInfoContent { max-width: 96%; }
+      .platformStatuses {
+        margin-top: 0;
+        gap: 10px;
+        &:has([data-platform="kick"]) [data-platform="twitch"]::before { left: -5px; }
+      }
+      .chatStreamerLiveStatus { margin-left: 10px; padding-left: 10px; }
+    }
+    .chatPerformance { padding: 4px 8px; column-gap: 12px; }
+    .chatPerformance::after { display: none; }
+  }
+
+  @container (max-width: 520px) {
+    .chatPanels :is(.chatStreamerInfo, .chatBody) { --swiss-header-tracks: 54px; }
+    .chatPanels .chatStreamerInfo {
+      padding-bottom: 3px;
+      grid-template-rows: 1fr 30px 21px;
+      grid-template-columns: minmax(0, 1fr);
+      .chatStreamerLiveStatus { grid-area: 3 / 1; border: 0; margin: 0; padding: 0; max-width: 100%; }
+      .chatStreamerInfoActions {
+        min-width: 0;
+        flex-wrap: wrap;
+        .cds--btn--icon-only:not(.chattersBtn) {
+          min-inline-size: 24px;
+          inline-size: 24px;
+          min-block-size: 24px;
+          block-size: 24px;
+          padding: 0;
+          justify-content: center;
+        }
+      }
+      .chatStreamerInfoContent { gap: 6px; }
+      .platformStatus.cds--btn--ghost { --size: max(20px, 7cqw); }
+    }
+  }
+
+  @container (max-width: 320px) {
+    .chatPanels .chatStreamerInfo {
+      --gutter: 8px;
+      .swissViewers { display: none; }
+      .chatStreamerInfoActions { align-self: end; }
+      .chatStreamerInfoContent { max-width: 100%; }
+    }
+  }
+
+  // Short windows: the stacked banner would take the whole log, so name, actions and title share one row.
+  // Last in the file so it overrides the width breakpoints above.
+  @media (max-height: 340px) {
+    .chatPanels :is(.chatStreamerInfo, .chatBody) {
+      --swiss-name-size: min(10cqw, 11vh);
+      --chat-header-height: calc(var(--swiss-name-size) * 1.24 + 6px);
+    }
+    .chatPanels .chatStreamerInfo {
+      padding-bottom: 3px;
+      grid-template-columns: minmax(0, auto) auto minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
+      column-gap: 10px;
+      .chatStreamerInfoContent { grid-area: 1 / 1; align-self: center; max-width: none; min-width: 0; }
+      .platformStatuses { margin-top: 0; }
+      .chatStreamerInfoActions { grid-area: 1 / 2; align-self: center; flex-wrap: nowrap; }
+      .chatStreamerLiveStatus { grid-area: 1 / 3; align-self: center; margin: 0; padding: 0; border: 0; max-width: 100%; }
+      .swissViewers { display: none; }
+    }
+    // One line of readings; what does not fit is clipped rather than wrapped into the log's space.
+    .chatPerformance { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; min-height: 0; padding: 2px 8px; }
+  }
+}

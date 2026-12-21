@@ -158,8 +158,9 @@ const Navbar = ({
 
     let scrollRAF = null;
     const handleWheel = (e) => {
-      // Only handle vertical wheel events (convert to horizontal scroll)
-      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      // Only handle vertical wheel events (convert to horizontal scroll). A list with no sideways overflow
+      // (e.g. a vertical rail) keeps the native vertical wheel.
+      if (navbarContainer.scrollWidth > navbarContainer.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         e.preventDefault();
 
         if (scrollRAF) {
@@ -243,43 +244,52 @@ const Navbar = ({
   const handleSeparate = useCallback(({ kickId, twitchId }) => setPair?.(kickId, twitchId, false), [setPair]);
 
   return (
-    <div
-      className={clsx(
-        "navbarContainer",
-        wrapChatroomsList && "wrapChatroomList",
-        settings?.general?.compactChatroomsList && "compactChatroomList",
+    <>
+      {settings?.customTheme?.current === "swiss" && (
+        <div className="swissChannels">
+          <span>Channels</span>
+          <span>{visibleChatrooms.length}</span>
+        </div>
       )}
-      ref={navbarContainerRef}
-    >
-      <div className="chatroomsList">
-        <div className={clsx("chatroomsContainer", wrapChatroomsList && "chatroomsContainerWrapMode")}>
-          {visibleChatrooms.map((chatroom, index) => (
-            <ChatroomTab
-              key={chatroom.id}
-              chatroom={chatroom}
-              twitchChild={childByAnchor.get(chatroom.id)}
-              combineTargets={combineTargets.get(chatroom.id)}
-              onCombine={handleCombine}
-              onSeparate={handleSeparate}
-              index={index}
-              currentChatroomId={selectedChatroomId}
-              onSelectChatroom={onTabSelect}
-              onRemoveChatroom={handleRemoveChatroom}
-              onRename={handleRename}
-              editingChatroomId={editingChatroomId}
-              editingName={editingName}
-              setEditingName={setEditingName}
-              onRenameSubmit={handleRenameSubmit}
-              setEditingChatroomId={setEditingChatroomId}
-              renameInputRef={renameInputRef}
-              settings={settings}
-              onOpenInSplitPane={handleOpenInSplitPane}
-              canOpenInSplitPane={chatroom.id !== currentChatroomId && !splitPaneChatrooms.includes(chatroom.id)}
-            />
-          ))}
+      <div
+        className={clsx(
+          "navbarContainer",
+          wrapChatroomsList && "wrapChatroomList",
+          settings?.general?.compactChatroomsList && "compactChatroomList",
+        )}
+        ref={navbarContainerRef}
+        data-room-count={visibleChatrooms.length}
+      >
+        <div className="chatroomsList">
+          <div className={clsx("chatroomsContainer", wrapChatroomsList && "chatroomsContainerWrapMode")}>
+            {visibleChatrooms.map((chatroom, index) => (
+              <ChatroomTab
+                key={chatroom.id}
+                chatroom={chatroom}
+                twitchChild={childByAnchor.get(chatroom.id)}
+                combineTargets={combineTargets.get(chatroom.id)}
+                onCombine={handleCombine}
+                onSeparate={handleSeparate}
+                index={index}
+                currentChatroomId={selectedChatroomId}
+                onSelectChatroom={onTabSelect}
+                onRemoveChatroom={handleRemoveChatroom}
+                onRename={handleRename}
+                editingChatroomId={editingChatroomId}
+                editingName={editingName}
+                setEditingName={setEditingName}
+                onRenameSubmit={handleRenameSubmit}
+                setEditingChatroomId={setEditingChatroomId}
+                renameInputRef={renameInputRef}
+                settings={settings}
+                onOpenInSplitPane={handleOpenInSplitPane}
+                canOpenInSplitPane={chatroom.id !== currentChatroomId && !splitPaneChatrooms.includes(chatroom.id)}
+              />
+            ))}
+          </div>
         </div>
       </div>
-    </div>
+    </>
   );
 };
 

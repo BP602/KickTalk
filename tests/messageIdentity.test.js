@@ -33,6 +33,12 @@ describe('isHighlightedMessage', () => {
     expect(isHighlightedMessage(msg(), base)).toBe(false);
   });
 
+  it('only highlights matching phrases for a signed-out viewer', () => {
+    const guest = { username: null, userId: null, notifications: { background: true, phrases: ['gg'] } };
+    expect(isHighlightedMessage(msg(), guest)).toBe(false);
+    expect(isHighlightedMessage(msg({ content: 'gg!' }), guest)).toBe(true);
+  });
+
   it('highlights a reply to the current user', () => {
     const reply = msg({ type: 'reply', metadata: { original_sender: { id: 42 } } });
     expect(isHighlightedMessage(reply, base)).toBe(true);

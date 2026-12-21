@@ -732,7 +732,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
                   </button>
                 )}
                 {canReply && (
-                  <button onClick={handleReply} className="chatMessageActionButton" aria-label={`Reply to ${name}`}>
+                  <button onClick={handleReply} className="chatMessageActionButton chatMessageReplyButton" aria-label={`Reply to ${name}`}>
                     <ArrowBendUpLeftIcon weight="fill" size={16} aria-hidden="true" />
                   </button>
                 )}

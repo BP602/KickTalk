@@ -85,7 +85,7 @@ afterEach(() => {
   delete window.app;
 });
 
-function CombinedComposer({ composerId = "main" }) {
+function CombinedComposer({ composerId = "main", theme }) {
   const pair = useChatStore((state) => state.pairs[0]);
   return (
     <PlatformComposer
@@ -93,7 +93,7 @@ function CombinedComposer({ composerId = "main" }) {
       composerId={composerId}
       twitchRoom={twitchRoom}
       pair={pair}
-      settings={settings}
+      settings={theme ? { ...settings, customTheme: { current: theme } } : settings}
       autoFocus={false}
     />
   );
@@ -126,6 +126,29 @@ async function typeKick(field, text) {
   });
   await waitFor(() => expect(field.textContent).toBe(text));
 }
+
+it("sends only the visible Swiss draft and keeps an over-limit Kick draft for editing", async () => {
+  const view = render(<CombinedComposer theme="swiss" />);
+  const send = () => fireEvent.click(view.getByRole("button", { name: "Send message" }));
+  const kick = view.container.querySelector(".chatInput");
+  const long = "x".repeat(501);
+  await typeKick(kick, long);
+  send();
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(kick.textContent).toBe(long);
+
+  choose(view, "twitch");
+  typeTwitch(view, "Twitch draft");
+  await act(async () => send());
+  expect(sendTwitch).toHaveBeenCalledExactlyOnceWith(twitchRoom.id, "Twitch draft", null);
+  expect(twitchText(view).value).toBe("");
+  choose(view, "kick");
+  expect(kick.textContent).toBe(long);
+  await typeKick(kick, "shorter");
+  await act(async () => send());
+  expect(sendMessage).toHaveBeenCalledExactlyOnceWith(kickRoom.id, "shorter", expect.any(Object));
+  expect(kick.textContent).toBe("");
+});
 
 it("keeps independent Kick and Twitch drafts after changing the visible destination", async () => {
   const view = render(<CombinedComposer />);

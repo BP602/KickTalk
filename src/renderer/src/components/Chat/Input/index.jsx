@@ -36,7 +36,8 @@ import { useShallow } from "zustand/react/shallow";
 import { EmoteNode } from "./EmoteNode";
 import EmoteImage from "../../Cosmetics/EmoteImage";
 import { kickEmoteInputRegex, CHAT_ERROR_CODES } from "@utils/constants";
-import { XIcon, LockIcon } from "@phosphor-icons/react";
+import { ArrowElbowDownLeftIcon, XIcon, LockIcon } from "@phosphor-icons/react";
+import PlatformLogo from "../PlatformLogo";
 import InfoBar from "./InfoBar";
 import ChatModeIndicator from "./ChatModeIndicator";
 import { getChatModes } from "./chatModes";
@@ -334,7 +335,15 @@ const ChatterSuggestions = memo(
   },
 );
 
-const KeyHandler = ({ chatroomId, onSendMessage, onSendThreadReply, allStvEmotes, getReplyData, clearReplyData }) => {
+const KeyHandler = ({
+  chatroomId,
+  onSendMessage,
+  onSendThreadReply,
+  allStvEmotes,
+  getReplyData,
+  clearReplyData,
+  showSend,
+}) => {
   const [editor] = useLexicalComposerContext();
   const [emoteSuggestions, setEmoteSuggestions] = useState([]);
   const [chatterSuggestions, setChatterSuggestions] = useState([]);
@@ -538,6 +547,66 @@ const KeyHandler = ({ chatroomId, onSendMessage, onSendThreadReply, allStvEmotes
     [editor],
   );
 
+  // The one send path: the Enter key and the Send button both end here, so every guard applies to either.
+  const submitContent = useCallback((content, { ctrlKey = false, repeat = false } = {}) => {
+    if (!content.trim()) return;
+    // Over the limit the draft stays as it is, with the counter showing why.
+    if (countCodePoints(content) > MAX_MESSAGE_LENGTH) return;
+
+    if (onSendThreadReply) {
+      if (!repeat) onSendThreadReply(content, editor, ctrlKey);
+      return;
+    }
+
+    // Check if chatroom is in emote mode
+    const chatModeValue =
+      chatroomInfo?.chat_mode ??
+      initialChatroomInfo?.chatroom?.chat_mode ??
+      initialChatroomInfo?.chat_mode;
+
+    const isEmoteMode =
+      isModeEnabled(chatroomInfo?.emotes_mode) ||
+      isModeEnabled(initialChatroomInfo?.chatroom?.emotes_mode) ||
+      chatModeMatches(chatModeValue, "emote");
+
+    if (isEmoteMode) {
+      // In emote mode, validate that content contains only emotes
+      if (!isEmoteOnlyContent(editor)) {
+        // Show error message for emote mode violation
+        addMessage(chatroomId, {
+          id: crypto.randomUUID(),
+          type: "system",
+          content: CHAT_ERROR_CODES.EMOTES_ONLY_ERROR,
+          timestamp: new Date().toISOString(),
+        });
+        try {
+          recordChatModeFeatureUsage('chat_mode_enforcement', 'blocked', {
+            chatroom_id: String(chatroomId),
+            reason: 'non_emote_content',
+            message_length: content.length,
+          });
+        } catch (err) {
+          window.app?.telemetry?.recordError?.(err, {
+            operation: 'chat_mode_enforcement',
+            chatroom_id: String(chatroomId),
+          });
+        }
+        return; // Prevent sending but don't clear input
+      }
+    }
+
+    onSendMessage(content);
+
+    editor.update(() => {
+      if (!ctrlKey) $getRoot().clear();
+    });
+
+    // Close reply input if open after entering message
+    if (getReplyData()) {
+      clearReplyData();
+    }
+  }, [addMessage, chatroomId, chatroomInfo, initialChatroomInfo, editor, onSendMessage, onSendThreadReply, getReplyData, clearReplyData]);
+
   useEffect(() => {
     if (!editor) return;
 
@@ -648,64 +717,7 @@ const KeyHandler = ({ chatroomId, onSendMessage, onSendThreadReply, allStvEmotes
             return true;
           }
 
-          const content = $rootTextContent();
-          if (!content.trim()) return true;
-          // Over the limit the draft stays as it is, with the counter showing why.
-          if (countCodePoints(content) > MAX_MESSAGE_LENGTH) return true;
-
-          if (onSendThreadReply) {
-            if (!e.repeat) onSendThreadReply(content, editor, e.ctrlKey);
-            return true;
-          }
-
-          // Check if chatroom is in emote mode
-          const chatModeValue =
-            chatroomInfo?.chat_mode ??
-            initialChatroomInfo?.chatroom?.chat_mode ??
-            initialChatroomInfo?.chat_mode;
-
-          const isEmoteMode =
-            isModeEnabled(chatroomInfo?.emotes_mode) ||
-            isModeEnabled(initialChatroomInfo?.chatroom?.emotes_mode) ||
-            chatModeMatches(chatModeValue, "emote");
-
-          if (isEmoteMode) {
-            // In emote mode, validate that content contains only emotes
-            if (!isEmoteOnlyContent(editor)) {
-              // Show error message for emote mode violation
-              addMessage(chatroomId, {
-                id: crypto.randomUUID(),
-                type: "system",
-                content: CHAT_ERROR_CODES.EMOTES_ONLY_ERROR,
-                timestamp: new Date().toISOString(),
-              });
-              try {
-                recordChatModeFeatureUsage('chat_mode_enforcement', 'blocked', {
-                  chatroom_id: String(chatroomId),
-                  reason: 'non_emote_content',
-                  message_length: content.length,
-                });
-              } catch (err) {
-                window.app?.telemetry?.recordError?.(err, {
-                  operation: 'chat_mode_enforcement',
-                  chatroom_id: String(chatroomId),
-                });
-              }
-              return true; // Prevent sending but don't clear input
-            }
-          }
-
-          onSendMessage(content);
-
-          editor.update(() => {
-            if (!e.ctrlKey) $getRoot().clear();
-          });
-
-          // Close reply input if open after entering message
-          if (getReplyData()) {
-            clearReplyData();
-          }
-
+          submitContent($rootTextContent(), e);
           return true;
         },
         COMMAND_PRIORITY_HIGH,
@@ -934,10 +946,7 @@ const KeyHandler = ({ chatroomId, onSendMessage, onSendThreadReply, allStvEmotes
     selectedChatterIndex,
     insertEmote,
     insertChatterMention,
-    onSendThreadReply,
-    onSendMessage,
-    getReplyData,
-    clearReplyData,
+    submitContent,
   ]);
 
   useEffect(() => {
@@ -971,6 +980,20 @@ const KeyHandler = ({ chatroomId, onSendMessage, onSendThreadReply, allStvEmotes
       />
 
       <ChatterSuggestions suggestions={chatterSuggestions} selectedIndex={selectedChatterIndex} onSelect={insertChatterMention} />
+      {showSend && (
+        <button
+          type="button"
+          className="swissSend"
+          aria-label="Send message"
+          title="Send message"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            submitContent(editor.getEditorState().read($rootTextContent));
+            editor.focus();
+          }}>
+          <ArrowElbowDownLeftIcon size={40} aria-hidden="true" />
+        </button>
+      )}
     </>
   );
 };
@@ -1223,7 +1246,7 @@ const ReplyCapture = ({ chatroomId, composerId, setReplyData, chatInputRef }) =>
   return null;
 };
 
-const EmoteHandler = ({ chatroomId, userChatroomInfo }) => {
+const EmoteHandler = ({ chatroomId, userChatroomInfo, swiss }) => {
   const [editor] = useLexicalComposerContext();
 
   const handleEmoteClick = (emote) => {
@@ -1239,7 +1262,7 @@ const EmoteHandler = ({ chatroomId, userChatroomInfo }) => {
     });
   };
 
-  return <EmoteDialogs chatroomId={chatroomId} handleEmoteClick={handleEmoteClick} userChatroomInfo={userChatroomInfo} />;
+  return <EmoteDialogs chatroomId={chatroomId} handleEmoteClick={handleEmoteClick} userChatroomInfo={userChatroomInfo} swiss={swiss} />;
 };
 
 const initialConfig = {
@@ -1313,6 +1336,8 @@ const ChatInput = memo(
     const sendReply = useChatStore((state) => state.sendReply);
     const chatroom = useChatStore(useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)));
     const replyDataRef = useRef(null);
+    // Themed chrome (platform block, Send button) belongs to the chat panels, not the reply thread dialog.
+    const swiss = settings?.customTheme?.current === "swiss" && !replyThreadSessionId;
     const [, setReplyUIUpdate] = useState(0); // Force re-renders when reply data changes
     const chatInputRef = useRef(null); // Ref for the chat input element
     const chatModes = useMemo(
@@ -1648,7 +1673,12 @@ const ChatInput = memo(
           )}
         </div>
         <div className="chatInputContainer">
-          {leading}
+          {leading ??
+            (swiss && (
+              <span className="swissPlatformIndicator" role="img" aria-label="Sending to Kick">
+                <PlatformLogo platform="kick" size={16} />
+              </span>
+            ))}
           <LexicalComposer key={`composer-${chatroomId}`} initialConfig={initialConfig}>
             <div className="chatInputBox">
               <PlainTextPlugin
@@ -1671,7 +1701,7 @@ const ChatInput = memo(
             <div className={clsx("chatInputActions")}>
               {settings?.chatrooms?.showInfoBar && <ChatModeIndicator modes={chatModes} />}
               <LengthCounter />
-              <EmoteHandler chatroomId={chatroomId} userChatroomInfo={chatroom?.userChatroomInfo} />
+              <EmoteHandler chatroomId={chatroomId} userChatroomInfo={chatroom?.userChatroomInfo} swiss={swiss} />
             </div>
             <KeyHandler
               chatroomId={chatroomId}
@@ -1680,6 +1710,7 @@ const ChatInput = memo(
               onSendThreadReply={replyThreadSessionId ? handleSendThreadReply : undefined}
               getReplyData={getReplyData}
               clearReplyData={clearReplyData}
+              showSend={swiss}
             />
             <EmoteTransformer chatroomId={chatroomId} />
             {!replyThreadSessionId && (
@@ -1710,6 +1741,7 @@ const ChatInput = memo(
     prev.leading === next.leading &&
     prev.placeholder === next.placeholder &&
     prev.autoFocus === next.autoFocus &&
+    prev.settings?.customTheme?.current === next.settings?.customTheme?.current &&
     prev.settings?.chatrooms?.showInfoBar === next.settings?.chatrooms?.showInfoBar &&
     prev.settings?.telemetry?.enabled === next.settings?.telemetry?.enabled,
 );

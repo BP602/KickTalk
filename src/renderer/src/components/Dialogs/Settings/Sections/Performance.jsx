@@ -4,6 +4,7 @@ import clsx from "clsx";
 import { DEFAULT_CHAT_HISTORY_LENGTH, DEFAULT_SCROLL_SEEK_VELOCITY, ROOM_LIMITS, roomLimit } from "@utils/constants";
 import { CHAT_REFRESH_STOPS, DEFAULT_CHAT_FPS, chatRefreshMode } from "@utils/chatRefresh";
 import SettingsSlider from "./SettingsSlider";
+import { chatPerformanceEnabled } from "../../../../utils/chatDisplay";
 
 const refreshLabel = (index) => {
   const rate = CHAT_REFRESH_STOPS[index];
@@ -29,7 +30,8 @@ const PerformanceSection = ({ settingsData, onChange }) => {
   const chatrooms = settingsData?.chatrooms;
   const refreshMode = chatRefreshMode(chatrooms);
   const refreshIndex = CHAT_REFRESH_STOPS.indexOf(refreshMode);
-  const showChatPerformance = chatrooms?.showChatPerformance ?? false;
+  const swiss = settingsData?.customTheme?.current === "swiss";
+  const showChatPerformance = chatPerformanceEnabled(settingsData);
   const scrollSeekVelocity = chatrooms?.scrollSeekVelocityThreshold ?? DEFAULT_SCROLL_SEEK_VELOCITY;
 
   return (
@@ -136,6 +138,7 @@ const PerformanceSection = ({ settingsData, onChange }) => {
                   Pending, skipped and 95th-percentile delay update every second.
                 </p>
                 <p>These measurements stay on your device and do not measure display FPS.</p>
+                {swiss && <p>Swiss Modernist remembers this setting separately.</p>}
               </SettingsInfo>
             </div>
 
@@ -146,7 +149,10 @@ const PerformanceSection = ({ settingsData, onChange }) => {
               size="sm"
               hideLabel
               toggled={showChatPerformance}
-              onToggle={(checked) => onChange("chatrooms", { ...chatrooms, showChatPerformance: checked })}
+              onToggle={(checked) => {
+                if (swiss) onChange("customTheme", { ...settingsData.customTheme, swissShowChatPerformance: checked });
+                else onChange("chatrooms", { ...chatrooms, showChatPerformance: checked });
+              }}
             />
           </div>
         </div>

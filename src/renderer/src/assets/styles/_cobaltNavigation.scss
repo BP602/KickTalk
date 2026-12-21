@@ -1,0 +1,261 @@
+// Room tuner: preset keys under the composer on narrow windows, a channel rail on wide ones.
+$rail-from: 900px;
+$ink: #040919;
+$icy: linear-gradient(#f8fcff, #b4d0ff);
+
+[data-theme="cobalt"] {
+  .chatContent {
+    min-width: 0;
+  }
+
+  .chatNavigation {
+    position: relative;
+    order: 1; // chatWrapper is a column: after the panes, so below their composers
+    display: flex;
+    flex-direction: column;
+    background: linear-gradient(#050c20, $ink);
+    box-shadow:
+      inset 0 1px var(--border-primary),
+      0 -10px 24px #02051288;
+
+    .dialogBackgroundOverlay {
+      position: fixed;
+    }
+
+    .navbarContainer {
+      position: relative;
+      z-index: 1;
+      min-height: 0;
+      background: none;
+      box-shadow: none;
+      counter-reset: room;
+
+      &:has(.chatroomsContainer:empty) {
+        display: none;
+      }
+
+      .chatroomsList {
+        padding: var(--space-03) var(--space-04) var(--space-04);
+      }
+
+      .chatroomsContainer > * {
+        counter-increment: room;
+      }
+    }
+
+    // A key: mono name, lit top rim and a darker lower lip, like a pressed retro preset.
+    .navbarContainer .chatroomStreamer {
+      min-height: 36px;
+      padding-inline: var(--space-03);
+      border: 1px solid var(--border-primary);
+      border-radius: var(--radius-02);
+      background: linear-gradient(#0d1f4c, #060f2b);
+      box-shadow:
+        inset 0 1px #7aa4ff40,
+        inset 0 -3px #02061a;
+      color: var(--text-secondary);
+
+      .streamerInfo {
+        flex: 1;
+        min-width: 0;
+        gap: var(--space-02);
+
+        .unreadCountIndicator:not(.hasUnread) {
+          display: none;
+        }
+
+        // Without a picture the hover logos occupy the preset number's slot.
+        .tabIdentity:not(:has(.profileImage)) {
+          position: absolute;
+          left: var(--space-03);
+          margin: 0;
+        }
+
+        &::before {
+          content: counter(room, decimal-leading-zero);
+          color: var(--text-accent);
+          font: 600 var(--type-caption) var(--cobalt-mono);
+          letter-spacing: 0.08em;
+        }
+
+        .tabName {
+          min-width: 0;
+          font: 500 var(--type-caption) var(--cobalt-mono);
+          letter-spacing: 0.07em;
+          text-transform: uppercase;
+        }
+
+        .chatroomRenameInput {
+          inline-size: 100%;
+          min-inline-size: 0;
+        }
+      }
+
+      &:is(:hover, :focus-visible) .streamerInfo:has(.tabPlatformLogos):not(:has(.profileImage))::before {
+        visibility: hidden;
+      }
+
+      .closeChatroom {
+        color: inherit;
+        background: none;
+
+        svg {
+          fill: currentColor;
+        }
+      }
+
+      &:hover {
+        border-color: var(--text-accent);
+        background: linear-gradient(#142b66, #0a1840);
+        color: var(--text-primary);
+      }
+
+      &.hasUnread {
+        border-color: var(--text-accent);
+        box-shadow:
+          inset 0 1px #7aa4ff40,
+          inset 0 -3px #02061a,
+          0 0 10px #2c66ff66;
+      }
+
+      &.chatroomStreamerActive {
+        border-color: #e8f3ff;
+        background: $icy;
+        box-shadow:
+          inset 0 -3px #6f9dea,
+          0 0 14px #5b91ff80;
+        color: #06122e;
+
+        .tabName,
+        .streamerInfo::before,
+        .kickConnectionControls {
+          color: inherit;
+        }
+
+        .unreadCountIndicator.hasUnread {
+          background: #06122e;
+        }
+      }
+    }
+
+    .navbarContainer.compactChatroomList .chatroomStreamer {
+      width: auto;
+      min-width: 40px;
+      padding-inline: var(--space-02);
+      gap: 1px;
+
+      .streamerInfo {
+        flex: none;
+
+        &:has(.profileImage, .chatroomRenameInput)::before {
+          display: none;
+        }
+
+        .tabIdentity:not(:has(.profileImage)) {
+          left: auto;
+        }
+      }
+
+      .kickConnectionControls {
+        position: static;
+        background: none;
+      }
+    }
+  }
+
+  @media (min-width: $rail-from) {
+    // Vertical rail only while the list scrolls instead of wrapping.
+    .chatWrapper:not(:has(.wrapChatroomList)) {
+      flex-direction: row;
+
+      .chatNavigation:has(.chatroomsContainer:not(:empty)) {
+        order: -1;
+        flex: 0 0 232px;
+        overflow: hidden;
+        background: linear-gradient(#040919, #060e26);
+        box-shadow: inset -1px 0 var(--border-primary);
+
+        // The hand fades in from the foot of the rail, behind the keys.
+        &::after {
+          content: "";
+          position: absolute;
+          inset: auto 0 0;
+          height: 46%;
+          background: var(--cobalt-hand) 44% center / cover;
+          mask-image: linear-gradient(transparent, #000 75%);
+          opacity: 0.5;
+          pointer-events: none;
+        }
+
+        &:has(.compactChatroomList) {
+          flex-basis: 92px;
+        }
+
+        .navbarContainer {
+          flex: 1;
+          flex-direction: column;
+          align-items: stretch;
+          justify-content: flex-start;
+          overflow: hidden auto;
+
+          // Keep the channel count visible while the presets scroll.
+          &::before {
+            content: "Channels \00B7 " attr(data-room-count);
+            position: sticky;
+            top: 0;
+            z-index: 2;
+            padding: var(--space-04) var(--space-04) var(--space-03) 14px;
+            background: #040919ee;
+            box-shadow: inset 0 -1px var(--border-primary);
+            color: var(--text-secondary);
+            font: 600 var(--type-caption) var(--cobalt-mono);
+            letter-spacing: 0.24em;
+            text-transform: uppercase;
+            white-space: nowrap;
+          }
+
+          &.compactChatroomList::before {
+            content: attr(data-room-count);
+            text-align: center;
+            padding-inline: 0;
+          }
+
+          .chatroomsList,
+          .chatroomsContainer {
+            flex-direction: column;
+            align-items: stretch;
+            width: 100%;
+          }
+
+          .chatroomsList {
+            padding: var(--space-03) var(--space-03) var(--space-07);
+          }
+
+          // Graduation marks: a short tick every 8px, a long one every 40px.
+          .chatroomsContainer {
+            padding-inline-start: 12px;
+            background:
+              repeating-linear-gradient(#7aa4ff99 0 1px, transparent 1px 40px) left / 9px 100% no-repeat,
+              repeating-linear-gradient(#7aa4ff40 0 1px, transparent 1px 8px) left / 4px 100% no-repeat;
+          }
+
+          .chatroomStreamer {
+            width: 100%;
+            min-width: 0;
+            flex-wrap: wrap;
+            padding-inline: var(--space-03) 0;
+            gap: 1px;
+
+            .streamerInfo:has(.chatroomRenameInput) {
+              flex: 1 1 100%;
+            }
+
+            &:has(.retryKickConnection) .streamerInfo {
+              flex-basis: 100%;
+            }
+          }
+        }
+      }
+    }
+  }
+}

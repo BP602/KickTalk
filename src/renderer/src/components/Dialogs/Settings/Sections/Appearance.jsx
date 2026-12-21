@@ -1,20 +1,11 @@
 import { Dropdown, Toggle } from "@carbon/react";
 import SettingsInfo from "./SettingsInfo";
 import clsx from "clsx";
-import { CHAT_MUTING_SETTINGS } from "@utils/constants";
+import { CHAT_MUTING_SETTINGS, TIMESTAMP_FORMATS } from "@utils/constants";
+import { chatTimestampFormat } from "../../../../utils/chatDisplay";
 import SettingsSlider from "./SettingsSlider";
 
-const TIMESTAMP_OPTIONS = [
-  "disabled",
-  "h:mm",
-  "hh:mm",
-  "h:mm a",
-  "hh:mm a",
-  "h:mm:ss",
-  "hh:mm:ss",
-  "h:mm:ss a",
-  "hh:mm:ss a",
-].map((value) => ({ value, label: value === "disabled" ? "Disabled" : value }));
+const TIMESTAMP_OPTIONS = TIMESTAMP_FORMATS.map((value) => ({ value, label: value === "disabled" ? "Disabled" : value }));
 
 const LINK_PREVIEW_OPTIONS = [
   { value: "off", label: "Off" },
@@ -26,6 +17,8 @@ const LINK_PREVIEW_OPTIONS = [
 const optionToString = (item) => item?.label ?? "";
 
 const AppearanceSection = ({ settingsData, onChange }) => {
+  const swiss = settingsData?.customTheme?.current === "swiss";
+  const timestampFormat = chatTimestampFormat(settingsData);
   return (
     <div className="settingsContentSection">
       <div className="settingsSectionHeader">
@@ -37,12 +30,13 @@ const AppearanceSection = ({ settingsData, onChange }) => {
         <div className="settingsItem">
           <div
             className={clsx("settingSwitchItem", {
-              active: settingsData?.general?.timestampFormat !== "disabled",
+              active: timestampFormat !== "disabled",
             })}>
             <div className="settingsItemTitleWithInfo">
               <span className="settingsItemTitle">Show Timestamps</span>
               <SettingsInfo label="Show Timestamps">
                 <p>Display timestamps next to chat messages (12-hour vs 24-hour, with/without seconds)</p>
+                {swiss && <p>Swiss Modernist remembers this setting separately.</p>}
               </SettingsInfo>
             </div>
 
@@ -56,10 +50,12 @@ const AppearanceSection = ({ settingsData, onChange }) => {
               autoAlign
               items={TIMESTAMP_OPTIONS}
               itemToString={optionToString}
-              selectedItem={TIMESTAMP_OPTIONS.find(({ value }) => value === settingsData?.general?.timestampFormat) ?? null}
-              onChange={({ selectedItem }) =>
-                selectedItem && onChange("general", { ...settingsData?.general, timestampFormat: selectedItem.value })
-              }
+              selectedItem={TIMESTAMP_OPTIONS.find(({ value }) => value === timestampFormat) ?? null}
+              onChange={({ selectedItem }) => {
+                if (!selectedItem) return;
+                if (swiss) onChange("customTheme", { ...settingsData.customTheme, swissTimestampFormat: selectedItem.value });
+                else onChange("general", { ...settingsData?.general, timestampFormat: selectedItem.value });
+              }}
             />
           </div>
         </div>

@@ -1,0 +1,424 @@
+// Swiss Modernist composer: platform block | message field with emote button | Send, under a hairline rule.
+// Everything is scoped to the chat panels (`.chatPanels`) so the reply thread dialog's composer keeps its own look.
+
+@function su($n) {
+  @return calc(#{$n} * var(--su, 1px));
+}
+
+$rule: color-mix(in srgb, var(--swiss-rule, #a6b0c5) 62%, transparent);
+$blue: var(--swiss-blue, #001bff);
+$text: var(--text-primary, #f3f5ff);
+$placeholder: #c9d2ea;
+$caret: #06b7ff;
+$panel: #0b1736;
+
+[data-theme="swiss"] .chatPanels .chatBoxContainer {
+  .chatInputWrapper {
+    align-items: stretch;
+    padding: su(24) su(17) su(22) su(16);
+    border-top: 1px solid $rule;
+    background: transparent;
+  }
+
+  // Reply, edit, error and analytics notices sit above the row inside the same padding.
+  .chatInputInfoBar:not(:empty) {
+    margin-bottom: su(10);
+  }
+
+  .chatInputInfoBar > :is(.chatInfoBar, .replyInputContainer, .chatTelemetryPrompt) {
+    top: 0;
+    margin-bottom: 0;
+    border: 1px solid $rule;
+    border-radius: 0;
+    background: $panel;
+    box-shadow: none;
+  }
+
+  .chatInputInfoBar > .chatTelemetryPrompt {
+    margin-bottom: su(8);
+  }
+
+  .inputSuggestionsWrapper {
+    border: 1px solid $rule;
+    border-radius: 0;
+    background: $panel;
+  }
+
+  .chatInputWrapper > .chatInputContainer {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-rows: minmax(su(62), auto);
+    align-items: stretch;
+    min-height: su(62);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+
+    &:focus-within {
+      border: 0;
+      box-shadow: none;
+    }
+
+    // The field's frame spans the message box and its actions; the platform block and Send stay outside it.
+    &::before {
+      content: "";
+      grid-area: 1 / 2 / 2 / 4;
+      z-index: 0;
+      border: 1px solid $rule;
+      background: linear-gradient(90deg, #1a2a48, #162646 40%, #152545);
+      pointer-events: none;
+    }
+
+    &:has(> .chatInputBox:focus-within)::before {
+      border-color: var(--swiss-rule, #a6b0c5);
+    }
+
+    &::after {
+      content: "";
+      grid-area: 1 / 2 / 2 / 4;
+      z-index: 2;
+      align-self: end;
+      height: su(3);
+      margin: 0 su(10) su(4) su(9);
+      background: $blue;
+      pointer-events: none;
+    }
+
+    > .platformComposerToggle,
+    > .swissPlatformIndicator {
+      grid-area: 1 / 1;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: su(11);
+      box-sizing: border-box;
+      width: su(107);
+      height: auto;
+      margin: 0 su(6) 0 0;
+      padding: 0 0 0 su(23);
+      border: 0;
+      border-radius: 0;
+      background: $blue;
+      color: #fff;
+
+      .platformLogo {
+        display: grid;
+        color: #fff;
+        opacity: 1;
+
+        svg {
+          width: su(36);
+          height: su(36);
+        }
+      }
+
+      .swissToggleCaret {
+        flex: none;
+        width: su(22);
+        height: su(22);
+      }
+    }
+
+    > .swissPlatformIndicator {
+      width: su(75);
+      justify-content: center;
+      padding: 0;
+    }
+
+    > .platformComposerToggle {
+      cursor: pointer;
+
+      &:where(:enabled):hover {
+        background: color-mix(in srgb, #{$blue} 82%, #fff);
+      }
+
+      &:where(:enabled):active {
+        background: color-mix(in srgb, #{$blue} 80%, #000);
+      }
+
+      &:focus-visible {
+        outline: su(2) solid #fff;
+        outline-offset: su(-5);
+      }
+
+      &:disabled {
+        cursor: not-allowed;
+        opacity: 0.6;
+      }
+    }
+
+    > .chatInputBox {
+      grid-area: 1 / 2;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      box-sizing: border-box;
+      min-width: 0;
+      margin: 0;
+      padding: su(10) 0 su(10) su(16);
+      --font-family: var(--swiss-mono, "IBM Plex Mono", monospace);
+      font-family: var(--swiss-mono, "IBM Plex Mono", monospace);
+      font-size: su(21);
+      font-weight: 400;
+      line-height: 1.35;
+      letter-spacing: 0;
+
+      > div:not(.chatInputPlaceholder) {
+        width: 100%;
+        min-width: 0;
+      }
+
+      .chatInput {
+        color: $text;
+        caret-color: $caret;
+        font: inherit;
+
+        &::selection,
+        *::selection {
+          background-color: color-mix(in srgb, #{$caret} 35%, transparent);
+        }
+      }
+
+      .twitchInputField {
+        padding-right: su(8);
+
+        &::placeholder {
+          color: $placeholder;
+        }
+      }
+
+      .chatInputPlaceholder {
+        color: $placeholder;
+      }
+    }
+
+    > .chatInputActions {
+      grid-area: 1 / 3;
+      z-index: 1;
+      align-self: stretch;
+      gap: su(4);
+      padding: 0 su(10) 0 su(6);
+      color: $text;
+    }
+
+    .chatInputCounter {
+      font-family: var(--swiss-mono, "IBM Plex Mono", monospace);
+    }
+
+    // Bare icon buttons: no Carbon chrome inside the field.
+    .emoteBtn.cds--btn {
+      inline-size: su(40);
+      block-size: su(40);
+      min-inline-size: su(40);
+      min-block-size: su(40);
+      padding: 0;
+      display: grid;
+      place-items: center;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      color: #fff;
+
+      &:hover,
+      &.cds--btn--selected {
+        background: color-mix(in srgb, #fff 12%, transparent);
+      }
+
+      &:focus-visible {
+        outline: su(2) solid #fff;
+        outline-offset: su(-4);
+      }
+
+      svg {
+        width: su(34);
+        height: su(34);
+      }
+
+      svg path {
+        fill: #fff;
+      }
+
+      img {
+        width: su(30);
+        height: su(30);
+      }
+    }
+
+    // The picker must open over the channel banner (z-index 10) and stay inside short windows: 150px is the
+    // title bar, tab row, composer and performance strip in a narrow window, so it stops at the pane's top.
+    &:has(.emoteDialog.show) {
+      z-index: 11;
+    }
+
+    .emoteDialog {
+      right: 0;
+      height: clamp(96px, calc(100vh - 150px), 280px);
+      border: 1px solid $rule;
+      border-radius: 0;
+      background: $panel;
+    }
+
+    > .reply-capture-error {
+      grid-area: 2 / 1 / 3 / -1;
+    }
+
+    > .swissSend {
+      grid-area: 1 / 4;
+      z-index: 1;
+      display: grid;
+      place-items: center;
+      box-sizing: border-box;
+      width: su(75);
+      margin: 0 0 0 su(7);
+      padding: 0;
+      border: 1px solid #03060f;
+      border-radius: 0;
+      background: #aab8ce;
+      color: #050d25;
+      cursor: pointer;
+
+      &:hover:not(:disabled) {
+        background: #bac6da;
+      }
+
+      &:active:not(:disabled) {
+        background: #98a7bf;
+      }
+
+      &:focus-visible {
+        outline: su(2) solid #fff;
+        outline-offset: su(2);
+      }
+
+      &:disabled {
+        cursor: not-allowed;
+        opacity: 0.45;
+      }
+
+      svg {
+        width: su(40);
+        height: su(40);
+      }
+    }
+  }
+
+  // Split panes and narrow windows: the platform block keeps only its logo, then the controls and type shrink.
+  @container (max-width: 700px) {
+    .chatInputWrapper > .chatInputContainer {
+      > .platformComposerToggle {
+        justify-content: center;
+        width: su(62);
+        padding: 0;
+
+        .swissToggleCaret {
+          display: none;
+        }
+      }
+
+      > .swissPlatformIndicator,
+      > .swissSend { width: su(62); }
+    }
+  }
+
+  @container (max-width: 460px) {
+    .chatInputWrapper {
+      padding: su(14) su(10) su(12);
+    }
+
+    .chatInputWrapper > .chatInputContainer {
+      grid-template-rows: minmax(su(48), auto);
+      min-height: su(48);
+
+      > .platformComposerToggle,
+      > .swissPlatformIndicator {
+        width: su(46);
+        margin-right: su(4);
+
+        .platformLogo svg {
+          width: su(28);
+          height: su(28);
+        }
+      }
+
+      > .chatInputBox {
+        padding: su(6) 0 su(6) su(10);
+        font-size: max(13px, su(16));
+      }
+
+      > .chatInputActions {
+        padding: 0 su(2) 0 su(2);
+      }
+
+      .emoteBtn.cds--btn {
+        inline-size: su(34);
+        block-size: su(34);
+        min-inline-size: su(34);
+        min-block-size: su(34);
+
+        svg {
+          width: su(28);
+          height: su(28);
+        }
+
+        img {
+          width: su(24);
+          height: su(24);
+        }
+      }
+
+      > .swissSend {
+        width: su(46);
+        margin-left: su(4);
+
+        svg {
+          width: su(30);
+          height: su(30);
+        }
+      }
+
+    }
+  }
+
+  // Keep the destination switch and Send reachable in a minimum-width split.
+  @container (max-width: 300px) {
+    .chatInputWrapper {
+      padding-inline: su(6);
+    }
+
+    .chatInputWrapper > .chatInputContainer {
+      > .platformComposerToggle,
+      > .swissPlatformIndicator {
+        width: su(36);
+
+        .platformLogo svg {
+          width: su(22);
+          height: su(22);
+        }
+      }
+
+      > .chatInputBox {
+        font-size: 12px;
+      }
+
+      > .chatInputActions:has(.chatInputCounter, .chatModeIndicatorSlot:not(:empty)) {
+        grid-area: 2 / 1 / auto / -1;
+        justify-content: end;
+      }
+
+      > .swissSend {
+        width: su(36);
+
+        svg {
+          width: su(24);
+          height: su(24);
+        }
+      }
+
+    }
+  }
+}

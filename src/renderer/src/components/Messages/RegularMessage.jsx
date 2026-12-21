@@ -303,7 +303,7 @@ const RegularMessage = memo(
               )}
 
               {!message?.deleted && (
-                <button onClick={handleReply} className="chatMessageActionButton">
+                <button onClick={handleReply} className="chatMessageActionButton chatMessageReplyButton">
                   <ArrowBendUpLeft weight="fill" size={16} aria-label={`Reply to ${message?.sender?.username}`} />
                 </button>
               )}
