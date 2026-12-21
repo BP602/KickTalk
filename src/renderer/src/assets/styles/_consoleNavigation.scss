@@ -196,16 +196,67 @@
       .chatroomRenameInput {
         width: 48px;
         min-width: 0;
+
+        input {
+          padding-inline: 4px;
+          font-size: 12px;
+        }
       }
     }
 
+    // Renaming replaces the tile's contents with the input: the avatar would otherwise take the whole tile
+    // and push the field out of it, and the overlays would sit on top of the field.
+    // The platform mark would sit under the retry button; the connection group already names the platform.
+    &:has(.retryKickConnection) .tabPlatformLogos {
+      display: none;
+    }
+
+    &:has(.chatroomRenameInput) {
+      .tabIdentity,
+      .kickConnectionControls,
+      .closeChatroomTooltip {
+        display: none;
+      }
+    }
+
+    // One slot per platform so a combined tab's two connection groups never sit on top of each other:
+    // Twitch keeps the bottom-left corner and Kick sits in the row above it when both are shown.
     .kickConnectionControls {
       position: absolute;
       left: 2px;
       bottom: 2px;
+      z-index: 2;
+      gap: 0;
       background: rgba(14, 18, 26, 0.88);
       border-radius: 2px;
       color: #ffffff;
+
+      .kickConnectionIndicator {
+        width: 22px;
+        height: 22px;
+      }
+
+      .retryKickConnection {
+        inline-size: 22px;
+        min-inline-size: 22px;
+        block-size: 22px;
+        min-block-size: 22px;
+        padding: 0;
+        background: transparent;
+        color: #ffffff;
+
+        &:hover {
+          background: rgba(255, 255, 255, 0.18);
+        }
+
+        svg {
+          fill: currentColor;
+        }
+      }
+
+      &[data-platform="kick"]:has(~ .kickConnectionControls[data-platform="twitch"]) {
+        bottom: 26px;
+      }
     }
 
     .closeChatroomTooltip {
