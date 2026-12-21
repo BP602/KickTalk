@@ -45,6 +45,7 @@
     "dist:linux": "npm run build && electron-builder --linux --publish=never",
     "collect-events": "node scripts/event-collection/event-collector.js",
     "analyze-events": "node scripts/event-collection/event-analyzer.js",
+    "check:kick-contract": "node scripts/check-kick-contract.mjs",
     "smoke:realtime": "node scripts/realtime-smoke.cjs",
     "smoke:otel-failures": "node scripts/otel-failure-smoke.mjs",
     "smoke:otel-perf": "node scripts/otel-perf-smoke.mjs",
