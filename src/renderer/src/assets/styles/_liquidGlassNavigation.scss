@@ -462,6 +462,14 @@
       h4 {
         @include lg-visually-hidden;
       }
+
+      // The title bar stretches this row full width so the label and icon sit apart; with the label hidden the
+      // icon would stay at the start edge instead of the button's centre.
+      .updaterMainContent {
+        width: auto;
+        justify-content: center;
+        gap: 0;
+      }
     }
 
     > .navbarContainer > .chatroomsList .chatroomsContainer {
@@ -480,10 +488,13 @@
         flex: none;
         width: auto;
         justify-content: center;
-      }
 
-      .tabPlatformLogos {
-        display: none;
+        // Matches the specificity of the sidebar rule that shows the logo; otherwise the logo stays in the flow and
+        // pushes the avatar off the tab's centre.
+        .tabIdentity:has(> .profileImage) .tabPlatformLogos,
+        .tabPlatformLogos {
+          display: none;
+        }
       }
 
       // The remove button overlays the avatar's corner on hover or focus.
