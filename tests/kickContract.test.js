@@ -193,6 +193,80 @@ describe('shape and response checks', () => {
   });
 });
 
+describe('review regressions', () => {
+  it('never echoes an unparseable image value, which can carry a signature', async () => {
+    const v2 = channelV2({ livestream: null, user: { id: 20, username: 'S', profile_pic: '/avatars/a.png?sig=SECRET' } });
+    const { result } = await run(baseRoutes(v2, null));
+    const finding = result.channels[0].findings.find((f) => f.path === 'user.profile_pic');
+    expect(finding).toMatchObject({ actual: 'not a URL', url: '<invalid url>' });
+    expect(JSON.stringify(result) + formatReport(result)).not.toContain('SECRET');
+  });
+
+  it.each([
+    ['null', null],
+    ['an array', []],
+  ])('fails a v2 payload that is %s instead of skipping every field', async (_name, body) => {
+    const { result } = await run({ ...baseRoutes(channelV2(), null), [`${ORIGIN}/api/v2/channels/synthetic`]: json(body) });
+    expect(result.channels[0].findings).toEqual([expect.objectContaining({ endpoint: 'channelV2', path: '(root)', expected: 'object' })]);
+    expect(result.summary.failed).toBe(true);
+  });
+
+  it('fails a null entry in a list instead of skipping its fields', async () => {
+    const withNullSet = [emotes[0], null];
+    const withNullEmote = [{ ...emotes[0], emotes: [null] }];
+    const v2 = channelV2({ livestream: null, subscriber_badges: [null] });
+    for (const [body, path] of [[withNullSet, 'sets[1]'], [withNullEmote, 'sets[0].emotes[0]']]) {
+      const { result } = await run({ ...baseRoutes(v2, null), [`${ORIGIN}/emotes/synthetic`]: json(body) });
+      const paths = result.channels[0].findings.map((f) => f.path);
+      expect(paths).toContain(path);
+      expect(paths).toContain('subscriber_badges[0]');
+    }
+    const { result } = await run({ ...baseRoutes(channelV2({ livestream: null }), null), [`${ORIGIN}/emotes/synthetic`]: json(null) });
+    expect(result.channels[0].findings).toEqual([expect.objectContaining({ path: 'sets', actual: 'null' })]);
+  });
+
+  it('asks v1 for the canonical slug from v2, as the app does', async () => {
+    const { fetch, calls } = fakeFetch({
+      ...baseRoutes(channelV2({ slug: 'canonical-slug', livestream: null }), null),
+      [`${ORIGIN}/api/v1/channels/canonical-slug`]: json(channelV1(null)),
+    });
+    const result = await runContractCheck({ channels: ['synthetic'], origin: ORIGIN, fetch, delayMs: 0 });
+    expect(calls.map((c) => c.url)).toContain(`${ORIGIN}/api/v1/channels/canonical-slug`);
+    expect(calls.map((c) => c.url)).not.toContain(`${ORIGIN}/api/v1/channels/synthetic`);
+    expect(result.channels[0].endpoints.find((e) => e.id === 'channelV1').status).toBe(200);
+  });
+
+  it('counts a channel as live only when is_live is true, so --require-live fails on an ended stream', async () => {
+    const ended = channelV2({ livestream: { ...channelV2().livestream, is_live: false, thumbnail: { url: GOOD_IMAGE } } });
+    const { result } = await run(baseRoutes(ended, null), { requireLive: true });
+    expect(result.summary).toMatchObject({ live: 0, failed: true });
+    expect(result.channels[0].live).toBe(false);
+  });
+
+  it('waits delayMs before every request, including the GET after a refused HEAD', async () => {
+    const events = [];
+    const { fetch: inner } = fakeFetch({
+      ...baseRoutes(channelV2({ livestream: null }), null),
+      [GOOD_IMAGE]: (init) => (init.method === 'HEAD' ? image(405, 'text/plain') : image()),
+    });
+    const fetch = async (url, init) => {
+      events.push(`${init.method} ${new URL(url).pathname}`);
+      return inner(url, init);
+    };
+    const sleep = async (ms) => {
+      events.push(`sleep ${ms}`);
+    };
+    await runContractCheck({ channels: ['synthetic'], origin: ORIGIN, fetch, delayMs: 50, sleep });
+
+    const requests = events.filter((e) => !e.startsWith('sleep')).length;
+    expect(events.filter((e) => e === 'sleep 50')).toHaveLength(requests - 1);
+    expect(events[0]).not.toMatch(/^sleep/);
+    const head = events.indexOf('HEAD /ok.webp');
+    expect(events.slice(head, head + 3)).toEqual(['HEAD /ok.webp', 'sleep 50', 'GET /ok.webp']);
+    for (let i = 1; i < events.length; i++) expect(events[i].startsWith('sleep') || events[i - 1].startsWith('sleep')).toBe(true);
+  });
+});
+
 describe('what a request carries', () => {
   it('sends only Accept and User-Agent, with credentials omitted', async () => {
     const { calls } = await run(baseRoutes(channelV2(), null));

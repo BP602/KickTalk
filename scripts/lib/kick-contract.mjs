@@ -50,6 +50,7 @@ export const SPEC = {
       { path: 'chatroom.subscribers_mode', type: 'boolean', optional: true, readBy: CHAT_PROVIDER },
       { path: 'chatroom.slow_mode', type: 'boolean', optional: true, readBy: CHAT_PROVIDER },
       { path: 'subscriber_badges', type: 'array', readBy: 'src/renderer/src/components/Cosmetics/Badges.jsx' },
+      { path: 'subscriber_badges[]', type: 'object', readBy: 'utils/constants.js kickBadgeMap' },
       { path: 'subscriber_badges[].months', type: 'number', readBy: 'utils/constants.js kickBadgeMap' },
       { path: 'subscriber_badges[].badge_image', type: 'object', readBy: 'utils/constants.js kickBadgeMap' },
       {
@@ -93,12 +94,14 @@ export const SPEC = {
     wrap: 'sets',
     fields: [
       { path: 'sets', type: 'array', readBy: `${KICK_API} processKickEmotes` },
+      { path: 'sets[]', type: 'object', readBy: `${KICK_API} processKickEmotes` },
       { path: 'sets[].id', type: ['number', 'string'], readBy: KICK_EMOTE_SECTIONS },
       // Absent on the channel's own set; processKickEmotes names it `channel_set`.
       { path: 'sets[].name', type: 'string', optional: true, nullable: true, readBy: `${KICK_API} processKickEmotes` },
       { path: 'sets[].user', type: 'object', optional: true, nullable: true, readBy: EMOTE_PICKER },
       { path: 'sets[].user.profile_pic', type: 'string', nullable: true, image: { max: 1 }, readBy: EMOTE_PICKER },
       { path: 'sets[].emotes', type: 'array', readBy: KICK_EMOTE_SECTIONS },
+      { path: 'sets[].emotes[]', type: 'object', readBy: KICK_EMOTE_SECTIONS },
       {
         // The app builds the image URL from the id (Cosmetics/emoteAssets.js kickUrl).
         path: 'sets[].emotes[].id',
@@ -164,10 +167,15 @@ function* locate(payload, segments, prefix = '') {
  * Compare `payload` with `fields`.
  * @returns {{ problems: object[], images: object[] }} `problems` are `{ kind, path, field, expected, actual }`
  * (`kind`: `missing` | `type`); `images` are `{ field, path, url }` for every image the spec says to probe.
+ * A payload that is not an object (`null`, an array) is one `(root)` problem and no field is walked.
  */
 export function validateShape(payload, fields) {
   const problems = [];
   const images = [];
+  if (typeOf(payload) !== 'object') {
+    problems.push({ kind: 'type', path: '(root)', field: null, expected: 'object', actual: typeOf(payload) });
+    return { problems, images };
+  }
   const perField = new Map();
   for (const field of fields) {
     for (const hit of locate(payload, field.path.split('.'))) {
@@ -231,7 +239,8 @@ const displayUrl = (url) => {
     const parsed = new URL(url);
     return `${parsed.origin}${parsed.pathname}`;
   } catch {
-    return String(url);
+    // An unparseable value (a relative signed URL, say) may still carry a signature: never echo it.
+    return '<invalid url>';
   }
 };
 
@@ -239,7 +248,7 @@ const displayUrl = (url) => {
  * Probe one image URL: HEAD, then GET when HEAD does not succeed (some CDNs refuse HEAD). It loads when the
  * final status is 2xx and the content type is `image/*`. Never throws.
  */
-export async function probeImage(url, { fetch, timeoutMs = 10_000 }) {
+export async function probeImage(url, { fetch, timeoutMs = 10_000, pace }) {
   let parsed;
   try {
     parsed = new URL(url);
@@ -250,6 +259,7 @@ export async function probeImage(url, { fetch, timeoutMs = 10_000 }) {
   let last;
   for (const method of ['HEAD', 'GET']) {
     try {
+      await pace?.();
       const response = await fetch(url, requestInit(method, 'image/*', AbortSignal.timeout(timeoutMs)));
       response.body?.cancel?.().catch(() => {});
       const contentType = response.headers.get('content-type') ?? '';
@@ -266,8 +276,9 @@ export async function probeImage(url, { fetch, timeoutMs = 10_000 }) {
   };
 }
 
-async function fetchJson(url, { fetch, timeoutMs }) {
+async function fetchJson(url, { fetch, timeoutMs, pace }) {
   try {
+    await pace?.();
     const response = await fetch(url, requestInit('GET', 'application/json', AbortSignal.timeout(timeoutMs)));
     const contentType = (response.headers.get('content-type') ?? '').split(';')[0];
     if (response.status !== 200) {
@@ -304,17 +315,15 @@ export async function runContractCheck({
   allowMitigated = false,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 } = {}) {
-  const io = { fetch, timeoutMs };
+  // Every HTTP request, including the GET that follows a refused HEAD, waits `delayMs` after the previous one.
   let requests = 0;
   const pace = async () => {
     if (requests++ > 0 && delayMs > 0) await sleep(delayMs);
   };
+  const io = { fetch, timeoutMs, pace };
   const imageCache = new Map();
   const probe = async (url) => {
-    if (!imageCache.has(url)) {
-      await pace();
-      imageCache.set(url, await probeImage(url, io));
-    }
+    if (!imageCache.has(url)) imageCache.set(url, await probeImage(url, io));
     return imageCache.get(url);
   };
 
@@ -326,8 +335,9 @@ export async function runContractCheck({
 
     for (const id of ['channelV2', 'channelV1', 'emotes']) {
       const endpoint = spec[id];
-      const url = `${origin}${endpoint.path(slug)}`;
-      await pace();
+      // The app asks v1 for `channel.slug || channelName`: the canonical slug from v2 when it has one.
+      const canonical = id === 'channelV1' && bodies.channelV2?.slug ? String(bodies.channelV2.slug) : slug;
+      const url = `${origin}${endpoint.path(encodeURIComponent(canonical))}`;
       const response = await fetchJson(url, io);
       const entry = { id, label: endpoint.label, url: displayUrl(url), status: response.status, contentType: response.contentType };
       channel.endpoints.push(entry);
@@ -358,7 +368,8 @@ export async function runContractCheck({
       }
     }
 
-    channel.live = bodies.channelV2?.livestream != null;
+    // Live as the app decides it (setInitialChatroomInfo: `livestream?.is_live`).
+    channel.live = Boolean(bodies.channelV2?.livestream?.is_live);
     const hasThumbnail = (body) => typeof body?.livestream?.thumbnail?.url === 'string';
     if (channel.live && !hasThumbnail(bodies.channelV2) && !hasThumbnail(bodies.channelV1)) {
       channel.warnings.push(`${slug} is live but neither v2 nor v1 carries a thumbnail URL: the streamer card falls back to the banner`);
