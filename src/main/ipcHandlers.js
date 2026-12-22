@@ -4,8 +4,8 @@ import http from "http";
 import https from "https";
 import { randomUUID, randomBytes } from "crypto";
 import { spawn, spawnSync } from "child_process";
-import { join, basename } from "path";
-import { pathToFileURL } from "node:url";
+import { join, basename, resolve } from "path";
+import { fileURLToPath } from "node:url";
 import { forwardReplyOpen } from "./replyOpen";
 import { applyChattersUpdate, chattersOpenPayload, relayChattersTwitchUser, chattersUpdatePayload } from "./services/chattersPayload.js";
 import { twitchUserCardLogs, twitchUserCardOpenPayload } from "./services/twitchUserCardPayload.js";
@@ -25,6 +25,18 @@ import { PROBLEM_SYMPTOMS, createProblemReport } from "./services/problemReport.
 import { sanitizeRendererExport } from "./services/rendererTraceSanitizer.cjs";
 import { CHAT_ERROR_CODES } from "../../utils/constants";
 import { DEFAULT_ZOOM_FACTOR, normalizeZoomFactor, stepZoomFactor } from "./zoom";
+
+// True when `url` is the file: URL of `file`. Paths are compared decoded: Chromium commits a file: URL with characters
+// such as "~" literal (Windows portable builds unpack under the short temp path C:\Users\NAME~1\...), while
+// pathToFileURL percent-encodes them, so comparing URL text would reject the app's own page.
+const isAppFileUrl = (url, file) => {
+  if (url?.protocol !== "file:" || url.host !== "") return false;
+  try {
+    return resolve(fileURLToPath(url)) === resolve(file);
+  } catch {
+    return false;
+  }
+};
 
 // Reusable crypto-grade request ID generator
 const genRequestId = () => {
@@ -87,8 +99,7 @@ export function registerMainIpcHandlers({
       const expected = new URL(page === "index.html" ? base : `${base}/${page}`);
       return rendererUrl.origin === expected.origin && rendererUrl.pathname === expected.pathname;
     }
-    return rendererUrl.protocol === "file:" && rendererUrl.host === "" &&
-      rendererUrl.pathname === pathToFileURL(join(mainDir, "../renderer", page)).pathname;
+    return isAppFileUrl(rendererUrl, join(mainDir, "../renderer", page));
   };
 
   // The frame must be the top frame of the given window and show the page that window was loaded with.
@@ -632,12 +643,14 @@ export function registerMainIpcHandlers({
       throw new Error('Invalid telemetry health sender');
     }
     const actual = new URL(event.senderFrame.url);
-    const expected = isDev && process.env.ELECTRON_RENDERER_URL
-      ? new URL(`${process.env.ELECTRON_RENDERER_URL.replace(/\/$/, '')}/settings.html`)
-      : pathToFileURL(join(mainDir, '../renderer/settings.html'));
-    if (actual.protocol !== expected.protocol || actual.origin !== expected.origin || actual.pathname !== expected.pathname) {
-      throw new Error('Invalid telemetry health sender');
+    let trusted;
+    if (isDev && process.env.ELECTRON_RENDERER_URL) {
+      const expected = new URL(`${process.env.ELECTRON_RENDERER_URL.replace(/\/$/, '')}/settings.html`);
+      trusted = actual.protocol === expected.protocol && actual.origin === expected.origin && actual.pathname === expected.pathname;
+    } else {
+      trusted = isAppFileUrl(actual, join(mainDir, '../renderer/settings.html'));
     }
+    if (!trusted) throw new Error('Invalid telemetry health sender');
   };
 
   telemetryHealth.subscribe(snapshot => {
@@ -1755,10 +1768,11 @@ export function registerMainIpcHandlers({
     if (!dialog || dialog.isDestroyed() || event.sender !== dialog.webContents ||
         !event.senderFrame || event.senderFrame !== dialog.webContents.mainFrame) return false;
     const actual = URL.parse(event.senderFrame.url);
-    const expected = isDev && process.env.ELECTRON_RENDERER_URL
-      ? new URL(`${process.env.ELECTRON_RENDERER_URL.replace(/\/$/, '')}/${page}`)
-      : pathToFileURL(join(mainDir, '../renderer', page));
-    return actual?.protocol === expected.protocol && actual.host === expected.host && actual.pathname === expected.pathname;
+    if (isDev && process.env.ELECTRON_RENDERER_URL) {
+      const expected = new URL(`${process.env.ELECTRON_RENDERER_URL.replace(/\/$/, '')}/${page}`);
+      return actual?.protocol === expected.protocol && actual.host === expected.host && actual.pathname === expected.pathname;
+    }
+    return isAppFileUrl(actual, join(mainDir, '../renderer', page));
   };
 
   ipcMain.handle("telemetry:asset-load-failed", (event, payload) => {
