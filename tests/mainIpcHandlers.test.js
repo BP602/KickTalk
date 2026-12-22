@@ -211,7 +211,7 @@ const createHarness = (options = {}) => {
     appSessionId: 'synthetic-process-session',
     isDev: false,
     iconPath: '/synthetic/icon.png',
-    mainDir,
+    mainDir: options.mainDir ?? mainDir,
   });
 
   return {
@@ -442,6 +442,30 @@ describe('main IPC handlers', () => {
       expect(() => h.invokeFrom('kick:realtime:set-rooms', foreignEvent(), rooms))
         .toThrow('IPC is restricted to the main renderer');
       expect(h.kickRealtime.setRooms).toHaveBeenCalledTimes(1);
+    });
+
+    it('trusts the app page when its install path has characters pathToFileURL escapes', () => {
+      // Windows portable builds unpack under C:\Users\RUNNER~1\...; Chromium commits "~" literally while
+      // pathToFileURL writes %7E, so comparing URL text rejected the app's own window and realtime never started.
+      const root = join(fs.mkdtempSync(join(os.tmpdir(), 'kt-')), 'RUNNER~1 app');
+      fs.mkdirSync(join(root, 'resources/sounds'), { recursive: true });
+      try {
+        const h = createHarness({ mainDir: join(root, 'out/main') });
+        h.api.createWindow();
+        const [main] = h.instances;
+        const pageUrl = (page) => `${pathToFileURL(root).href.replace(/%7E/gi, '~')}/out/renderer/${page}`;
+        main.webContents.mainFrame.url = pageUrl('index.html');
+        expect(main.webContents.mainFrame.url).toContain('RUNNER~1%20app');
+        const rooms = [{ chatroomId: '9001' }];
+
+        h.invokeFrom('kick:realtime:set-rooms', mainRendererEvent(main), rooms);
+        expect(h.kickRealtime.setRooms).toHaveBeenCalledWith(rooms);
+
+        main.webContents.mainFrame.url = pageUrl('other.html');
+        expect(() => h.invokeFrom('kick:realtime:set-rooms', mainRendererEvent(main), rooms)).toThrow();
+      } finally {
+        fs.rmSync(join(root, '..'), { recursive: true, force: true });
+      }
     });
   });
 
