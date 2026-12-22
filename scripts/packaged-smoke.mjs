@@ -56,6 +56,7 @@ const ENV_DROPPED = /^(ELECTRON_RUN_AS_NODE$|ELECTRON_ENABLE_|NODE_OPTIONS$|OTEL
 const MESSAGE_SURFACES = '.chatBody, .chatOverlays, .pinnedMessage, .chatMessageItem';
 // Live rows only: the app marks initial and recovered history `.old` (Message.jsx).
 const CHAT_ROWS = '.chatBody .chatMessageItem';
+const TAB_DWELL_MS = 3000;
 
 // Expected check IDs per label; `report --expect` fails when one is missing. Keep in step with the items written here,
 // in windows.ps1 and in macos.sh.
@@ -313,6 +314,13 @@ async function awaitExit(session, timeoutMs = 20000) {
 const appVersionOf = page => page.evaluate(async () => (await window.app.getAppInfo())?.appVersion ?? null).catch(() => null);
 const tabNames = async page => (await page.locator('.chatroomStreamer .tabName').allInnerTexts()).map(name => name.trim());
 
+// Each room tab's realtime status (the tab's screen-reader text, e.g. "Kick chat: Connection failed. <reason>"). Room names and
+// fixed status strings only; message text never leaves the page.
+const readConnections = page => page.evaluate(() => [...document.querySelectorAll('.chatroomStreamer')].map(tab => ({
+  name: (tab.querySelector('.tabName')?.textContent ?? '').trim(),
+  status: (tab.querySelector('.kickConnectionText')?.textContent ?? '').trim().slice(0, 120),
+}))).catch(() => []);
+
 // Ids and counts only; message text never leaves the page.
 const readRows = (page, selector) => page.evaluate(selectorText => {
   const rows = [...document.querySelectorAll(selectorText)].filter(row => row.querySelector('.chatMessageUsername'));
@@ -559,26 +567,36 @@ async function run(args) {
     let found = null;
     const liveIds = new Set();
     let historyRows = 0;
+    let connectedMs = null;
+    let connections = [];
     if (added.length) {
+      // Only the open tab renders rows, and the last room added is the open one (usually offline). Visit the tabs in
+      // order starting with the first, dwelling TAB_DWELL_MS on each, so a live room is on screen within seconds instead
+      // of after a slow sweep that would be mistaken for a realtime delay.
       const started = Date.now();
       const tabs = page.locator('.chatroomStreamer');
-      let lastSwitch = Date.now();
-      let tab = 0;
+      let lastSwitch = 0;
+      let tab = -1;
       while (Date.now() - started < chatTimeoutMs) {
-        const rows = await readRows(page, CHAT_ROWS).catch(() => ({ live: [], history: 0 }));
-        for (const id of rows.live) liveIds.add(id);
-        historyRows = Math.max(historyRows, rows.history);
-        if (liveIds.size >= MIN_ROWS) { found = { rows: liveIds.size, tab, ms: Date.now() - started }; break; }
         const count = await tabs.count();
-        if (count > 1 && Date.now() - lastSwitch > 12000) {
+        if (count > 0 && Date.now() - lastSwitch >= TAB_DWELL_MS) {
           tab = (tab + 1) % count;
           await tabs.nth(tab).click().catch(() => {});
           lastSwitch = Date.now();
         }
-        await sleep(1000);
+        connections = await readConnections(page);
+        if (connectedMs === null && connections.some(room => /: Connected\b/.test(room.status))) connectedMs = Date.now() - started;
+        const rows = await readRows(page, CHAT_ROWS).catch(() => ({ live: [], history: 0 }));
+        for (const id of rows.live) liveIds.add(id);
+        historyRows = Math.max(historyRows, rows.history);
+        if (liveIds.size >= MIN_ROWS) { found = { rows: liveIds.size, tab, ms: Date.now() - started }; break; }
+        await sleep(500);
       }
       await shot(page, '04-chat-rows');
     }
+    const realtime = connections.length
+      ? `Realtime: ${connectedMs === null ? 'no room reported Connected' : `first room Connected after ${(connectedMs / 1000).toFixed(1)} s`}; ${connections.map(room => `${room.name || '?'} [${room.status.replace(/^Kick chat: /, '') || 'no status'}]`).join(', ')}. `
+      : '';
     const live = await page.evaluate(() => {
       try {
         return JSON.parse(localStorage.getItem('chatrooms') || '[]').map(room => `${room.username}:${room.isStreamerLive ? 'live' : 'offline/unknown'}`);
@@ -586,8 +604,9 @@ async function run(args) {
     }).catch(() => []);
     item('public-chat', chatTitle, found ? 'pass' : 'fail',
       `${summary}. ${found
-        ? `${found.rows} distinct live message rows rendered ${Math.round(found.ms / 1000)} s after the last add (tab ${found.tab + 1} of ${added.length})`
+        ? `${found.rows} distinct live message rows rendered ${(found.ms / 1000).toFixed(1)} s after the last add (tab ${found.tab + 1} of ${added.length})`
         : added.length ? `${liveIds.size} live rows (${MIN_ROWS} needed) within ${chatTimeoutMs / 1000} s; up to ${historyRows} history rows were shown and do not count` : 'no channel could be added'}. `
+      + realtime
       + `Live flags: ${live.join(', ') || 'unknown'}. Message text is never recorded.`,
       { soft: !strictChat });
   } catch (error) {
