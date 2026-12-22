@@ -10,11 +10,11 @@ on:
   workflow_dispatch:
     inputs:
       channels:
-        description: 'Comma-separated public Kick channels for the chat check (default: a list of large channels)'
+        description: 'Comma-separated public Kick channels for the chat check, at most 5 (default: a list of large channels)'
         required: false
         default: ''
       chat_timeout:
-        description: 'Seconds to wait for inbound chat rows'
+        description: 'Seconds to wait for live chat rows, 10 to 180'
         required: false
         default: '120'
       strict_chat:
@@ -43,7 +43,8 @@ jobs:
   windows:
     name: Windows (NSIS + portable)
     runs-on: windows-latest
-    timeout-minutes: 45
+    # Build, then two smokes of at most 18 minutes each (the driver stops itself), then the report.
+    timeout-minutes: 75
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -55,6 +56,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
+
+      - name: Validate dispatch inputs
+        shell: bash
+        run: node scripts/packaged-smoke.mjs validate --root "$SMOKE_ROOT" --label windows-build
 
       - name: Install dependencies
         run: npm ci
@@ -77,12 +82,21 @@ jobs:
 
       - name: Install, launch and smoke test
         shell: pwsh
+        timeout-minutes: 50
         run: ./scripts/packaged-smoke/windows.ps1
 
+      # The report needs Node and the checkout. When the job died before them, say so in the summary and fail.
       - name: Summarize results
         if: always()
         shell: bash
-        run: node scripts/packaged-smoke.mjs report --root "$SMOKE_ROOT" --expect windows-build,windows-nsis,windows-portable --enforce
+        run: |
+          if command -v node >/dev/null 2>&1 && [ -f scripts/packaged-smoke.mjs ]; then
+            node scripts/packaged-smoke.mjs report --root "$SMOKE_ROOT" --expect windows-build,windows-nsis,windows-portable --enforce
+          else
+            echo '::error::The job failed before checkout or Node.js setup finished, so nothing was smoke tested.'
+            printf '%s\n' '# Packaged build smoke' '' '❌ **FAILED**: the Windows job stopped before checkout or Node.js setup finished, so no check ran.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Upload screenshots, logs and report
         if: always()
@@ -114,6 +128,10 @@ jobs:
           node-version: 24
           cache: npm
 
+      - name: Validate dispatch inputs
+        shell: bash
+        run: node scripts/packaged-smoke.mjs validate --root "$SMOKE_ROOT" --label macos-build
+
       - name: Install dependencies
         run: npm ci
 
@@ -140,12 +158,21 @@ jobs:
 
       - name: Mount DMG, copy to a temporary Applications folder, launch and smoke test
         shell: bash
+        timeout-minutes: 30
         run: ./scripts/packaged-smoke/macos.sh
 
+      # The report needs Node and the checkout. When the job died before them, say so in the summary and fail.
       - name: Summarize results
         if: always()
         shell: bash
-        run: node scripts/packaged-smoke.mjs report --root "$SMOKE_ROOT" --expect macos-build,macos-dmg --enforce
+        run: |
+          if command -v node >/dev/null 2>&1 && [ -f scripts/packaged-smoke.mjs ]; then
+            node scripts/packaged-smoke.mjs report --root "$SMOKE_ROOT" --expect macos-build,macos-dmg --enforce
+          else
+            echo '::error::The job failed before checkout or Node.js setup finished, so nothing was smoke tested.'
+            printf '%s\n' '# Packaged build smoke' '' "❌ **FAILED**: the macOS (${{ matrix.runner }}) job stopped before checkout or Node.js setup finished, so no check ran." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Upload screenshots, logs and report
         if: always()
