@@ -10,12 +10,17 @@ const isAutoUpdateEnabled = () => store.get("general.autoUpdate", true) !== fals
 let activeDownloadPromise = null;
 let downloadCancellationToken = null;
 
+// Set only by scripts/packaged-smoke.mjs (never by a release build or a user setting): the packaged-build smoke still
+// checks the release feed, but must not let a newer release download or install over the build under test.
+const isCheckOnly = () => process.env.KT_SMOKE_UPDATE_CHECK_ONLY === "1";
+
 // Applies the Auto Update setting to electron-updater. Turning it off stops future downloads,
 // cancels a download in flight and keeps a downloaded update from installing on quit.
 export const applyAutoUpdateSetting = (updater, enabled, cancellationToken) => {
-  updater.autoDownload = enabled;
-  updater.autoInstallOnAppQuit = enabled;
-  if (!enabled) cancellationToken?.cancel();
+  const download = enabled && !isCheckOnly();
+  updater.autoDownload = download;
+  updater.autoInstallOnAppQuit = download;
+  if (!download) cancellationToken?.cancel();
 };
 
 const runUpdateCheck = async () => {
