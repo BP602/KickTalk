@@ -274,6 +274,253 @@ describe('NVIDIA GPU source parsing', () => {
   });
 });
 
+describe('NVIDIA GPU source failure backoff', () => {
+  const missing = Object.assign(new Error('spawn nvidia-smi ENOENT'), { code: 'ENOENT' });
+  const timeout = Object.assign(new Error('timed out'), { killed: true, signal: 'SIGTERM' });
+  const respondHealthy = (args, callback) => {
+    if (args[0].startsWith('--query-gpu=utilization')) callback(null, '28, 3011, 10240\n');
+    else if (args[0].startsWith('--query-compute-apps')) callback(null, '123, 46\n');
+    else callback(null, '# header\n    0    123     C      2      1      -      -      -      -   app\n');
+  };
+
+  it('retries an isolated complete failure immediately and caps persistent backoff at 120s', async () => {
+    let time = 0;
+    const exec = vi.fn((_file, _args, _options, callback) => {
+      callback(missing, '');
+      return { kill: vi.fn() };
+    });
+    const source = createNvidiaSmiSource({ exec, platform: 'linux', now: () => time });
+
+    expect(await source.sample()).toEqual({ available: false, source: 'nvidia_smi', reason: 'not_installed' });
+    expect(exec).toHaveBeenCalledTimes(3);
+
+    time = 10000;
+    expect(await source.sample()).toEqual({ available: false, source: 'nvidia_smi', reason: 'not_installed' });
+    expect(exec).toHaveBeenCalledTimes(6);
+
+    time = 20000;
+    expect(await source.sample()).toEqual({ available: false, source: 'nvidia_smi', reason: 'not_installed' });
+    expect(exec).toHaveBeenCalledTimes(6);
+    time = 39999;
+    await source.sample();
+    expect(exec).toHaveBeenCalledTimes(6);
+
+    // Second failure backs off 30s; third 60s; later failures are capped at 120s.
+    time = 40000;
+    await source.sample();
+    expect(exec).toHaveBeenCalledTimes(9);
+    time = 99999;
+    await source.sample();
+    expect(exec).toHaveBeenCalledTimes(9);
+    time = 100000;
+    await source.sample();
+    expect(exec).toHaveBeenCalledTimes(12);
+    time = 219999;
+    await source.sample();
+    expect(exec).toHaveBeenCalledTimes(12);
+    time = 220000;
+    await source.sample();
+    expect(exec).toHaveBeenCalledTimes(15);
+    time = 339999;
+    await source.sample();
+    expect(exec).toHaveBeenCalledTimes(15);
+    time = 340000;
+    await source.sample();
+    expect(exec).toHaveBeenCalledTimes(18);
+  });
+
+  it('backs off a failing driver with its reason and resets after a successful read', async () => {
+    let time = 0;
+    let healthy = false;
+    const exec = vi.fn((_file, args, _options, callback) => {
+      if (healthy) respondHealthy(args, callback);
+      else callback(new Error('NVIDIA-SMI failed'), '');
+      return { kill: vi.fn() };
+    });
+    const source = createNvidiaSmiSource({ exec, platform: 'linux', now: () => time });
+
+    expect(await source.sample()).toEqual({ available: false, source: 'nvidia_smi', reason: 'failed' });
+    time = 10000;
+    expect(await source.sample()).toEqual({ available: false, source: 'nvidia_smi', reason: 'failed' });
+    expect(exec).toHaveBeenCalledTimes(6);
+    time = 20000;
+    expect(await source.sample()).toEqual({ available: false, source: 'nvidia_smi', reason: 'failed' });
+    expect(exec).toHaveBeenCalledTimes(6);
+
+    healthy = true;
+    time = 40000;
+    const recovered = await source.sample();
+    expect(recovered).toMatchObject({ available: true, source: 'nvidia_smi', device: { utilizationPercent: 28 } });
+    expect(exec).toHaveBeenCalledTimes(9);
+
+    healthy = false;
+    time = 40010;
+    expect(await source.sample()).toEqual({ available: false, source: 'nvidia_smi', reason: 'failed' });
+    time = 40020;
+    await source.sample();
+    expect(exec).toHaveBeenCalledTimes(15);
+    time = 40030;
+    await source.sample();
+    expect(exec).toHaveBeenCalledTimes(15);
+  });
+
+  it('keeps partial reads available and resets the complete-failure streak', async () => {
+    let time = 0;
+    let mode = 'missing';
+    const exec = vi.fn((_file, args, _options, callback) => {
+      if (mode === 'missing') callback(missing, '');
+      else if (args[0].startsWith('--query-gpu=utilization')) callback(null, '28, 3011, 10240\n');
+      else callback(timeout, '');
+      return { kill: vi.fn() };
+    });
+    const source = createNvidiaSmiSource({ exec, platform: 'linux', now: () => time });
+
+    expect(await source.sample()).toEqual({ available: false, source: 'nvidia_smi', reason: 'not_installed' });
+    mode = 'partial';
+    time = 1000;
+    const partial = await source.sample();
+    expect(partial).toMatchObject({ available: true, processes: null, processReason: 'timeout' });
+    expect(exec).toHaveBeenCalledTimes(6);
+    time = 2000;
+    expect(await source.sample()).toMatchObject({ available: true, processReason: 'timeout' });
+    expect(exec).toHaveBeenCalledTimes(9);
+
+    // The partial success cleared the streak, so this failure is retried immediately again.
+    mode = 'missing';
+    time = 3000;
+    await source.sample();
+    time = 4000;
+    await source.sample();
+    expect(exec).toHaveBeenCalledTimes(15);
+    time = 5000;
+    await source.sample();
+    expect(exec).toHaveBeenCalledTimes(15);
+  });
+
+  it('does not back off when the device query fails but process queries succeed', async () => {
+    let time = 0;
+    const exec = vi.fn((_file, args, _options, callback) => {
+      if (args[0].startsWith('--query-gpu=utilization')) callback(missing, '');
+      else respondHealthy(args, callback);
+      return { kill: vi.fn() };
+    });
+    const source = createNvidiaSmiSource({ exec, platform: 'linux', now: () => time });
+
+    for (let tick = 1; tick <= 4; tick += 1) {
+      time = (tick - 1) * 10000;
+      expect(await source.sample()).toEqual({ available: false, source: 'nvidia_smi', reason: 'not_installed' });
+      expect(exec).toHaveBeenCalledTimes(tick * 3);
+    }
+  });
+
+  it('measures the retry deadline from sample start so query latency cannot slip a tick', async () => {
+    let time = 0;
+    const exec = vi.fn((_file, _args, _options, callback) => {
+      time += 20;
+      callback(missing, '');
+      return { kill: vi.fn() };
+    });
+    const source = createNvidiaSmiSource({ exec, platform: 'linux', now: () => time });
+
+    await source.sample(); // starts at 0, completes at 60ms
+    expect(exec).toHaveBeenCalledTimes(3);
+    time = 10000;
+    await source.sample(); // starts at 10000, completes at 10060ms; retry at 40000
+    expect(exec).toHaveBeenCalledTimes(6);
+    time = 40000;
+    await source.sample(); // exact deadline still runs despite 60ms completion time
+    expect(exec).toHaveBeenCalledTimes(9);
+    time = 100000;
+    await source.sample();
+    expect(exec).toHaveBeenCalledTimes(12);
+  });
+
+  it('ignores a stale completion after cancel when the device query already finished', async () => {
+    let time = 0;
+    let manual = true;
+    const queries = [];
+    const exec = vi.fn((_file, args, _options, callback) => {
+      if (manual) {
+        queries.push({ args, callback });
+        return { kill: vi.fn() };
+      }
+      callback(missing, '');
+      return { kill: vi.fn() };
+    });
+    const source = createNvidiaSmiSource({ exec, platform: 'linux', now: () => time });
+
+    const stale = source.sample();
+    const deviceQuery = queries.find((query) => query.args[0].startsWith('--query-gpu=utilization'));
+    const processQueries = queries.filter((query) => query !== deviceQuery);
+    deviceQuery.callback(missing, '');
+    source.cancel();
+    for (const { callback } of processQueries) callback(null, 'late output');
+    await expect(stale).resolves.toEqual({ available: false, source: 'nvidia_smi', reason: 'cancelled' });
+
+    manual = false;
+    time = 10000;
+    await source.sample();
+    expect(exec).toHaveBeenCalledTimes(6);
+    time = 20000;
+    await source.sample();
+    expect(exec).toHaveBeenCalledTimes(9);
+    time = 30000;
+    await source.sample();
+    expect(exec).toHaveBeenCalledTimes(9);
+  });
+
+  it('reports a stale partial success after cancel as cancelled', async () => {
+    const queries = [];
+    const exec = vi.fn((_file, args, _options, callback) => {
+      queries.push({ args, callback });
+      return { kill: vi.fn() };
+    });
+    const source = createNvidiaSmiSource({ exec, platform: 'linux', now: () => 0 });
+
+    const stale = source.sample();
+    const deviceQuery = queries.find((query) => query.args[0].startsWith('--query-gpu=utilization'));
+    const processQueries = queries.filter((query) => query !== deviceQuery);
+    deviceQuery.callback(null, '28, 3011, 10240\n');
+    source.cancel();
+    for (const { callback } of processQueries) callback(null, 'late output');
+    await expect(stale).resolves.toEqual({ available: false, source: 'nvidia_smi', reason: 'cancelled' });
+  });
+
+  it('opt-out cancels backoff and re-enable samples immediately on the first tick', async () => {
+    vi.useFakeTimers();
+    let enabled = true;
+    const exec = vi.fn((_file, _args, _options, callback) => {
+      callback(missing, '');
+      return { kill: vi.fn() };
+    });
+    const gpuSource = createNvidiaSmiSource({ exec, platform: 'linux' });
+    const sink = makeSink();
+    const sampler = createPerformanceSampler({
+      getAppMetrics: () => [], gpuSource, sink, isEnabled: () => enabled, intervalMs: 1000,
+    });
+
+    sampler.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(exec).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(exec).toHaveBeenCalledTimes(6);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(exec).toHaveBeenCalledTimes(6);
+    expect(sink.setGpuSnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ available: false, reason: 'not_installed' }),
+    );
+
+    enabled = false;
+    sampler.sync();
+    expect(sink.onStop).toHaveBeenCalledTimes(1);
+    enabled = true;
+    sampler.sync();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(exec).toHaveBeenCalledTimes(9);
+    sampler.stop();
+  });
+});
+
 describe('renderer snapshot sanitizer', () => {
   it('drops non-finite or negative values to unknown and caps sample lists', () => {
     const sample = sanitizeRendererSnapshot({

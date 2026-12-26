@@ -6,6 +6,10 @@ const { execFile: execFileCallback } = require('child_process');
 const SOURCE = 'nvidia_smi';
 const DEFAULT_TIMEOUT_MS = 3000;
 const MAX_BUFFER_BYTES = 256 * 1024;
+// Persistent complete failures (missing binary or a failing driver) back off between scheduled samples.
+// An isolated failure is retried immediately; the maximum delay bounds recovery to two minutes.
+const BACKOFF_BASE_MS = 30 * 1000;
+const MAX_BACKOFF_DELAY_MS = 120 * 1000;
 
 const COMMANDS = {
   device: ['--query-gpu=utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'],
@@ -59,13 +63,37 @@ const classifyExecError = (error) => {
 
 const unavailable = (reason) => ({ available: false, source: SOURCE, reason });
 
+const isCompleteFailure = (reason) => reason === 'not_installed' || reason === 'failed';
+
 const createNvidiaSmiSource = ({
   exec = execFileCallback,
   platform = process.platform,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  now = () => Date.now(),
 } = {}) => {
   // Queries in flight. cancel() kills their children and settles them, so a stopped sampler leaves no nvidia-smi behind.
   const pending = new Set();
+  // Backoff uses the sampler's existing cadence: a gated sample returns the last complete-failure reason without spawning.
+  let epoch = 0;
+  let completeFailures = 0;
+  let retryAt = 0;
+  let backoffReason = null;
+  const clearBackoff = () => {
+    completeFailures = 0;
+    retryAt = 0;
+    backoffReason = null;
+  };
+  const recordCompleteFailure = (reason, startedAt) => {
+    completeFailures += 1;
+    if (completeFailures === 1) {
+      retryAt = startedAt;
+      backoffReason = null;
+      return;
+    }
+    const delay = Math.min(BACKOFF_BASE_MS * 2 ** (completeFailures - 2), MAX_BACKOFF_DELAY_MS);
+    retryAt = startedAt + delay;
+    backoffReason = reason;
+  };
 
   const runSmi = (args) => new Promise((resolve) => {
     const query = { child: null, settle: null };
@@ -87,6 +115,9 @@ const createNvidiaSmiSource = ({
   return {
     source: SOURCE,
     cancel() {
+      // Stopping the sampler resets backoff so re-enabling telemetry samples on its first tick.
+      epoch += 1;
+      clearBackoff();
       for (const query of [...pending]) {
         query.child?.kill?.();
         query.settle({ ok: false, reason: 'cancelled' });
@@ -95,18 +126,33 @@ const createNvidiaSmiSource = ({
     async sample() {
       // macOS has no NVIDIA driver path; other platforms rely on nvidia-smi being on PATH.
       if (platform === 'darwin') return unavailable('unsupported_platform');
+      if (backoffReason && now() < retryAt) return unavailable(backoffReason);
+      const startedAt = now();
+      const sampleEpoch = epoch;
 
       const [device, apps, engines] = await Promise.all([
         runSmi(COMMANDS.device),
         runSmi(COMMANDS.apps),
         runSmi(COMMANDS.engines),
       ]);
-      if (!device.ok) return unavailable(device.reason);
+      // A cancelled sample can still resolve with a query that finished before cancel; it must not touch new state.
+      if (sampleEpoch !== epoch) return unavailable('cancelled');
+      if (!device.ok) {
+        // Back off only when the whole read fails: a failed device query with working process queries means the
+        // driver is responsive, so the next sample retries immediately.
+        if (!apps.ok && !engines.ok && isCompleteFailure(device.reason)) {
+          recordCompleteFailure(device.reason, startedAt);
+        } else {
+          clearBackoff();
+        }
+        return unavailable(device.reason);
+      }
 
       let parsedDevice;
       try {
         parsedDevice = parseDevice(device.stdout);
       } catch {
+        clearBackoff();
         return unavailable('parse_error');
       }
 
@@ -119,6 +165,7 @@ const createNvidiaSmiSource = ({
         processReason = !apps.ok ? apps.reason : engines.reason;
       }
 
+      clearBackoff();
       return { available: true, source: SOURCE, device: parsedDevice, processes, processReason };
     },
   };
