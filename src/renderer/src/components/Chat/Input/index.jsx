@@ -364,7 +364,6 @@ const KeyHandler = ({
   const userChatroomInfo = useChatStore(
     useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)?.userChatroomInfo),
   );
-  const chatters = useChatStore(useShallow((state) => state.chatters[chatroomId]));
   const kickEmotes = useAccessibleKickEmotes(chatroomId);
   const chatroomInfo = useChatStore(useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)?.chatroomInfo));
   const initialChatroomInfo = useChatStore(useShallow((state) => state.chatrooms.find((room) => room.id === chatroomId)?.initialChatroomInfo));
@@ -467,10 +466,11 @@ const KeyHandler = ({
     (text) => {
       if (!text) return [];
       const transformedText = text.toLowerCase();
+      const chatters = useChatStore.getState().chatters[chatroomId];
 
       return chatters?.filter((chatter) => chatter.username.toLowerCase().includes(transformedText))?.slice(0, 10) || [];
     },
-    [chatters],
+    [chatroomId],
   );
 
   const insertEmote = useCallback(
@@ -943,7 +943,6 @@ const KeyHandler = ({
     searchChatters,
     emoteSuggestions,
     chatterSuggestions,
-    chatters,
     selectedEmoteIndex,
     selectedChatterIndex,
     insertEmote,
@@ -999,47 +998,95 @@ const KeyHandler = ({
   );
 };
 
-const processEmoteInput = ({ node, kickEmotes }) => {
-  const matches = [];
-  let lastIndex = 0;
-  const text = node.getTextContent();
+// First occurrence wins, matching the old per-set scan: a locked emote also shadows a later duplicate.
+const kickEmoteIndexes = new WeakMap();
 
-  for (const match of text.matchAll(kickEmoteInputRegex)) {
-    const emoteName = match.groups?.emoteCase1 || match.groups?.emoteCase2;
-    if (!emoteName) continue;
+const getKickEmoteIndex = (kickEmotes) => {
+  if (!kickEmotes || typeof kickEmotes !== "object") return null;
 
-    const emote = kickEmotes
-      ?.find((set) => set?.emotes?.find((e) => e.name === emoteName))
-      ?.emotes?.find((e) => e.name === emoteName);
+  let index = kickEmoteIndexes.get(kickEmotes);
+  if (index) return index;
 
-    if (emote && emote.__allowUse !== false) {
-      matches.push({
-        match,
-        emoteId: emote.id,
-        emoteName,
-        emotePlatform: emote.platform,
-      });
+  index = new Map();
+  for (const set of kickEmotes) {
+    if (!Array.isArray(set?.emotes)) continue;
+    for (const emote of set.emotes) {
+      if (!emote || index.has(emote.name)) continue;
+      index.set(emote.name, emote);
     }
   }
+  kickEmoteIndexes.set(kickEmotes, index);
+  return index;
+};
 
-  // Sort matches by their position in text
-  matches.sort((a, b) => a.match.index - b.match.index);
+// The old transform split off one emote per pass, which restarted the regex at each new suffix start.
+// Scanning each remaining suffix in sequence reproduces that exact matching; all results are then
+// split and replaced in one pass so a long paste no longer hits Lexical's transform pass limit.
+const collectEmoteMatches = (text, emoteIndex) => {
+  const matches = [];
+  let scanFrom = 0;
 
-  for (const { match, emoteId, emoteName, emotePlatform } of matches) {
-    const matchText = match[0].trim();
-    const startIndex = match.index + match[0].indexOf(matchText);
+  while (scanFrom < text.length) {
+    const suffix = text.slice(scanFrom);
+    let found = null;
+
+    for (const match of suffix.matchAll(kickEmoteInputRegex)) {
+      const emoteName = match.groups?.emoteCase1 || match.groups?.emoteCase2;
+      if (!emoteName) continue;
+
+      const emote = emoteIndex.get(emoteName);
+      if (emote && emote.__allowUse !== false) {
+        found = { match, emoteName, emote };
+        break;
+      }
+    }
+
+    if (!found) break;
+
+    const matchText = found.match[0].trim();
+    const startIndex = scanFrom + found.match.index + found.match[0].indexOf(matchText);
     const endIndex = startIndex + matchText.length;
 
-    if (startIndex < lastIndex) continue;
-
-    node.splitText(startIndex, endIndex).forEach((part) => {
-      if (part.getTextContent() === matchText && part.getParent()) {
-        const emoteNode = new EmoteNode(emoteId, emoteName, emotePlatform);
-        part.replace(emoteNode);
-
-        lastIndex = endIndex;
-      }
+    matches.push({
+      matchText,
+      startIndex,
+      endIndex,
+      emoteId: found.emote.id,
+      emoteName: found.emoteName,
+      emotePlatform: found.emote.platform,
     });
+    scanFrom = endIndex;
+  }
+
+  return matches;
+};
+
+const processEmoteInput = ({ node, kickEmotes }) => {
+  const emoteIndex = getKickEmoteIndex(kickEmotes);
+  if (!emoteIndex?.size) return;
+
+  const text = node.getTextContent();
+  const matches = collectEmoteMatches(text, emoteIndex);
+  if (!matches.length) return;
+
+  const splitOffsets = [];
+  for (const { startIndex, endIndex } of matches) {
+    splitOffsets.push(startIndex, endIndex);
+  }
+
+  const parts = node.splitText(...splitOffsets);
+  let partIndex = 0;
+  let lastIndex = 0;
+
+  for (const { matchText, startIndex, endIndex, emoteId, emoteName, emotePlatform } of matches) {
+    if (startIndex < lastIndex) continue;
+    if (startIndex > lastIndex) partIndex++;
+
+    const part = parts[partIndex++];
+    if (part && part.getTextContent() === matchText && part.getParent()) {
+      part.replace(new EmoteNode(emoteId, emoteName, emotePlatform));
+      lastIndex = endIndex;
+    }
   }
 };
 
