@@ -24,7 +24,7 @@ class FakeEmitter {
   removeListener(name, fn) { this.listeners.set(name, (this.listeners.get(name) || []).filter((f) => f !== fn)); return this; }
 }
 
-const createHarness = () => {
+const createHarness = (options = {}) => {
   const instances = [];
 
   class FakeBrowserWindow extends FakeEmitter {
@@ -43,11 +43,14 @@ const createHarness = () => {
         executeJavaScript: vi.fn(),
         isDestroyed: () => false,
       });
-      for (const method of ['loadURL', 'loadFile', 'show', 'hide', 'focus', 'restore', 'minimize', 'maximize',
+      for (const method of ['loadURL', 'loadFile', 'focus', 'restore', 'minimize', 'maximize',
         'unmaximize', 'setPosition', 'setThumbarButtons', 'setVisibleOnAllWorkspaces', 'setFullScreenable']) {
         this[method] = vi.fn();
       }
-      this.close = vi.fn(() => this.emit('closed'));
+      this.show = vi.fn(() => { this.visible = true; });
+      this.hide = vi.fn(() => { this.visible = false; });
+      this.close = vi.fn(() => { this.destroyed = true; this.emit('closed'); });
+      this.destroy = vi.fn(() => { this.destroyed = true; this.emit('closed'); });
       this.setAlwaysOnTop = vi.fn((value) => { this.alwaysOnTop = value; });
       this.isDestroyed = () => this.destroyed;
       this.isVisible = () => this.visible;
@@ -81,6 +84,25 @@ const createHarness = () => {
     'incrementOpenWindows', 'decrementOpenWindows', 'recordError', 'recordSendOutcome', 'recordRendererSnapshot',
     'recordConnectionError', 'recordMessageReceived', 'recordReconnection', 'recordAPIRequest', 'recordChatroomSwitch',
   ].map((name) => [name, vi.fn()]));
+  const fakeAuth = options.fakeAuth;
+  let authHandlers;
+  if (fakeAuth) {
+    authHandlers = {};
+    fakeAuth.createAuth = (authOptions) => {
+      authHandlers.onChange = authOptions.onChange;
+      const snapshot = { account: null, pending: false, elevated: false, moderation: false };
+      return {
+        status: () => ({ ...snapshot }),
+        login: async () => { snapshot.pending = true; return { ...snapshot }; },
+        logout: async () => { snapshot.account = null; snapshot.pending = false; authHandlers.onChange({ ...snapshot }); return { ...snapshot }; },
+        cancel: async () => { snapshot.pending = false; return { ...snapshot }; },
+        setElevated: async () => ({ ...snapshot }),
+        setModeration: async () => ({ ...snapshot }),
+        start: async () => ({ ...snapshot }),
+        dispose: () => {},
+      };
+    };
+  }
   const api = registerMainIpcHandlers({
     app,
     BrowserWindow: FakeBrowserWindow,
@@ -112,14 +134,28 @@ const createHarness = () => {
     isDev: false,
     iconPath: '/synthetic/icon.png',
     mainDir,
+    twitchClientId: 'synthetic-client',
+    twitchServices: fakeAuth ? { createAuth: fakeAuth.createAuth } : undefined,
   });
+  if (fakeAuth) fakeAuth.emitStatus = (account) => authHandlers.onChange({ account, pending: false, elevated: false, moderation: false });
+  // The real createWindow loads index.html into the main frame; the fake
+  // only records the call, so follow loadFile to point the frame at it.
+  const realLoadFile = FakeBrowserWindow.prototype.loadFile;
+  FakeBrowserWindow.prototype.loadFile = function (path) {
+    this.webContents.mainFrame.url = pathToFileURL(path).href;
+    return realLoadFile.call(this, path);
+  };
   api.createWindow();
   return {
+    app,
     instances,
+    ipcHandlers,
     ipcListeners,
+    metrics,
     open: (event, data) => ipcHandlers.get('userDialog:open')(event, { data }),
     setMuted: (event, payload) => ipcHandlers.get('userDialog:setTwitchMuted')(event, payload),
     moderate: (event, payload) => ipcHandlers.get('userDialog:twitchModerate')(event, payload),
+    invokeFrom: (channel, event, ...args) => ipcHandlers.get(channel)(event, ...args),
     send: (channel, event, payload) => ipcListeners.get(channel)(event, payload),
   };
 };
@@ -314,7 +350,8 @@ it('closes the card when its opener invalidates it, and tells the opener when th
   expect(main.webContents.send).not.toHaveBeenCalledWith('userDialog:closed', expect.anything());
 
   h.send('userDialog:invalidate', mainEvent(main), { sessionId: SESSION });
-  expect(user.close).toHaveBeenCalledTimes(1);
+  expect(user.hide).toHaveBeenCalledTimes(1);
+  expect(user.close).not.toHaveBeenCalled();
   expect(main.webContents.send.mock.calls.filter(([channel]) => channel === 'userDialog:closed'))
     .toEqual([['userDialog:closed', SESSION]]);
 
@@ -345,7 +382,196 @@ it('ends the previous card when another card or a Kick user takes the window', (
 
   expect(h.open({}, kickOpen)).toBeUndefined();
   expect(main.webContents.send).toHaveBeenCalledWith('userDialog:closed', next);
-  expect(user.webContents.send).toHaveBeenLastCalledWith('userDialog:data', { ...kickOpen, pinned: false });
+  expect(user.webContents.send).toHaveBeenLastCalledWith('userDialog:data', {
+    ...kickOpen, pinned: false, renderToken: expect.any(Number), waitForPaint: expect.any(Boolean),
+  });
+});
+
+const USER_PAGE = pathToFileURL(join(mainDir, '../renderer/user.html')).href;
+
+// Shows the card once its renderer acknowledges the data token, like the real user page.
+const renderCard = (h, user) => {
+  user.webContents.mainFrame.url = USER_PAGE;
+  user.emit('ready-to-show');
+  const [channel, data] = user.webContents.send.mock.calls.filter(([name]) => name === 'userDialog:data').at(-1);
+  expect(channel).toBe('userDialog:data');
+  h.send('userDialog:rendered', mainEvent(user), { renderToken: data.renderToken });
+  return data;
+};
+
+it('reuses one hidden window for the next card and shows it only after the new frame is rendered', () => {
+  const h = createHarness();
+  const [main] = h.instances;
+  h.open(mainEvent(main), card());
+  const user = h.instances[1];
+  renderCard(h, user);
+  expect(user.show).toHaveBeenCalledTimes(1);
+  expect(h.metrics.incrementOpenWindows).toHaveBeenCalledTimes(2); // main window + card
+
+  h.send('userDialog:close', { sender: user.webContents });
+  expect(user.hide).toHaveBeenCalledTimes(1);
+  expect(user.destroy).not.toHaveBeenCalled();
+  expect(h.metrics.decrementOpenWindows).toHaveBeenCalledTimes(1);
+  expect(user.webContents.send).toHaveBeenCalledWith('userDialog:reset');
+  expect(main.webContents.send).toHaveBeenCalledWith('userDialog:closed', SESSION);
+  const resetCount = user.webContents.send.mock.calls.filter(([channel]) => channel === 'userDialog:reset').length;
+
+  const next = '223e4567-e89b-42d3-a456-426614174000';
+  h.open(mainEvent(main), card({ sessionId: next, sender: { ...ALICE, username: 'bob', displayName: 'Bob' } }));
+  expect(h.instances).toHaveLength(2);
+  expect(h.metrics.incrementOpenWindows).toHaveBeenCalledTimes(3);
+  expect(user.show).toHaveBeenCalledTimes(1);
+  const data = user.webContents.send.mock.calls.filter(([channel]) => channel === 'userDialog:data').at(-1)[1];
+  expect(data.sessionId).toBe(next);
+  expect(data.renderToken).toBeGreaterThan(0);
+
+  // A stale acknowledgement from the previous session cannot show the new card.
+  h.send('userDialog:rendered', mainEvent(user), { renderToken: data.renderToken - 1 });
+  expect(user.show).toHaveBeenCalledTimes(1);
+  h.send('userDialog:rendered', mainEvent(main), { renderToken: data.renderToken });
+  expect(user.show).toHaveBeenCalledTimes(1);
+  h.send('userDialog:rendered', mainEvent(user), { renderToken: data.renderToken });
+  expect(user.show).toHaveBeenCalledTimes(2);
+  expect(user.focus).toHaveBeenCalled();
+  expect(user.webContents.send.mock.calls.filter(([channel]) => channel === 'userDialog:reset')).toHaveLength(resetCount);
+});
+
+it('ends pending Twitch bridges on close and serves a new session from the reused window', async () => {
+  const h = createHarness();
+  const [main] = h.instances;
+  h.open(mainEvent(main), card({ canModerate: true }));
+  const user = h.instances[1];
+  renderCard(h, user);
+
+  const mute = h.setMuted(mainEvent(user), { sessionId: SESSION, muted: true });
+  const moderate = h.moderate(mainEvent(user), { sessionId: SESSION, action: 'ban' });
+  h.send('userDialog:close', { sender: user.webContents });
+  await expect(mute).resolves.toBe(false);
+  await expect(moderate).resolves.toEqual({ ok: false, reason: 'room_closed' });
+  expect(user.hide).toHaveBeenCalledTimes(1);
+
+  const next = '223e4567-e89b-42d3-a456-426614174000';
+  h.open(mainEvent(main), card({ sessionId: next, accountId: '8', canModerate: true }));
+  expect(h.instances).toHaveLength(2);
+  const data = user.webContents.send.mock.calls.filter(([channel]) => channel === 'userDialog:data').at(-1)[1];
+  expect(data.sessionId).toBe(next);
+  h.send('userDialog:rendered', mainEvent(user), { renderToken: data.renderToken });
+  expect(user.show).toHaveBeenCalledTimes(2);
+
+  const nextMute = h.setMuted(mainEvent(user), { sessionId: next, muted: true });
+  const [channel, request] = main.webContents.send.mock.lastCall;
+  expect(channel).toBe('userDialog:twitchMuteRequest');
+  expect(request).toEqual({ sessionId: next, requestId: expect.any(String), muted: true });
+  h.send('userDialog:twitchMuteResult', mainEvent(main), { ...request, ok: true });
+  await expect(nextMute).resolves.toBe(true);
+});
+
+it('keeps a hidden card closed for sessions, trust checks and chat updates', async () => {
+  const h = createHarness();
+  const [main] = h.instances;
+  h.open(mainEvent(main), card());
+  const user = h.instances[1];
+  renderCard(h, user);
+  h.send('userDialog:close', { sender: user.webContents });
+  user.webContents.send.mockClear();
+
+  expect(() => h.setMuted(mainEvent(user), { sessionId: SESSION, muted: true }))
+    .toThrow('Invalid user dialog sender');
+  expect(() => h.moderate(mainEvent(user), { sessionId: SESSION, action: 'ban' }))
+    .toThrow('Invalid user dialog sender');
+  const image = { role: 'user_profile', host: 'other', fallback: 'placeholder' };
+  // A hidden window is closed for detached image telemetry and link previews too.
+  expect(() => h.invokeFrom('telemetry:asset-load-failed', mainEvent(user), image))
+    .toThrow('Invalid image telemetry sender');
+  expect(() => h.invokeFrom('linkPreview:get', mainEvent(user), 'https://example.test/a.png'))
+    .toThrow('Invalid link preview sender');
+  h.send('userDialog:update', mainEvent(main), { sessionId: SESSION, logs: [row('a')] });
+  h.send('userDialog:rendered', mainEvent(user), { renderToken: 1 });
+  expect(user.webContents.send).not.toHaveBeenCalledWith('userDialog:update', expect.anything());
+  expect(user.show).toHaveBeenCalledTimes(1);
+});
+
+it('destroys the warm window after one idle minute and on quit, main window close, reload and renderer crashes', () => {
+  vi.useFakeTimers();
+  try {
+    const closeWarm = (h) => {
+      const [main] = h.instances;
+      h.open(mainEvent(main), card());
+      const user = h.instances[1];
+      renderCard(h, user);
+      h.send('userDialog:close', { sender: user.webContents });
+      return { main, user };
+    };
+
+    const idle = createHarness();
+    const { user: idleUser } = closeWarm(idle);
+    vi.advanceTimersByTime(60 * 1000 - 1);
+    expect(idleUser.destroy).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(idleUser.destroy).toHaveBeenCalledTimes(1);
+    expect(idleUser.isDestroyed()).toBe(true);
+    expect(idle.metrics.decrementOpenWindows).toHaveBeenCalledTimes(1);
+
+    const quit = createHarness();
+    const { user: quitUser } = closeWarm(quit);
+    quit.app.emit('before-quit');
+    expect(quitUser.destroy).toHaveBeenCalledTimes(1);
+
+    const closeMain = createHarness();
+    const { main: closeMainWindow, user: closeMainUser } = closeWarm(closeMain);
+    closeMainWindow.emit('close');
+    expect(closeMainUser.destroy).toHaveBeenCalledTimes(1);
+
+    const reload = createHarness();
+    const { main: reloadMain, user: reloadUser } = closeWarm(reload);
+    reloadMain.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+    expect(reloadUser.destroy).toHaveBeenCalledTimes(1);
+
+    const mainGone = createHarness();
+    const { main: goneMain, user: goneUser } = closeWarm(mainGone);
+    goneMain.webContents.emit('render-process-gone');
+    expect(goneUser.destroy).toHaveBeenCalledTimes(1);
+
+    const cardGone = createHarness();
+    const { user: cardGoneUser } = closeWarm(cardGone);
+    cardGoneUser.webContents.emit('render-process-gone');
+    expect(cardGoneUser.destroy).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('destroys the warm window when a Twitch logout changes the account', async () => {
+  const fakeAuth = {};
+  const h = createHarness({ fakeAuth });
+  const [main] = h.instances;
+  h.open(mainEvent(main), card());
+  const user = h.instances[1];
+  renderCard(h, user);
+  h.send('userDialog:close', { sender: user.webContents });
+  fakeAuth.emitStatus({ id: '7', login: 'first_user' });
+
+  await expect(h.ipcHandlers.get('twitch:logout')(mainEvent(main))).resolves.toBeDefined();
+  expect(user.destroy).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a warm card when sign-in only opens the browser, and destroys it on the account change', async () => {
+  const fakeAuth = {};
+  const h = createHarness({ fakeAuth });
+  const [main] = h.instances;
+  h.open(mainEvent(main), card());
+  const user = h.instances[1];
+  renderCard(h, user);
+  h.send('userDialog:close', { sender: user.webContents });
+
+  // login() resolves once the browser opens; the account has not changed yet.
+  await expect(h.ipcHandlers.get('twitch:login')(mainEvent(main))).resolves.toBeDefined();
+  expect(user.destroy).not.toHaveBeenCalled();
+  expect(user.hide).toHaveBeenCalledTimes(1);
+
+  // The account change arrives through the status callback, not the login call.
+  fakeAuth.emitStatus({ id: '8', login: 'second_user' });
+  expect(user.destroy).toHaveBeenCalledTimes(1);
 });
 
 it('keeps a refused Twitch card from touching the open card', () => {

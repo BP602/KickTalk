@@ -1,9 +1,17 @@
 'use strict';
 
 const { BlockList, isIP } = require('node:net');
+const { createRequire } = require('node:module');
 const { parse: parseDomain } = require('tldts');
 // The mobile entry is the HTML parser without the library's own fetcher (undici); requests go through Electron's net.
-const { getPreviewFromContent } = require('link-preview-js/mobile');
+// Loaded on the first HTML preview so startup does not pay for the parser (cheerio/parse5). A failed load throws into
+// the preview's error handling and is not cached, so later previews retry; a successful load is cached by require.
+// createRequire keeps the bundler from hoisting the dependency into a startup require.
+let getPreviewFromContent;
+const parseHtmlPreview = (input) => {
+  if (!getPreviewFromContent) ({ getPreviewFromContent } = createRequire(__filename)('link-preview-js/mobile'));
+  return getPreviewFromContent(input);
+};
 
 const MAX_URL_LENGTH = 2048;
 const MAX_REDIRECTS = 3;
@@ -60,7 +68,7 @@ const decode = (body, contentType) => {
 /**
  * Fetches Open Graph previews for chat links in the main process. Every hop (the link and up to three redirects) must
  * be https to a registered domain whose addresses are all public; cookies are never sent. Only the document head is
- * read, at most 1 MB. Results, including failures (null), are cached per URL.
+ * read, at most 1 MB. Results, including failures (null), are cached per URL, ignoring any fragment.
  */
 const createLinkPreviewFetcher = ({ net, resolveHost, timeoutMs = TIMEOUT_MS }) => {
   const cache = new Map();
@@ -114,7 +122,7 @@ const createLinkPreviewFetcher = ({ net, resolveHost, timeoutMs = TIMEOUT_MS }) 
       request.abort();
       return response.statusCode === 200 && contentType.startsWith('image/') ? { kind: 'image', url: url.href } : null;
     }
-    const page = await getPreviewFromContent({
+    const page = await parseHtmlPreview({
       url: url.href,
       headers: { 'content-type': contentType },
       data: decode(await readHead(response, request, signal), contentType),
@@ -149,12 +157,20 @@ const createLinkPreviewFetcher = ({ net, resolveHost, timeoutMs = TIMEOUT_MS }) 
     get(value) {
       const url = previewUrl(value);
       if (!url) return Promise.resolve(null);
-      let preview = cache.get(url.href);
-      if (preview) cache.delete(url.href);
+      // Fragments identify positions in a document, not different HTTP resources.
+      const href = url.href;
+      url.hash = '';
+      const key = url.href;
+      let preview = cache.get(key);
+      if (preview) cache.delete(key);
       else preview = fetchPreview(url);
-      cache.set(url.href, preview);
+      cache.set(key, preview);
       if (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value);
-      return preview;
+      if (key === href) return preview;
+      // Preserve direct image fragments; a redirect supplies its own target URL.
+      return preview.then((result) =>
+        result?.kind === 'image' && result.url === key ? { ...result, url: href } : result
+      );
     },
   };
 };

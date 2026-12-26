@@ -56,6 +56,7 @@ const createHarness = (options = {}) => {
   const instances = [];
   const notifications = [];
   const telemetry = { enabled: options.telemetryEnabled ?? false };
+  const consentCheck = options.consentCheck ?? (() => telemetry.enabled);
 
   class FakeBrowserWindow extends FakeEmitter {
     constructor(windowOptions) {
@@ -70,6 +71,7 @@ const createHarness = (options = {}) => {
       this.loadFile = vi.fn();
       this.show = vi.fn(() => { this.visible = true; });
       this.hide = vi.fn(() => { this.visible = false; });
+      this.destroy = vi.fn(() => { this.destroyed = true; this.emit('closed'); });
       this.focus = vi.fn();
       this.restore = vi.fn(() => { this.minimized = false; });
       this.minimize = vi.fn();
@@ -161,7 +163,13 @@ const createHarness = (options = {}) => {
     },
   };
   const kickRealtime = {
-    setRooms: vi.fn(() => true), retry: vi.fn(() => true), close: vi.fn(),
+    setRooms: vi.fn((rooms, onRoomsValidated) => {
+      if (Array.isArray(rooms)) {
+        onRoomsValidated?.(new Map(rooms.map((room) => [room.chatroomId, room])));
+      }
+      return true;
+    }),
+    retry: vi.fn(() => true), promptRecovery: vi.fn(), close: vi.fn(),
     getHealthSummary: vi.fn(() => ({ rooms: 0, ready: 0, reconnecting: 0, failed: 0, gatewayConnected: false, msSinceLastChatMessage: null })),
   };
   const metrics = Object.fromEntries(MAIN_METRICS.map((name) => [name, vi.fn()]));
@@ -192,14 +200,14 @@ const createHarness = (options = {}) => {
     metrics,
     performanceSampler,
     runtimeTelemetry: createRuntimeTelemetry({
-      tracer: diagnosticTracer, isEnabled: () => telemetry.enabled, sessionId: 'synthetic-process-session',
+      tracer: diagnosticTracer, isEnabled: consentCheck, sessionId: 'synthetic-process-session',
       elapsedNow: options.elapsedNow,
     }),
     twitchTelemetry: createTwitchTelemetry({
-      tracer: diagnosticTracer, isEnabled: () => telemetry.enabled, sessionId: 'synthetic-process-session',
+      tracer: diagnosticTracer, isEnabled: consentCheck, sessionId: 'synthetic-process-session',
       elapsedNow: options.elapsedNow, recordSendOutcome: metrics.recordSendOutcome,
     }),
-    isTelemetryEnabled: () => telemetry.enabled,
+    isTelemetryEnabled: consentCheck,
     shutdownTelemetry: null,
     shouldLogDebug: () => false,
     getOtelRelayConfig: vi.fn(() => {
@@ -209,7 +217,8 @@ const createHarness = (options = {}) => {
     setAutoUpdateEnabled,
     appVersion: '0.0.0-test',
     appSessionId: 'synthetic-process-session',
-    isDev: false,
+    isDev: options.isDev ?? false,
+    devToolsEnabled: options.devToolsEnabled ?? false,
     iconPath: '/synthetic/icon.png',
     mainDir: options.mainDir ?? mainDir,
   });
@@ -247,6 +256,39 @@ describe('main IPC handlers', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  describe('devtools gate', () => {
+    it('does not open DevTools for the main window in development without opt-in', () => {
+      const h = createHarness({ isDev: true });
+      h.api.createWindow();
+      h.instances[0].emit('ready-to-show');
+      expect(h.instances[0].webContents.openDevTools).not.toHaveBeenCalled();
+    });
+
+    it('opens DevTools detached for the main window when opted in', () => {
+      const h = createHarness({ isDev: true, devToolsEnabled: true });
+      h.api.createWindow();
+      h.instances[0].emit('ready-to-show');
+      expect(h.instances[0].webContents.openDevTools).toHaveBeenCalledTimes(1);
+      expect(h.instances[0].webContents.openDevTools).toHaveBeenCalledWith({ mode: 'detach' });
+    });
+
+    it('does not open DevTools for a dialog in development without opt-in', () => {
+      const h = createHarness({ isDev: true });
+      h.api.createWindow();
+      h.invoke('settingsDialog:open', { data: null });
+      h.instances[1].emit('ready-to-show');
+      expect(h.instances[1].webContents.openDevTools).not.toHaveBeenCalled();
+    });
+
+    it('opens DevTools for a dialog when opted in', () => {
+      const h = createHarness({ isDev: true, devToolsEnabled: true });
+      h.api.createWindow();
+      h.invoke('settingsDialog:open', { data: null });
+      h.instances[1].emit('ready-to-show');
+      expect(h.instances[1].webContents.openDevTools).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('external links', () => {
@@ -377,6 +419,117 @@ describe('main IPC handlers', () => {
     }, 10000);
   });
 
+  describe('dialog lifecycle races', () => {
+    it('keeps one Settings and one Search window through delayed old close and ready events', async () => {
+      const h = createHarness({ telemetryEnabled: true });
+      h.api.createWindow();
+
+      const runCycles = (openChannel, closeChannel, dataChannel, payloads) => {
+        h.invoke(openChannel, { data: payloads[0] });
+        let current = h.instances.at(-1);
+        expect(current.webContents.send).not.toHaveBeenCalled();
+        let ready = false;
+        for (let i = 1; i < payloads.length; i++) {
+          const previous = current;
+          const previousReady = ready;
+          h.invoke(closeChannel);
+          expect(previous.close).toHaveBeenCalled();
+          h.invoke(openChannel, { data: payloads[i] });
+          current = h.instances.at(-1);
+          expect(current).not.toBe(previous);
+          if (!previousReady) {
+            // The closed window had not shown yet; its stale ready-to-show must not touch the replacement.
+            expect(() => previous.emit('ready-to-show')).not.toThrow();
+            expect(current.show).not.toHaveBeenCalled();
+            expect(current.webContents.send).not.toHaveBeenCalled();
+          }
+          previous.destroyed = true;
+          expect(() => previous.emit('closed')).not.toThrow();
+          expect(() => current.emit('ready-to-show')).not.toThrow();
+          ready = true;
+          expect(current.show).toHaveBeenCalledTimes(1);
+          expect(current.webContents.send).toHaveBeenCalledTimes(1);
+          expect(current.webContents.send).toHaveBeenCalledWith(dataChannel, expect.objectContaining(payloads[i]));
+        }
+        const beforeOpen = h.instances.length;
+        h.invoke(openChannel, { data: payloads.at(-1) });
+        expect(h.instances.length).toBe(beforeOpen);
+        expect(current.focus).toHaveBeenCalled();
+        expect(current.webContents.send).toHaveBeenLastCalledWith(dataChannel, expect.objectContaining(payloads.at(-1)));
+        h.invoke(closeChannel);
+        current.destroyed = true;
+        current.emit('closed');
+      };
+
+      runCycles(
+        'settingsDialog:open',
+        'settingsDialog:close',
+        'settingsDialog:data',
+        [1, 2, 3, 4, 5].map((index) => ({ rooms: [{ id: `room-${index}` }] })),
+      );
+      runCycles(
+        'searchDialog:open',
+        'searchDialog:close',
+        'searchDialog:data',
+        [1, 2].map((index) => ({ query: `query-${index}` })),
+      );
+
+      expect(h.metrics.incrementOpenWindows).toHaveBeenCalledTimes(1 + 5 + 2);
+      expect(h.metrics.decrementOpenWindows).toHaveBeenCalledTimes(5 + 2);
+      h.app.emit('window-all-closed');
+      await flushTasks();
+      expect(h.metrics.recordError).not.toHaveBeenCalled();
+    });
+
+    it('keeps the replacement Auth window through stale close and sign-in callbacks', async () => {
+      const h = createHarness();
+      h.api.createWindow();
+
+      h.invoke('authDialog:open');
+      const old = h.instances.at(-1);
+      h.invoke('authDialog:close');
+      expect(old.close).toHaveBeenCalled();
+      h.invoke('authDialog:open');
+      const current = h.instances.at(-1);
+      expect(current).not.toBe(old);
+
+      expect(() => old.emit('ready-to-show')).not.toThrow();
+      expect(current.show).not.toHaveBeenCalled();
+      old.destroyed = true;
+      expect(() => old.emit('closed')).not.toThrow();
+      expect(() => current.emit('ready-to-show')).not.toThrow();
+      expect(current.show).toHaveBeenCalledTimes(1);
+
+      let releaseTokens;
+      const tokensReady = new Promise((resolve) => { releaseTokens = resolve; });
+      h.authStore.get.mockImplementation(async () => {
+        await tokensReady;
+        return 'synthetic-token';
+      });
+      const signIn = h.invoke('authDialog:auth', { data: { type: 'kick' } });
+      await vi.waitFor(() => expect(h.authStore.get).toHaveBeenCalled());
+
+      h.invoke('authDialog:close');
+      h.invoke('authDialog:open');
+      const replacement = h.instances.at(-1);
+      expect(replacement).not.toBe(current);
+      current.destroyed = true;
+      current.emit('closed');
+
+      releaseTokens();
+      await signIn;
+
+      expect(replacement.close).not.toHaveBeenCalled();
+      const beforeOpen = h.instances.length;
+      h.invoke('authDialog:open');
+      expect(h.instances.length).toBe(beforeOpen);
+      expect(replacement.focus).toHaveBeenCalled();
+      h.invoke('authDialog:close');
+      replacement.destroyed = true;
+      replacement.emit('closed');
+    });
+  });
+
   describe('live notifications', () => {
     const livePayload = { chatroomId: '9001', streamerName: 'channel-one', streamTitle: 'Synthetic stream' };
 
@@ -437,11 +590,21 @@ describe('main IPC handlers', () => {
       const rooms = [{ chatroomId: '9001' }];
 
       h.invokeFrom('kick:realtime:set-rooms', mainRendererEvent(h.instances[0]), rooms);
-      expect(h.kickRealtime.setRooms).toHaveBeenCalledWith(rooms);
+      expect(h.kickRealtime.setRooms).toHaveBeenCalledWith(rooms, expect.any(Function));
 
       expect(() => h.invokeFrom('kick:realtime:set-rooms', foreignEvent(), rooms))
         .toThrow('IPC is restricted to the main renderer');
       expect(h.kickRealtime.setRooms).toHaveBeenCalledTimes(1);
+    });
+
+    it('prompts realtime recovery only from the main renderer', () => {
+      const h = createHarness();
+      h.api.createWindow();
+      expect(h.invokeFrom('kick:realtime:network-recovered', mainRendererEvent(h.instances[0]))).toBe(true);
+      expect(h.kickRealtime.promptRecovery).toHaveBeenCalledTimes(1);
+      expect(() => h.invokeFrom('kick:realtime:network-recovered', foreignEvent()))
+        .toThrow('IPC is restricted to the main renderer');
+      expect(h.kickRealtime.promptRecovery).toHaveBeenCalledTimes(1);
     });
 
     it('trusts the app page when its install path has characters pathToFileURL escapes', () => {
@@ -459,7 +622,7 @@ describe('main IPC handlers', () => {
         const rooms = [{ chatroomId: '9001' }];
 
         h.invokeFrom('kick:realtime:set-rooms', mainRendererEvent(main), rooms);
-        expect(h.kickRealtime.setRooms).toHaveBeenCalledWith(rooms);
+        expect(h.kickRealtime.setRooms).toHaveBeenCalledWith(rooms, expect.any(Function));
 
         main.webContents.mainFrame.url = pageUrl('other.html');
         expect(() => h.invokeFrom('kick:realtime:set-rooms', mainRendererEvent(main), rooms)).toThrow();
@@ -470,6 +633,15 @@ describe('main IPC handlers', () => {
   });
 
   describe('chat logs', () => {
+    const oldUserLogsUpdate = (logs, message) =>
+      [...logs.filter((m) => m.id !== message.id), message]
+        .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
+        .slice(-80);
+    const oldReplyLogsUpdate = (logs, message) =>
+      [...logs.filter((m) => m.id !== message.id), message]
+        .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
+        .slice(-50);
+
     it('keeps one entry per message id in time order and returns them for the user', async () => {
       const h = createHarness();
       const at = (seconds) => new Date(seconds * 1000).toISOString();
@@ -477,23 +649,650 @@ describe('main IPC handlers', () => {
         data: { chatroomId: '9001', userId: 'viewer-a', message: { id, created_at: createdAt, content: `m${id}` } },
       });
 
-      await add(2, at(2));
-      await add(1, at(1));
-      await add(2, at(2));
+      expect(await add(2, at(2))).toBeUndefined();
+      expect(await add(1, at(1))).toBeUndefined();
+      expect(await add(2, at(2))).toBeUndefined();
       const logs = await h.invoke('chatLogs:get', { data: { chatroomId: '9001', userId: 'viewer-a' } });
 
       expect(logs.map((message) => message.id)).toEqual([1, 2]);
     });
 
-    it('refuses a message with no sender id and stores nothing', async () => {
+    it('refuses a message with no sender id, stores nothing, and returns no payload', async () => {
       const h = createHarness();
 
       const result = await h.invoke('chatLogs:add', {
         data: { chatroomId: '9001', userId: null, message: { id: 1, content: 'synthetic' } },
       });
 
-      expect(result).toBeNull();
+      expect(result).toBeUndefined();
       expect(await h.invoke('chatLogs:get', { data: { chatroomId: '9001', userId: null } })).toEqual([]);
+    });
+
+    const replyFixture = (overrides = {}) => ({
+      id: 'reply-1',
+      created_at: '2026-01-01T00:00:01.000Z',
+      type: 'reply',
+      content: 'hello',
+      sender: { id: 7, username: 'viewer' },
+      metadata: { original_message: { id: 'root-1', content: 'root text' } },
+      ...overrides,
+    });
+
+    it('shares identical reply payloads between user and reply logs without coupling updates', async () => {
+      const h = createHarness();
+      const reply = replyFixture();
+      await h.invoke('replyLogs:add', { chatroomId: '9001', message: structuredClone(reply) });
+      await h.invoke('chatLogs:add', {
+        data: { chatroomId: '9001', userId: 7, message: structuredClone(reply) },
+      });
+      let userLogs = await h.invoke('chatLogs:get', { data: { chatroomId: '9001', userId: 7 } });
+      let threadLogs = await h.invoke('replyLogs:get', { data: { chatroomId: '9001', originalMessageId: 'root-1' } });
+      expect(userLogs).toHaveLength(1);
+      expect(threadLogs).toHaveLength(1);
+      expect(userLogs[0]).toBe(threadLogs[0]);
+
+      // Moderation updates replace only the store being updated, exactly as separate clones did.
+      await h.invoke('logs:updateDeleted', { chatroomId: '9001', messageId: 'reply-1' });
+      userLogs = await h.invoke('chatLogs:get', { data: { chatroomId: '9001', userId: 7 } });
+      threadLogs = await h.invoke('replyLogs:get', { data: { chatroomId: '9001', originalMessageId: 'root-1' } });
+      expect(userLogs[0].deleted).toBe(true);
+      expect(threadLogs[0].deleted).toBeUndefined();
+      expect(userLogs[0]).not.toBe(threadLogs[0]);
+
+      await h.invoke('replyLogs:updateDeleted', { chatroomId: '9001', messageId: 'reply-1' });
+      userLogs = await h.invoke('chatLogs:get', { data: { chatroomId: '9001', userId: 7 } });
+      threadLogs = await h.invoke('replyLogs:get', { data: { chatroomId: '9001', originalMessageId: 'root-1' } });
+      expect(userLogs[0].deleted).toBe(true);
+      expect(threadLogs[0].deleted).toBe(true);
+      expect(userLogs[0]).not.toBe(threadLogs[0]);
+
+      // The user log arriving first shares the payload in the other direction too.
+      const reversed = replyFixture({
+        id: 'reply-2', metadata: { original_message: { id: 'root-2', content: 'root 2' } },
+      });
+      await h.invoke('chatLogs:add', {
+        data: { chatroomId: '9001', userId: 7, message: structuredClone(reversed) },
+      });
+      await h.invoke('replyLogs:add', { chatroomId: '9001', message: structuredClone(reversed) });
+      const userAfterReverse = await h.invoke('chatLogs:get', { data: { chatroomId: '9001', userId: 7 } });
+      const reversedThread = await h.invoke('replyLogs:get', { data: { chatroomId: '9001', originalMessageId: 'root-2' } });
+      expect(userAfterReverse.at(-1)).toBe(reversedThread[0]);
+    });
+
+    it('keeps differing payloads with the same message id independent', async () => {
+      const h = createHarness();
+      await h.invoke('replyLogs:add', { chatroomId: '9001', message: structuredClone(replyFixture()) });
+      await h.invoke('chatLogs:add', {
+        data: {
+          chatroomId: '9001', userId: 7,
+          message: structuredClone(replyFixture({ content: 'edited in user log' })),
+        },
+      });
+      const userLogs = await h.invoke('chatLogs:get', { data: { chatroomId: '9001', userId: 7 } });
+      const threadLogs = await h.invoke('replyLogs:get', { data: { chatroomId: '9001', originalMessageId: 'root-1' } });
+      expect(userLogs[0]).not.toBe(threadLogs[0]);
+      expect(userLogs[0].content).toBe('edited in user log');
+      expect(threadLogs[0].content).toBe('hello');
+
+      // Re-adding a changed copy updates only that store's entry.
+      await h.invoke('chatLogs:add', {
+        data: {
+          chatroomId: '9001', userId: 7,
+          message: structuredClone(replyFixture({ content: 'second user copy' })),
+        },
+      });
+      const updatedUser = await h.invoke('chatLogs:get', { data: { chatroomId: '9001', userId: 7 } });
+      const unchangedThread = await h.invoke('replyLogs:get', { data: { chatroomId: '9001', originalMessageId: 'root-1' } });
+      expect(updatedUser).toHaveLength(1);
+      expect(updatedUser[0].content).toBe('second user copy');
+      expect(unchangedThread[0].content).toBe('hello');
+      expect(updatedUser[0]).not.toBe(unchangedThread[0]);
+    });
+
+    it('keeps user logs at 80 rows and reply logs at 50 rows while replacing duplicate ids', async () => {
+      const h = createHarness();
+      const at = (seconds) => new Date(seconds * 1000).toISOString();
+      const addUser = (id, createdAt) => h.invoke('chatLogs:add', {
+        data: { chatroomId: '9001', userId: 'viewer-a', message: { id, created_at: createdAt, content: `m${id}` } },
+      });
+      const addReply = (id, createdAt, root = 'root-1') => h.invoke('replyLogs:add', {
+        chatroomId: '9001',
+        message: { id, created_at: createdAt, metadata: { original_message: { id: root } } },
+      });
+
+      for (let i = 1; i <= 100; i += 1) {
+        expect(await addUser(i, at(i))).toBeUndefined();
+        expect(await addReply(i, at(i))).toBeUndefined();
+      }
+      await addUser(100, at(1000));
+      await addReply(100, at(1000));
+
+      const userLogs = await h.invoke('chatLogs:get', { data: { chatroomId: '9001', userId: 'viewer-a' } });
+      expect(userLogs).toHaveLength(80);
+      expect(userLogs[0].id).toBe(21);
+      expect(userLogs.at(-1)).toMatchObject({ id: 100, created_at: at(1000) });
+
+      const replies = await h.invoke('replyLogs:get', {
+        data: { chatroomId: '9001', originalMessageId: 'root-1' },
+      });
+      expect(replies).toHaveLength(50);
+      expect(replies[0].id).toBe(51);
+      expect(replies.at(-1)).toMatchObject({ id: 100, created_at: at(1000) });
+    });
+
+    it('keeps at most 25 reply threads per chatroom', async () => {
+      const h = createHarness();
+      const addReply = (id, root) => h.invoke('replyLogs:add', {
+        chatroomId: '9001',
+        message: {
+          id,
+          created_at: new Date(id * 1000).toISOString(),
+          metadata: { original_message: { id: root } },
+        },
+      });
+      const get = (root) => h.invoke('replyLogs:get', { data: { chatroomId: '9001', originalMessageId: root } });
+      for (let i = 1; i <= 27; i += 1) await addReply(i, `root-${i}`);
+      expect(await get('root-1')).toEqual([]);
+      expect(await get('root-2')).toEqual([]);
+      expect(await get('root-3')).toHaveLength(1);
+      expect(await get('root-27')).toHaveLength(1);
+
+      expect(await addReply(28, 'root-1')).toBeUndefined();
+      expect(await get('root-1')).toHaveLength(1);
+      expect(await get('root-3')).toEqual([]);
+      expect(await addReply(29, 'root-28')).toBeUndefined();
+      expect(await get('root-4')).toEqual([]);
+      expect(await get('root-28')).toHaveLength(1);
+    });
+
+    it('keeps numeric and string room and user keys equivalent while isolating room key splits', async () => {
+      const h = createHarness();
+      const at = (seconds) => new Date(seconds * 1000).toISOString();
+      const add = (chatroomId, userId, id, seconds) => h.invoke('chatLogs:add', {
+        data: { chatroomId, userId, message: { id, created_at: at(seconds), content: `m${id}` } },
+      });
+      const get = (chatroomId, userId) =>
+        h.invoke('chatLogs:get', { data: { chatroomId, userId } });
+
+      await add(9001, 7, 1, 1);
+      await add('9001', '7', 2, 2);
+      expect((await get('9001', 7)).map((message) => message.id)).toEqual([1, 2]);
+      expect((await get(9001, '7')).map((message) => message.id)).toEqual([1, 2]);
+
+      // The old flat key `${chatroomId}-${userId}` made these two room/user pairs collide.
+      await add(1, '2-3', 'room-1', 1);
+      await add('1-2', 3, 'room-1-2', 2);
+      await add(1, '2-3', 'shared-id', 2);
+      await add('1-2', 3, 'shared-id', 1);
+      expect((await get('1', '2-3')).map((message) => message.id)).toEqual(['room-1', 'shared-id']);
+      expect((await get('1-2', 3)).map((message) => message.id)).toEqual(['shared-id', 'room-1-2']);
+
+      expect(await h.invoke('logs:updateDeleted', { chatroomId: 1, messageId: 'shared-id' })).toBe(true);
+      expect((await get('1', '2-3')).find((message) => message.id === 'shared-id').deleted).toBe(true);
+      expect((await get('1-2', 3)).find((message) => message.id === 'shared-id').deleted).toBeUndefined();
+
+      expect(await h.invoke('logs:updateDeleted', { chatroomId: '1-2', messageId: 'shared-id' })).toBe(true);
+      expect((await get(1, '2-3')).find((message) => message.id === 'shared-id').deleted).toBe(true);
+      expect((await get('1-2', 3)).find((message) => message.id === 'shared-id').deleted).toBe(true);
+      expect(await h.invoke('logs:updateDeleted', { chatroomId: 9001, messageId: 'shared-id' })).toBe(false);
+    });
+
+    it('shares reply payloads across numeric and string room ids and deletes only the targeted room', async () => {
+      const h = createHarness();
+      const reply = replyFixture({ id: 'reply-shared', metadata: { original_message: { id: 'root-shared', content: 'root' } } });
+      await h.invoke('replyLogs:add', { chatroomId: 9001, message: structuredClone(reply) });
+      await h.invoke('chatLogs:add', {
+        data: { chatroomId: '9001', userId: 7, message: structuredClone(reply) },
+      });
+      const userLogs = await h.invoke('chatLogs:get', { data: { chatroomId: 9001, userId: '7' } });
+      const threadLogs = await h.invoke('replyLogs:get', {
+        data: { chatroomId: '9001', originalMessageId: 'root-shared' },
+      });
+      expect(userLogs).toHaveLength(1);
+      expect(threadLogs).toHaveLength(1);
+      expect(userLogs[0]).toBe(threadLogs[0]);
+
+      const other = replyFixture({
+        id: 'reply-other', metadata: { original_message: { id: 'root-other', content: 'other' } },
+      });
+      await h.invoke('replyLogs:add', { chatroomId: 9002, message: structuredClone(other) });
+
+      expect(await h.invoke('replyLogs:updateDeleted', { chatroomId: '9001', messageId: 'reply-shared' })).toBe(true);
+      expect((await h.invoke('replyLogs:get', {
+        data: { chatroomId: 9001, originalMessageId: 'root-shared' },
+      }))[0].deleted).toBe(true);
+      expect(await h.invoke('replyLogs:get', { data: { chatroomId: 9002, originalMessageId: 'root-shared' } }))
+        .toEqual([]);
+      expect(await h.invoke('replyLogs:updateDeleted', { chatroomId: '9001', messageId: 'reply-other' })).toBe(false);
+      expect((await h.invoke('replyLogs:get', {
+        data: { chatroomId: 9002, originalMessageId: 'root-other' },
+      }))[0].deleted).toBeUndefined();
+    });
+
+    it('notifies an open user dialog when deletion uses another string/number form of the same ids', async () => {
+      const h = createHarness();
+      h.api.createWindow();
+      h.invoke('userDialog:open', { data: { chatroomId: 9001, sender: { id: 7 }, cords: [0, 0] } });
+      const user = h.instances[1];
+      user.webContents.send.mockClear();
+      const first = { id: 1, created_at: '2026-01-01T00:00:01.000Z', content: 'one' };
+      await h.invoke('chatLogs:add', { data: { chatroomId: 9001, userId: 7, message: first } });
+      expect(user.webContents.send).toHaveBeenLastCalledWith('chatLogs:updated', {
+        chatroomId: 9001, userId: 7, logs: [first],
+      });
+
+      user.webContents.send.mockClear();
+      expect(await h.invoke('logs:updateDeleted', { chatroomId: '9001', messageId: 1 })).toBe(true);
+      expect(user.webContents.send).toHaveBeenLastCalledWith('chatLogs:updated', {
+        chatroomId: '9001', userId: '7', logs: [{ ...first, deleted: true }],
+      });
+    });
+
+    it('updates live user and reply dialogs on add and deletion without changing the stored data', async () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const [main] = h.instances;
+      h.invoke('userDialog:open', { data: { chatroomId: '9001', sender: { id: 'viewer-a' }, cords: [0, 0] } });
+      const user = h.instances[1];
+      h.invokeFrom('replyThreadDialog:open', mainRendererEvent(main), {
+        data: { chatroomId: '9001', originalMessageId: 'root-1' },
+      });
+      const reply = h.instances[2];
+      reply.webContents.mainFrame.url = pathToFileURL(join(mainDir, '../renderer/replyThread.html')).href;
+      user.webContents.send.mockClear();
+      reply.webContents.send.mockClear();
+
+      const first = { id: 1, created_at: '2026-01-01T00:00:01.000Z', content: 'one' };
+      const second = { id: 2, created_at: '2026-01-01T00:00:02.000Z', content: 'two' };
+      await h.invoke('chatLogs:add', { data: { chatroomId: '9001', userId: 'viewer-a', message: first } });
+      await h.invoke('chatLogs:add', { data: { chatroomId: '9001', userId: 'viewer-a', message: second } });
+      expect(user.webContents.send).toHaveBeenLastCalledWith('chatLogs:updated', {
+        chatroomId: '9001', userId: 'viewer-a', logs: [first, second],
+      });
+
+      await h.invoke('replyLogs:add', {
+        chatroomId: '9001',
+        message: { ...first, metadata: { original_message: { id: 'root-1' } } },
+      });
+      expect(reply.webContents.send).toHaveBeenLastCalledWith('replyLogs:updated', {
+        chatroomId: '9001',
+        originalMessageId: 'root-1',
+        sessionId: expect.any(String),
+        messages: [expect.objectContaining({ id: 1 })],
+      });
+      const sessionId = reply.webContents.send.mock.calls.at(-1)[1].sessionId;
+
+      expect(await h.invoke('logs:updateDeleted', { chatroomId: '9001', messageId: 1 })).toBe(true);
+      expect(await h.invoke('replyLogs:updateDeleted', { chatroomId: '9001', messageId: 1 })).toBe(true);
+      expect(user.webContents.send).toHaveBeenLastCalledWith('chatLogs:updated', {
+        chatroomId: '9001',
+        userId: 'viewer-a',
+        logs: [{ ...first, deleted: true }, second],
+      });
+      expect(reply.webContents.send).toHaveBeenLastCalledWith('replyLogs:updated', {
+        chatroomId: '9001',
+        originalMessageId: 'root-1',
+        sessionId,
+        messages: [{ ...first, metadata: { original_message: { id: 'root-1' } }, deleted: true }],
+      });
+      expect(await h.invoke('logs:updateDeleted', { chatroomId: '9001', messageId: 999 })).toBe(false);
+      expect(await h.invoke('replyLogs:updateDeleted', { chatroomId: '9001', messageId: 999 })).toBe(false);
+    });
+
+    it('matches the previous add and delete logic for randomized inputs including invalid dates', async () => {
+      const h = createHarness();
+      let seed = 0x5eed1234;
+      const random = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 0x100000000;
+      };
+      const pick = (values) => values[Math.floor(random() * values.length)];
+      const createdAt = (step) => pick([
+        new Date(1_700_000_000_000 + step * 1000).toISOString(),
+        new Date(1_700_000_000_000 + step * 1000 + 500).toISOString(),
+        new Date(1_700_000_000_000 + Math.max(0, step - 10) * 1000).toISOString(),
+        '2026-01-01T00:00:01.000Z',
+        'not-a-date',
+        '',
+        null,
+        undefined,
+      ]);
+
+      const userExpected = new Map();
+      const userAdd = (chatroomId, userId, message) => {
+        const key = `${chatroomId}-${userId}`;
+        userExpected.set(key, oldUserLogsUpdate(userExpected.get(key) || [], message));
+      };
+      const userDelete = (chatroomId, messageId) => {
+        for (const [key, logs] of userExpected) {
+          if (!key.startsWith(`${chatroomId}-`)) continue;
+          if (!logs.some((msg) => msg.id === messageId)) continue;
+          userExpected.set(key, logs.map((msg) => (msg.id === messageId ? { ...msg, deleted: true } : msg)));
+        }
+      };
+
+      const replyExpected = new Map();
+      const replyAdd = (chatroomId, message) => {
+        const key = message.metadata.original_message.id;
+        let threads = replyExpected.get(chatroomId);
+        if (!threads) {
+          threads = new Map();
+          replyExpected.set(chatroomId, threads);
+        }
+        threads.set(key, oldReplyLogsUpdate(threads.get(key) || [], message));
+        if (threads.size > 25) threads.delete(threads.keys().next().value);
+      };
+      const replyDelete = (chatroomId, messageId) => {
+        const threads = replyExpected.get(chatroomId);
+        if (!threads) return;
+        for (const [root, logs] of threads) {
+          const target = logs.find((msg) => msg.id === messageId);
+          if (target) threads.set(root, logs.map((msg) => (msg.id === messageId ? { ...msg, deleted: true } : msg)));
+        }
+      };
+
+      const userKeys = [['9001', 'viewer-a'], ['9001', 'viewer-b'], ['9002', 'viewer-a']];
+      const roots = ['root-1', 'root-2', 'root-3', 'root-4'];
+      const replyRoots = ['9001', '9002'];
+      const messageIds = Array.from({ length: 12 }, (_, i) => i + 1);
+      const deletedIds = [...messageIds];
+
+      for (let step = 0; step < 160; step += 1) {
+        if (random() < 0.82) {
+          const [chatroomId, userId] = pick(userKeys);
+          const message = { id: pick(messageIds), created_at: createdAt(step), content: `u${step}` };
+          expect(await h.invoke('chatLogs:add', { data: { chatroomId, userId, message } })).toBeUndefined();
+          userAdd(chatroomId, userId, message);
+
+          const root = pick(roots);
+          const replyChatroomId = pick(replyRoots);
+          const reply = {
+            id: pick(messageIds),
+            created_at: createdAt(step),
+            content: `r${step}`,
+            metadata: { original_message: { id: root } },
+          };
+          expect(await h.invoke('replyLogs:add', { chatroomId: replyChatroomId, message: reply }))
+            .toBeUndefined();
+          replyAdd(replyChatroomId, reply);
+        } else {
+          const messageId = pick(deletedIds);
+          const chatroomId = pick(['9001', '9002']);
+          await h.invoke('logs:updateDeleted', { chatroomId, messageId });
+          userDelete(chatroomId, messageId);
+          await h.invoke('replyLogs:updateDeleted', { chatroomId, messageId });
+          replyDelete(chatroomId, messageId);
+        }
+
+        for (const [chatroomId, userId] of userKeys) {
+          expect(await h.invoke('chatLogs:get', { data: { chatroomId, userId } }))
+            .toEqual(userExpected.get(`${chatroomId}-${userId}`) || []);
+        }
+        for (const chatroomId of replyRoots) {
+          for (const root of roots) {
+            expect(await h.invoke('replyLogs:get', { data: { chatroomId, originalMessageId: root } }))
+              .toEqual(replyExpected.get(chatroomId)?.get(root) || []);
+          }
+        }
+      }
+    });
+  });
+
+  describe('closed Kick room log retention', () => {
+    const TTL = 10 * 60 * 1000;
+    const at = (seconds) => new Date(1_700_000_000_000 + seconds * 1000).toISOString();
+    const descriptors = (ids) => ids.map((chatroomId) => ({
+      chatroomId, channelId: 100000 + chatroomId, streamerName: `room_${chatroomId}`,
+    }));
+    const openMain = (h) => {
+      h.api.createWindow();
+      return h.instances[0];
+    };
+    const setRooms = (h, main, ids) =>
+      h.invokeFrom('kick:realtime:set-rooms', mainRendererEvent(main), descriptors(ids));
+    const addUser = (h, chatroomId, userId, id) => h.invoke('chatLogs:add', {
+      data: { chatroomId, userId, message: { id, created_at: at(id), content: `m${id}` } },
+    });
+    const addReply = (h, chatroomId, id, root = 'root-1') => h.invoke('replyLogs:add', {
+      chatroomId,
+      message: {
+        id,
+        created_at: at(id),
+        content: `r${id}`,
+        sender: { id: 7 },
+        metadata: { original_message: { id: root } },
+      },
+    });
+    const userLogs = (h, chatroomId, userId) =>
+      h.invoke('chatLogs:get', { data: { chatroomId, userId } });
+    const replyLogs = (h, chatroomId, root) =>
+      h.invoke('replyLogs:get', { data: { chatroomId, originalMessageId: root } });
+    const twitchCard = (chatroomId) => ({
+      platform: 'twitch',
+      sessionId: '00000000-0000-4000-8000-000000000001',
+      chatroomId,
+      accountId: '1',
+      room: { username: 'streamer' },
+      sender: { id: 'twitch:2', username: 'viewer' },
+      cords: [0, 0],
+      logs: [],
+    });
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('expires both logs after ten minutes, drops late replies and keeps active rooms', async () => {
+      const h = createHarness();
+      const main = openMain(h);
+      await setRooms(h, main, [9001, 9002]);
+      await addUser(h, 9001, 'viewer-a', 1);
+      await addReply(h, 9001, 1, 'root-1');
+      await addUser(h, 9002, 'viewer-a', 2);
+
+      await setRooms(h, main, [9002]);
+      await vi.advanceTimersByTimeAsync(TTL - 1);
+      expect(await userLogs(h, 9001, 'viewer-a')).toHaveLength(1);
+      expect(await replyLogs(h, 9001, 'root-1')).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await userLogs(h, 9001, 'viewer-a')).toEqual([]);
+      expect(await replyLogs(h, 9001, 'root-1')).toEqual([]);
+      expect(await userLogs(h, 9002, 'viewer-a')).toHaveLength(1);
+
+      await addUser(h, 9001, 'viewer-b', 3);
+      await addReply(h, 9001, 3, 'root-2');
+      expect(await userLogs(h, 9001, 'viewer-b')).toEqual([]);
+      expect(await replyLogs(h, 9001, 'root-2')).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(TTL);
+      expect(await userLogs(h, 9002, 'viewer-a')).toHaveLength(1);
+    });
+
+    it('cancels expiry on reopen and keeps the original deadline for late replies', async () => {
+      const h = createHarness();
+      const main = openMain(h);
+      await setRooms(h, main, [9001, 9002]);
+      await addUser(h, 9001, 'viewer-a', 1);
+      await addReply(h, 9001, 1, 'root-1');
+      await setRooms(h, main, [9002]);
+
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      await addUser(h, 9001, 'viewer-a', 2);
+      await addReply(h, 9001, 2, 'root-1');
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000 - 1);
+      expect(await userLogs(h, 9001, 'viewer-a')).toHaveLength(2);
+      expect(await replyLogs(h, 9001, 'root-1')).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await userLogs(h, 9001, 'viewer-a')).toEqual([]);
+      expect(await replyLogs(h, 9001, 'root-1')).toEqual([]);
+
+      await setRooms(h, main, [9001, 9002]);
+      await addUser(h, 9001, 'viewer-a', 3);
+      await setRooms(h, main, [9002]);
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      await setRooms(h, main, [9001, 9002]);
+      await vi.advanceTimersByTimeAsync(TTL * 2);
+      expect(await userLogs(h, 9001, 'viewer-a')).toHaveLength(1);
+      await setRooms(h, main, [9002]);
+      await vi.advanceTimersByTimeAsync(TTL - 1);
+      expect(await userLogs(h, 9001, 'viewer-a')).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await userLogs(h, 9001, 'viewer-a')).toEqual([]);
+    });
+
+    it('protects expired logs while a Kick card or thread is open and releases them when both close', async () => {
+      const h = createHarness();
+      const main = openMain(h);
+      await setRooms(h, main, [9001]);
+      await addUser(h, 9001, 'viewer-a', 1);
+      await addReply(h, 9001, 1, 'root-1');
+      await setRooms(h, main, []);
+
+      h.invoke('userDialog:open', { data: { chatroomId: 9001, sender: { id: 'viewer-a' }, cords: [0, 0] } });
+      const user = h.instances.at(-1);
+      h.invokeFrom('replyThreadDialog:open', mainRendererEvent(main), {
+        data: { chatroomId: 9001, originalMessageId: 'root-1' },
+      });
+      const reply = h.instances.at(-1);
+      await vi.advanceTimersByTimeAsync(TTL);
+      expect(await userLogs(h, 9001, 'viewer-a')).toHaveLength(1);
+      expect(await replyLogs(h, 9001, 'root-1')).toHaveLength(1);
+
+      await addUser(h, 9001, 'viewer-b', 2);
+      await addReply(h, 9001, 2, 'root-1');
+      expect(await userLogs(h, 9001, 'viewer-b')).toHaveLength(1);
+      expect(await replyLogs(h, 9001, 'root-1')).toHaveLength(2);
+
+      user.emit('closed');
+      expect(await userLogs(h, 9001, 'viewer-a')).toHaveLength(1);
+      expect(await replyLogs(h, 9001, 'root-1')).toHaveLength(2);
+      reply.emit('closed');
+      expect(await userLogs(h, 9001, 'viewer-a')).toEqual([]);
+      expect(await userLogs(h, 9001, 'viewer-b')).toEqual([]);
+      expect(await replyLogs(h, 9001, 'root-1')).toEqual([]);
+    });
+
+    it('releases an expired room when the card hides and keeps no protection while warm', async () => {
+      const h = createHarness();
+      const main = openMain(h);
+      await setRooms(h, main, [9001]);
+      await addUser(h, 9001, 'viewer-a', 1);
+      await setRooms(h, main, []);
+
+      h.invoke('userDialog:open', { data: { chatroomId: 9001, sender: { id: 'viewer-a' }, cords: [0, 0] } });
+      const user = h.instances.at(-1);
+      await vi.advanceTimersByTimeAsync(TTL);
+      expect(await userLogs(h, 9001, 'viewer-a')).toHaveLength(1);
+
+      h.ipcListeners.get('userDialog:close')({ sender: user.webContents });
+      expect(user.hide).toHaveBeenCalledTimes(1);
+      expect(await userLogs(h, 9001, 'viewer-a')).toEqual([]);
+      // The hidden card no longer protects the room or receives chat updates.
+      user.webContents.send.mockClear();
+      await addUser(h, 9001, 'viewer-a', 2);
+      expect(user.webContents.send).not.toHaveBeenCalled();
+    });
+
+    it('releases expired logs when a card or thread switches to another room', async () => {
+      const h = createHarness();
+      const main = openMain(h);
+      await setRooms(h, main, [9001, 9002]);
+      await addUser(h, 9001, 'viewer-a', 1);
+      await setRooms(h, main, [9002]);
+      h.invoke('userDialog:open', { data: { chatroomId: 9001, sender: { id: 'viewer-a' }, cords: [0, 0] } });
+      await vi.advanceTimersByTimeAsync(TTL);
+      expect(await userLogs(h, 9001, 'viewer-a')).toHaveLength(1);
+      h.invoke('userDialog:open', { data: { chatroomId: 9002, sender: { id: 'viewer-a' }, cords: [0, 0] } });
+      expect(await userLogs(h, 9001, 'viewer-a')).toEqual([]);
+
+      await setRooms(h, main, [9002, 9003]);
+      await addUser(h, 9003, 'viewer-a', 3);
+      await setRooms(h, main, [9002]);
+      h.invokeFrom('replyThreadDialog:open', mainRendererEvent(main), {
+        data: { chatroomId: 9003, originalMessageId: 'root-3' },
+      });
+      await vi.advanceTimersByTimeAsync(TTL);
+      expect(await userLogs(h, 9003, 'viewer-a')).toHaveLength(1);
+      h.invokeFrom('replyThreadDialog:open', mainRendererEvent(main), {
+        data: { chatroomId: 9002, originalMessageId: 'root-2' },
+      });
+      expect(await userLogs(h, 9003, 'viewer-a')).toEqual([]);
+    });
+
+    it('starts retention when the renderer that owned active rooms is lost', async () => {
+      const h = createHarness();
+      const main = openMain(h);
+      await setRooms(h, main, [9001]);
+      await addUser(h, 9001, 'viewer-a', 1);
+      await addReply(h, 9001, 1, 'root-1');
+
+      main.webContents.emit('destroyed');
+      await vi.advanceTimersByTimeAsync(TTL);
+      expect(await userLogs(h, 9001, 'viewer-a')).toEqual([]);
+      expect(await replyLogs(h, 9001, 'root-1')).toEqual([]);
+    });
+
+    it('drops Kick room writes outside the authoritative list, grace and protection after the first list', async () => {
+      const h = createHarness();
+      const main = openMain(h);
+      await addUser(h, 9001, 'viewer-a', 1);
+      expect(await userLogs(h, 9001, 'viewer-a')).toHaveLength(1);
+
+      await setRooms(h, main, [9002]);
+      await addUser(h, 9002, 'viewer-a', 2);
+      await addUser(h, 9003, 'viewer-a', 3);
+      await addReply(h, 9003, 3, 'root-3');
+      expect(await userLogs(h, 9002, 'viewer-a')).toHaveLength(1);
+      expect(await userLogs(h, 9003, 'viewer-a')).toEqual([]);
+      expect(await replyLogs(h, 9003, 'root-3')).toEqual([]);
+    });
+
+    it('does not keep late writes after a card reopens for an already purged room', async () => {
+      const h = createHarness();
+      const main = openMain(h);
+      await setRooms(h, main, [9001]);
+      await addUser(h, 9001, 'viewer-a', 1);
+      await addReply(h, 9001, 1, 'root-1');
+      await setRooms(h, main, []);
+      await vi.advanceTimersByTimeAsync(TTL);
+      expect(await userLogs(h, 9001, 'viewer-a')).toEqual([]);
+      expect(await replyLogs(h, 9001, 'root-1')).toEqual([]);
+
+      h.invoke('userDialog:open', { data: { chatroomId: 9001, sender: { id: 'viewer-a' }, cords: [0, 0] } });
+      const user = h.instances.at(-1);
+      await addUser(h, 9001, 'viewer-a', 2);
+      await addReply(h, 9001, 2, 'root-1');
+      expect(await userLogs(h, 9001, 'viewer-a')).toEqual([]);
+      expect(await replyLogs(h, 9001, 'root-1')).toEqual([]);
+      user.emit('closed');
+      expect(await userLogs(h, 9001, 'viewer-a')).toEqual([]);
+    });
+
+    it('keeps Twitch cards and prefixed logs separate from a colliding Kick room id', async () => {
+      const h = createHarness();
+      const main = openMain(h);
+      await setRooms(h, main, [9001, 9002]);
+      await addUser(h, 9001, 'viewer-a', 1);
+      await addReply(h, 9001, 1, 'root-1');
+      await addUser(h, 9002, 'viewer-a', 2);
+      await addUser(h, 'twitch:9001', 'twitch:2', 3);
+      await addReply(h, 'twitch:9001', 3, 'twitch-root');
+      await setRooms(h, main, []);
+
+      h.invoke('userDialog:open', { data: { chatroomId: 9001, sender: { id: 'viewer-a' }, cords: [0, 0] } });
+      await vi.advanceTimersByTimeAsync(TTL);
+      expect(await userLogs(h, 9001, 'viewer-a')).toHaveLength(1);
+      expect(await userLogs(h, 9002, 'viewer-a')).toEqual([]);
+      expect(await userLogs(h, 'twitch:9001', 'twitch:2')).toHaveLength(1);
+      expect(await replyLogs(h, 'twitch:9001', 'twitch-root')).toHaveLength(1);
+
+      expect(h.invokeFrom('userDialog:open', mainRendererEvent(main), {
+        data: twitchCard('twitch:9001'),
+      })).toBe(true);
+      expect(await userLogs(h, 9001, 'viewer-a')).toEqual([]);
+      expect(await replyLogs(h, 9001, 'root-1')).toEqual([]);
+      expect(await userLogs(h, 'twitch:9001', 'twitch:2')).toHaveLength(1);
+      expect(await replyLogs(h, 'twitch:9001', 'twitch-root')).toHaveLength(1);
     });
   });
 
@@ -646,6 +1445,53 @@ describe('main IPC handlers', () => {
         'runtime.source': 'renderer_rejection', 'error.type': 'TypeError', 'dev.hmr.updates': 2, 'dev.hmr.ms_since_update': 340,
       });
       expect(JSON.stringify(exported[0].attributes)).not.toContain('synthetic-secret');
+    });
+
+    it('reads consent once per synchronous runtime event and honours opt-out between events', () => {
+      let enabled = true;
+      let reads = 0;
+      const h = createHarness({ consentCheck: () => { reads++; return enabled; } });
+      h.api.createWindow();
+      const event = mainRendererEvent(h.instances[0]);
+      const report = (payload) => h.invokeFrom('telemetry:runtime-event', event, payload);
+      const failure = { kind: 'failure', source: 'renderer_exception', errorType: 'TypeError' };
+      const asset = { role: 'stream_thumbnail', host: 'kick_stream', fallback: 'alternate_loaded', chatroomId: 42 };
+
+      for (const [call, expected] of [
+        [() => report(failure), true],
+        [() => report({ kind: 'auth', outcome: 'valid' }), true],
+        [() => report({ kind: 'transport', transport: '7tv', state: 'recovered' }), true],
+        [() => report({ kind: 'stv_route_anomaly', result: 'missing_identifier', setKind: 'personal', matchCount: 0, action: 'dispatch_as_personal' }), true],
+        [() => h.invokeFrom('telemetry:asset-load-failed', event, asset), true],
+      ]) {
+        reads = 0;
+        expect(call()).toBe(expected);
+        expect(reads).toBe(1);
+      }
+
+      h.invokeFrom('twitch:setRooms', event, ['123456']);
+      reads = 0;
+      expect(report({
+        kind: 'twitch_hydrate_failure', broadcasterId: '123456', part: 'history', attempt: 2, exhausted: false, errorType: 'timeout',
+      })).toBe(true);
+      expect(reads).toBe(1);
+
+      enabled = false;
+      reads = 0;
+      expect(report(failure)).toBe(false);
+      expect(reads).toBe(1);
+      reads = 0;
+      expect(h.invokeFrom('telemetry:asset-load-failed', event, { ...asset, role: 'channel_banner', chatroomId: 43 })).toBe(false);
+      expect(reads).toBe(1);
+
+      enabled = true;
+      reads = 0;
+      expect(report(failure)).toBe(true);
+      expect(reads).toBe(1);
+      expect(diagnosticExporter.getFinishedSpans().map((span) => span.name)).toEqual([
+        'app.runtime.failure', 'app.auth.validation', 'transport.recovery', 'seventv.route_anomaly',
+        'asset.load_failed', 'twitch.room.hydrate_failed', 'app.runtime.failure',
+      ]);
     });
 
     it('does not accept runtime event injection from an untrusted sender or another document', () => {
@@ -1072,26 +1918,42 @@ describe('main IPC handlers', () => {
   });
 
   describe('user dialog', () => {
-    it('stays open on its own blur and closes when another window takes focus unless pinned', async () => {
+    const USER_PAGE = pathToFileURL(join(mainDir, '../renderer/user.html')).href;
+    const rendered = (h, user) => {
+      user.webContents.mainFrame.url = USER_PAGE;
+      user.emit('ready-to-show');
+      const data = user.webContents.send.mock.calls.filter(([channel]) => channel === 'userDialog:data').at(-1)[1];
+      h.ipcListeners.get('userDialog:rendered')(
+        { sender: user.webContents, senderFrame: user.webContents.mainFrame },
+        { renderToken: data.renderToken },
+      );
+      return data;
+    };
+
+    it('stays open on its own blur and hides when another window takes focus unless pinned', async () => {
       const h = createHarness();
       h.api.createWindow();
       h.invoke('userDialog:open', { data: { chatroomId: 42, sender: { id: 7 }, cords: [0, 0] } });
       const [main, user] = h.instances;
+      rendered(h, user);
+      expect(user.show).toHaveBeenCalledTimes(1);
 
       user.emit('blur');
       h.app.emit('browser-window-focus', {}, user);
-      expect(user.close).not.toHaveBeenCalled();
+      expect(user.hide).not.toHaveBeenCalled();
 
       await h.invoke('userDialog:pin', true);
       h.app.emit('browser-window-focus', {}, main);
-      expect(user.close).not.toHaveBeenCalled();
+      expect(user.hide).not.toHaveBeenCalled();
 
       await h.invoke('userDialog:pin', false);
       h.app.emit('browser-window-focus', {}, main);
-      expect(user.close).toHaveBeenCalledTimes(1);
-
+      expect(user.hide).toHaveBeenCalledTimes(1);
+      expect(user.close).not.toHaveBeenCalled();
+      expect(user.alwaysOnTop).toBe(false);
+      expect(user.setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(false);
+      expect(h.app.listeners.get('browser-window-focus')).toEqual([]);
       user.emit('closed');
-      h.app.emit('browser-window-focus', {}, main);
       expect(h.app.listeners.get('browser-window-focus')).toEqual([]);
     });
 
@@ -1100,13 +1962,94 @@ describe('main IPC handlers', () => {
       h.api.createWindow();
       h.invoke('userDialog:open', { data: { chatroomId: 42, sender: { id: 7 }, cords: [0, 0] } });
       const [main, user] = h.instances;
+      rendered(h, user);
       await h.invoke('userDialog:pin', true);
       const close = h.ipcListeners.get('userDialog:close');
 
       close({ sender: main.webContents });
-      expect(user.close).not.toHaveBeenCalled();
+      expect(user.hide).not.toHaveBeenCalled();
       close({ sender: user.webContents });
-      expect(user.close).toHaveBeenCalledTimes(1);
+      expect(user.hide).toHaveBeenCalledTimes(1);
+      expect(user.alwaysOnTop).toBe(false);
+      // A second close on the hidden window is ignored.
+      close({ sender: user.webContents });
+      expect(user.hide).toHaveBeenCalledTimes(1);
+      expect(user.close).not.toHaveBeenCalled();
+    });
+
+    it('reuses the warm window with new position and open-window metrics', async () => {
+      const h = createHarness();
+      h.api.createWindow();
+      h.invoke('userDialog:open', { data: { chatroomId: 42, sender: { id: 7 }, cords: [10, 20] } });
+      const [main, user] = h.instances;
+      const first = rendered(h, user);
+      expect(first).toMatchObject({ chatroomId: 42, pinned: false, renderToken: expect.any(Number), waitForPaint: false });
+      expect(h.metrics.incrementOpenWindows).toHaveBeenCalledTimes(2); // main window + card
+      expect(h.metrics.decrementOpenWindows).not.toHaveBeenCalled();
+      expect(user.options).toMatchObject({ x: 100 + 10 - 150, y: 100 + 20 - 100 });
+
+      h.ipcListeners.get('userDialog:close')({ sender: user.webContents });
+      expect(h.metrics.decrementOpenWindows).toHaveBeenCalledTimes(1);
+      expect(user.hide).toHaveBeenCalledTimes(1);
+      h.invoke('userDialog:open', { data: { chatroomId: 43, sender: { id: 8 }, cords: [40, 50] } });
+      expect(h.instances).toHaveLength(2);
+      expect(user.setPosition).toHaveBeenLastCalledWith(100 + 40 - 150, 100 + 50 - 100);
+      expect(user.show).toHaveBeenCalledTimes(1);
+      expect(h.metrics.incrementOpenWindows).toHaveBeenCalledTimes(3);
+      const second = user.webContents.send.mock.calls.filter(([channel]) => channel === 'userDialog:data').at(-1)[1];
+      expect(second.chatroomId).toBe(43);
+      expect(second.renderToken).toBeGreaterThan(first.renderToken);
+      user.emit('ready-to-show'); // already loaded; no extra data
+      h.ipcListeners.get('userDialog:rendered')(
+        { sender: user.webContents, senderFrame: user.webContents.mainFrame },
+        { renderToken: second.renderToken },
+      );
+      expect(user.show).toHaveBeenCalledTimes(2);
+      expect(user.focus).toHaveBeenCalled();
+
+      // Destroying the warm window later does not decrement twice.
+      h.ipcListeners.get('userDialog:close')({ sender: user.webContents });
+      h.app.emit('before-quit');
+      expect(user.destroy).toHaveBeenCalledTimes(1);
+      expect(h.metrics.decrementOpenWindows).toHaveBeenCalledTimes(2);
+    });
+
+    it('reuses an open card for a mention click without the hide focus event dismissing it', async () => {
+      const h = createHarness();
+      h.api.createWindow();
+      h.invoke('userDialog:open', { data: { chatroomId: 42, sender: { id: 7 }, cords: [0, 0] } });
+      const [main, user] = h.instances;
+      rendered(h, user);
+      expect(user.show).toHaveBeenCalledTimes(1);
+      // A window manager hands focus back to the main window when the focused
+      // card is hidden; emulate that from hide() itself.
+      const originalHide = user.hide;
+      user.hide = vi.fn(() => { originalHide(); h.app.emit('browser-window-focus', {}, main); });
+      h.invoke('userDialog:open', { data: { chatroomId: 43, sender: { id: 8 }, cords: [10, 20] } });
+      const second = user.webContents.send.mock.calls.filter(([channel]) => channel === 'userDialog:data').at(-1)[1];
+      expect(second).toMatchObject({ chatroomId: 43, waitForPaint: true });
+      user.emit('ready-to-show');
+      h.ipcListeners.get('userDialog:rendered')(
+        { sender: user.webContents, senderFrame: user.webContents.mainFrame },
+        { renderToken: second.renderToken },
+      );
+      expect(user.show).toHaveBeenCalledTimes(2);
+      expect(h.metrics.decrementOpenWindows).not.toHaveBeenCalled();
+      expect(h.app.listeners.get('browser-window-focus')).toHaveLength(1);
+    });
+
+    it('destroys the warm card on main reload and main window close', async () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const [main] = h.instances;
+      h.invoke('userDialog:open', { data: { chatroomId: 42, sender: { id: 7 }, cords: [0, 0] } });
+      const user = h.instances[1];
+      rendered(h, user);
+      h.ipcListeners.get('userDialog:close')({ sender: user.webContents });
+
+      main.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+      expect(user.destroy).toHaveBeenCalledTimes(1);
+      expect(h.app.listeners.get('browser-window-focus')).toEqual([]);
     });
   });
 

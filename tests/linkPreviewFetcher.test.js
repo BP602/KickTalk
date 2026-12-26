@@ -194,4 +194,70 @@ describe('createLinkPreviewFetcher', () => {
     await expect(previews.get('https://c.example.com/')).resolves.toMatchObject({ title: 'Once' });
     expect(requests).toHaveLength(1);
   });
+
+  it('fetches a document once for many fragment variants without sharing fragments', async () => {
+    const { previews, requests } = fetcher({
+      'https://doc.example.com/guide': { body: page('<meta property="og:title" content="Guide">') },
+    });
+    const results = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => previews.get(`https://doc.example.com/guide#section-${i}`)),
+    );
+    expect(results.map((preview) => preview?.title)).toEqual(Array(20).fill('Guide'));
+    expect(requests).toHaveLength(1);
+  });
+
+  it('keeps distinct query strings in separate cache entries', async () => {
+    const { previews, requests } = fetcher({
+      'https://search.example.com/page?q=one': { body: page('<meta property="og:title" content="One">') },
+      'https://search.example.com/page?q=two': { body: page('<meta property="og:title" content="Two">') },
+    });
+    await expect(previews.get('https://search.example.com/page?q=one#top')).resolves.toMatchObject({ title: 'One' });
+    await expect(previews.get('https://search.example.com/page?q=two#top')).resolves.toMatchObject({ title: 'Two' });
+    expect(requests).toHaveLength(2);
+  });
+
+  it('keeps each caller fragment on a cached image link without refetching or bleeding', async () => {
+    const { previews, requests } = fetcher({
+      'https://img.example.com/cat': { type: 'image/png', chunks: ['x'.repeat(100)] },
+    });
+    const [one, two, bare] = await Promise.all([
+      previews.get('https://img.example.com/cat#one'),
+      previews.get('https://img.example.com/cat#two'),
+      previews.get('https://img.example.com/cat'),
+    ]);
+    expect(one).toEqual({ kind: 'image', url: 'https://img.example.com/cat#one' });
+    expect(two).toEqual({ kind: 'image', url: 'https://img.example.com/cat#two' });
+    expect(bare).toEqual({ kind: 'image', url: 'https://img.example.com/cat' });
+    await expect(previews.get('https://img.example.com/cat#three')).resolves.toEqual({
+      kind: 'image', url: 'https://img.example.com/cat#three',
+    });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('follows a redirect once without adding caller fragments to the target image', async () => {
+    const { previews, requests } = fetcher({
+      'https://short.example.com/pic': { redirect: 'https://img.example.com/cat' },
+      'https://img.example.com/cat': { type: 'image/png', chunks: ['x'.repeat(100)] },
+    });
+    const [one, two] = await Promise.all([
+      previews.get('https://short.example.com/pic#one'),
+      previews.get('https://short.example.com/pic#two'),
+    ]);
+    expect(one).toEqual({ kind: 'image', url: 'https://img.example.com/cat' });
+    expect(two).toEqual(one);
+    expect(requests.map(({ url }) => url)).toEqual(['https://short.example.com/pic', 'https://img.example.com/cat']);
+  });
+
+  it('keeps a redirect target fragment instead of a caller fragment', async () => {
+    const { previews } = fetcher({
+      'https://short.example.com/pic': { redirect: 'https://img.example.com/cat#redirected' },
+      'https://img.example.com/cat#redirected': { type: 'image/png', chunks: ['x'.repeat(100)] },
+    });
+    const [one, two] = await Promise.all([
+      previews.get('https://short.example.com/pic#one'),
+      previews.get('https://short.example.com/pic#two'),
+    ]);
+    expect(one).toEqual({ kind: 'image', url: 'https://img.example.com/cat#redirected' });
+    expect(two).toEqual({ kind: 'image', url: 'https://img.example.com/cat#redirected' });
+  });
 });

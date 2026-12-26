@@ -5,6 +5,7 @@ import useChatStore, { roomRates } from "../../providers/ChatProvider";
 import { getStvPresence, subscribeStvPresence } from "../../utils/stvChannelPresence";
 import { observedTwitchChatters } from "../Dialogs/chatterSections";
 import { openTwitchChatterCard } from "../../utils/twitchUserCard";
+import { buildAppendDelta, extendHash, hashList } from "@utils/chattersSync.js";
 
 const compactCount = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 const SYNC_MS = 1_000;
@@ -16,11 +17,19 @@ let stopCurrentSync;
 const twitchViewerCount = (room) =>
   room && room.live !== false && Number.isSafeInteger(room.viewers) && room.viewers >= 0 ? room.viewers : null;
 
-const sameTwitchChatters = (a, b) =>
-  a.length === b.length && a.every(({ id, username, displayName }, index) => {
-    const other = b[index];
-    return id === other.id && username === other.username && displayName === other.displayName;
-  });
+const sameTwitchPrefix = (a, b, length) => {
+  if (a.length < length || b.length < length) return false;
+  for (let index = 0; index < length; index++) {
+    const left = a[index];
+    const right = b[index];
+    if (left.id !== right.id || left.username !== right.username || left.displayName !== right.displayName) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const sameTwitchChatters = (a, b) => a.length === b.length && sameTwitchPrefix(a, b, a.length);
 
 function openChatters(kick, twitch) {
   stopCurrentSync?.();
@@ -48,38 +57,103 @@ function openChatters(kick, twitch) {
       chatters: rows?.length ? observedTwitchChatters(rows) : EMPTY,
     };
   };
-  let kickLists = kick && readKick(state);
-  let twitchList = twitch && readTwitch(state);
+  const listState = (list, kind) => ({ list, hash: hashList(list, kind) });
+  const kickLists = kick && readKick(state);
+  const twitchList = twitch && readTwitch(state);
+  let kickChatters = kick ? listState(kickLists.chatters, "kick") : null;
+  let kickStvUsers = kick ? listState(kickLists.stvUsers, "stv") : null;
+  let twitchChatters = twitch ? listState(twitchList.chatters, "twitch") : null;
+  let twitchMeta = twitch ? { status: twitchList.status, live: twitchList.live, viewers: twitchList.viewers } : null;
   let twitchChanged = false;
+  let sequence = 0;
+  let forceFull = false;
   let lastSync = Date.now();
   let timer;
+
+  const buildListUpdate = (current, next, kind, full, same = null) => {
+    if (next === current.list) {
+      return full ? { update: next, state: current } : null;
+    }
+    if (full) return { update: next, state: { list: next, hash: hashList(next, kind) } };
+    const delta = buildAppendDelta(current.list, next, kind, current.hash);
+    if (delta) {
+      return { update: delta, state: { list: next, hash: extendHash(current.hash, delta.append, kind) } };
+    }
+    if (same && same(next, current.list)) return null;
+    return { update: next, state: { list: next, hash: hashList(next, kind) } };
+  };
+
   const sync = () => {
     timer = undefined;
     lastSync = Date.now();
     const current = useChatStore.getState();
     const update = {};
+    const full = forceFull;
+    forceFull = false;
     if (kick) {
       const next = readKick(current);
-      if (next.chatters !== kickLists.chatters || next.stvUsers !== kickLists.stvUsers) update.kick = kickLists = next;
+      const kickUpdate = { chatroomId: kickRoomId };
+      let changed = false;
+      const chatters = buildListUpdate(kickChatters, next.chatters, "kick", full);
+      if (chatters) {
+        kickUpdate.chatters = chatters.update;
+        kickChatters = chatters.state;
+        changed = true;
+      }
+      const stvUsers = buildListUpdate(kickStvUsers, next.stvUsers, "stv", full);
+      if (stvUsers) {
+        kickUpdate.stvUsers = stvUsers.update;
+        kickStvUsers = stvUsers.state;
+        changed = true;
+      }
+      if (changed) update.kick = kickUpdate;
     }
-    if (twitchChanged) {
+    if (twitch && (full || twitchChanged)) {
       twitchChanged = false;
       const next = readTwitch(current);
-      if (
-        next.status !== twitchList.status ||
-        next.live !== twitchList.live ||
-        next.viewers !== twitchList.viewers ||
-        !sameTwitchChatters(next.chatters, twitchList.chatters)
-      ) {
-        update.twitch = twitchList = next;
+      const metaChanged = full ||
+        next.status !== twitchMeta.status ||
+        next.live !== twitchMeta.live ||
+        next.viewers !== twitchMeta.viewers;
+      let chatters;
+      if (full) {
+        const same = next.chatters === twitchChatters.list;
+        chatters = {
+          update: next.chatters,
+          state: same ? twitchChatters : { list: next.chatters, hash: hashList(next.chatters, "twitch") },
+        };
+      } else if (next.status !== "ready") {
+        const same = next.chatters === twitchChatters.list;
+        if (metaChanged || !same) {
+          chatters = {
+            update: next.chatters,
+            state: same ? twitchChatters : { list: next.chatters, hash: hashList(next.chatters, "twitch") },
+          };
+        }
+      } else {
+        chatters = buildListUpdate(twitchChatters, next.chatters, "twitch", false, sameTwitchChatters);
+      }
+      if (metaChanged || chatters) {
+        const nextMeta = { status: next.status, live: next.live, viewers: next.viewers };
+        const twitchUpdate = { ...nextMeta };
+        if (chatters) {
+          twitchUpdate.chatters = chatters.update;
+          twitchChatters = chatters.state;
+        }
+        twitchMeta = nextMeta;
+        update.twitch = twitchUpdate;
       }
     }
     const rate = roomRates.read(kickRoomId, twitchRoomId);
-    if (rate !== messagesPerSecond) {
+    if (full || rate !== messagesPerSecond) {
       messagesPerSecond = rate;
       update.messagesPerSecond = rate;
     }
-    if (update.kick || update.twitch || update.messagesPerSecond !== undefined) bridge.update(sessionId, update);
+    if (update.kick || update.twitch || update.messagesPerSecond !== undefined) {
+      sequence += 1;
+      update.sequence = sequence;
+      bridge.update(sessionId, update);
+    }
     // Keep aging the last minute of activity even after new chatters stop arriving.
     if (rate > 0) schedule();
   };
@@ -109,6 +183,13 @@ function openChatters(kick, twitch) {
       next.messages[kickRoomId] !== prev.messages[kickRoomId])) schedule();
   });
   const offStv = stvChannelId ? subscribeStvPresence(stvChannelId, schedule) : null;
+  const offResync = bridge.onResync?.(({ sessionId: requested }) => {
+    if (requested !== sessionId) return;
+    forceFull = true;
+    clearTimeout(timer);
+    timer = undefined;
+    sync();
+  }) ?? null;
   const offTwitchUser = twitch
     ? bridge.onTwitchUser(async ({ sessionId: requested, userId }) => {
         if (requested !== sessionId) return;
@@ -122,6 +203,7 @@ function openChatters(kick, twitch) {
     clearTimeout(timer);
     offStore();
     offStv?.();
+    offResync?.();
     offTwitchUser?.();
     offClosed();
   };

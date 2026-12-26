@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fixtures = vi.hoisted(() => ({
   expose: vi.fn(), messages: vi.fn(), selfChatroomInfo: vi.fn(), pollInfo: vi.fn(), tokens: {},
+  createGlobalEmoteLoader: vi.fn(),
 }));
 vi.mock('electron', () => ({
   contextBridge: { exposeInMainWorld: fixtures.expose },
@@ -22,10 +23,12 @@ vi.mock('../utils/services/kick/kickAPI', () => ({
   getUnpinMessage: vi.fn(), getUpdateTitle: vi.fn(), getClearChatroom: vi.fn(),
 }));
 vi.mock('../utils/services/seventv/stvAPI', () => ({
+  createGlobalEmoteLoader: fixtures.createGlobalEmoteLoader,
   getUserStvProfile: vi.fn(), getChannelEmotes: vi.fn(), getChannelEmotesResult: vi.fn(),
 }));
 
 let kick;
+let appBridge;
 const loadPreload = async (tokens = {}) => {
   vi.resetModules();
   fixtures.tokens = tokens;
@@ -35,12 +38,14 @@ const loadPreload = async (tokens = {}) => {
   vi.stubGlobal('document', { addEventListener: vi.fn() });
   vi.stubGlobal('process', { ...process, contextIsolated: true });
   await import('../src/preload/index.js');
-  kick = fixtures.expose.mock.calls.find(([name]) => name === 'app')?.[1]?.kick;
+  appBridge = fixtures.expose.mock.calls.find(([name]) => name === 'app')?.[1];
+  kick = appBridge?.kick;
 };
 beforeEach(async () => {
   fixtures.messages.mockReset();
   fixtures.selfChatroomInfo.mockReset();
   fixtures.pollInfo.mockReset();
+  fixtures.createGlobalEmoteLoader.mockReset();
   await loadPreload();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -84,6 +89,50 @@ describe('preload initial-load structured results', () => {
     await expect(kick.initialLoad.pollInfo('synthetic')).resolves.toEqual({
       ok: true, value: await kick.getInitialPollInfo('synthetic'),
     });
+  });
+
+  it('shares the 7TV global loader only inside an open initialization scope and keeps manual reads unscoped', async () => {
+    const services = await import('../utils/services/seventv/stvAPI');
+    services.getChannelEmotesResult.mockReset();
+    const loader = vi.fn();
+    fixtures.createGlobalEmoteLoader.mockReturnValueOnce(loader);
+    const scope = appBridge.kick.initialLoad.begin7tvGlobalEmoteScope();
+    expect(fixtures.createGlobalEmoteLoader).toHaveBeenCalledOnce();
+    services.getChannelEmotesResult.mockResolvedValueOnce({ emotes: [] });
+    await expect(appBridge.kick.initialLoad.channel7tvEmotes(1001, scope)).resolves.toEqual({ ok: true, value: [] });
+    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(1001, 'kick', { loadGlobalEmotes: loader });
+
+    services.getChannelEmotesResult.mockResolvedValueOnce({ emotes: [] });
+    await expect(appBridge.stv.getChannelEmotesResult(1001, 'kick')).resolves.toEqual({ emotes: [], failed: false });
+    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(1001, 'kick');
+
+    appBridge.kick.initialLoad.end7tvGlobalEmoteScope(scope);
+    services.getChannelEmotesResult.mockResolvedValueOnce({ emotes: [] });
+    await expect(appBridge.kick.initialLoad.channel7tvEmotes(1001, scope)).resolves.toEqual({ ok: true, value: [] });
+    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(1001);
+  });
+
+  it('shares the 7TV global loader for Twitch hydrates only inside an open scope and keeps manual refreshes unscoped', async () => {
+    const services = await import('../utils/services/seventv/stvAPI');
+    services.getChannelEmotesResult.mockReset();
+    const loader = vi.fn();
+    fixtures.createGlobalEmoteLoader.mockReturnValueOnce(loader);
+    const scope = appBridge.stv.begin7tvGlobalEmoteScope();
+    expect(fixtures.createGlobalEmoteLoader).toHaveBeenCalledOnce();
+
+    services.getChannelEmotesResult.mockResolvedValueOnce({ emotes: [] });
+    await expect(appBridge.stv.getChannelEmotesResult(1001, 'twitch', scope)).resolves.toEqual({ emotes: [], failed: false });
+    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(1001, 'twitch', { loadGlobalEmotes: loader });
+
+    // A manual refresh passes no scope and reads the global set fresh.
+    services.getChannelEmotesResult.mockResolvedValueOnce({ emotes: [] });
+    await expect(appBridge.stv.getChannelEmotesResult(1001, 'twitch')).resolves.toEqual({ emotes: [], failed: false });
+    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(1001, 'twitch');
+
+    appBridge.stv.end7tvGlobalEmoteScope(scope);
+    services.getChannelEmotesResult.mockResolvedValueOnce({ emotes: [] });
+    await expect(appBridge.stv.getChannelEmotesResult(1001, 'twitch', scope)).resolves.toEqual({ emotes: [], failed: false });
+    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(1001, 'twitch');
   });
 
   it.each(['kick', '7tv'])('preserves direct %s emote values and classifies failures at the preload seam', async (provider) => {

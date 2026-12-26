@@ -7,7 +7,14 @@ import { spawn, spawnSync } from "child_process";
 import { join, basename, resolve } from "path";
 import { fileURLToPath } from "node:url";
 import { forwardReplyOpen } from "./replyOpen";
-import { applyChattersUpdate, chattersOpenPayload, relayChattersTwitchUser, chattersUpdatePayload } from "./services/chattersPayload.js";
+import {
+  applyChattersUpdate,
+  chattersOpenPayload,
+  chattersUpdatePayload,
+  commitChattersUpdate,
+  createChattersSession,
+  relayChattersTwitchUser,
+} from "./services/chattersPayload.js";
 import { twitchUserCardLogs, twitchUserCardOpenPayload } from "./services/twitchUserCardPayload.js";
 import {
   twitchReplyThreadOpenPayload,
@@ -84,6 +91,7 @@ export function registerMainIpcHandlers({
   appVersion,
   appSessionId,
   isDev,
+  devToolsEnabled = false,
   iconPath,
   mainDir,
 }) {
@@ -124,15 +132,24 @@ export function registerMainIpcHandlers({
 
   ipcMain.handle("kick:realtime:set-rooms", (event, rooms) => {
     requireMainRendererSender(event);
-    return kickRealtime.setRooms(rooms);
+    return kickRealtime.setRooms(rooms, (desired) => {
+      syncKickRoomLifecycle(new Set(Array.from(desired.keys(), String)));
+    });
   });
   ipcMain.handle("kick:realtime:retry", (event, roomId) => {
     requireMainRendererSender(event);
     return kickRealtime.retry(roomId);
   });
+  ipcMain.handle("kick:realtime:network-recovered", (event) => {
+    requireMainRendererSender(event);
+    kickRealtime.promptRecovery();
+    return true;
+  });
 
-  const userLogsStore = new Map(); // User logs by chatroom
-  const replyLogsStore = new Map(); // Reply threads by chatroom
+  // Chat logs are room-local so deletion and room expiry touch only one room: room key -> user/thread key -> rows.
+  // Keys are strings, preserving the numeric/string equivalence of the old flat `${chatroomId}-${userId}` key.
+  const userLogsStore = new Map();
+  const replyLogsStore = new Map();
 
   const logLimits = {
     user: 80,
@@ -156,9 +173,84 @@ export function registerMainIpcHandlers({
   let replyThreadDialog = null;
   let availableNotificationSounds = [];
 
+  // Closed Kick rooms keep their logs for a short grace period so reopening a tab restores history, unless a
+  // detached user card or reply thread still shows the room. Twitch rooms are separate ('twitch:<id>') and never
+  // match a Kick room key, even when the numeric parts are equal.
+  const CLOSED_KICK_ROOM_LOG_TTL_MS = 10 * 60 * 1000;
+  let activeKickRooms = null; // null until the first authoritative room list arrives from the realtime controller
+  const closedKickRooms = new Map(); // Kick room key -> pending timer, or null once elapsed while protected
+
+  const isKickRoomProtected = (roomKey) => {
+    if (userDialog && !userDialog.isDestroyed() && dialogInfo &&
+        String(dialogInfo.chatroomId) === roomKey) return true;
+    if (replyThreadDialog && !replyThreadDialog.isDestroyed() && kickThreadSession &&
+        String(kickThreadSession.chatroomId) === roomKey) return true;
+    return false;
+  };
+
+  const purgeKickRoomLogs = (roomKey) => {
+    userLogsStore.delete(roomKey);
+    replyLogsStore.delete(roomKey);
+  };
+
+  const sweepClosedKickRoom = (roomKey) => {
+    if (!closedKickRooms.has(roomKey)) return;
+    if (isKickRoomProtected(roomKey)) {
+      closedKickRooms.set(roomKey, null);
+      return;
+    }
+    closedKickRooms.delete(roomKey);
+    purgeKickRoomLogs(roomKey);
+  };
+
+  const releaseExpiredKickRoom = (chatroomId) => {
+    const roomKey = String(chatroomId);
+    if (closedKickRooms.get(roomKey) !== null) return;
+    if (isKickRoomProtected(roomKey)) return;
+    closedKickRooms.delete(roomKey);
+    purgeKickRoomLogs(roomKey);
+  };
+
+  const closeKickRoom = (roomKey) => {
+    if (closedKickRooms.has(roomKey)) return;
+    const timer = setTimeout(() => sweepClosedKickRoom(roomKey), CLOSED_KICK_ROOM_LOG_TTL_MS);
+    timer.unref?.();
+    closedKickRooms.set(roomKey, timer);
+  };
+
+  const syncKickRoomLifecycle = (nextRooms) => {
+    const previousRooms = activeKickRooms;
+    activeKickRooms = nextRooms;
+    if (previousRooms) {
+      for (const roomKey of previousRooms) {
+        if (!nextRooms.has(roomKey)) closeKickRoom(roomKey);
+      }
+    }
+    for (const roomKey of nextRooms) {
+      if (previousRooms?.has(roomKey)) continue;
+      clearTimeout(closedKickRooms.get(roomKey));
+      closedKickRooms.delete(roomKey);
+    }
+  };
+
+  const closeAllKickRooms = () => syncKickRoomLifecycle(new Set());
+
+  // Room registration is sent before any history or live message reaches the log handlers. After the first
+  // authoritative list, a Kick room outside the active set and the closed-room retention map is a late write.
+  const isDroppedKickRoomLog = (chatroomId) => {
+    if (!activeKickRooms) return false;
+    const roomKey = String(chatroomId);
+    if (!/^[1-9]\d{0,15}$/.test(roomKey)) return false;
+    return !activeKickRooms.has(roomKey) && !closedKickRooms.has(roomKey);
+  };
+
   // Twitch is independent of Kick: its own store, its own account, no dependency on Kick credentials.
+  // The login/logout calls resolve before the account changes, so a warm user
+  // card is dropped from the account-change hook below, not from those calls.
+  // The opener also invalidates its own card session on an account change.
   const twitch = registerTwitchIpc({
     ipcMain,
+    onAccountChanged: () => destroyUserCardWindow(),
     authorize: authorizeTwitch,
     getMainContents: () => mainWindow?.webContents ?? null,
     getSettingsContents: () => settingsDialog?.webContents ?? null,
@@ -297,7 +389,9 @@ export function registerMainIpcHandlers({
 
   const clearAuthTokens = async () => {
     try {
+      destroyUserCardWindow();
       kickRealtime.close();
+      closeAllKickRooms();
       authStore.clear();
       await session.defaultSession.clearStorageData({
         storages: ["cookies"],
@@ -324,25 +418,29 @@ export function registerMainIpcHandlers({
     }
   };
 
+  let pendingSettingsData = null;
+  let settingsDialogReady = false;
+
   // Centralized Settings Dialog creator to avoid duplication
   const openSettingsDialog = async (data) => {
-    const settings = store.get();
-
-    if (settingsDialog) {
+    if (settingsDialog && !settingsDialog.isDestroyed()) {
       settingsDialog.focus();
       if (data) {
-        settingsDialog.webContents.send("settingsDialog:data", { ...data, settings });
+        const payload = { ...data, settings: store.get() };
+        if (settingsDialogReady) settingsDialog.webContents.send("settingsDialog:data", payload);
+        else pendingSettingsData = payload;
       }
       return;
     }
 
+    const settings = store.get();
     const mainWindowPos = mainWindow.getPosition();
     const mainWindowSize = mainWindow.getSize();
 
     const newX = mainWindowPos[0] + Math.round((mainWindowSize[0] - 1200) / 2);
     const newY = mainWindowPos[1] + Math.round((mainWindowSize[1] - 700) / 2);
 
-    settingsDialog = new BrowserWindow({
+    const dialog = new BrowserWindow({
       width: 1200,
       minWidth: 800,
       height: 700,
@@ -365,34 +463,47 @@ export function registerMainIpcHandlers({
         sandbox: false,
       },
     });
-
+    settingsDialog = dialog;
+    settingsDialogReady = false;
+    pendingSettingsData = data ? { ...data, settings } : null;
     metrics.incrementOpenWindows();
-    allWindows.add(settingsDialog);
+    allWindows.add(dialog);
 
     if (isDev && process.env["ELECTRON_RENDERER_URL"]) {
-      settingsDialog.loadURL(`${process.env["ELECTRON_RENDERER_URL"]}/settings.html`);
+      dialog.loadURL(`${process.env["ELECTRON_RENDERER_URL"]}/settings.html`);
     } else {
-      settingsDialog.loadFile(join(mainDir, "../renderer/settings.html"));
+      dialog.loadFile(join(mainDir, "../renderer/settings.html"));
     }
 
-    settingsDialog.once("ready-to-show", () => {
-      settingsDialog.show();
-      if (data) {
-        settingsDialog.webContents.send("settingsDialog:data", { ...data, settings });
+    dialog.once("ready-to-show", () => {
+      if (dialog.isDestroyed() || settingsDialog !== dialog) return;
+      settingsDialogReady = true;
+      dialog.show();
+      if (pendingSettingsData) {
+        dialog.webContents.send("settingsDialog:data", pendingSettingsData);
+        pendingSettingsData = null;
       }
-      if (isDev) {
-        settingsDialog.webContents.openDevTools();
+      if (devToolsEnabled) {
+        dialog.webContents.openDevTools();
       }
 
-      settingsDialog.webContents.setWindowOpenHandler((details) => {
+      dialog.webContents.setWindowOpenHandler((details) => {
         shell.openExternal(details.url);
         return { action: "deny" };
       });
     });
 
-    settingsDialog.on("closed", () => {
-      allWindows.delete(settingsDialog);
-      settingsDialog = null;
+    const forgetDialog = () => {
+      if (settingsDialog === dialog) {
+        settingsDialog = null;
+        pendingSettingsData = null;
+        settingsDialogReady = false;
+      }
+    };
+    dialog.on("close", forgetDialog);
+    dialog.on("closed", () => {
+      allWindows.delete(dialog);
+      forgetDialog();
       metrics.decrementOpenWindows();
     });
   };
@@ -852,58 +963,139 @@ export function registerMainIpcHandlers({
     return result;
   });
 
+  // A reply reaches main through both chatLogs:add and replyLogs:add, as two structured clones of the
+  // same immutable message. Reuse the first clone when the second has an identical payload, but never
+  // collapse differing payloads that share an id (replayed or edited data) or non-plain objects.
+  const sameStoredValue = (a, b, pairs = new Map()) => {
+    if (Object.is(a, b)) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    if (Array.isArray(a)) {
+      if (a.length !== b.length) return false;
+      const previous = pairs.get(a);
+      if (previous) return previous === b;
+      pairs.set(a, b);
+      for (let i = 0; i < a.length; i++) {
+        if (!sameStoredValue(a[i], b[i], pairs)) return false;
+      }
+      return true;
+    }
+    const prototype = Object.getPrototypeOf(a);
+    if (prototype !== Object.getPrototypeOf(b) ||
+        (prototype !== Object.prototype && prototype !== null)) return false;
+    const previous = pairs.get(a);
+    if (previous) return previous === b;
+    pairs.set(a, b);
+    const aKeys = Object.keys(a);
+    const bKeys = Object.keys(b);
+    if (aKeys.length !== bKeys.length) return false;
+    for (const key of aKeys) {
+      if (!Object.prototype.hasOwnProperty.call(b, key) || !sameStoredValue(a[key], b[key], pairs)) return false;
+    }
+    return true;
+  };
+
+  const sharedUserMessage = (chatroomId, message) => {
+    if (message?.type !== "reply") return message;
+    const threadKey = message.metadata?.original_message?.id;
+    if (!threadKey) return message;
+    const candidate = replyLogsStore.get(String(chatroomId))?.get(threadKey)
+      ?.find((entry) => entry?.id === message.id);
+    return candidate && sameStoredValue(candidate, message) ? candidate : message;
+  };
+
+  const sharedReplyMessage = (chatroomId, message) => {
+    const userId = message?.sender?.id;
+    if (!userId) return message;
+    const candidate = userLogsStore.get(String(chatroomId))?.get(String(userId))
+      ?.find((entry) => entry?.id === message.id);
+    return candidate && sameStoredValue(candidate, message) ? candidate : message;
+  };
+
+  // New messages usually arrive after every row already stored; appending avoids copying and sorting the whole log.
+  // Logs with invalid dates or an id already present take the original filter/sort path so their order is unchanged.
+  const validDateLogs = new WeakSet();
+  const appendLogMessage = (logs, message, limit) => {
+    const last = logs[logs.length - 1];
+    if (last && validDateLogs.has(logs) && !logs.some((m) => m.id === message.id)) {
+      const lastTime = new Date(last.created_at).getTime();
+      const nextTime = new Date(message.created_at).getTime();
+      if (Number.isFinite(lastTime) && Number.isFinite(nextTime) && nextTime >= lastTime) {
+        const appended = limit > 0 && logs.length >= limit
+          ? logs.slice(-(limit - 1)).concat(message)
+          : logs.concat(message);
+        validDateLogs.add(appended);
+        return appended;
+      }
+    }
+    const updated = [...logs.filter((m) => m.id !== message.id), message]
+      .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
+      .slice(-limit);
+    if (updated.every((m) => Number.isFinite(new Date(m.created_at).getTime()))) validDateLogs.add(updated);
+    return updated;
+  };
+
   const addUserLog = (chatroomId, userId, message, isDeleted = false) => {
     if (!chatroomId || !userId || !message) {
       console.error("[Chat Logs]: Invalid data received:", { chatroomId, userId, message, isDeleted });
-      return null;
+      return;
     }
+    if (!isDeleted && isDroppedKickRoomLog(chatroomId)) return;
 
-    const key = `${chatroomId}-${userId}`;
+    const room = String(chatroomId);
+    let roomLogs = userLogsStore.get(room);
+    if (!roomLogs) {
+      roomLogs = new Map();
+      userLogsStore.set(room, roomLogs);
+    }
+    const key = String(userId);
 
     // Get or Create User Logs for room
-    let userLogs = userLogsStore.get(key) || [];
+    let userLogs = roomLogs.get(key) || [];
 
     // If updating a deleted flag, update the existing message
     if (isDeleted) {
-      userLogs = userLogs.map((msg) => {
+      const updated = userLogs.map((msg) => {
         if (msg.id === message.id) {
           return { ...msg, deleted: true };
         }
         return msg;
       });
+      if (validDateLogs.has(userLogs)) validDateLogs.add(updated);
+      userLogs = updated;
     } else {
-      userLogs = [...userLogs.filter((m) => m.id !== message.id), message]
-        .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
-        .slice(-logLimits.user);
+      userLogs = appendLogMessage(userLogs, sharedUserMessage(chatroomId, message), logLimits.user);
     }
 
     // Store User Logs
-    userLogsStore.set(key, userLogs);
+    roomLogs.set(key, userLogs);
 
-    if (userDialog && dialogInfo?.chatroomId === chatroomId && dialogInfo?.userId === userId) {
+    if (userDialog && dialogInfo &&
+        String(dialogInfo.chatroomId) === String(chatroomId) &&
+        String(dialogInfo.userId) === String(userId)) {
       userDialog.webContents.send("chatLogs:updated", {
         chatroomId,
         userId,
         logs: userLogs,
       });
     }
-
-    return { messages: userLogs };
   };
 
   const addReplyLog = (chatroomId, message, isDeleted = false) => {
     if (!message || !chatroomId || !message.metadata?.original_message?.id) {
       console.error("[Reply Logs]: Invalid data received:", { chatroomId, message, isDeleted });
-      return null;
+      return;
     }
+    if (!isDeleted && isDroppedKickRoomLog(chatroomId)) return;
 
     const key = message.metadata.original_message.id;
 
     // Get Chatroom Reply Threads
-    let chatroomReplyThreads = replyLogsStore.get(chatroomId);
+    const room = String(chatroomId);
+    let chatroomReplyThreads = replyLogsStore.get(room);
     if (!chatroomReplyThreads) {
       chatroomReplyThreads = new Map();
-      replyLogsStore.set(chatroomId, chatroomReplyThreads);
+      replyLogsStore.set(room, chatroomReplyThreads);
     }
 
     // Get or Create Reply Logs for original message
@@ -911,17 +1103,17 @@ export function registerMainIpcHandlers({
 
     // If this is a delete operation, update existing message
     if (isDeleted) {
-      replyThreadLogs = replyThreadLogs.map((msg) => {
+      const updated = replyThreadLogs.map((msg) => {
         if (msg.id === message.id) {
           return { ...msg, deleted: true };
         }
         return msg;
       });
+      if (validDateLogs.has(replyThreadLogs)) validDateLogs.add(updated);
+      replyThreadLogs = updated;
     } else {
       // Normal add operation
-      replyThreadLogs = [...replyThreadLogs.filter((m) => m.id !== message.id), message]
-        .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
-        .slice(-logLimits.reply);
+      replyThreadLogs = appendLogMessage(replyThreadLogs, sharedReplyMessage(chatroomId, message), logLimits.reply);
     }
 
     // Store Reply Logs
@@ -933,7 +1125,8 @@ export function registerMainIpcHandlers({
     }
 
     const thread = kickThreadSession;
-    if (thread?.originalMessageId === key && String(thread.chatroomId) === String(chatroomId) &&
+    if (thread && String(thread.originalMessageId) === String(key) &&
+        String(thread.chatroomId) === String(chatroomId) &&
         replyThreadDialog && !replyThreadDialog.isDestroyed() &&
         isTrustedPage(replyThreadDialog.webContents.mainFrame, "replyThread.html")) {
       replyThreadDialog.webContents.send("replyLogs:updated", {
@@ -943,28 +1136,25 @@ export function registerMainIpcHandlers({
         messages: replyThreadLogs,
       });
     }
-
-    return replyThreadLogs;
   };
 
   ipcMain.handle("chatLogs:get", async (e, { data }) => {
     const { chatroomId, userId } = data;
     if (!chatroomId || !userId) return [];
 
-    const key = `${chatroomId}-${userId}`;
-    return userLogsStore.get(key) || [];
+    return userLogsStore.get(String(chatroomId))?.get(String(userId)) || [];
   });
 
   ipcMain.handle("chatLogs:add", async (e, { data }) => {
     const { chatroomId, userId, message } = data;
-    return addUserLog(chatroomId, userId, message);
+    addUserLog(chatroomId, userId, message);
   });
 
   ipcMain.handle("replyLogs:get", async (e, { data }) => {
     const { originalMessageId, chatroomId, userId } = data;
     if (!chatroomId) return [];
 
-    const chatroomReplyThreads = replyLogsStore.get(chatroomId);
+    const chatroomReplyThreads = replyLogsStore.get(String(chatroomId));
     if (!chatroomReplyThreads) return [];
 
     if (userId) {
@@ -983,26 +1173,26 @@ export function registerMainIpcHandlers({
 
   ipcMain.handle("replyLogs:add", async (e, data) => {
     const { message, chatroomId } = data;
-    return addReplyLog(chatroomId, message);
+    addReplyLog(chatroomId, message);
   });
 
   ipcMain.handle("logs:updateDeleted", async (e, { chatroomId, messageId }) => {
+    const roomLogs = userLogsStore.get(String(chatroomId));
+    if (!roomLogs) return false;
+
     let updated = false;
-    userLogsStore.forEach((userLogs, key) => {
-      if (key.startsWith(`${chatroomId}-`)) {
-        const messageToUpdate = userLogs.find((msg) => msg.id === messageId);
-        if (messageToUpdate) {
-          const userId = key.substring(`${chatroomId}-`.length);
-          addUserLog(chatroomId, userId, messageToUpdate, true);
-          updated = true;
-        }
+    for (const [userId, userLogs] of roomLogs) {
+      const messageToUpdate = userLogs.find((msg) => msg.id === messageId);
+      if (messageToUpdate) {
+        addUserLog(chatroomId, userId, messageToUpdate, true);
+        updated = true;
       }
-    });
+    }
     return updated;
   });
 
   ipcMain.handle("replyLogs:updateDeleted", async (e, { chatroomId, messageId }) => {
-    const chatroomReplyThreads = replyLogsStore.get(chatroomId);
+    const chatroomReplyThreads = replyLogsStore.get(String(chatroomId));
     if (!chatroomReplyThreads) return false;
 
     let updated = false;
@@ -1076,8 +1266,10 @@ export function registerMainIpcHandlers({
 
     const contents = mainWindow.webContents;
     const onRendererLost = (reason) => {
+      destroyUserCardWindow();
       closeKickThreadFor(contents);
       kickRealtime.close();
+      closeAllKickRooms();
       twitch.releaseRooms(reason);
     };
     contents.once("destroyed", () => onRendererLost("renderer_destroyed"));
@@ -1085,6 +1277,7 @@ export function registerMainIpcHandlers({
     // A reload or navigation boots a fresh renderer that sends its rooms again.
     contents.on("did-start-navigation", (details) => {
       if (details?.isMainFrame && !details.isSameDocument) {
+        destroyUserCardWindow();
         closeKickThreadFor(contents);
         twitch.releaseRooms("navigation");
       }
@@ -1109,7 +1302,7 @@ export function registerMainIpcHandlers({
       setAlwaysOnTop(mainWindow);
       allWindows.add(mainWindow);
 
-      if (isDev) {
+      if (devToolsEnabled) {
         mainWindow.webContents.openDevTools({ mode: "detach" });
       }
     });
@@ -1119,6 +1312,7 @@ export function registerMainIpcHandlers({
     });
 
     mainWindow.on("close", () => {
+      destroyUserCardWindow();
       store.set("lastMainWindowState", { ...mainWindow.getNormalBounds() });
       allWindows.delete(mainWindow);
       metrics.decrementOpenWindows();
@@ -1160,7 +1354,7 @@ export function registerMainIpcHandlers({
     }
   };
 
-  const loginToKick = async (method) => {
+  const loginToKick = async (method, authWindow) => {
     const authSession = {
       token: await retrieveToken("SESSION_TOKEN"),
       session: await retrieveToken("KICK_SESSION"),
@@ -1184,7 +1378,7 @@ export function registerMainIpcHandlers({
         resizable: false,
         transparent: true,
         autoHideMenuBar: true,
-        parent: authDialog,
+        ...(authWindow && !authWindow.isDestroyed() ? { parent: authWindow } : {}),
         roundedCorners: true,
         icon: iconPath,
         webPreferences: {
@@ -1239,11 +1433,11 @@ export function registerMainIpcHandlers({
           await storeToken("SESSION_TOKEN", sessionToken);
           await storeToken("KICK_SESSION", kickSessionValue);
 
-          loginDialog.close();
-          authDialog.close();
+          if (!loginDialog.isDestroyed()) loginDialog.close();
           // A Settings window opened before sign-in would keep the previous Kick account's identity.
-          settingsDialog?.close();
+          if (settingsDialog && !settingsDialog.isDestroyed()) settingsDialog.close();
           kickRealtime.close();
+          closeAllKickRooms();
           mainWindow.webContents.reload();
 
           resolve(true);
@@ -1320,7 +1514,7 @@ export function registerMainIpcHandlers({
   // Logout Handler
   ipcMain.handle("logout", () => {
     dialog
-      .showMessageBox(settingsDialog, {
+      .showMessageBox(settingsDialog && !settingsDialog.isDestroyed() ? settingsDialog : mainWindow, {
         type: "question",
         title: "Sign Out",
         message: "Are you sure you want to sign out?",
@@ -1333,7 +1527,7 @@ export function registerMainIpcHandlers({
         if (result.response === 0) {
           await clearAuthTokens();
           mainWindow.webContents.reload();
-          settingsDialog.close();
+          if (settingsDialog && !settingsDialog.isDestroyed()) settingsDialog.close();
         }
       });
   });
@@ -1345,6 +1539,16 @@ export function registerMainIpcHandlers({
   let userCardMuteRequest = null;
   let userCardModerateRequest = null;
   let pendingUserDialogData = null;
+  // After its card closes, the window stays hidden for a while and is reused by the next open. A hidden window is not
+  // an open window for metrics or exit telemetry, holds no session and receives no chat work.
+  const USER_CARD_WARM_IDLE_MS = 60 * 1000;
+  let userDialogOpen = false;
+  let userDialogWarm = false;
+  let userDialogLoaded = false;
+  let userDialogWarmTimer = null;
+  let userDialogFocusListener = null;
+  let userDialogOpenSeq = 0;
+  let userDialogWantedToken = null;
 
   const finishUserCardMute = (ok) => {
     if (!userCardMuteRequest) return;
@@ -1365,12 +1569,139 @@ export function registerMainIpcHandlers({
   const endUserCardSession = () => {
     finishUserCardMute(false);
     finishUserCardModerate({ ok: false, reason: "room_closed" });
-    if (userCardOpener && !userCardOpener.isDestroyed()) userCardOpener.send("userDialog:closed", userCardSession.id);
+    if (userCardOpener && !userCardOpener.isDestroyed() && userCardSession) {
+      userCardOpener.send("userDialog:closed", userCardSession.id);
+    }
     userCardOpener = null;
     userCardSession = null;
   };
 
+  const clearUserCardWarmTimer = () => {
+    if (userDialogWarmTimer) {
+      clearTimeout(userDialogWarmTimer);
+      userDialogWarmTimer = null;
+    }
+  };
+
+  const resetUserCardRenderer = () => {
+    if (!userDialog || userDialog.isDestroyed() || userDialog.webContents.isDestroyed?.()) return;
+    try {
+      userDialog.webContents.send("userDialog:reset");
+    } catch {}
+  };
+
+  const detachUserCardFocusClose = () => {
+    if (userDialogFocusListener) {
+      app.removeListener("browser-window-focus", userDialogFocusListener);
+      userDialogFocusListener = null;
+    }
+  };
+
+  const closeUserCardOnOtherWindowFocus = (_event, focusedWindow) => {
+    if (userDialog && !userDialog.isDestroyed() && userDialogOpen &&
+        focusedWindow !== userDialog && !userDialog.isAlwaysOnTop()) {
+      dismissUserCard();
+    }
+  };
+
+  const attachUserCardFocusClose = () => {
+    if (!userDialogFocusListener) {
+      userDialogFocusListener = closeUserCardOnOtherWindowFocus;
+      app.on("browser-window-focus", userDialogFocusListener);
+    }
+  };
+
+  // A hidden warm window is closed as far as IPC trust is concerned: only an open card may act.
+  const isTrustedUserCardFrame = (e) => userDialogOpen && isTrustedFrame(e, userDialog, "user.html");
+
+  const showUserCardWindow = () => {
+    if (!userDialog || userDialog.isDestroyed() || !userDialogOpen) return;
+    userDialog.setAlwaysOnTop(false);
+    userDialog.setVisibleOnAllWorkspaces(false);
+    userDialog.show();
+    userDialog.focus();
+    // The page is visible now; restore Chromium's default throttling for any later hidden period.
+    userDialog.webContents.setBackgroundThrottling?.(true);
+    attachUserCardFocusClose();
+  };
+
+  const sendUserCardData = () => {
+    if (!userDialog || userDialog.isDestroyed() || !userDialogOpen || !userDialogLoaded || !pendingUserDialogData) return;
+    const data = pendingUserDialogData;
+    pendingUserDialogData = null;
+    try {
+      userDialog.webContents.send("userDialog:data", data);
+    } catch {}
+  };
+
+  const dismissUserCard = () => {
+    if (!userDialog || userDialog.isDestroyed() || !userDialogOpen) return;
+    const previousKickRoom = dialogInfo?.chatroomId;
+    detachUserCardFocusClose();
+    userDialogOpen = false;
+    userDialogWarm = true;
+    userDialogWantedToken = null;
+    pendingUserDialogData = null;
+    dialogInfo = null;
+    endUserCardSession();
+    try {
+      userDialog.hide();
+    } catch {}
+    userDialog.webContents.setBackgroundThrottling?.(true);
+    // Pin state belongs to one card and must not leak to the next user or to the main window.
+    userDialog.setAlwaysOnTop(false);
+    userDialog.setVisibleOnAllWorkspaces(false);
+    if (mainWindow && !mainWindow.isDestroyed()) setAlwaysOnTop(mainWindow);
+    allWindows.delete(userDialog);
+    metrics.decrementOpenWindows();
+    // Clear the hidden page now, so the next open starts from an empty card.
+    resetUserCardRenderer();
+    clearUserCardWarmTimer();
+    const timer = setTimeout(() => {
+      if (userDialogWarmTimer === timer) userDialogWarmTimer = null;
+      destroyUserCardWindow();
+    }, USER_CARD_WARM_IDLE_MS);
+    timer.unref?.();
+    userDialogWarmTimer = timer;
+    releaseExpiredKickRoom(previousKickRoom);
+  };
+
+  const destroyUserCardWindow = () => {
+    clearUserCardWarmTimer();
+    detachUserCardFocusClose();
+    const win = userDialog;
+    const wasOpen = userDialogOpen;
+    const previousKickRoom = dialogInfo?.chatroomId;
+    userDialog = null;
+    userDialogOpen = false;
+    userDialogWarm = false;
+    userDialogLoaded = false;
+    userDialogWantedToken = null;
+    pendingUserDialogData = null;
+    dialogInfo = null;
+    endUserCardSession();
+    if (wasOpen) {
+      if (mainWindow && !mainWindow.isDestroyed()) setAlwaysOnTop(mainWindow);
+      if (win) allWindows.delete(win);
+      metrics.decrementOpenWindows();
+    }
+    releaseExpiredKickRoom(previousKickRoom);
+    if (win && !win.isDestroyed()) {
+      try {
+        if (typeof win.destroy === "function") win.destroy();
+        else win.close();
+      } catch {
+        try {
+          win.close();
+        } catch {}
+      }
+    }
+  };
+
+  app.on("before-quit", destroyUserCardWindow);
+
   ipcMain.handle("userDialog:open", (e, { data: input }) => {
+    const previousKickRoom = dialogInfo?.chatroomId;
     let data = input;
     const twitch = input?.platform === "twitch";
     if (twitch) {
@@ -1390,22 +1721,49 @@ export function registerMainIpcHandlers({
       };
     }
     const opened = twitch ? true : undefined;
+    releaseExpiredKickRoom(previousKickRoom);
 
     const mainWindowPos = mainWindow.getPosition();
     const newX = mainWindowPos[0] + data.cords[0] - 150;
     const newY = mainWindowPos[1] + data.cords[1] - 100;
 
-    // Until the window is first shown, the latest data waits for it instead of reaching a page that is still loading.
-    const dialogData = { ...data, pinned: false };
-    if (userDialog) {
+    // The page only shows after rendering this token's data, so a reused window never exposes the previous card.
+    const renderToken = ++userDialogOpenSeq;
+    if (userDialog && !userDialog.isDestroyed()) {
+      const wasWarm = userDialogWarm;
+      if (wasWarm) {
+        clearUserCardWarmTimer();
+        userDialogWarm = false;
+        userDialogOpen = true;
+        allWindows.add(userDialog);
+        metrics.incrementOpenWindows();
+      }
       userDialog.setPosition(newX, newY);
-      if (pendingUserDialogData) pendingUserDialogData = dialogData;
-      else userDialog.webContents.send("userDialog:data", dialogData);
+      // Hiding a focused card hands focus to the main window, which fires the
+      // focus listener attached by the previous show. Detach it first, or the
+      // hide dismisses the card before its new data is rendered.
+      if (userDialog.isVisible?.()) {
+        detachUserCardFocusClose();
+        userDialog.hide();
+      }
+      userDialog.setAlwaysOnTop(false);
+      userDialog.setVisibleOnAllWorkspaces(false);
+      // A reused hidden page must paint the new DOM before `show` maps its surface, or Chromium presents the
+      // previous user's last frame. Unthrottled rAF (acknowledged by the renderer) lets it paint while hidden.
+      userDialog.webContents.setBackgroundThrottling?.(false);
+      userDialogWantedToken = renderToken;
+      pendingUserDialogData = { ...data, pinned: false, renderToken, waitForPaint: true };
+      if (!wasWarm) resetUserCardRenderer();
+      sendUserCardData();
       return opened;
     }
-    pendingUserDialogData = dialogData;
+    userDialogOpen = true;
+    userDialogWarm = false;
+    userDialogLoaded = false;
+    userDialogWantedToken = renderToken;
+    pendingUserDialogData = { ...data, pinned: false, renderToken, waitForPaint: false };
 
-    userDialog = new BrowserWindow({
+    const win = new BrowserWindow({
       width: 400,
       height: 560,
       x: newX,
@@ -1424,51 +1782,65 @@ export function registerMainIpcHandlers({
         sandbox: false,
       },
     });
+    userDialog = win;
     metrics.incrementOpenWindows();
-    allWindows.add(userDialog);
+    allWindows.add(win);
 
     // Load the same URL as main window but with dialog hash
     if (isDev && process.env["ELECTRON_RENDERER_URL"]) {
-      userDialog.loadURL(`${process.env["ELECTRON_RENDERER_URL"]}/user.html`);
+      win.loadURL(`${process.env["ELECTRON_RENDERER_URL"]}/user.html`);
     } else {
-      userDialog.loadFile(join(mainDir, "../renderer/user.html"));
+      win.loadFile(join(mainDir, "../renderer/user.html"));
     }
 
-    userDialog.once("ready-to-show", () => {
-      userDialog.show();
-
-      userDialog.setAlwaysOnTop(false);
-      userDialog.setVisibleOnAllWorkspaces(false);
-      userDialog.focus();
-
-      userDialog.webContents.send("userDialog:data", pendingUserDialogData);
-      pendingUserDialogData = null;
-      userDialog.webContents.setWindowOpenHandler((details) => {
+    win.once("ready-to-show", () => {
+      if (userDialog !== win) return;
+      userDialogLoaded = true;
+      win.webContents.setWindowOpenHandler((details) => {
         shell.openExternal(details.url);
         return { action: "deny" };
       });
+      sendUserCardData();
+      // The card may have been closed before its page finished loading; clear and pause it now.
+      if (!userDialogOpen) resetUserCardRenderer();
     });
 
-    // Close when another KickTalk window takes focus, not on the dialog's own blur: pressing its drag region starts
-    // a compositor move grab that blurs the window (GNOME Wayland), which closed the dialog on every header click.
-    const closeOnOtherWindowFocus = (_event, focusedWindow) => {
-      if (userDialog && focusedWindow !== userDialog && !userDialog.isAlwaysOnTop()) {
-        userDialog.close();
-      }
-    };
-    app.on("browser-window-focus", closeOnOtherWindowFocus);
+    // A crashed card renderer cannot be reused; destroy the window so the next open starts clean.
+    win.webContents.on("render-process-gone", () => {
+      if (userDialog === win) destroyUserCardWindow();
+    });
 
-    userDialog.on("closed", () => {
-      app.removeListener("browser-window-focus", closeOnOtherWindowFocus);
-      setAlwaysOnTop(mainWindow);
-      dialogInfo = null;
-      pendingUserDialogData = null;
-      endUserCardSession();
-      allWindows.delete(userDialog);
+    win.on("closed", () => {
+      if (userDialog !== win) return;
+      clearUserCardWarmTimer();
+      detachUserCardFocusClose();
+      const wasOpen = userDialogOpen;
+      const previousKickRoom = dialogInfo?.chatroomId;
       userDialog = null;
-      metrics.decrementOpenWindows();
+      userDialogOpen = false;
+      userDialogWarm = false;
+      userDialogLoaded = false;
+      userDialogWantedToken = null;
+      pendingUserDialogData = null;
+      dialogInfo = null;
+      endUserCardSession();
+      allWindows.delete(win);
+      if (wasOpen) {
+        if (mainWindow && !mainWindow.isDestroyed()) setAlwaysOnTop(mainWindow);
+        metrics.decrementOpenWindows();
+      }
+      releaseExpiredKickRoom(previousKickRoom);
     });
     return opened;
+  });
+
+  // The card renderer reports the frame it has committed for a token; only then may the window be shown.
+  ipcMain.on("userDialog:rendered", (e, payload) => {
+    if (!userDialog || userDialog.isDestroyed() || !userDialogOpen) return;
+    if (payload?.renderToken !== userDialogWantedToken) return;
+    if (!isTrustedFrame(e, userDialog, "user.html")) return;
+    userDialogWantedToken = null;
+    showUserCardWindow();
   });
 
   // Only the opener of the open Twitch card may change or end it, and only through its own session ID.
@@ -1492,7 +1864,7 @@ export function registerMainIpcHandlers({
 
   // Like the logs, Twitch mutes belong to the opener's current account. The card sends only its session and desired state.
   ipcMain.handle("userDialog:setTwitchMuted", (e, payload) => {
-    if (!isTrustedFrame(e, userDialog, "user.html")) throw new Error("Invalid user dialog sender");
+    if (!isTrustedUserCardFrame(e)) throw new Error("Invalid user dialog sender");
     const session = userCardSession;
     if (!session || payload?.sessionId !== session.id || typeof payload.muted !== "boolean" ||
         session.senderId === `twitch:${session.accountId}` || userCardMuteRequest || userCardOpener.isDestroyed()) return false;
@@ -1513,7 +1885,7 @@ export function registerMainIpcHandlers({
   // Time out, ban or unban the card's sender. Like the mute, the card names only its session and the action; the
   // opener's chat window checks that the account may moderate the room and performs it through the Twitch bridge.
   ipcMain.handle("userDialog:twitchModerate", (e, payload) => {
-    if (!isTrustedFrame(e, userDialog, "user.html")) throw new Error("Invalid user dialog sender");
+    if (!isTrustedUserCardFrame(e)) throw new Error("Invalid user dialog sender");
     const session = userCardSession;
     const invalidRequest = { ok: false, reason: "invalid_request" };
     if (!session || payload?.sessionId !== session.id || userCardOpener.isDestroyed()) return invalidRequest;
@@ -1548,17 +1920,16 @@ export function registerMainIpcHandlers({
 
   ipcMain.on("userDialog:invalidate", (e, payload) => {
     if (!userCardOpenerEvent(e, payload)) return;
-    endUserCardSession();
-    userDialog.close();
+    dismissUserCard();
   });
 
   // Only the dialog's own renderer may close it (close button, Escape).
   ipcMain.on("userDialog:close", (e) => {
-    if (userDialog && e.sender === userDialog.webContents) userDialog.close();
+    if (userDialog && !userDialog.isDestroyed() && e.sender === userDialog.webContents) dismissUserCard();
   });
 
   ipcMain.handle("userDialog:pin", async (e, forcePinState) => {
-    if (userDialog) {
+    if (userDialog && !userDialog.isDestroyed() && userDialogOpen) {
       const newPinState = forcePinState !== undefined ? forcePinState : !userDialog.isAlwaysOnTop();
 
       if (isDev && newPinState) {
@@ -1581,12 +1952,12 @@ export function registerMainIpcHandlers({
     const newX = currentDisplay.bounds.x + Math.round((currentDisplay.bounds.width - 600) / 2);
     const newY = currentDisplay.bounds.y + Math.round((currentDisplay.bounds.height - 750) / 2);
 
-    if (authDialog) {
+    if (authDialog && !authDialog.isDestroyed()) {
       authDialog.focus();
       return;
     }
 
-    authDialog = new BrowserWindow({
+    const dialog = new BrowserWindow({
       width: 600,
       minHeight: 400,
       x: newX,
@@ -1606,45 +1977,51 @@ export function registerMainIpcHandlers({
         sandbox: false,
       },
     });
+    authDialog = dialog;
     metrics.incrementOpenWindows();
-    allWindows.add(authDialog);
+    allWindows.add(dialog);
 
     // Load the same URL as main window but with dialog hash
     if (isDev && process.env["ELECTRON_RENDERER_URL"]) {
-      authDialog.loadURL(`${process.env["ELECTRON_RENDERER_URL"]}/auth.html`);
+      dialog.loadURL(`${process.env["ELECTRON_RENDERER_URL"]}/auth.html`);
     } else {
-      authDialog.loadFile(join(mainDir, "../renderer/auth.html"));
+      dialog.loadFile(join(mainDir, "../renderer/auth.html"));
     }
 
-    authDialog.once("ready-to-show", () => {
-      authDialog.show();
-      if (isDev) {
-        authDialog.webContents.openDevTools();
+    dialog.once("ready-to-show", () => {
+      if (dialog.isDestroyed() || authDialog !== dialog) return;
+      dialog.show();
+      if (devToolsEnabled) {
+        dialog.webContents.openDevTools();
       }
     });
 
-    authDialog.on("closed", () => {
-      allWindows.delete(authDialog);
-      authDialog = null;
+    const forgetDialog = () => {
+      if (authDialog === dialog) authDialog = null;
+    };
+    dialog.on("close", forgetDialog);
+    dialog.on("closed", () => {
+      allWindows.delete(dialog);
+      forgetDialog();
       metrics.decrementOpenWindows();
     });
   });
 
   ipcMain.handle("authDialog:auth", async (e, { data }) => {
     if (data.type) {
-      const result = await loginToKick(data.type);
+      const dialog = authDialog;
+      const result = await loginToKick(data.type, dialog);
       if (result) {
-        authDialog.close();
-        authDialog = null;
+        if (dialog && !dialog.isDestroyed()) dialog.close();
+        if (authDialog === dialog) authDialog = null;
       }
     }
   });
 
   ipcMain.handle("authDialog:close", () => {
-    if (authDialog) {
-      authDialog.close();
-      authDialog = null;
-    }
+    const dialog = authDialog;
+    authDialog = null;
+    if (dialog && !dialog.isDestroyed()) dialog.close();
   });
 
   ipcMain.handle("alwaysOnTop", () => {
@@ -1735,37 +2112,41 @@ export function registerMainIpcHandlers({
   // Fixed operational categories only. Main owns consent and export even before renderer tracing initializes.
   ipcMain.handle("telemetry:runtime-event", (event, payload) => {
     requireMainRendererSender(event);
-    if (!isTelemetryEnabled() || !payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+    const telemetryEnabled = isTelemetryEnabled();
+    if (!telemetryEnabled || !payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
     if (payload.kind === 'failure') {
       return runtimeTelemetry.recordFailure({
         source: payload.source, errorType: payload.errorType,
         hmrUpdates: payload.hmrUpdates, hmrMsSinceUpdate: payload.hmrMsSinceUpdate,
-      });
+      }, telemetryEnabled);
     }
     if (payload.kind === 'auth') {
-      return runtimeTelemetry.recordAuth({ outcome: payload.outcome, failureType: payload.failureType, status: payload.status });
+      return runtimeTelemetry.recordAuth(
+        { outcome: payload.outcome, failureType: payload.failureType, status: payload.status }, telemetryEnabled);
     }
     if (payload.kind === 'transport') {
       return runtimeTelemetry.recordTransport({
         transport: payload.transport, state: payload.state, attempt: payload.attempt,
         delayMs: payload.delayMs, code: payload.code, reason: payload.reason,
-      });
+      }, telemetryEnabled);
     }
     if (payload.kind === 'twitch_hydrate_failure') {
       const { broadcasterId, part, attempt, exhausted, errorType } = payload;
       // Only a room main has open is attributed, so the renderer cannot label a span with any other ID.
       if (!twitch.hasRoom(broadcasterId)) return false;
-      return twitchTelemetry?.recordHydrateFailure({ broadcasterId, part, attempt, exhausted, errorType }) ?? false;
+      return twitchTelemetry?.recordHydrateFailure(
+        { broadcasterId, part, attempt, exhausted, errorType }, telemetryEnabled) ?? false;
     }
     if (payload.kind === 'stv_route_anomaly') {
       const { result, setKind, matchCount, action } = payload;
-      return runtimeTelemetry.recordStvRouteAnomaly({ result, setKind, matchCount, action });
+      return runtimeTelemetry.recordStvRouteAnomaly({ result, setKind, matchCount, action }, telemetryEnabled);
     }
     return false;
   });
 
   const isDetachedDialogSender = (event, dialog, page) => {
-    if (!dialog || dialog.isDestroyed() || event.sender !== dialog.webContents ||
+    if (!dialog || dialog.isDestroyed() || (dialog === userDialog && !userDialogOpen) ||
+        event.sender !== dialog.webContents ||
         !event.senderFrame || event.senderFrame !== dialog.webContents.mainFrame) return false;
     const actual = URL.parse(event.senderFrame.url);
     if (isDev && process.env.ELECTRON_RENDERER_URL) {
@@ -2017,23 +2398,42 @@ export function registerMainIpcHandlers({
 
   // A fresh session ID for every open keeps late updates for a previous room or layout out of the singleton window.
   const notifyChattersOpenerClosed = () => {
-    if (chattersDialogOpener && !chattersDialogOpener.isDestroyed()) {
+    if (chattersDialogOpener && !chattersDialogOpener.isDestroyed() && chattersDialogSession) {
       chattersDialogOpener.send("chattersDialog:closed", chattersDialogSession.id);
     }
     chattersDialogOpener = null;
     chattersDialogSession = null;
   };
 
+  // The opener resends a full snapshot when main or the dialog could not prove its base list.
+  const requestChattersResync = () => {
+    if (chattersDialogOpener && !chattersDialogOpener.isDestroyed() && chattersDialogSession) {
+      chattersDialogOpener.send("chattersDialog:resync", { sessionId: chattersDialogSession.id });
+    }
+  };
+
   ipcMain.on("chattersDialog:update", (e, payload) => {
     if (!chattersDialog || e.sender !== chattersDialogOpener || !isTrustedFrame(e, mainWindow, "index.html")) return;
-    if (payload?.sessionId !== chattersDialogSession.id) return;
+    if (!chattersDialogSession || payload?.sessionId !== chattersDialogSession.id) return;
     const update = chattersUpdatePayload(payload, chattersDialogSession);
-    if (!update) return;
+    if (!update) {
+      if (Number.isSafeInteger(payload?.sequence) && payload.sequence > chattersDialogSession.sequence) {
+        requestChattersResync();
+      }
+      return;
+    }
+    commitChattersUpdate(chattersDialogSession, update);
     if (pendingChattersData) {
       applyChattersUpdate(pendingChattersData, update);
     } else {
       chattersDialog.webContents.send("chattersDialog:update", { sessionId: chattersDialogSession.id, ...update });
     }
+  });
+
+  ipcMain.on("chattersDialog:requestResync", (e, payload) => {
+    if (!isTrustedFrame(e, chattersDialog, "chatters.html")) return;
+    if (!chattersDialogSession || payload?.sessionId !== chattersDialogSession.id) return;
+    requestChattersResync();
   });
 
   ipcMain.handle("chattersDialog:open", (e, input) => {
@@ -2042,10 +2442,10 @@ export function registerMainIpcHandlers({
     if (!data) return false;
     notifyChattersOpenerClosed();
     chattersDialogOpener = e.sender;
-    chattersDialogSession = { id: data.sessionId, kick: Boolean(data.kick), twitch: Boolean(data.twitch) };
+    chattersDialogSession = createChattersSession(data);
     if (chattersDialog) {
       if (pendingChattersData) pendingChattersData = data;
-      else chattersDialog.webContents.send("chattersDialog:data", data);
+      else chattersDialog.webContents.send("chattersDialog:data", { ...data, sequence: chattersDialogSession.sequence });
       chattersDialog.focus();
       return true;
     }
@@ -2088,10 +2488,13 @@ export function registerMainIpcHandlers({
 
     chattersDialog.once("ready-to-show", () => {
       chattersDialog.show();
-      if (isDev) {
+      if (devToolsEnabled) {
         chattersDialog.webContents.openDevTools();
       }
-      chattersDialog.webContents.send("chattersDialog:data", pendingChattersData);
+      chattersDialog.webContents.send("chattersDialog:data", {
+        ...pendingChattersData,
+        sequence: chattersDialogSession?.sequence ?? 0,
+      });
       pendingChattersData = null;
     });
 
@@ -2123,10 +2526,14 @@ export function registerMainIpcHandlers({
   });
 
   // Search Dialog Handler
+  let pendingSearchData = null;
+  let searchDialogReady = false;
+
   ipcMain.handle("searchDialog:open", (e, { data }) => {
-    if (searchDialog) {
+    if (searchDialog && !searchDialog.isDestroyed()) {
       searchDialog.focus();
-      searchDialog.webContents.send("searchDialog:data", data);
+      if (data && !searchDialogReady) pendingSearchData = data;
+      else searchDialog.webContents.send("searchDialog:data", data);
       return;
     }
 
@@ -2134,7 +2541,7 @@ export function registerMainIpcHandlers({
     const newX = mainWindowPos[0] + 100;
     const newY = mainWindowPos[1] + 100;
 
-    searchDialog = new BrowserWindow({
+    const dialog = new BrowserWindow({
       width: 650,
       minWidth: 650,
       height: 600,
@@ -2156,46 +2563,60 @@ export function registerMainIpcHandlers({
         sandbox: false,
       },
     });
+    searchDialog = dialog;
+    searchDialogReady = false;
+    pendingSearchData = data ?? null;
     metrics.incrementOpenWindows();
-    allWindows.add(searchDialog);
+    allWindows.add(dialog);
 
     if (isDev && process.env["ELECTRON_RENDERER_URL"]) {
-      searchDialog.loadURL(`${process.env["ELECTRON_RENDERER_URL"]}/search.html`);
+      dialog.loadURL(`${process.env["ELECTRON_RENDERER_URL"]}/search.html`);
     } else {
-      searchDialog.loadFile(join(mainDir, "../renderer/search.html"));
+      dialog.loadFile(join(mainDir, "../renderer/search.html"));
     }
 
-    searchDialog.once("ready-to-show", () => {
-      searchDialog.show();
-      if (isDev) {
-        searchDialog.webContents.openDevTools({ mode: "detach" });
+    dialog.once("ready-to-show", () => {
+      if (dialog.isDestroyed() || searchDialog !== dialog) return;
+      searchDialogReady = true;
+      dialog.show();
+      if (devToolsEnabled) {
+        dialog.webContents.openDevTools({ mode: "detach" });
       }
 
-      if (data) {
-        searchDialog.webContents.send("searchDialog:data", data);
-        searchDialog.webContents.setWindowOpenHandler((details) => {
+      if (pendingSearchData) {
+        dialog.webContents.send("searchDialog:data", pendingSearchData);
+        pendingSearchData = null;
+        dialog.webContents.setWindowOpenHandler((details) => {
           shell.openExternal(details.url);
           return { action: "deny" };
         });
       }
     });
 
-    searchDialog.on("closed", () => {
-      allWindows.delete(searchDialog);
-      searchDialog = null;
+    const forgetDialog = () => {
+      if (searchDialog === dialog) {
+        searchDialog = null;
+        pendingSearchData = null;
+        searchDialogReady = false;
+      }
+    };
+    dialog.on("close", forgetDialog);
+    dialog.on("closed", () => {
+      allWindows.delete(dialog);
+      forgetDialog();
       metrics.decrementOpenWindows();
     });
   });
 
   ipcMain.handle("searchDialog:close", () => {
+    const dialog = searchDialog;
+    searchDialog = null;
+    pendingSearchData = null;
+    searchDialogReady = false;
     try {
-      if (searchDialog) {
-        searchDialog.close();
-        searchDialog = null;
-      }
+      if (dialog && !dialog.isDestroyed()) dialog.close();
     } catch (error) {
       console.error("[Search Dialog]: Error closing dialog:", error);
-      searchDialog = null;
     }
   });
 
@@ -2205,14 +2626,14 @@ export function registerMainIpcHandlers({
   });
 
   ipcMain.handle("settingsDialog:close", () => {
+    const dialog = settingsDialog;
+    settingsDialog = null;
+    pendingSettingsData = null;
+    settingsDialogReady = false;
     try {
-      if (settingsDialog) {
-        settingsDialog.close();
-        settingsDialog = null;
-      }
+      if (dialog && !dialog.isDestroyed()) dialog.close();
     } catch (error) {
       console.error("[Settings Dialog]: Error closing dialog:", error);
-      settingsDialog = null;
     }
   });
 
@@ -2276,8 +2697,10 @@ export function registerMainIpcHandlers({
 
   const closeKickThreadFor = (contents) => {
     if (kickThreadSession?.opener !== contents) return;
+    const previousKickRoom = kickThreadSession.chatroomId;
     endKickThreadSession();
     if (replyThreadDialog && !replyThreadDialog.isDestroyed()) replyThreadDialog.close();
+    releaseExpiredKickRoom(previousKickRoom);
   };
 
   const settleTwitchThreadSend = (result) => {
@@ -2314,6 +2737,7 @@ export function registerMainIpcHandlers({
   };
 
   ipcMain.handle("replyThreadDialog:open", (e, { data } = {}) => {
+    const previousKickRoom = kickThreadSession?.chatroomId;
     let dialogData;
     const twitch = data?.platform === "twitch";
     if (twitch) {
@@ -2351,6 +2775,7 @@ export function registerMainIpcHandlers({
       dialogData = { ...data, sessionId };
     }
     const opened = twitch ? true : undefined;
+    releaseExpiredKickRoom(previousKickRoom);
     // Until the window is first shown, the latest data waits for it instead of reaching a page that is still loading.
     if (replyThreadDialog) {
       replyThreadDialog.focus();
@@ -2399,29 +2824,34 @@ export function registerMainIpcHandlers({
       }
       pendingReplyThreadData = null;
 
-      if (isDev) {
+      if (devToolsEnabled) {
         replyThreadDialog.webContents.openDevTools();
       }
     });
 
     replyThreadDialog.on("closed", () => {
+      const previousKickRoom = kickThreadSession?.chatroomId;
       pendingReplyThreadData = null;
       endKickThreadSession();
       endTwitchThreadSession();
       allWindows.delete(replyThreadDialog);
       replyThreadDialog = null;
       metrics.decrementOpenWindows();
+      releaseExpiredKickRoom(previousKickRoom);
     });
     return opened;
   });
 
   ipcMain.handle("replyThreadDialog:close", (e) => {
     if (!isTrustedFrame(e, replyThreadDialog, "replyThread.html")) return;
+    const previousKickRoom = kickThreadSession?.chatroomId;
     endKickThreadSession();
     try {
       replyThreadDialog.close();
     } catch (error) {
       console.error("[Reply Thread Dialog]: Error closing dialog:", error);
+    } finally {
+      releaseExpiredKickRoom(previousKickRoom);
     }
   });
 

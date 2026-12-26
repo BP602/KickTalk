@@ -19,10 +19,10 @@ export function useKickModeration(room, username) {
   const scope = useMemo(() => ({}), [room, username]);
   const [feedback, setFeedback] = useState(null);
   useEffect(() => {
-    if (feedback?.phase !== "accepted") return;
+    if (feedback?.phase !== "accepted" || feedback.scope !== scope) return;
     const timer = setTimeout(() => setFeedback((previous) => previous === feedback ? null : previous), 3500);
     return () => clearTimeout(timer);
-  }, [feedback]);
+  }, [feedback, scope]);
 
   const run = async (action, minutes) => {
     if (!room || !username) return false;

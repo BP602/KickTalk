@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Virtuoso } from "react-virtuoso";
 import { IconButton, Search, Toggletip, ToggletipButton, ToggletipContent } from "@carbon/react";
 import { CaretRightIcon, InfoIcon, XIcon } from "@phosphor-icons/react";
@@ -8,6 +8,7 @@ import { useViewerCount } from "../Chat/hooks/useViewerCount";
 import { chatterSearch, chatterSections } from "./chatterSections";
 import { useSettings } from "../../providers/SettingsProvider";
 import { applyStvCosmeticSettings } from "../../utils/stvCosmeticSettings";
+import { MAX_TWITCH_CHATTERS, applyListUpdate, hashList } from "@utils/chattersSync.js";
 
 const compactCount = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 const exactCount = new Intl.NumberFormat();
@@ -96,6 +97,78 @@ const List = ({ id, items, itemKey, empty, renderItem }) => (
 
 const EMPTY = [];
 
+const sameAppendPrefix = (previous, next) => {
+  if (!Array.isArray(previous) || !Array.isArray(next) || next.length <= previous.length) return false;
+  if (previous.length === 0) return true;
+  return next[0] === previous[0] && next[previous.length - 1] === previous[previous.length - 1];
+};
+
+// Keeps the common chatter/7TV appends and 7TV style changes incremental instead of rebuilding both sections.
+const useChatterSections = (chatters, stvUsers, query) => {
+  const cache = useRef(null);
+  return useMemo(() => {
+    const previous = cache.current;
+    if (previous && previous.query === query && previous.chatters === chatters && previous.stvUsers === stvUsers) {
+      return previous.sections;
+    }
+    if (previous && previous.query === "" && query === "") {
+      const chattersSame = previous.chatters === chatters;
+      const chattersAppended = !chattersSame && sameAppendPrefix(previous.chatters, chatters);
+      if (chattersSame || chattersAppended) {
+        const stvChanged = previous.stvUsers !== stvUsers;
+        const stvById = stvChanged
+          ? new Map(stvUsers.map((user) => [user.kickId, user]))
+          : previous.stvById;
+        let chatted = previous.sections.chatted;
+        if (stvChanged) {
+          const keys = new Set([...previous.stvById.keys(), ...stvById.keys()]);
+          for (const key of keys) {
+            const before = previous.stvById.get(key) ?? null;
+            const after = stvById.get(key) ?? null;
+            if (before === after) continue;
+            const index = previous.chatterIndex.get(String(key));
+            if (index === undefined) continue;
+            if (chatted === previous.sections.chatted) chatted = chatted.slice();
+            chatted[index] = { ...chatted[index], stv: after };
+          }
+        }
+        if (chattersAppended) {
+          const appended = chatters.slice(previous.chatters.length);
+          const rows = appended.map((chatter) => ({
+            chatter,
+            stv: stvById.get(String(chatter.id)) ?? null,
+          }));
+          chatted = chatted.concat(rows);
+          appended.forEach((chatter, index) => {
+            previous.chatterIndex.set(String(chatter.id), previous.chatters.length + index);
+          });
+        }
+        const sections = {
+          chatted,
+          chattedTotal: chatters.length,
+          watching: stvUsers,
+          watchingTotal: stvUsers.length,
+        };
+        cache.current = { query, chatters, stvUsers, sections, stvById, chatterIndex: previous.chatterIndex };
+        return sections;
+      }
+    }
+    const stvById = new Map(stvUsers.map((user) => [user.kickId, user]));
+    const sections = chatterSections(chatters, stvUsers, query);
+    const chatterIndex = query === "" ? new Map(chatters.map((chatter, index) => [String(chatter.id), index])) : null;
+    cache.current = { query, chatters, stvUsers, sections, stvById, chatterIndex };
+    return sections;
+  }, [chatters, stvUsers, query]);
+};
+
+const fullSnapshotFor = (update, data) => {
+  if (data.kick && !(Array.isArray(update.kick?.chatters) && Array.isArray(update.kick?.stvUsers))) return false;
+  if (update.kick !== undefined && !data.kick) return false;
+  if (data.twitch && !(update.twitch && Array.isArray(update.twitch.chatters))) return false;
+  if (update.twitch !== undefined && !data.twitch) return false;
+  return true;
+};
+
 // Combined incoming messages over the sender's last 60 seconds. It follows the data and update events itself, so a
 // rate-only update re-renders this line and not the lists.
 const MessageRate = () => {
@@ -136,17 +209,120 @@ const Chatters = () => {
   const [open, setOpen] = useState({ chatted: true, watching: false, twitch: true });
   const { settings } = useSettings();
   const sevenTV = settings?.sevenTV;
+  const syncState = useRef({ data: null, sequence: 0, lists: null });
 
   useEffect(() => {
-    const chattersDataCleanup = window.app.chattersDialog.onData(setChattersData);
-    // A rate-only update leaves the lists' state untouched; MessageRate handles it.
-    const updateCleanup = window.app.chattersDialog.onUpdate(({ sessionId, kick, twitch }) => {
-      if (!kick && !twitch) return;
-      setChattersData((prev) => prev?.sessionId === sessionId ? {
-        ...prev,
-        kick: kick ? { ...prev.kick, ...kick } : prev.kick,
-        twitch: twitch ? { ...prev.twitch, ...twitch } : prev.twitch,
-      } : prev);
+    const requestResync = (sessionId) => window.app.chattersDialog.requestResync?.(sessionId);
+    const storeData = (data) => {
+      const kickChatters = data?.kick ? { list: data.kick.chatters ?? EMPTY, hash: hashList(data.kick.chatters ?? EMPTY, "kick") } : null;
+      const kickStvUsers = data?.kick ? { list: data.kick.stvUsers ?? EMPTY, hash: hashList(data.kick.stvUsers ?? EMPTY, "stv") } : null;
+      const twitchChatters = data?.twitch
+        ? { list: data.twitch.chatters ?? EMPTY, hash: hashList(data.twitch.chatters ?? EMPTY, "twitch") }
+        : null;
+      syncState.current = {
+        data,
+        sequence: Number.isSafeInteger(data?.sequence) ? data.sequence : 0,
+        lists: { kickChatters, kickStvUsers, twitchChatters },
+      };
+      setChattersData(data);
+    };
+    const chattersDataCleanup = window.app.chattersDialog.onData(storeData);
+    const updateCleanup = window.app.chattersDialog.onUpdate((update) => {
+      const current = syncState.current;
+      const previous = current.data;
+      if (!previous || !update || update.sessionId !== previous.sessionId) return;
+      const sequence = update.sequence;
+      if (!Number.isSafeInteger(sequence) || sequence < 1) {
+        requestResync(previous.sessionId);
+        return;
+      }
+      if (sequence <= current.sequence) return;
+      if (!update.kick && !update.twitch) {
+        if (sequence > current.sequence + 1) {
+          requestResync(previous.sessionId);
+          return;
+        }
+        current.sequence = sequence;
+        return;
+      }
+      if (sequence > current.sequence + 1 && !fullSnapshotFor(update, previous)) {
+        requestResync(previous.sessionId);
+        return;
+      }
+      let kick = previous.kick;
+      let twitch = previous.twitch;
+      const lists = { ...current.lists };
+      if (update.kick !== undefined) {
+        if (!previous.kick || !update.kick || update.kick.chatroomId !== previous.kick.chatroomId) {
+          requestResync(previous.sessionId);
+          return;
+        }
+        let nextKick = previous.kick;
+        if (update.kick.chatters !== undefined) {
+          const next = applyListUpdate(lists.kickChatters, update.kick.chatters, "kick");
+          if (!next) {
+            requestResync(previous.sessionId);
+            return;
+          }
+          lists.kickChatters = next;
+          if (next.list !== previous.kick.chatters) nextKick = { ...nextKick, chatters: next.list };
+        }
+        if (update.kick.stvUsers !== undefined) {
+          const next = applyListUpdate(lists.kickStvUsers, update.kick.stvUsers, "stv");
+          if (!next) {
+            requestResync(previous.sessionId);
+            return;
+          }
+          lists.kickStvUsers = next;
+          if (next.list !== previous.kick.stvUsers) nextKick = { ...nextKick, stvUsers: next.list };
+        }
+        kick = nextKick;
+      }
+      if (update.twitch !== undefined) {
+        if (!previous.twitch || !update.twitch || typeof update.twitch !== "object") {
+          requestResync(previous.sessionId);
+          return;
+        }
+        const twitchUpdate = update.twitch;
+        const nextTwitch = { ...previous.twitch };
+        if (twitchUpdate.status !== undefined) {
+          if (!["ready", "signed-out", "room-closed"].includes(twitchUpdate.status)) {
+            requestResync(previous.sessionId);
+            return;
+          }
+          nextTwitch.status = twitchUpdate.status;
+        }
+        if (Object.hasOwn(twitchUpdate, "live")) nextTwitch.live = twitchUpdate.live;
+        if (Object.hasOwn(twitchUpdate, "viewers")) nextTwitch.viewers = twitchUpdate.viewers;
+        if (twitchUpdate.status !== undefined && twitchUpdate.status !== "ready" && twitchUpdate.chatters === undefined) {
+          requestResync(previous.sessionId);
+          return;
+        }
+        if (twitchUpdate.chatters !== undefined) {
+          const next = applyListUpdate(lists.twitchChatters, twitchUpdate.chatters, "twitch", MAX_TWITCH_CHATTERS);
+          if (!next) {
+            requestResync(previous.sessionId);
+            return;
+          }
+          lists.twitchChatters = next;
+          nextTwitch.chatters = next.list;
+        }
+        twitch = nextTwitch;
+      }
+      if (kick === previous.kick && twitch === previous.twitch) {
+        current.sequence = sequence;
+        return;
+      }
+      const nextData = {
+        ...previous,
+        ...(kick !== previous.kick ? { kick } : null),
+        ...(twitch !== previous.twitch ? { twitch } : null),
+      };
+      current.data = nextData;
+      current.sequence = sequence;
+      current.lists = lists;
+      syncState.current = current;
+      setChattersData(nextData);
     });
     return () => {
       chattersDataCleanup();
@@ -168,7 +344,7 @@ const Chatters = () => {
   const kickChatters = kick?.chatters ?? EMPTY;
   // Collected by the chat window since it opened the channel; see utils/stvChannelPresence.js.
   const stvUsers = kick?.stvUsers ?? EMPTY;
-  const sections = useMemo(() => chatterSections(kickChatters, stvUsers, query), [kickChatters, stvUsers, query]);
+  const sections = useChatterSections(kickChatters, stvUsers, query);
   const twitchChatters = twitch?.chatters ?? EMPTY;
   const filteredTwitchChatters = useMemo(() => {
     if (!query) return twitchChatters;

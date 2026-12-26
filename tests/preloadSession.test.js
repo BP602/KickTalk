@@ -10,6 +10,7 @@ const hoisted = vi.hoisted(() => ({
   getUserStvProfile: vi.fn(),
   exposed: {},
   invoke: vi.fn(async () => null),
+  listeners: new Map(),
 }));
 
 vi.mock('electron', () => ({
@@ -18,7 +19,9 @@ vi.mock('electron', () => ({
   },
   ipcRenderer: {
     invoke: hoisted.invoke,
-    on: vi.fn(),
+    on: (channel, handler) => {
+      hoisted.listeners.set(channel, [...(hoisted.listeners.get(channel) || []), handler]);
+    },
     send: vi.fn(),
     removeListener: vi.fn(),
   },
@@ -110,6 +113,7 @@ describe('signed-out preload session validation', () => {
     hoisted.getUserStvProfile.mockReset().mockResolvedValue(null);
     hoisted.invoke.mockReset().mockResolvedValue(null);
     hoisted.authData.clear();
+    hoisted.listeners.clear();
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -191,6 +195,131 @@ describe('signed-out preload session validation', () => {
     await expect(getSelfInfo()).rejects.toThrow('Kick profile unavailable');
   });
 
+  describe('concurrent self-info reads', () => {
+    const deferred = () => {
+      let resolve;
+      let reject;
+      const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+      return { promise, resolve, reject };
+    };
+    let gate;
+
+    beforeEach(() => {
+      seedLocalStorage();
+      hoisted.authData.set('SESSION_TOKEN', 'fixture-token');
+      hoisted.authData.set('KICK_SESSION', 'fixture-session');
+    });
+
+    it('shares one network read between validation and the bridge, then fetches fresh later', async () => {
+      gate = deferred();
+      hoisted.getSelfInfo.mockReturnValue(gate.promise);
+      const loading = loadPreload();
+      await vi.waitFor(() => expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(1));
+
+      const bridge = hoisted.exposed.app.kick.getSelfInfo();
+      await vi.waitFor(() => expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(1));
+      expect(hoisted.getSelfInfo).toHaveBeenCalledWith('fixture-token', 'fixture-session');
+
+      gate.resolve({ data: { id: 8, streamer_channel: { user_id: 8, slug: 'fixture' } } });
+      await loading;
+      await expect(bridge).resolves.toEqual({ id: 8, streamer_channel: { user_id: 8, slug: 'fixture' } });
+      expect(hoisted.exposed.app.auth.getKickAccountId()).toBe('8');
+
+      hoisted.getSelfInfo.mockResolvedValue({ data: { id: 8 } });
+      await expect(hoisted.exposed.app.kick.getSelfInfo()).resolves.toEqual({ id: 8 });
+      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(2);
+    });
+
+    it('shares concurrent bridge reads and keeps a second bridge call fresh', async () => {
+      hoisted.getSelfInfo.mockResolvedValue({ data: { id: 8 } });
+      await loadPreload();
+      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(1);
+
+      gate = deferred();
+      hoisted.getSelfInfo.mockReturnValue(gate.promise);
+      const first = hoisted.exposed.app.kick.getSelfInfo();
+      const second = hoisted.exposed.app.kick.getSelfInfo();
+      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(2);
+      gate.resolve({ data: { id: 8 } });
+      await expect(first).resolves.toEqual({ id: 8 });
+      await expect(second).resolves.toEqual({ id: 8 });
+
+      hoisted.getSelfInfo.mockResolvedValue({ data: { id: 9 } });
+      await expect(hoisted.exposed.app.kick.getSelfInfo()).resolves.toEqual({ id: 9 });
+      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(3);
+    });
+
+    it('does not cache a shared 401: validation reports denied and a later bridge call retries fresh', async () => {
+      gate = deferred();
+      hoisted.getSelfInfo.mockReturnValue(gate.promise);
+      const loading = loadPreload();
+      await vi.waitFor(() => expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(1));
+      const bridge = hoisted.exposed.app.kick.getSelfInfo();
+      gate.reject({ response: { status: 401 } });
+
+      await expect(bridge).resolves.toBeNull();
+      await loading;
+      const events = hoisted.invoke.mock.calls.filter(([channel]) => channel === 'telemetry:runtime-event').map(([, payload]) => payload);
+      expect(events).toContainEqual({ kind: 'auth', outcome: 'denied', failureType: 'http_error', status: 401 });
+
+      hoisted.getSelfInfo.mockResolvedValue({ data: { id: 8 } });
+      await expect(hoisted.exposed.app.kick.getSelfInfo()).resolves.toEqual({ id: 8 });
+      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not cache a shared transient failure: later bridge calls fetch fresh', async () => {
+      gate = deferred();
+      hoisted.getSelfInfo.mockReturnValue(gate.promise);
+      const loading = loadPreload();
+      await vi.waitFor(() => expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(1));
+      const bridge = hoisted.exposed.app.kick.getSelfInfo();
+      gate.reject({ response: { status: 503 } });
+
+      await expect(bridge).rejects.toThrow('Kick profile unavailable');
+      await loading;
+
+      hoisted.getSelfInfo.mockResolvedValue({ data: { id: 8 } });
+      await expect(hoisted.exposed.app.kick.getSelfInfo()).resolves.toEqual({ id: 8 });
+      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(2);
+    });
+
+    it('drops the pending read on clearTokens so the next call fetches fresh', async () => {
+      hoisted.getSelfInfo.mockResolvedValue({ data: { id: 8 } });
+      await loadPreload();
+      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(1);
+
+      const first = deferred();
+      const second = deferred();
+      hoisted.getSelfInfo.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+      const bridge = hoisted.exposed.app.kick.getSelfInfo();
+      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(2);
+
+      hoisted.exposed.app.auth.clearTokens();
+      const afterSignOut = hoisted.exposed.app.kick.getSelfInfo();
+      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(3);
+
+      first.resolve({ data: { id: 8 } });
+      second.resolve({ data: { id: 10 } });
+      await expect(bridge).resolves.toEqual({ id: 8 });
+      await expect(afterSignOut).resolves.toEqual({ id: 10 });
+    });
+
+    it('does not leak a shared read into a fresh preload after sign-out', async () => {
+      hoisted.getSelfInfo.mockResolvedValue({ data: { id: 8 } });
+      await loadPreload();
+      hoisted.exposed.app.auth.clearTokens();
+
+      hoisted.authData.set('SESSION_TOKEN', 'rotated-token');
+      hoisted.authData.set('KICK_SESSION', 'rotated-session');
+      hoisted.getSelfInfo.mockResolvedValue({ data: { id: 10 } });
+      await loadPreload();
+      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(2);
+      expect(hoisted.getSelfInfo).toHaveBeenLastCalledWith('rotated-token', 'rotated-session');
+      await expect(hoisted.exposed.app.kick.getSelfInfo()).resolves.toEqual({ id: 10 });
+      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(3);
+    });
+  });
+
   it('preserves saved chatrooms when tokens exist but no user ID is returned', async () => {
     const storage = seedLocalStorage();
     hoisted.authData.set('SESSION_TOKEN', 'fixture-token');
@@ -260,6 +389,25 @@ describe('signed-out preload session validation', () => {
       expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(2);
     });
 
+    it('does not fetch the login 7TV profile in a dialog window, but keeps the account id', async () => {
+      seedLocalStorage();
+      hoisted.getSelfInfo.mockResolvedValue({ data: { id: 8 } });
+      await loadPreload('/settings.html');
+
+      expect(hoisted.getUserStvProfile).not.toHaveBeenCalled();
+      expect(hoisted.exposed.app.auth.getKickAccountId()).toBe('8');
+
+      // The explicit per-user fetch stays available for the user card.
+      hoisted.getUserStvProfile.mockResolvedValueOnce({
+        user_id: 'other', emoteSets: [{ type: 'personal', id: 'p', emotes: [{ id: 'e1' }] }, { type: 'global', id: 'g', emotes: [{ id: 'e2' }] }],
+      });
+      await expect(hoisted.exposed.app.stv.getUserPersonalEmoteSets(99)).resolves.toEqual([{ type: 'personal', id: 'p', emotes: [{ id: 'e1' }] }]);
+      expect(hoisted.getUserStvProfile).toHaveBeenCalledTimes(1);
+      expect(hoisted.getUserStvProfile).toHaveBeenCalledWith(99);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(hoisted.getUserStvProfile).toHaveBeenCalledTimes(1);
+    });
+
     it('does not load mutes in a dialog window after a retried validation succeeds', async () => {
       seedLocalStorage();
       hoisted.getSelfInfo.mockRejectedValueOnce({ code: 'ENETUNREACH' }).mockResolvedValue({ data: { id: 8 } });
@@ -276,6 +424,23 @@ describe('signed-out preload session validation', () => {
 
       win.dispatchEvent(new Event('online'));
       await vi.advanceTimersByTimeAsync(0);
+      expect(hoisted.exposed.app.auth.getKickAccountId()).toBe('8');
+    });
+
+    it('pauses retries while the warm user card is hidden and resumes on new data', async () => {
+      seedLocalStorage();
+      hoisted.getSelfInfo.mockRejectedValueOnce({ response: { status: 503 } }).mockResolvedValue({ data: { id: 8 } });
+      await loadPreload('/user.html');
+      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(1);
+
+      for (const handler of hoisted.listeners.get('userDialog:reset') || []) handler();
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(1);
+      expect(hoisted.exposed.app.auth.getKickAccountId()).toBeNull();
+
+      for (const handler of hoisted.listeners.get('userDialog:data') || []) handler();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(2);
       expect(hoisted.exposed.app.auth.getKickAccountId()).toBe('8');
     });
 
@@ -319,10 +484,39 @@ describe('signed-out preload session validation', () => {
       await loadPreload();
       expect(hoisted.exposed.app.auth.getKickAccountId()).toBe('8');
       expect(storage.get('stvId')).toBeUndefined();
+      expect(hoisted.exposed.app.auth.getPresenceIdentity()).toBeNull();
 
       await vi.advanceTimersByTimeAsync(5_000);
       expect(storage.get('stvId')).toBe('stv1');
+      expect(hoisted.exposed.app.auth.getPresenceIdentity()).toEqual({ stvId: 'stv1', kickAccountId: '8' });
       expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(1);
+    });
+
+    it('withholds the presence identity when sign-out finishes before the 7TV profile does', async () => {
+      seedLocalStorage();
+      hoisted.getSelfInfo.mockResolvedValue({ data: { id: 8 } });
+      hoisted.getUserStvProfile.mockResolvedValueOnce(undefined);
+      await loadPreload();
+      const profile = Promise.withResolvers();
+      hoisted.getUserStvProfile.mockReturnValueOnce(profile.promise);
+      await vi.advanceTimersByTimeAsync(5_000);
+      hoisted.authData.clear();
+      profile.resolve(STV);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(hoisted.exposed.app.auth.getPresenceIdentity()).toBeNull();
+    });
+
+    it('publishes a validated presence identity only for a fetched 7TV profile', async () => {
+      const storage = seedLocalStorage();
+      hoisted.getSelfInfo.mockResolvedValue({ data: { id: 8 } });
+      hoisted.getUserStvProfile.mockResolvedValueOnce(null);
+      await loadPreload();
+      expect(hoisted.exposed.app.auth.getPresenceIdentity()).toBeNull();
+      expect(storage.get('stvId')).toBeUndefined();
+      const listener = vi.fn();
+      hoisted.exposed.app.auth.onPresenceIdentity(listener);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(listener).not.toHaveBeenCalled();
     });
   });
 

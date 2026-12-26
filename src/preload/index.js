@@ -37,7 +37,7 @@ import {
   getUpdateTitle,
   getClearChatroom,
 } from "../../utils/services/kick/kickAPI";
-import { getUserStvProfile, getChannelEmotes, getChannelEmotesResult } from "../../utils/services/seventv/stvAPI";
+import { createGlobalEmoteLoader, getUserStvProfile, getChannelEmotes, getChannelEmotesResult } from "../../utils/services/seventv/stvAPI";
 
 import { CHAT_ERROR_CODES } from "../../utils/constants";
 import Store from "electron-store";
@@ -45,6 +45,9 @@ import { createTwitchBridge } from "./twitch.js";
 
 // Never send error messages/stacks or transport payloads through this operational boundary.
 const runtimeErrorTypes = new Set(['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'URIError', 'EvalError', 'AggregateError']);
+// Initial emote batches open one scope so 7TV's global set is read once; manual refreshes stay unscoped and fresh.
+const stvGlobalEmoteScopes = new Map();
+let nextStvGlobalEmoteScope = 0;
 // Main accepts runtime events only from the main window. Dialog windows (user.html, settings.html, ...) load this
 // preload too and validate the session on start, so they must not report: main rejects every event they send.
 const isMainDocument = () => {
@@ -103,6 +106,7 @@ const createLoadRetry = (task) => {
   let attempt = 0;
   let active = false;
   let running = false;
+  let paused = false;
   const stop = () => {
     active = false;
     clearTimeout(timer);
@@ -111,10 +115,12 @@ const createLoadRetry = (task) => {
   };
   const arm = () => {
     clearTimeout(timer);
+    timer = null;
+    if (paused) return;
     timer = setTimeout(run, LOAD_RETRY_MS[Math.min(attempt++, LOAD_RETRY_MS.length - 1)]);
   };
   async function run() {
-    if (!active || running) return;
+    if (!active || running || paused) return;
     running = true;
     clearTimeout(timer);
     let done = false;
@@ -135,6 +141,17 @@ const createLoadRetry = (task) => {
       if (typeof window !== "undefined") window.addEventListener?.("online", run);
       arm();
     },
+    // A hidden warm user card has nothing to retry: no timer or request runs until main shows new data.
+    pause() {
+      paused = true;
+      clearTimeout(timer);
+      timer = null;
+    },
+    resume() {
+      if (!paused) return;
+      paused = false;
+      if (active && !running && !timer) arm();
+    },
   };
 };
 const retrieveToken = (token_name) => {
@@ -147,12 +164,19 @@ const authSession = {
 };
 let kickAccountId = null;
 const kickAccountIdListeners = new Set();
+// Presence identity is in-memory only: a stale localStorage stvId from a
+// previous account must never be published. Set solely by a successful
+// validation plus a successful 7TV profile fetch for that account.
+let presenceIdentity = null;
+const presenceIdentityListeners = new Set();
 // 'valid' | 'unavailable' (transient, retried) | 'definitive' (no tokens, no identity, 401/403)
 let validationOutcome = "definitive";
 // Kick user id whose 7TV profile still needs fetching, or null.
 let pendingStvUserId = null;
 
 // Resolves true when the 7TV profile was stored or absent, false when it failed and should be retried.
+// Publishes the in-memory presence identity only for a fetched profile; a missing
+// 7TV account leaves identity null so the renderer reports nothing.
 const loadStvProfile = async (kickUserId) => {
   try {
     const stvData = await getUserStvProfile(kickUserId);
@@ -165,6 +189,10 @@ const loadStvProfile = async (kickUserId) => {
       localStorage.setItem("stvPersonalEmoteSets", JSON.stringify(personalEmoteSets));
       console.log("[Session Validation]: Updated stvId and stvPersonalEmoteSets");
     }
+    presenceIdentity = stvData?.user_id ? { stvId: stvData.user_id, kickAccountId: String(kickUserId) } : null;
+    presenceIdentityListeners.forEach((listener) => {
+      try { listener(presenceIdentity); } catch (e) { console.error("[Session Validation]: Presence listener threw:", e); }
+    });
     return true;
   } catch (stvError) {
     console.warn("[Session Validation]: Failed to get STV ID:", stvError);
@@ -175,6 +203,7 @@ const loadStvProfile = async (kickUserId) => {
 // Validate Session Token by Fetching User Data
 const validateSessionToken = async () => {
   kickAccountId = null;
+  presenceIdentity = null;
   validationOutcome = "definitive";
   if (!authSession.token || !authSession.session) {
     console.log("[Session Validation]: No session tokens available");
@@ -185,7 +214,7 @@ const validateSessionToken = async () => {
 
   try {
     // Get Kick ID and Username
-    const { data } = await getSelfInfo(authSession.token, authSession.session);
+    const { data } = await readSelfInfo();
 
     if (!data?.id) {
       console.warn("[Session Validation]: No user data received");
@@ -208,7 +237,10 @@ const validateSessionToken = async () => {
       }
     }
 
-    pendingStvUserId = (await loadStvProfile(data.id)) ? null : data.id;
+    // Dialog windows share localStorage with the main window, so only main fetches the login user's
+    // 7TV profile; a dialog fetch would overwrite main-owned personal emotes with a redundant request.
+    // Auth validation and getKickAccountId above still run in every window.
+    pendingStvUserId = isMainDocument() && !(await loadStvProfile(data.id)) ? data.id : null;
 
     kickAccountId = String(data.id);
     validationOutcome = "valid";
@@ -247,9 +279,24 @@ const tokenManager = {
 
   clearTokens() {
     kickAccountId = null;
+    presenceIdentity = null;
     authStore.delete("SESSION_TOKEN");
     authStore.delete("KICK_SESSION");
+    pendingSelfRead = null;
   },
+};
+
+// Session validation and the chat window both ask who is signed in at launch; overlapping callers share one request.
+// Nothing is kept once it settles, so later calls always ask Kick again.
+let pendingSelfRead = null;
+const readSelfInfo = () => {
+  if (!pendingSelfRead) {
+    const read = getSelfInfo(authSession.token, authSession.session).finally(() => {
+      if (pendingSelfRead === read) pendingSelfRead = null;
+    });
+    pendingSelfRead = read;
+  }
+  return pendingSelfRead;
 };
 
 // Check Auth for API calls that require it
@@ -351,6 +398,17 @@ const __signalPreloadReady = () => {
   }
 };
 
+let preloadRetry = null;
+let preloadRetryPaused = false;
+ipcRenderer.on("userDialog:reset", () => {
+  preloadRetryPaused = true;
+  preloadRetry?.pause();
+});
+ipcRenderer.on("userDialog:data", () => {
+  preloadRetryPaused = false;
+  preloadRetry?.resume();
+});
+
 // Initialize with error handling
 const initializePreload = async () => {
   try {
@@ -369,7 +427,7 @@ const initializePreload = async () => {
 
     // Retry transient failures without delaying readiness; definitive outcomes (401/403, no tokens) never retry.
     if (validationOutcome === "unavailable" || pendingStvUserId !== null || silencedPending) {
-      createLoadRetry(async () => {
+      preloadRetry = createLoadRetry(async () => {
         let revalidated = false;
         if (validationOutcome === "unavailable") {
           await validateSessionToken();
@@ -383,7 +441,9 @@ const initializePreload = async () => {
           silencedPending = !(await saveSilencedUsers(authSession.token, authSession.session));
         }
         return pendingStvUserId === null && !silencedPending;
-      }).start();
+      });
+      preloadRetry.start();
+      if (preloadRetryPaused) preloadRetry.pause();
     }
 
     // Sync settings from main store into localStorage for renderer-only modules
@@ -534,6 +594,14 @@ if (process.contextIsolated) {
           ipcRenderer.on("userDialog:data", handler);
           return () => ipcRenderer.removeListener("userDialog:data", handler);
         },
+        // Main clears the hidden card between users; the next data waits for it.
+        onReset: (callback) => {
+          const handler = () => callback();
+          ipcRenderer.on("userDialog:reset", handler);
+          return () => ipcRenderer.removeListener("userDialog:reset", handler);
+        },
+        // The card has committed its data to the DOM and may be shown.
+        rendered: (renderToken) => ipcRenderer.send("userDialog:rendered", { renderToken }),
         // Opener of a Twitch card: updates rows or local mute state, scoped to the current card session.
         update: (sessionId, logs, muted) => ipcRenderer.send("userDialog:update", { sessionId, logs, muted }),
         onTwitchMuteRequest: (callback) => {
@@ -587,10 +655,16 @@ if (process.contextIsolated) {
           ipcRenderer.on("chattersDialog:data", handler);
           return () => ipcRenderer.removeListener("chattersDialog:data", handler);
         },
-        // Opener: sends changed provider lists and/or the combined messages-per-second rate for this opening of the
-        // dialog, not the underlying chat rows.
-        update: (sessionId, { kick, twitch, messagesPerSecond }) =>
-          ipcRenderer.send("chattersDialog:update", { sessionId, kick, twitch, messagesPerSecond }),
+        // Opener: sends changed provider lists (append deltas or full snapshots), a sequence and/or the combined
+        // messages-per-second rate for this opening of the dialog, not the underlying chat rows.
+        update: (sessionId, { sequence, kick, twitch, messagesPerSecond }) =>
+          ipcRenderer.send("chattersDialog:update", { sessionId, sequence, kick, twitch, messagesPerSecond }),
+        // Opener: main could not prove a delta's base list and asks for a full snapshot.
+        onResync: (callback) => {
+          const handler = (_, request) => callback(request);
+          ipcRenderer.on("chattersDialog:resync", handler);
+          return () => ipcRenderer.removeListener("chattersDialog:resync", handler);
+        },
         // Opener: called with the session ID when the dialog closes or switches to another opening.
         onClosed: (callback) => {
           const handler = (_, sessionId) => callback(sessionId);
@@ -603,6 +677,8 @@ if (process.contextIsolated) {
           ipcRenderer.on("chattersDialog:update", handler);
           return () => ipcRenderer.removeListener("chattersDialog:update", handler);
         },
+        // Dialog: main could not apply an update to this dialog's lists and should ask the opener to resend.
+        requestResync: (sessionId) => ipcRenderer.send("chattersDialog:requestResync", { sessionId }),
       },
 
       settingsDialog: {
@@ -763,6 +839,7 @@ if (process.contextIsolated) {
         realtime: {
           setRooms: (rooms) => ipcRenderer.invoke("kick:realtime:set-rooms", rooms),
           retry: (roomId) => ipcRenderer.invoke("kick:realtime:retry", roomId),
+          networkRecovered: () => ipcRenderer.invoke("kick:realtime:network-recovered"),
           onEvent: (callback) => {
             const handler = (_, event) => callback(event);
             ipcRenderer.on("kick:realtime:event", handler);
@@ -770,12 +847,23 @@ if (process.contextIsolated) {
           },
         },
         initialLoad: {
+          begin7tvGlobalEmoteScope: () => {
+            const id = ++nextStvGlobalEmoteScope;
+            stvGlobalEmoteScopes.set(id, createGlobalEmoteLoader());
+            return id;
+          },
+          end7tvGlobalEmoteScope: (id) => {
+            stvGlobalEmoteScopes.delete(id);
+          },
           channelEmotes: (slug) => initialLoadResult(() => getKickEmotes(slug)),
-          channel7tvEmotes: async (userId) => {
+          channel7tvEmotes: async (userId, emoteScope) => {
             let emotes;
             let hasProducerFailure = false;
+            const loadGlobalEmotes = stvGlobalEmoteScopes.get(emoteScope);
             const result = await initialLoadResult(async () => {
-              const produced = await getChannelEmotesResult(userId);
+              const produced = loadGlobalEmotes
+                ? await getChannelEmotesResult(userId, "kick", { loadGlobalEmotes })
+                : await getChannelEmotesResult(userId);
               emotes = produced.emotes;
               if (produced.failure) {
                 hasProducerFailure = true;
@@ -807,7 +895,7 @@ if (process.contextIsolated) {
         // caller keeps the account and retries instead of showing a signed-out state.
         getSelfInfo: async () => {
           try {
-            const response = await withAuth(getSelfInfo);
+            const response = await withAuth(readSelfInfo);
             return response?.data || null;
           } catch (error) {
             const status = error?.response?.status;
@@ -870,10 +958,24 @@ if (process.contextIsolated) {
       // 7TV API
       stv: {
         getChannelEmotes,
+        // A scope shares one 7TV global read across every room's hydrate load for the
+        // signed-in session (see `begin7tvGlobalEmoteScope`); manual refreshes stay unscoped.
+        begin7tvGlobalEmoteScope: () => {
+          const id = ++nextStvGlobalEmoteScope;
+          stvGlobalEmoteScopes.set(id, createGlobalEmoteLoader());
+          return id;
+        },
+        end7tvGlobalEmoteScope: (id) => {
+          stvGlobalEmoteScopes.delete(id);
+        },
         // Channel and global sets with a plain `failed` flag; never the error. A partial result keeps its sets.
-        getChannelEmotesResult: async (channelId, platform) => {
+        // An `emoteScope` reuses that scope's shared global read; without one the global set is fetched fresh.
+        getChannelEmotesResult: async (channelId, platform, emoteScope) => {
           try {
-            const { emotes, failure } = await getChannelEmotesResult(channelId, platform);
+            const loadGlobalEmotes = stvGlobalEmoteScopes.get(emoteScope);
+            const { emotes, failure } = loadGlobalEmotes
+              ? await getChannelEmotesResult(channelId, platform, { loadGlobalEmotes })
+              : await getChannelEmotesResult(channelId, platform);
             return { emotes: Array.isArray(emotes) ? emotes : [], failed: !!failure };
           } catch {
             return { emotes: [], failed: true };
@@ -916,11 +1018,23 @@ if (process.contextIsolated) {
         getToken: () => tokenManager.getToken(),
         // Public account identity for self-action guards, not the credentials used for mutations.
         getKickAccountId: () => kickAccountId,
+        // Validated in-memory presence identity for this account, or null when
+        // unsigned in, auth is unavailable, or no 7TV profile was fetched.
+        // Checked against the saved session: a sign-out can finish while the profile is still loading.
+        getPresenceIdentity: () =>
+          presenceIdentity && authStore.get("SESSION_TOKEN") === authSession.token ? presenceIdentity : null,
         // Calls back with the account id once a retried session validation succeeds; returns an unsubscribe.
         onKickAccountId: (callback) => {
           if (typeof callback !== "function") return () => {};
           kickAccountIdListeners.add(callback);
           return () => kickAccountIdListeners.delete(callback);
+        },
+        // Calls back with the presence identity once a delayed 7TV profile
+        // fetch succeeds; returns an unsubscribe.
+        onPresenceIdentity: (callback) => {
+          if (typeof callback !== "function") return () => {};
+          presenceIdentityListeners.add(callback);
+          return () => presenceIdentityListeners.delete(callback);
         },
       },
 

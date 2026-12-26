@@ -1,10 +1,10 @@
 import "../../assets/styles/dialogs/UserDialog.scss";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createKickTalkBadgeMap, getKickTalkBadgesForUsername, userKickTalkBadges } from "@utils/kickTalkBadges";
 import { Button, IconButton } from "@carbon/react";
 import Message from "../Messages/Message";
 import Emote from "../Cosmetics/Emote";
-import { clearChatroomEmoteCache } from "../../utils/MessageParser";
+import { readSavedChatroom } from "../../providers/chatroomStorage.js";
 import {
   PushPinIcon,
   ArrowUpRightIcon,
@@ -150,6 +150,8 @@ const User = () => {
   const [dialogUserStyle, setDialogUserStyle] = useState(null);
   // A Twitch card replaces the whole Kick dialog: it has no profile, moderation or Kick logs.
   const [twitchCard, setTwitchCard] = useState(null);
+  // Main only shows a hidden reused window after the data with this token has been committed and painted.
+  const [renderRequest, setRenderRequest] = useState(null);
   // Live: the dialog window gets setting changes while it is open.
   const { settings } = useSettings();
   const dialogLogsRef = useRef(null);
@@ -158,16 +160,36 @@ const User = () => {
   // Counts openings, so a Kick load that was still in flight when a newer one arrived cannot overwrite it.
   const loadRef = useRef(0);
   const stopTwitchUpdatesRef = useRef(null);
+  const renderedTokenRef = useRef(null);
 
   const stopTwitchUpdates = () => {
     stopTwitchUpdatesRef.current?.();
     stopTwitchUpdatesRef.current = null;
   };
 
-  const showTwitchCard = (data) => {
+  // Everything a card owns is cleared before another user's data is rendered and when the window is hidden.
+  // The personal-emote request cache is module-level, so it is dropped here
+  // too: otherwise a warm window keeps serving a user's old emotes for as
+  // long as it stays open.
+  const clearDialogState = () => {
     loadRef.current++;
     senderIdRef.current = null;
+    personalEmoteRequests.clear();
     stopTwitchUpdates();
+    setDialogData(null);
+    setUserProfile(null);
+    setUserLogs([]);
+    setSubscriberBadges([]);
+    setSevenTVEmotes([]);
+    setPersonalEmoteSets([]);
+    setIsDialogPinned(false);
+    setDialogUserStyle(null);
+    setTwitchCard(null);
+    setRenderRequest(null);
+    if (dialogLogsRef.current) dialogLogsRef.current.scrollTop = 0;
+  };
+
+  const showTwitchCard = (data) => {
     const { sessionId, chatroomId } = data;
     const senderId = data.sender.id;
     const rowsOf = (logs) => logs.filter((row) => isTwitchCardRow(row, chatroomId, senderId));
@@ -179,17 +201,17 @@ const User = () => {
       if (typeof update.muted === "boolean") changes.muted = update.muted;
       setTwitchCard((card) => (card?.sessionId === sessionId ? { ...card, ...changes } : card));
     });
+    setRenderRequest(data.renderToken == null ? null : { token: data.renderToken, wait: Boolean(data.waitForPaint) });
     setTwitchCard({ ...data, logs: rowsOf(data.logs) });
   };
 
   const loadData = async (data) => {
+    clearDialogState();
     if (data?.platform === "twitch") {
       showTwitchCard(data);
       return;
     }
-    stopTwitchUpdates();
-    setTwitchCard(null);
-    const loadToken = ++loadRef.current;
+    const loadToken = loadRef.current;
     const {
       sender,
       chatroomId,
@@ -203,10 +225,10 @@ const User = () => {
     } = data;
     try {
       senderIdRef.current = sender?.id;
+      setRenderRequest(data.renderToken == null ? null : { token: data.renderToken, wait: Boolean(data.waitForPaint) });
       setUserProfile(fetchedUser);
       setUserLogs([]);
-      const chatrooms = JSON.parse(localStorage.getItem("chatrooms")) || [];
-      const currentChatroom = chatrooms.find((chatroom) => chatroom.id === chatroomId);
+      const currentChatroom = readSavedChatroom(chatroomId);
       setDialogData({
         sender,
         chatroomId,
@@ -221,8 +243,6 @@ const User = () => {
       setDialogUserStyle(userStyle);
       setSevenTVEmotes(sevenTVEmotes || currentChatroom?.channel7TVEmotes || []);
       setPersonalEmoteSets([]);
-      // The parser caches emote lookups per room; the previous user's personal emotes must not match this user's words.
-      clearChatroomEmoteCache(chatroomId);
       setSubscriberBadges(currentChatroom?.streamerData?.subscriber_badges || []);
 
       fetchPersonalEmoteSets(sender?.id).then((sets) => {
@@ -264,14 +284,37 @@ const User = () => {
 
   useEffect(() => {
     const dataCleanup = window.app.userDialog.onData(loadData);
+    const resetCleanup = window.app.userDialog.onReset?.(() => clearDialogState());
     const updateCleanup = window.app.logs.onUpdate(updateData);
 
     return () => {
       dataCleanup();
+      resetCleanup?.();
       updateCleanup();
       stopTwitchUpdates();
     };
   }, []);
+
+  // Layout effects run after the new DOM is committed. A reused hidden window waits for an actual frame first, so
+  // `show` maps the new user's card rather than the previous user's cached frame.
+  useLayoutEffect(() => {
+    if (!renderRequest || renderedTokenRef.current === renderRequest.token) return;
+    if (!dialogData && !twitchCard) return;
+    const { token, wait } = renderRequest;
+    const acknowledge = () => {
+      if (renderedTokenRef.current === token) return;
+      renderedTokenRef.current = token;
+      window.app.userDialog.rendered?.(token);
+    };
+    if (!wait || typeof requestAnimationFrame !== "function") {
+      acknowledge();
+      return;
+    }
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(acknowledge);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [renderRequest, dialogData, twitchCard]);
 
   useEffect(() => {
     const closeOnEscape = (event) => {
@@ -324,6 +367,8 @@ const User = () => {
   const following = followingStat(userProfile);
   const subscribed = subscribedStat(userProfile);
 
+  // A hidden card between users renders no user or default content at all.
+  if (!dialogData && !twitchCard) return null;
   if (twitchCard) return <TwitchUserCard key={twitchCard.sessionId} card={twitchCard} settings={settings} />;
 
   return (
