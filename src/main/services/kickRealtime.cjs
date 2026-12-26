@@ -5,14 +5,15 @@ const { Centrifuge, UnauthorizedError } = require('centrifuge');
 const WebSocket = require('ws');
 
 const API_BASE = 'https://web.kick.com';
+const TOKEN_REUSE_MAX_AGE_MS = 5 * 60 * 1000;
 const isId = (value) => Number.isSafeInteger(value) && value > 0;
 const isLoopback = (hostname) => ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
 const failureClassification = (error) => {
   if (error.reason?.includes('subscription')) return 'subscription';
-  if (error.reason === 'realtime_retry_exhausted') return 'retry_exhausted';
   if (error.reason?.includes('auth') || error.reason?.includes('identity')) return 'authentication';
   if (error.reason === 'realtime_http_error') return 'http';
   if (error.reason === 'realtime_network_error') return 'network';
+  if (error.reason === 'realtime_network_recovered') return 'network';
   if (error.reason === 'realtime_server_denied') return 'gateway_denied';
   if (error.code >= 1000 && error.code < 2000) return 'socket_close';
   if (error.reason === 'realtime_server_disconnected') return 'gateway_disconnect';
@@ -57,8 +58,10 @@ function validateRooms(rooms) {
 
 // One main-process client and desired subscription map. Credentials and SDK objects
 // never cross the public state/publication boundary. The SDK owns ping/pong and JWT
-// renewal; the controller bounds shared retries until primary readiness and private
-// retries until that subscription's healthy ACK.
+// renewal. Transient shared failures retry indefinitely at a capped, jittered delay;
+// fatal failures are terminal until an explicit retry. Private retries stay bounded
+// until that subscription's healthy ACK. Untagged errors classify as 'setup' (see
+// failureClassification), so they must only ever be produced fatally.
 class KickRealtimeController {
   constructor(options = {}) {
     this.fetch = options.fetchImpl || globalThis.fetch;
@@ -72,14 +75,16 @@ class KickRealtimeController {
     if (api.username || api.password || (api.origin !== API_BASE && !this.fixture) ||
         (!['http:', 'https:'].includes(api.protocol))) throw new TypeError('Invalid realtime API URL');
     this.apiBaseUrl = api.origin;
+    // Private-subscription renewal budget only; shared recovery is unbounded.
     this.maxAttempts = options.maxAttempts ?? 5;
     this.minReconnectDelay = options.minReconnectDelay ?? 1000;
-    this.maxReconnectDelay = options.maxReconnectDelay ?? 15000;
+    this.maxReconnectDelay = options.maxReconnectDelay ?? 45000;
     if (!isId(this.maxAttempts) || this.maxAttempts > 100 ||
         !Number.isFinite(this.minReconnectDelay) || this.minReconnectDelay < 0 ||
         !Number.isFinite(this.maxReconnectDelay) || this.maxReconnectDelay < this.minReconnectDelay) {
       throw new TypeError('Invalid realtime retry options');
     }
+    this.random = options.random || Math.random;
     this.clientId = randomUUID();
     this.rooms = new Map();
     this.states = new Map();
@@ -100,6 +105,15 @@ class KickRealtimeController {
     this.recoveryEpisode = null;
     this.recoveryEpisodes = 0;
     this.lastChatMessageAt = null;
+    this.gatewayToken = null;
+    this.gatewayTokenIssuedAt = 0;
+    this.channelTokens = new Map();
+    this.channelTokenIssuedAt = new Map();
+    this._gatewayReused = false;
+    this.accountFingerprint = null;
+    this.promptFloorUntil = 0;
+    this.lastPromptAt = 0;
+    this._buildingTokenFor = null;
   }
 
   getSnapshot() {
@@ -131,8 +145,9 @@ class KickRealtimeController {
     }));
   }
 
-  async setRooms(rooms) {
+  async setRooms(rooms, onRoomsValidated) {
     const desired = validateRooms(rooms);
+    if (typeof onRoomsValidated === 'function') onRoomsValidated(desired);
     for (const id of this.rooms.keys()) {
       if (!desired.has(id)) {
         this._state(id, 'disconnected', 0);
@@ -175,6 +190,7 @@ class KickRealtimeController {
     // A shared fatal connection requires a new client for all desired rooms.
     this._teardown();
     this.recoveryEpisode = null;
+    this.promptFloorUntil = 0;
     this.privateFailures.clear();
     this.stopped = false;
     this.terminalFailure = null;
@@ -183,10 +199,47 @@ class KickRealtimeController {
     return this.getSnapshot();
   }
 
+  // One prompt attempt for a network-return / resume signal. Rate-limited so
+  // bursts cannot stack timers or hammer the gateway; a server-imposed Retry-After
+  // floor is never reset by a prompt.
+  promptRecovery() {
+    if (!this.rooms.size || this.stopped || this.starting || this.client) return;
+    const now = Date.now();
+    if (now - this.lastPromptAt < 1000 || now < this.promptFloorUntil) return;
+    this.lastPromptAt = now;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    for (const id of this.rooms.keys()) {
+      if (this.states.get(id)?.state !== 'failed') {
+        this._state(id, 'reconnecting', this.states.get(id)?.attempt || 1, 'realtime_network_recovered');
+      }
+    }
+    // The prompt starts an attempt itself, so record it like the scheduled timer does.
+    const attempt = Math.max(...[...this.rooms.keys()].map((id) => this.states.get(id)?.attempt || 1));
+    const classification = failureClassification({ reason: 'realtime_network_recovered' });
+    if (!this.recoveryEpisode) {
+      this.recoveryEpisode = { id: ++this.recoveryEpisodes };
+      this._record({ kind: 'recovery', state: 'episode', episode: this.recoveryEpisode.id,
+        reason: 'realtime_network_recovered', classification });
+    }
+    this._record({ kind: 'recovery', state: 'attempt', episode: this.recoveryEpisode.id, attempt,
+      reason: 'realtime_network_recovered', classification });
+    void this._start();
+  }
+
   close() {
     for (const id of this.rooms.keys()) this._state(id, 'disconnected', 0);
     this._teardown();
     this.recoveryEpisode = null;
+    this.promptFloorUntil = 0;
+    this.gatewayToken = null;
+    this.gatewayTokenIssuedAt = 0;
+    this.channelTokens.clear();
+    this.channelTokenIssuedAt.clear();
+    this._gatewayReused = false;
+    this.accountFingerprint = null;
     this.rooms.clear();
     this.states.clear();
     this.recent.clear();
@@ -249,8 +302,13 @@ class KickRealtimeController {
     }
     if (generation !== this.generation) throw new RealtimeError('realtime_cancelled', undefined, true);
     if (!response.ok) {
-      throw new RealtimeError(response.status === 401 || response.status === 403 ? 'realtime_auth_denied' : 'realtime_http_error',
+      const error = new RealtimeError(response.status === 401 || response.status === 403 ? 'realtime_auth_denied' : 'realtime_http_error',
         response.status, response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429);
+      const retryAfter = response.headers?.get?.('retry-after');
+      const seconds = Number(retryAfter);
+      if (Number.isFinite(seconds) && seconds > 0) error.retryAfterMs = seconds * 1000;
+      else if (typeof retryAfter === 'string' && Date.parse(retryAfter) > Date.now()) error.retryAfterMs = Date.parse(retryAfter) - Date.now();
+      throw error;
     }
     try { return await response.json(); }
     catch { throw new RealtimeError('realtime_invalid_response', undefined, true); }
@@ -260,11 +318,24 @@ class KickRealtimeController {
     // A disposed SDK client may invoke its captured refresh callback once more
     // from its own timer. Do not turn that stale callback into an HTTP request.
     if (generation !== this.generation) throw new UnauthorizedError('realtime_cancelled');
+    // A live client means this is an SDK renewal, which must fetch a fresh token.
+    // Only the build that creates the client (no client yet this generation)
+    // may reuse the cached gateway token.
+    if (this._buildingTokenFor === generation) return this._buildToken(generation);
+    this._buildingTokenFor = generation;
+    const cached = this._cachedGatewayToken();
+    if (cached) { this._gatewayReused = true; return cached; }
+    this._gatewayReused = false;
+    return this._buildToken(generation);
+  }
+
+  async _buildToken(generation) {
     if (this.tokenFlight) return this.tokenFlight;
     const flight = this._request('/api/v1/realtime/auth/connection', { client_id: this.clientId }, generation)
       .then((result) => {
         const token = result?.data?.token;
         if (typeof token !== 'string' || !token) throw new RealtimeError('realtime_token_missing', undefined, true);
+        this._cacheToken(null, token);
         return token;
       });
     this.tokenFlight = flight;
@@ -293,6 +364,49 @@ class KickRealtimeController {
     for (const flight of flights) flight.controller.abort();
   }
 
+  // Cached tokens are keyed by the account fingerprint, never by token value.
+  // A different fingerprint discards every cached token; an anonymous session
+  // has a stable null fingerprint, so its tokens are cached like any other.
+  _accountFingerprint() {
+    const { token, session, userId } = this.session;
+    if (!isId(userId)) return null;
+    if (!token && !session) return `user:${userId}`;
+    if (!token || !session) return null;
+    return `account:${createHash('sha256').update(`${userId}\0${token}\0${session}`).digest('base64url')}`;
+  }
+
+  _dropCachedTokens() {
+    this.gatewayToken = null;
+    this.gatewayTokenIssuedAt = 0;
+    this.channelTokens.clear();
+    this.channelTokenIssuedAt.clear();
+    this._gatewayReused = false;
+  }
+
+  _cacheToken(channel, token) {
+    if (!token) return;
+    const fingerprint = this._accountFingerprint();
+    if (this.accountFingerprint !== fingerprint) {
+      // Account changed: never reuse tokens issued for the previous account.
+      this._dropCachedTokens();
+      this.accountFingerprint = fingerprint;
+    }
+    const now = Date.now();
+    if (channel === null) { this.gatewayToken = token; this.gatewayTokenIssuedAt = now; }
+    else { this.channelTokens.set(channel, token); this.channelTokenIssuedAt.set(channel, now); }
+  }
+
+  _cachedGatewayToken() {
+    if (!this.gatewayToken || this.accountFingerprint !== this._accountFingerprint()) return null;
+    return Date.now() - this.gatewayTokenIssuedAt <= TOKEN_REUSE_MAX_AGE_MS ? this.gatewayToken : null;
+  }
+
+  _cachedChannelToken(channel) {
+    const cached = this.channelTokens.get(channel);
+    if (!cached || this.accountFingerprint !== this._accountFingerprint()) return null;
+    return Date.now() - (this.channelTokenIssuedAt.get(channel) || 0) <= TOKEN_REUSE_MAX_AGE_MS ? cached : null;
+  }
+
   async _channelToken(generation, channel, entry) {
     const owned = () => generation === this.generation && entry?.generation === generation && !entry.failed && !entry.recovering &&
       this.subscriptions.get(channel) === entry && [...entry.roomIds].some((id) => this.rooms.has(id));
@@ -303,6 +417,16 @@ class KickRealtimeController {
     const existing = this.channelTokenFlights.get(channel);
     if (existing?.generation === generation && existing.entry === entry) return existing.promise;
     if (existing) this._cancelChannelToken(channel);
+    // Renewals (entry already subscribed) must fetch a fresh token; only the
+    // first subscribe of an entry may reuse a cached channel token, and only
+    // within TOKEN_REUSE_MAX_AGE_MS of issue and for the same account.
+    if (!entry.subscribed) {
+      const cached = this._cachedChannelToken(channel);
+      if (cached) { entry.reusedToken = true; return cached; }
+      this.channelTokens.delete(channel);
+      this.channelTokenIssuedAt.delete(channel);
+    }
+    entry.reusedToken = false;
 
     const record = { generation, entry, controller: new AbortController(), promise: null };
     this.channelTokenFlights.set(channel, record);
@@ -315,6 +439,8 @@ class KickRealtimeController {
         if (typeof token !== 'string' || !token) {
           throw new UnauthorizedError('realtime_private_token_missing');
         }
+        this._cacheToken(channel, token);
+        entry.reusedToken = false;
         return token;
       })
       .catch((error) => {
@@ -518,7 +644,8 @@ class KickRealtimeController {
           : Promise.reject(new UnauthorizedError('realtime_private_subscription_cancelled')),
       }),
     });
-    entry = { subscription, generation, roomIds, attempts, private: channel.startsWith('private-') || channel.startsWith('predictions-channel-') };
+    entry = { subscription, generation, roomIds, attempts, subscribed: false, reusedToken: false,
+      private: channel.startsWith('private-') || channel.startsWith('predictions-channel-') };
     this.subscriptions.set(channel, entry);
     const owned = () => generation === this.generation && client === this.client &&
       this.subscriptions.get(channel) === entry && !entry.failed && !entry.recovering;
@@ -528,6 +655,8 @@ class KickRealtimeController {
     });
     subscription.on('subscribed', () => {
       if (!owned()) return;
+      entry.subscribed = true;
+      entry.reusedToken = false;
       entry.attempts = 0;
       this._record({ kind: 'subscription', channel, state: 'connected' });
       for (const id of entry.roomIds) {
@@ -552,15 +681,47 @@ class KickRealtimeController {
       if (!owned()) return;
       const error = this._sdkError(context.error);
       if (!entry.private) {
-        if (error.fatal) this._subscriptionFailure(channel, entry, error.code);
-        else this._scheduleRecovery(generation, error);
+        if (error.fatal) {
+          if (this._gatewayReused) {
+            // A fatal denial of a reused gateway token: retry once with a
+            // fresh token instead of failing the room. The fresh attempt
+            // sets _gatewayReused=false, so a second denial is terminal.
+            this._dropCachedTokens();
+            this._scheduleRecovery(generation, new RealtimeError(error.reason, error.code));
+          } else this._subscriptionFailure(channel, entry, error.code);
+        } else this._scheduleRecovery(generation, error);
+        return;
+      }
+      // A reused channel token that is denied must not loop on the same token:
+      // drop every cached token and rebuild this subscription with a fresh one,
+      // once. The rebuild carries the attempt budget forward, so a channel
+      // that keeps denying exhausts instead of retrying forever.
+      if (entry.reusedToken) {
+        entry.reusedToken = false;
+        entry.recovering = true;
+        this._dropCachedTokens();
+        queueMicrotask(() => {
+          if (generation !== this.generation || client !== this.client || this.subscriptions.get(channel) !== entry) return;
+          this._cancelChannelToken(channel);
+          silenceEmitter(subscription);
+          client.removeSubscription(subscription);
+          this.subscriptions.delete(channel);
+          const desiredRoomIds = this._desiredChannels().get(channel);
+          if (desiredRoomIds) this._subscribe(channel, desiredRoomIds, entry.attempts + 1);
+        });
         return;
       }
       entry.attempts++;
+      // The SDK resubscribes with a new token after 109 (expired); don't hand it the refused one.
+      if (error.code === 109) {
+        this.channelTokens.delete(channel);
+        this.channelTokenIssuedAt.delete(channel);
+      }
       const exhausted = error.fatal || entry.attempts >= this.maxAttempts;
       const renewal = context.type === 'refresh' || context.type === 'refreshToken';
       if (!exhausted && !renewal) return;
       entry.recovering = true;
+      entry.reusedToken = false;
       // Centrifuge emits no healthy renewal ACK event. Replace only the private
       // subscription after a transient renewal error; its fresh subscribed ACK
       // resets the episode budget. Defer disposal until the SDK installs its timer.
@@ -575,12 +736,34 @@ class KickRealtimeController {
         }
         client.removeSubscription(subscription);
         this.subscriptions.delete(channel);
+        // A renewal replacement must fetch a fresh channel token, not reuse the
+        // one whose renewal just failed.
+        this.channelTokens.delete(channel);
+        this.channelTokenIssuedAt.delete(channel);
         const desiredRoomIds = this._desiredChannels().get(channel);
         if (desiredRoomIds) this._subscribe(channel, desiredRoomIds, entry.attempts);
       });
     });
     subscription.on('unsubscribed', (context) => {
       if (!owned() || context.code === 0) return;
+      if (entry.reusedToken) {
+        // Same rule as subscription errors: a reused token that is denied is
+        // never handed out again; rebuild once with a fresh token, carrying
+        // the attempt budget forward so a persistent denial exhausts.
+        entry.reusedToken = false;
+        entry.recovering = true;
+        this._dropCachedTokens();
+        queueMicrotask(() => {
+          if (generation !== this.generation || client !== this.client || this.subscriptions.get(channel) !== entry) return;
+          this._cancelChannelToken(channel);
+          silenceEmitter(subscription);
+          client.removeSubscription(subscription);
+          this.subscriptions.delete(channel);
+          const desiredRoomIds = this._desiredChannels().get(channel);
+          if (desiredRoomIds) this._subscribe(channel, desiredRoomIds, entry.attempts + 1);
+        });
+        return;
+      }
       this._subscriptionFailure(channel, entry, context.code);
     });
     subscription.subscribe();
@@ -679,7 +862,7 @@ class KickRealtimeController {
 
   _recover(generation, error) {
     if (generation !== this.generation || !this.rooms.size || this.stopped) return;
-    const fatal = !!error.fatal;
+    let fatal = !!error.fatal;
     const next = new Map();
     for (const id of this.rooms.keys()) {
       if (this.states.get(id)?.state !== 'failed') next.set(id, (this.states.get(id)?.attempt || 0) + 1);
@@ -691,24 +874,39 @@ class KickRealtimeController {
         const failure = [...this.states.values()].find((state) => state.state === 'failed');
         this.terminalFailure = failure
           ? { attempt: failure.attempt, reason: failure.reason, code: failure.code }
-          : { attempt: this.maxAttempts, reason: error.reason, code: error.code };
+          : { attempt: 0, reason: error.reason, code: error.code };
       }
       return;
     }
-    const exhausted = [...next.values()].some((attempt) => attempt > this.maxAttempts);
-    if (fatal || exhausted) {
+    // Never resend a token Kick rejected (109 = expired). A denied reused token gets one
+    // retry with a fresh one; dropping the cache clears _gatewayReused, so a second denial is terminal.
+    const retryDenied = fatal && this._gatewayReused;
+    if (retryDenied || error.code === 109) this._dropCachedTokens();
+    if (retryDenied) {
+      error = new RealtimeError(error.reason, error.code);
+      fatal = false;
+    }
+    if (fatal) {
       this.stopped = true;
-      const reason = fatal ? error.reason : 'realtime_retry_exhausted';
       this.terminalFailure = {
-        attempt: Math.max(...[...next.values()].map((attempt) => Math.min(attempt - 1, this.maxAttempts))),
-        reason, code: error.code,
+        attempt: Math.max(...[...next.values()].map((attempt) => attempt - 1)),
+        reason: error.reason, code: error.code,
       };
-      for (const [id, attempt] of next) this._state(id, 'failed', Math.min(attempt - 1, this.maxAttempts), reason, error.code);
+      for (const [id, attempt] of next) this._state(id, 'failed', attempt - 1, error.reason, error.code);
       return;
     }
+    // Transient failures retry indefinitely: attempts only feed the backoff, which
+    // caps at maxReconnectDelay with jitter down to half the cap, so a long
+    // outage keeps a single episode and a single pending timer instead of a
+    // terminal `failed` state.
     for (const [id, attempt] of next) this._state(id, 'reconnecting', attempt, error.reason, error.code);
     const attempt = Math.max(...next.values());
-    const delay = Math.min(this.maxReconnectDelay, this.minReconnectDelay * (2 ** Math.max(0, attempt - 2)));
+    const capped = Math.min(this.maxReconnectDelay, this.minReconnectDelay * (2 ** Math.max(0, attempt - 2)));
+    let delay = capped * (this.random() * 0.5 + 0.5);
+    if (Number.isFinite(error.retryAfterMs) && error.retryAfterMs > 0) {
+      this.promptFloorUntil = Date.now() + error.retryAfterMs;
+      delay = Math.max(delay, error.retryAfterMs);
+    }
     const classification = failureClassification(error);
     if (!this.recoveryEpisode) {
       this.recoveryEpisode = { id: ++this.recoveryEpisodes };
@@ -716,7 +914,7 @@ class KickRealtimeController {
         reason: error.reason, code: error.code, classification });
     }
     const episode = this.recoveryEpisode.id;
-    this._record({ kind: 'recovery', state: 'scheduled', episode, attempt, delayMs: delay,
+    this._record({ kind: 'recovery', state: 'scheduled', episode, attempt, delayMs: Math.round(delay),
       reason: error.reason, code: error.code, classification });
     this.timer = setTimeout(() => {
       this.timer = null;
@@ -739,6 +937,7 @@ class KickRealtimeController {
     this.abort = null;
     this.starting = null;
     this.tokenFlight = null;
+    this._buildingTokenFor = null;
     this._cancelChannelTokens();
     for (const entry of this.subscriptions.values()) silenceEmitter(entry.subscription);
     this.subscriptions.clear();

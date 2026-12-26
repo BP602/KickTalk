@@ -35,7 +35,6 @@ The application uses a single-page architecture without routing:
 ```text
 App
 ├── ErrorBoundary
-├── Loader
 ├── SettingsProvider
 │   ├── ChatHistorySettingsSync
 │   └── ChatPage
@@ -99,7 +98,7 @@ Comprehensive observability system with multiple specialized modules:
 
 #### WebSocket Services
 
-- **Kick Realtime Controller** (`src/main/services/kickRealtime.cjs`): One shared client, main-only connection/private JWTs, subscription ownership and bounded reconnects
+- **Kick Realtime Controller** (`src/main/services/kickRealtime.cjs`): One shared client, main-only connection/private JWTs, subscription ownership and reconnects that retry indefinitely with backoff capped at 45 seconds
 - **Renderer Kick Adapter** (`utils/services/kick/kickRealtimeClient.js`): Purpose-built IPC events and per-room state, without credentials or socket access
 - **7TV WebSocket** (`utils/services/seventv/sharedStvWebSocket.js`): Independent real-time emote and cosmetic updates
 - **Connection Manager** (`utils/services/connectionManager.js`): Coordinates room hydration and the two independent transports; no legacy Kick fallback

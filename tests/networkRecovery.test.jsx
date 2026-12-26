@@ -42,6 +42,23 @@ it('ImageWithFallback tries again once a chat connection reports the network is 
   }
 });
 
+it('online prompts main once for a realtime attempt, even when the bridge rejects', async () => {
+  // The module caches the window listener across tests, so drive onOnline through
+  // noteNetworkRecovered's timer instead of re-attaching a listener.
+  const networkRecovered = vi.fn().mockRejectedValue(new Error('fixture ipc failure'));
+  vi.useFakeTimers();
+  try {
+    window.app = { kick: { realtime: { networkRecovered } } };
+    noteNetworkRecovered();
+    act(() => { vi.advanceTimersByTime(1_000); });
+    expect(networkRecovered).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+  } finally {
+    delete window.app;
+    vi.useRealTimers();
+  }
+});
+
 it('a failed link-preview image renders again after online, even after remount', () => {
   const url = 'https://i.imgur.com/pic.png';
   const first = render(<LinkPreviews content={url} mode="images" />);

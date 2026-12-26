@@ -448,8 +448,8 @@
     },
     {
       "type": "stat",
-      "title": "Kick rooms gave up",
-      "description": "Rooms that stopped reconnecting, and subscriptions Kick refused.",
+      "title": "Refused by Kick",
+      "description": "Rooms and subscriptions Kick refused. A dropped connection that is still retrying is not counted.",
       "id": 7,
       "datasource": {
         "type": "tempo",
@@ -1437,8 +1437,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Kick rooms that gave up",
-      "description": "Rooms that stopped reconnecting and subscriptions Kick refused, by reason.",
+      "title": "Rooms and subscriptions refused by Kick",
+      "description": "Rooms and subscriptions Kick refused, by reason.",
       "id": 24,
       "datasource": {
         "type": "tempo",

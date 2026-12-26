@@ -10,6 +10,12 @@ let recoveryTimer = null;
 const onOnline = () => {
   epoch += 1;
   listeners.forEach((notify) => notify());
+  // Main owns the realtime sockets; tell it the network is back so a prompt
+  // attempt can run instead of waiting out the capped backoff. The controller
+  // rate-limits prompts and never resets a server-imposed Retry-After floor.
+  if (typeof window !== "undefined" && window.app?.kick?.realtime?.networkRecovered) {
+    void window.app.kick.realtime.networkRecovered().catch(() => {});
+  }
 };
 
 // A chat connection coming up proves the network is back, even when Chromium never saw it go offline and so

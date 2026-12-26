@@ -33,7 +33,7 @@ For records with `redacted: true`, the analyzer interprets scalar markers such a
 - Discover the current Centrifugo URL through Kick's realtime API.
 - One shared connection for all supplied rooms; public dot/underscore channel aliases share owners.
 - Room readiness requires the primary `.v2` subscription acknowledgment.
-- SDK heartbeat/token renewal and bounded application reconnects.
+- SDK heartbeat/token renewal and application reconnects that retry indefinitely with backoff capped at 45 seconds.
 - Terminal connection failure, incomplete room readiness or private-subscription failure produces a non-zero exit status.
 - Ctrl+C closes the controller and emits the final summary.
 

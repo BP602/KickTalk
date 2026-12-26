@@ -135,6 +135,7 @@ import { setAutoUpdateEnabled, update } from "./utils/update";
 import Store from "electron-store";
 import store from "../../utils/config";
 import { registerMainIpcHandlers } from "./ipcHandlers";
+import { isDevToolsEnabled } from "./utils/devToolsEnv";
 import { installImageRequestGuard } from "./services/imageRequestGuard.cjs";
 
 
@@ -170,6 +171,12 @@ try {
 // Telemetry IPC relay: renderer sends OTLP JSON to main; HTTPS or loopback-only HTTP.
 // Bypasses renderer CORS and keeps network in a more trusted boundary; main validates/sanitizes payloads and blocks direct renderer outbound requests.
 const isDev = process.env.NODE_ENV === "development";
+// DevTools open automatically only when explicitly opted in with MAIN_VITE_KT_DEVTOOLS=1 (shell or .env).
+// F12 toggles DevTools in development for every window regardless; production never auto-opens them.
+const devToolsEnabled = isDevToolsEnabled(
+  isDev,
+  import.meta.env.MAIN_VITE_KT_DEVTOOLS ?? process.env.MAIN_VITE_KT_DEVTOOLS,
+);
 const iconPath = process.platform === "win32"
   ? join(__dirname, "../../resources/icons/win/KickTalk_v1.ico")
   : join(__dirname, "../../resources/icons/KickTalk_v1.png");
@@ -411,6 +418,7 @@ mainIpc = registerMainIpcHandlers({
   appVersion,
   appSessionId,
   isDev,
+  devToolsEnabled,
   iconPath,
   mainDir: __dirname,
 });
@@ -431,6 +439,10 @@ app.whenReady().then(async () => {
   performanceSampler.sync();
   // powerMonitor is unavailable before the ready event.
   runtimeTelemetry.start(require("electron").powerMonitor, app, process);
+  // A resume can fire without any renderer `online` event; prompt one realtime
+  // attempt. The controller rate-limits prompts and respects Retry-After floors.
+  const powerMonitor = require("electron").powerMonitor;
+  powerMonitor?.on?.("resume", () => kickRealtime.promptRecovery());
   // IPC relay handles renderer telemetry - no proxy needed
 
   mainIpc.createTray();

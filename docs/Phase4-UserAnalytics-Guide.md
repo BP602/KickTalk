@@ -117,7 +117,7 @@ await userAnalytics.recordConnectionQuality(8, 'websocket_connect');
 **Kick Realtime Controller (`src/main/services/kickRealtime.cjs`):**
 - Main-process lifecycle and subscription telemetry contains sanitized states, attempts, channel names and error codes, not JWTs or chat contents
 - Room readiness reflects primary subscription acknowledgment, not native socket open
-- Transient retries are bounded; terminal failures and private-subscription warnings remain visible in canonical tab state
+- Transient retries go on indefinitely with backoff capped at 45 seconds; only private-subscription renewals have a bounded budget. Terminal failures and private-subscription warnings remain visible in canonical tab state
 
 ### Frontend Integration Points
 

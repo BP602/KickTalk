@@ -50,7 +50,7 @@ The subscription supplies its channel. Main maps it to room owners and forwards 
 
 A native socket open is not room readiness. A room becomes connected only after `chatrooms.<roomId>.v2` acknowledges subscription. Healthy connected tabs show no connection badge; pending, disconnected and failed states retain visible indicators, with retry for terminal failure. All states retain an accessible connection description. Private-subscription warnings remain visible even when public chat is connected. Routine connection transitions do not append chat-history notices.
 
-Transient failures use a bounded retry budget with backoff. The budget resets after primary subscription readiness, not socket open. Terminal failures require an explicit retry. Renderer reload hydrates the current main snapshot; login/logout and final-room removal clean up the relevant connection lifecycle.
+Transient failures retry indefinitely with backoff capped at 45 seconds. Terminal failures require an explicit retry. Renderer reload hydrates the current main snapshot; login/logout and final-room removal clean up the relevant connection lifecycle.
 
 Transient private-token renewal failures recover by replacing only the affected subscription through the SDK's public APIs. Failed recovery attempts share one bounded episode budget; a fresh subscription acknowledgment resets it. The shared socket and healthy public/private feeds stay connected. Generation and ownership guards discard retired callbacks and tokens. Replacement briefly interrupts that feed, and events during the gap are not guaranteed replayed.
 

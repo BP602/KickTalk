@@ -221,8 +221,9 @@ async function createFixture() {
           }
           connection.commands.push(command);
           if (command.connect) {
-            if (connectError) {
-              send(connection, { id: command.id, error: connectError });
+            const refusal = typeof connectError === 'function' ? connectError(command.connect) : connectError;
+            if (refusal) {
+              send(connection, { id: command.id, error: refusal });
             } else if (options.holdConnect) {
               connection.pendingConnect = command;
             } else {
@@ -421,6 +422,17 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
   const latestState = (roomId) => stateEvents(roomId).at(-1);
   const waitConnected = async (roomId) => until(() => latestState(roomId)?.state === 'connected', `room ${roomId} primary readiness`);
 
+  it('passes validated desired rooms to the synchronous callback and skips invalid payloads', async () => {
+    const seen = [];
+    const pending = controller.setRooms([ROOM_A], (desired) => seen.push([...desired.values()]));
+    expect(seen).toEqual([[ROOM_A]]);
+    await pending;
+
+    const invalid = vi.fn();
+    await expect(controller.setRooms([{ ...ROOM_A, chatroomId: 0 }], invalid)).rejects.toThrow('Invalid realtime room');
+    expect(invalid).not.toHaveBeenCalled();
+  });
+
   it('exports one ready shared Kick socket, not zero or one per room alias', async () => {
     fixture.heldChannels.add(PRIMARY_A);
     await controller.setRooms([ROOM_A, ROOM_B]);
@@ -540,33 +552,48 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
     expect(await metricTotal('kicktalk_realtime_rooms_ready')).toBe(0);
   });
 
-  it('counts a shared recovery episode once and each actual retry with bounded delay and causes', async () => {
+  it('counts a long outage as one episode, retries indefinitely, and never goes failed', async () => {
     const episodes = await metricTotal('kicktalk_realtime_reconnect_episodes_total');
     const attempts = await metricTotal('kicktalk_realtime_reconnect_attempts_total');
     const terminal = await metricTotal('kicktalk_realtime_terminal_failures_total');
     await controller.setRooms([ROOM_A, ROOM_B]);
     await waitConnected(101);
     await waitConnected(102);
-    fixture.options.authStatus = 503;
+    // Socket-only outage: attempts re-run discovery and re-subscribe, but the
+    // cached gateway token is reused. Drop every replacement at its primary
+    // so the outage stays open past the old three-attempt budget: the rooms
+    // stay reconnecting, all under one episode.
+    // Both primaries must be dropped: an ACKed primary clears the episode.
+    fixture.subscribeHandler = (connection, command) => {
+      if (command.subscribe.channel !== PRIMARY_A && command.subscribe.channel !== PRIMARY_B) return true;
+      fixture.later(() => fixture.disconnect(connection), 1);
+      return false;
+    };
     fixture.closeSocket(fixture.connections[0], 1011, 'SECRET_SOCKET_REASON');
-    await until(() => latestState(101)?.state === 'failed', 'retry exhaustion');
+    await until(() => stateEvents(101).filter((event) => event.state === 'reconnecting').length >= 4, 'fourth reconnecting state');
+    await until(() => fixture.requests.filter((entry) => entry.path === '/api/v1/realtime/connection').length >= 4, 'fourth discovery attempt');
+    expect(fixture.authRequests()).toHaveLength(1);
+    expect(latestState(101)?.state).toBe('reconnecting');
+    expect(latestState(102)?.state).toBe('reconnecting');
+    // One episode for the whole outage, however many attempts it took.
     expect(await metricTotal('kicktalk_realtime_reconnect_episodes_total') - episodes).toBe(1);
-    expect(await metricTotal('kicktalk_realtime_reconnect_attempts_total') - attempts).toBe(3);
-    expect(await metricTotal('kicktalk_realtime_terminal_failures_total') - terminal).toBe(2);
+    expect(await metricTotal('kicktalk_realtime_reconnect_attempts_total') - attempts).toBeGreaterThanOrEqual(3);
+    expect(await metricTotal('kicktalk_realtime_terminal_failures_total') - terminal).toBe(0);
+    fixture.subscribeHandler = null;
+    await waitConnected(101);
+    await waitConnected(102);
+    expect(await metricTotal('kicktalk_realtime_reconnect_episodes_total') - episodes).toBe(1);
     const spans = spanExporter.getFinishedSpans();
-    expect(spans.filter((span) => span.name === 'kick.realtime.recovery' && span.attributes['kick.realtime.state'] === 'scheduled')
-      .map((span) => span.attributes['kick.realtime.delay_ms'])).toEqual([10, 10, 20]);
+    const delays = spans.filter((span) => span.name === 'kick.realtime.recovery' && span.attributes['kick.realtime.state'] === 'scheduled')
+      .map((span) => span.attributes['kick.realtime.delay_ms']);
+    expect(delays.length).toBeGreaterThanOrEqual(4);
+    // Capped with jitter: never above the 20 ms test cap, never below half of it.
+    expect(delays.every((delay) => delay >= 5 && delay <= 20)).toBe(true);
     expect(JSON.stringify(spans.map((span) => span.attributes))).not.toContain('SECRET_SOCKET_REASON');
-    const errors = spans.filter((span) => span.status.code === SpanStatusCode.ERROR);
-    expect(errors.map((span) => [span.name, span.attributes['kick.realtime.room_id']]).sort()).toEqual([
-      ['kick.realtime.state', 101], ['kick.realtime.state', 102],
-    ]);
-    for (const span of errors) {
-      expect(span.attributes['kick.realtime.state']).toBe('failed');
-      expect(span.status.message).toBe(span.attributes['kick.realtime.reason'] ?? 'state_failed');
-    }
-    expect(await metricTotal('kicktalk_websocket_connections_active')).toBe(0);
-    expect(await metricTotal('kicktalk_realtime_rooms_ready')).toBe(0);
+    expect(spans.filter((span) => span.status.code === SpanStatusCode.ERROR)).toEqual([]);
+    // Recovered by the end of the test: both rooms ready again.
+    expect(await metricTotal('kicktalk_websocket_connections_active')).toBe(1);
+    expect(await metricTotal('kicktalk_realtime_rooms_ready')).toBe(2);
   });
 
   it('starts a fresh logical recovery episode only after the prior primary readiness recovers', async () => {
@@ -773,6 +800,16 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
     expect(failure.reason).toEqual(expect.any(String));
     expect(JSON.stringify(events)).not.toContain('fixture-private-response-marker');
     expect(JSON.stringify(events)).not.toContain('fixture-token-');
+    // The failed room exports an ERROR span carrying its room id and reason.
+    const errorSpans = spanExporter.getFinishedSpans()
+      .filter((span) => span.status.code === SpanStatusCode.ERROR);
+    expect(errorSpans).toHaveLength(1);
+    expect(errorSpans[0].attributes).toMatchObject({
+      'kick.realtime.state': 'failed',
+      'kick.realtime.room_id': 101,
+      'kick.realtime.reason': failure.reason,
+      'kick.realtime.code': status,
+    });
     await sleep(120);
     expect(fixture.authRequests()).toHaveLength(1);
     expect(fixture.connections).toHaveLength(0);
@@ -790,48 +827,42 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
     expect(controller.getSnapshot()).toEqual([expect.objectContaining({ chatroomId: 101, state: 'connected', attempt: 0 })]);
   });
 
-  it('bounds transient HTTP token failures instead of inheriting unlimited SDK retries', async () => {
+  it('retries transient HTTP token failures indefinitely instead of exhausting into failed', async () => {
     fixture.options.authStatus = 503;
     await controller.setRooms([ROOM_A]);
-    await until(() => latestState(101)?.state === 'failed', 'exhausted HTTP retry budget');
-    expect(fixture.authRequests()).toHaveLength(3);
-    expect(latestState(101).attempt).toBe(3);
-    expect(stateEvents(101).some((event) => event.state === 'reconnecting')).toBe(true);
+    await until(() => fixture.authRequests().length >= 4, 'fourth HTTP token attempt');
+    expect(stateEvents(101).some((event) => event.state === 'failed')).toBe(false);
+    expect(latestState(101)?.state).toBe('reconnecting');
+    expect(latestState(101).attempt).toBeGreaterThanOrEqual(3);
     expect(JSON.stringify(events)).not.toContain('fixture-private-response-marker');
-    await sleep(120);
-    expect(fixture.authRequests()).toHaveLength(3);
     expect(fixture.connections).toHaveLength(0);
+    // Recovery is still possible after the outage ends.
+    fixture.options.authStatus = 200;
+    await waitConnected(101);
   });
 
-  it.each([
-    { label: 'fatal authentication', status: 401, initialAuthRequests: 1 },
-    { label: 'retry exhaustion', status: 503, initialAuthRequests: 3 },
-  ])('marks a room added after $label as failed until an explicit retry', async ({ status, initialAuthRequests }) => {
-    fixture.options.authStatus = status;
+  it('marks a room added after fatal authentication as failed until an explicit retry', async () => {
+    fixture.options.authStatus = 401;
     await controller.setRooms([ROOM_A]);
     await until(() => latestState(101)?.state === 'failed', 'initial terminal room state');
     const terminal = { ...latestState(101) };
     expect(terminal.reason).toEqual(expect.any(String));
-    expect(terminal.code).toBe(status);
-    expect(fixture.authRequests()).toHaveLength(initialAuthRequests);
+    expect(terminal.code).toBe(401);
+    expect(fixture.authRequests()).toHaveLength(1);
 
     await controller.setRooms([ROOM_A, ROOM_B]);
     await until(() => latestState(102)?.state === 'failed', 'new room inherits terminal state');
     expect(latestState(102)).toMatchObject({ state: 'failed', reason: terminal.reason, code: terminal.code });
-    expect(controller.getSnapshot()).toEqual([
-      expect.objectContaining({ chatroomId: 101, state: 'failed', reason: terminal.reason, code: terminal.code }),
-      expect.objectContaining({ chatroomId: 102, state: 'failed', reason: terminal.reason, code: terminal.code }),
-    ]);
     expect(JSON.stringify(events)).not.toContain('fixture-private-response-marker');
     await sleep(120);
-    expect(fixture.authRequests()).toHaveLength(initialAuthRequests);
+    expect(fixture.authRequests()).toHaveLength(1);
     expect(fixture.connections).toHaveLength(0);
     expect(latestState(102).state).toBe('failed');
 
     fixture.options.authStatus = 200;
     await controller.retry(102);
     await Promise.all([waitConnected(101), waitConnected(102)]);
-    expect(fixture.authRequests()).toHaveLength(initialAuthRequests + 1);
+    expect(fixture.authRequests()).toHaveLength(2);
     expect(fixture.connections).toHaveLength(1);
     expect(controller.getSnapshot()).toEqual([
       expect.objectContaining({ chatroomId: 101, state: 'connected', attempt: 0 }),
@@ -839,25 +870,35 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
     ]);
   });
 
-  it('does not reset the finite retry budget on socket open or connect ACK before primary readiness', async () => {
+  it('keeps a room added during a transient outage in the shared recovery instead of failing it', async () => {
+    fixture.options.authStatus = 503;
+    await controller.setRooms([ROOM_A]);
+    await until(() => fixture.authRequests().length >= 2, 'second attempt during outage');
+    await controller.setRooms([ROOM_A, ROOM_B]);
+    await until(() => latestState(102)?.state === 'reconnecting', 'new room joins recovery');
+    expect(stateEvents(102).some((event) => event.state === 'failed')).toBe(false);
+    fixture.options.authStatus = 200;
+    await Promise.all([waitConnected(101), waitConnected(102)]);
+    expect(fixture.connections).toHaveLength(1);
+  });
+
+  it('keeps counting attempts on socket open or connect ACK before primary readiness instead of resetting', async () => {
     fixture.subscribeHandler = (connection, command) => {
       if (command.subscribe.channel !== PRIMARY_A) return true;
       fixture.later(() => fixture.disconnect(connection), 1);
       return false;
     };
     await controller.setRooms([ROOM_A]);
-    await until(() => latestState(101)?.state === 'failed', 'exhausted pre-readiness disconnect budget');
-    expect(fixture.connections).toHaveLength(3);
-    expect(fixture.commands('connect')).toHaveLength(3);
+    await until(() => fixture.connections.length >= 4, 'fourth pre-readiness attempt');
     expect(stateEvents(101).some((event) => event.state === 'connected')).toBe(false);
-    expect(latestState(101).attempt).toBe(3);
+    expect(stateEvents(101).some((event) => event.state === 'failed')).toBe(false);
+    expect(latestState(101)?.state).toBe('reconnecting');
+    expect(latestState(101).attempt).toBeGreaterThanOrEqual(3);
     const attempts = stateEvents(101)
       .filter((event) => ['connecting', 'reconnecting'].includes(event.state))
       .map((event) => event.attempt);
-    expect([...new Set(attempts)]).toEqual([1, 2, 3]);
     expect(attempts.every((attempt, index) => index === 0 || attempt >= attempts[index - 1])).toBe(true);
-    await sleep(120);
-    expect(fixture.connections).toHaveLength(3);
+    expect(new Set(attempts).size).toBeGreaterThanOrEqual(3);
   });
 
   it('resets the retry budget after primary readiness so independent later outages can recover', async () => {
@@ -896,7 +937,7 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
     expect(fixture.connections).toHaveLength(1);
   });
 
-  it('bounds transient server disconnects after readiness when primary readiness is not regained', async () => {
+  it('keeps retrying transient server disconnects after readiness when primary readiness is not regained', async () => {
     let dropPrimary = false;
     fixture.subscribeHandler = (connection, command) => {
       if (!dropPrimary || command.subscribe.channel !== PRIMARY_A) return true;
@@ -907,16 +948,14 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
     await waitConnected(101);
     dropPrimary = true;
     fixture.disconnect(fixture.connections.at(-1));
-    await until(() => latestState(101)?.state === 'failed', 'exhausted post-readiness transient disconnect budget');
-    expect(latestState(101)).toMatchObject({ state: 'failed', attempt: 3, code: 3001 });
+    await until(() => fixture.connections.length >= 5, 'fifth physical connection during outage');
     expect(stateEvents(101).filter((event) => event.state === 'connected')).toHaveLength(1);
-    const attempts = stateEvents(101)
-      .filter((event) => event.state === 'reconnecting')
-      .map((event) => event.attempt);
-    expect(attempts).toEqual([1, 2, 3]);
-    expect(fixture.connections).toHaveLength(4);
-    await sleep(120);
-    expect(fixture.connections).toHaveLength(4);
+    expect(stateEvents(101).some((event) => event.state === 'failed')).toBe(false);
+    expect(latestState(101)).toMatchObject({ state: 'reconnecting', code: 3001 });
+    expect(latestState(101).attempt).toBeGreaterThanOrEqual(3);
+    dropPrimary = false;
+    await waitConnected(101);
+    expect(stateEvents(101).filter((event) => event.state === 'connected')).toHaveLength(2);
   });
 
   it('treats a fatal-range server disconnect in the 4500 range as terminal without reconnecting', async () => {
@@ -929,15 +968,15 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
     expect(fixture.connections).toHaveLength(1);
   });
 
-  it('bounds a temporary protocol connect error instead of treating it as terminal', async () => {
+  it('retries a temporary protocol connect error indefinitely instead of treating it as terminal', async () => {
     fixture.connectError = { code: 111, message: 'fixture temporary connect error', temporary: true };
     await controller.setRooms([ROOM_A]);
-    await until(() => latestState(101)?.state === 'failed', 'exhausted temporary connect error budget');
-    expect(latestState(101)).toMatchObject({ state: 'failed', attempt: 3, code: 111 });
+    await until(() => fixture.connections.length >= 4, 'fourth attempt after temporary connect errors');
+    expect(stateEvents(101).some((event) => event.state === 'failed')).toBe(false);
+    expect(latestState(101)).toMatchObject({ state: 'reconnecting', code: 111 });
     expect(stateEvents(101).some((event) => event.state === 'reconnecting')).toBe(true);
-    expect(fixture.connections).toHaveLength(3);
-    await sleep(120);
-    expect(fixture.connections).toHaveLength(3);
+    fixture.connectError = null;
+    await waitConnected(101);
   });
 
   it.each([3500, 4500])('treats a fatal-range raw socket close (%i) as terminal without reconnecting', async (code) => {
@@ -950,7 +989,7 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
     expect(fixture.connections).toHaveLength(1);
   });
 
-  it('bounds transient raw socket closes when primary readiness is not regained', async () => {
+  it('keeps retrying transient raw socket closes when primary readiness is not regained', async () => {
     let dropPrimary = false;
     fixture.subscribeHandler = (connection, command) => {
       if (!dropPrimary || command.subscribe.channel !== PRIMARY_A) return true;
@@ -961,12 +1000,12 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
     await waitConnected(101);
     dropPrimary = true;
     fixture.closeSocket(fixture.connections.at(-1), 1012);
-    await until(() => latestState(101)?.state === 'failed', 'exhausted transient raw close budget');
-    expect(latestState(101)).toMatchObject({ state: 'failed', attempt: 3 });
+    await until(() => fixture.connections.length >= 5, 'fifth physical connection after raw closes');
     expect(stateEvents(101).filter((event) => event.state === 'connected')).toHaveLength(1);
-    expect(fixture.connections).toHaveLength(4);
-    await sleep(120);
-    expect(fixture.connections).toHaveLength(4);
+    expect(stateEvents(101).some((event) => event.state === 'failed')).toBe(false);
+    expect(latestState(101)).toMatchObject({ state: 'reconnecting' });
+    dropPrimary = false;
+    await waitConnected(101);
   });
 
   it('keeps another ready room receiving when one primary subscription is permanently denied', async () => {
@@ -1069,13 +1108,15 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
       await waitConnected(101);
       fixture.releaseRefreshes();
       await until(() => old.closed && fixture.connections.length === 2, 'replacement socket after pending-refresh retry');
-      expect(fixture.authRequests()).toHaveLength(3);
+      // The replacement client reuses the cached gateway token, so no third
+      // auth request is needed even though a refresh was pending.
+      expect(fixture.authRequests()).toHaveLength(2);
       expect(fixture.connections[1].closed).toBe(false);
       expect(controller.getSnapshot()).toEqual([expect.objectContaining({ chatroomId: 101, state: 'connected', attempt: 0 })]);
       const requestCount = fixture.requests.length;
       await sleep(1250);
       expect(fixture.requests).toHaveLength(requestCount);
-      expect(fixture.authRequests()).toHaveLength(3);
+      expect(fixture.authRequests()).toHaveLength(2);
       expect(fixture.connections).toHaveLength(2);
       expect(latestState(101).state).toBe('connected');
       expect(unhandled.reasons).toEqual([]);
@@ -1612,19 +1653,319 @@ describe('KickRealtimeController with the real Centrifugo wire protocol', () => 
     }
   });
 
-  it('bounds transient gateway discovery failures before creating any physical connection', async () => {
+  it('retries transient gateway discovery failures indefinitely before creating any physical connection', async () => {
     fixture.options.discoveryStatus = 503;
     await controller.setRooms([ROOM_A]);
-    await until(() => latestState(101)?.state === 'failed', 'exhausted discovery retry budget');
+    await until(() => fixture.requests.filter((entry) => entry.path === '/api/v1/realtime/connection').length >= 4, 'fourth discovery attempt');
     const discoveries = () => fixture.requests.filter((entry) => entry.path === '/api/v1/realtime/connection');
-    expect(discoveries()).toHaveLength(3);
     expect(new Set(discoveries().map((entry) => entry.body.client.id)).size).toBe(1);
-    expect(latestState(101)).toMatchObject({ state: 'failed', attempt: 3, code: 503 });
+    expect(latestState(101)).toMatchObject({ state: 'reconnecting', code: 503 });
     expect(fixture.authRequests()).toHaveLength(0);
     expect(fixture.connections).toHaveLength(0);
     expect(JSON.stringify(events)).not.toContain('fixture-private-response-marker');
-    await sleep(120);
-    expect(discoveries()).toHaveLength(3);
+    fixture.options.discoveryStatus = 200;
+    await waitConnected(101);
+  });
+
+  it('retries indefinitely on a capped jittered delay for 30 s, 5 min and 2 h simulated outages', async () => {
+    vi.useFakeTimers();
+    try {
+      let discoveryCalls = 0;
+      const records = [];
+      const timed = new KickRealtimeController({
+        fetchImpl: async () => { discoveryCalls++; return { ok: false, status: 503, headers: { get: () => null }, json: async () => ({}) }; },
+        apiBaseUrl: fixture.baseUrl,
+        getSession: async () => ({}),
+        emit: () => {},
+        telemetry: (record) => records.push(record),
+        minReconnectDelay: 1000, maxReconnectDelay: 45000, random: () => 0,
+      });
+      const timedState = () => timed.getSnapshot().find((room) => room.chatroomId === 101);
+      await timed.setRooms([ROOM_A]);
+      expect(discoveryCalls).toBe(1);
+      expect(timedState()?.state).toBe('reconnecting');
+      // 30 s, 5 min, 2 h of simulated outage: attempts keep coming, none terminal.
+      for (const [label, seconds] of [['30 s', 30], ['5 min', 300], ['2 h', 7200]]) {
+        const before = discoveryCalls;
+        await vi.advanceTimersByTimeAsync(seconds * 1000);
+        expect(discoveryCalls, label).toBeGreaterThan(before);
+        expect(timedState()?.state, label).toBe('reconnecting');
+        expect(timedState()?.attempt, label).toBeGreaterThan(0);
+      }
+      const scheduled = records.filter((record) => record.kind === 'recovery' && record.state === 'scheduled');
+      expect(scheduled.length).toBeGreaterThan(20);
+      expect(scheduled.every((record) => record.delayMs <= 45000)).toBe(true);
+      // With random() === 0 the jitter floor is half the cap once the cap is reached.
+      expect(scheduled.at(-1).delayMs).toBe(22500);
+      expect(records.filter((record) => record.kind === 'recovery' && record.state === 'episode')).toHaveLength(1);
+      expect(timed.getSnapshot().some((room) => room.state === 'failed')).toBe(false);
+      await timed.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('honors Retry-After as a floor that prompts cannot reset', async () => {
+    vi.useFakeTimers();
+    try {
+      let discoveryCalls = 0;
+      const timed = new KickRealtimeController({
+        fetchImpl: async () => { discoveryCalls++; return { ok: false, status: 503, headers: { get: (name) => name === 'retry-after' ? '120' : null }, json: async () => ({}) }; },
+        apiBaseUrl: fixture.baseUrl,
+        getSession: async () => ({}),
+        emit: () => {},
+        minReconnectDelay: 1000, maxReconnectDelay: 45000, random: () => 0,
+      });
+      await timed.setRooms([ROOM_A]);
+      expect(discoveryCalls).toBe(1);
+      // A prompt inside the server-imposed window must not fire an attempt.
+      timed.promptRecovery();
+      expect(discoveryCalls).toBe(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(discoveryCalls).toBe(1);
+      timed.promptRecovery();
+      expect(discoveryCalls).toBe(1);
+      // Past the first floor the scheduled timer fires the attempt; a prompt
+      // still inside the next Retry-After window is ignored.
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(discoveryCalls).toBe(2);
+      timed.promptRecovery();
+      expect(discoveryCalls).toBe(2);
+      await timed.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('promptRecovery fires one attempt at once, rate-limits repeats, and records a network recovery attempt', async () => {
+    vi.useFakeTimers();
+    try {
+      let discoveryCalls = 0;
+      const records = [];
+      const timed = new KickRealtimeController({
+        fetchImpl: async () => { discoveryCalls++; return { ok: false, status: 503, headers: { get: () => null }, json: async () => ({}) }; },
+        apiBaseUrl: fixture.baseUrl,
+        getSession: async () => ({}),
+        emit: () => {},
+        telemetry: (record) => records.push(record),
+        minReconnectDelay: 1000, maxReconnectDelay: 45000, random: () => 0,
+      });
+      await timed.setRooms([ROOM_A]);
+      expect(discoveryCalls).toBe(1);
+      expect(timed.getSnapshot()[0].state).toBe('reconnecting');
+      // The next scheduled attempt is a long way out (the backoff floor), so
+      // only a prompt can fire one now.
+      timed.promptRecovery();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(discoveryCalls).toBe(2);
+      // A second prompt within one second must not fire another attempt.
+      timed.promptRecovery();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(discoveryCalls).toBe(2);
+      // The prompted attempt is recorded as a network recovery attempt, not setup.
+      const prompted = records.filter((record) => record.kind === 'recovery' && record.state === 'attempt');
+      expect(prompted).toHaveLength(1);
+      expect(prompted[0]).toMatchObject({ reason: 'realtime_network_recovered', classification: 'network' });
+      await timed.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('rate-limits promptRecovery to one attempt per second and ignores prompts while connected', async () => {
+    await controller.setRooms([ROOM_A]);
+    await waitConnected(101);
+    controller.promptRecovery();
+    expect(fixture.connections).toHaveLength(1);
+    fixture.disconnect(fixture.connections[0]);
+    await until(() => latestState(101)?.state === 'reconnecting', 'reconnecting after drop');
+    controller.promptRecovery();
+    controller.promptRecovery();
+    controller.promptRecovery();
+    await until(() => fixture.connections.length === 2, 'one prompt attempt');
+    await sleep(60);
+    expect(fixture.connections).toHaveLength(2);
+    await waitConnected(101);
+  });
+
+  it('goes terminal when a fresh gateway token is denied mid-outage, after one retry with fresh tokens', async () => {
+    await controller.setRooms([ROOM_A]);
+    await waitConnected(101);
+    fixture.disconnect(fixture.connections[0]);
+    await until(() => latestState(101)?.state === 'reconnecting', 'reconnecting after drop');
+    // The cached gateway token is now denied at connect (the fresh-fetch 401
+    // path is covered by the HTTP authentication tests).
+    fixture.connectError = { code: 101, message: 'fixture-token-denied' };
+    await until(() => latestState(101)?.state === 'failed', 'terminal token rejection mid-outage');
+    expect(latestState(101)).toMatchObject({ state: 'failed', code: 101 });
+    expect(fixture.authRequests()).toHaveLength(2);
+    const connections = fixture.connections.length;
+    await sleep(150);
+    expect(fixture.connections).toHaveLength(connections);
+  });
+
+  it.each([
+    ['revoked', 101],
+    ['expired', 109],
+  ])('replaces a reused gateway token Kick rejects as %s', async (_label, code) => {
+    await controller.setRooms([ROOM_A]);
+    await waitConnected(101);
+    const rejected = [];
+    let first;
+    fixture.connectError = ({ token }) => {
+      first ??= token;
+      if (token !== first) return null;
+      rejected.push(token);
+      return { code, message: 'fixture-token-rejected' };
+    };
+    fixture.disconnect(fixture.connections[0]);
+    await until(() => latestState(101)?.state === 'reconnecting', 'reconnecting after drop');
+    await until(() => ['connected', 'failed'].includes(latestState(101)?.state), 'settled after rejection');
+    expect(latestState(101)).toMatchObject({ state: 'connected', attempt: 0 });
+    expect(rejected).toHaveLength(1);
+    expect(fixture.authRequests()).toHaveLength(2);
+  });
+
+  it('recovers from an expired gateway token after a 10 minute outage by fetching fresh tokens', async () => {
+    const unhandled = trackUnhandledRejections();
+    try {
+      await controller.setRooms([ROOM_A]);
+      await waitConnected(101);
+      const issued = fixture.authRequests().length;
+      fixture.disconnect(fixture.connections[0]);
+      await until(() => latestState(101)?.state === 'reconnecting', 'reconnecting after drop');
+      controller.gatewayTokenIssuedAt = Date.now() - 10 * 60_000;
+      controller.promptRecovery();
+      await until(() => fixture.authRequests().length === issued + 1, 'fresh gateway token after expiry');
+      await waitConnected(101);
+      expect(fixture.connections).toHaveLength(2);
+      expect(unhandled.reasons).toEqual([]);
+    } finally { unhandled.stop(); }
+  });
+
+  it('recovers from an expired channel token instead of looping on it', async () => {
+    session = { token: 'fixture-account-token', session: 'fixture-xsrf', userId: 901 };
+    await controller.setRooms([ROOM_A]);
+    await waitConnected(101);
+    const channel = 'private-userfeed.901';
+    await until(() => fixture.channelAuthRequests(channel).length === 1, 'initial private token');
+    controller.channelTokenIssuedAt.set(channel, Date.now() - 10 * 60_000);
+    fixture.disconnect(fixture.connections[0]);
+    await until(() => fixture.connections.length === 2, 'replacement after drop');
+    await until(() => fixture.channelAuthRequests(channel).length >= 2, 'fresh channel token after expiry');
+    await until(() => fixture.commands('subscribe').filter((command) => command.subscribe.channel === channel).length >= 2, 're-subscribe with fresh token');
+    await waitConnected(101);
+    const subscribes = fixture.commands('subscribe').filter((command) => command.subscribe.channel === channel);
+    expect(subscribes).toHaveLength(2);
+    expect(subscribes[1].subscribe.token).not.toBe(subscribes[0].subscribe.token);
+    expect(subscribes[1].subscribe.token).toBe(fixture.latestChannelToken(channel));
+  });
+
+  it('recovers a private channel denied with 109 on a reused token by fetching a fresh one', async () => {
+    session = { token: 'fixture-account-token', session: 'fixture-xsrf', userId: 901 };
+    const channel = 'private-userfeed.901';
+    await controller.setRooms([ROOM_A]);
+    await waitConnected(101);
+    await until(() => fixture.channelAuthRequests(channel).length === 1, 'initial private token');
+    const firstToken = fixture.latestChannelToken(channel);
+    // Kick rejects the still-cached token at subscribe time with 109. The
+    // subscription must be rebuilt with a fresh token, not resend the same one.
+    fixture.subscribeErrors.set(channel, { code: 109, message: 'fixture-channel-token-expired' });
+    fixture.subscribeHandler = (connection, command) => {
+      if (command.subscribe.channel === channel && command.subscribe.token !== firstToken) {
+        // The fresh token is being tried: stop denying so it can ACK.
+        fixture.subscribeErrors.delete(channel);
+      }
+      return true;
+    };
+    fixture.disconnect(fixture.connections[0]);
+    await until(() => fixture.connections.length === 2, 'replacement after drop');
+    await until(() => fixture.channelAuthRequests(channel).length >= 2, 'fresh channel token after 109');
+    await until(() => fixture.commands('subscribe').filter((command) => command.subscribe.channel === channel).length >= 2, 're-subscribe with fresh token');
+    await until(() => fixture.commands('subscribe').some((command) => command.subscribe.channel === channel && command.subscribe.token !== firstToken), 'fresh subscribe after 109');
+    await waitConnected(101);
+    const subscribes = fixture.commands('subscribe').filter((command) => command.subscribe.channel === channel);
+    // The first subscribe carries the rejected token; a later subscribe after
+    // the 109 must carry a fresh token. The SDK's own resubscribe may also
+    // retry the rejected token, so only the presence of a fresh subscribe is
+    // pinned, not the total count.
+    expect(subscribes.length).toBeGreaterThanOrEqual(2);
+    expect(subscribes[0].subscribe.token).toBe(firstToken);
+    expect(subscribes.some((command) => command.subscribe.token === fixture.latestChannelToken(channel))).toBe(true);
+    expect(subscribes.some((command) => command.subscribe.token !== firstToken)).toBe(true);
+    expect(fixture.connections.at(-1).subscriptions.has(channel)).toBe(true);
+  });
+
+  it('gives up on a private channel that keeps answering 109, never resending a refused token', async () => {
+    session = { token: 'fixture-account-token', session: 'fixture-xsrf', userId: 901 };
+    const channel = 'private-userfeed.901';
+    await controller.setRooms([ROOM_A]);
+    await waitConnected(101);
+    await until(() => fixture.connections[0].subscriptions.has(channel), 'initial private subscription');
+    const sent = () => fixture.commands('subscribe').filter((command) => command.subscribe.channel === channel)
+      .map((command) => command.subscribe.token);
+    const before = sent().length;
+    fixture.subscribeErrors.set(channel, { code: 109, message: 'fixture-channel-token-expired' });
+    fixture.disconnect(fixture.connections[0]);
+    await until(() => latestState(101)?.reason === 'realtime_private_subscription_denied', 'private channel given up');
+    const refused = sent().slice(before);
+    expect(refused).toHaveLength(3);
+    expect(new Set(refused).size).toBe(3);
+    await sleep(150);
+    expect(sent()).toHaveLength(before + 3);
+    expect(latestState(101).state).toBe('connected');
+  });
+
+  it('keeps a fresh-token gateway denial terminal', async () => {
+    await controller.setRooms([ROOM_A]);
+    await waitConnected(101);
+    fixture.disconnect(fixture.connections[0]);
+    await until(() => latestState(101)?.state === 'reconnecting', 'reconnecting after drop');
+    controller.gatewayTokenIssuedAt = Date.now() - 10 * 60_000;
+    fixture.connectError = { code: 101, message: 'fixture-fresh-token-denied' };
+    controller.promptRecovery();
+    await until(() => latestState(101)?.state === 'failed', 'terminal fresh-token denial');
+    expect(latestState(101)).toMatchObject({ state: 'failed', code: 101 });
+  });
+
+  it('fetches fresh tokens after an account switch during an outage', async () => {
+    session = { token: 'fixture-account-token', session: 'fixture-xsrf', userId: 901 };
+    await controller.setRooms([ROOM_A]);
+    await waitConnected(101);
+    await until(() => fixture.channelAuthRequests('private-userfeed.901').length >= 1, 'initial private token');
+    // Keep the outage open: every replacement primary is dropped, so the
+    // account switch lands before the next attempt builds its subscriptions.
+    fixture.subscribeHandler = (connection, command) => {
+      if (command.subscribe.channel !== PRIMARY_A) return true;
+      fixture.later(() => fixture.disconnect(connection), 1);
+      return false;
+    };
+    fixture.disconnect(fixture.connections[0]);
+    // Wait for the first replacement attempt to fail too, so a recovery timer
+    // is pending (not an in-flight attempt) when the account switches.
+    await until(() => stateEvents(101).filter((event) => event.state === 'reconnecting').length >= 2, 'second reconnecting attempt');
+    session = { token: 'fixture-account-token-2', session: 'fixture-xsrf-2', userId: 902 };
+    fixture.subscribeHandler = null;
+    await waitConnected(101);
+    await until(() => fixture.channelAuthRequests('private-userfeed.902').length >= 1, 'private token for new account');
+    expect(fixture.channelAuthRequests('private-userfeed.901').length).toBe(1);
+    // The subscribe frame follows the token response, so it can arrive after the token request was seen.
+    await until(() => fixture.commands('subscribe').some((command) => command.subscribe.channel === 'private-userfeed.902'), 'private subscribe for new account');
+    // The new account's private subscription must not reuse the old token.
+    const subscribe = fixture.commands('subscribe').find((command) => command.subscribe.channel === 'private-userfeed.902');
+    expect(subscribe.subscribe.token).toBe(fixture.latestChannelToken('private-userfeed.902'));
+  });
+
+  it('drops a room removed during an outage and recovers the remaining room once', async () => {
+    await controller.setRooms([ROOM_A, ROOM_B]);
+    await Promise.all([waitConnected(101), waitConnected(102)]);
+    fixture.disconnect(fixture.connections[0]);
+    await until(() => latestState(101)?.state === 'reconnecting', 'reconnecting after drop');
+    await controller.setRooms([ROOM_B]);
+    expect(controller.getSnapshot().map((room) => room.chatroomId)).toEqual([102]);
+    expect(latestState(102)?.state).toBe('reconnecting');
+    await waitConnected(102);
+    expect(fixture.connections).toHaveLength(2);
   });
 
   it.each([
