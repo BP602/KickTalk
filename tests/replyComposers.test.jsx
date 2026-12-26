@@ -18,7 +18,6 @@ vi.mock('../src/renderer/src/components/Chat/StreamerInfo', () => ({ default: ()
 vi.mock('../src/renderer/src/components/Chat/Input/InfoBar', () => ({ default: () => null }));
 vi.mock('../src/renderer/src/providers/SettingsProvider', () => ({ useSettings: () => ({ updateSettings: vi.fn() }) }));
 vi.mock('../src/renderer/src/utils/MessageParser', () => ({
-  clearChatroomEmoteCache: vi.fn(),
   MessageParser: ({ message }) => message?.content ?? null,
 }));
 // jsdom has no layout, so the real virtualizer would render zero rows. Render every row instead.

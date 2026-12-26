@@ -95,8 +95,6 @@ test('clip and image links show inline previews; other links and non-images show
   expect(requested.filter((entry) => entry.includes('example.'))).toEqual([]);
 
   if (process.env.KT_PREVIEW_SHOT) {
-    // The startup splash stays over the window in this harness; it is hidden only for the picture.
-    await page.addStyleTag({ content: '.loaderContainer { display: none !important; }' });
     await page.screenshot({ path: process.env.KT_PREVIEW_SHOT });
   }
 

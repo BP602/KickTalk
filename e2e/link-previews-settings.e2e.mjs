@@ -156,7 +156,6 @@ test('one Link Previews setting controls Kick and Twitch chat', async ({ app }) 
   expect(requested).not.toContain('news.example.com/removed');
   expect(requested).not.toContain('news.example.com/uncertain');
   if (process.env.KT_PREVIEW_SHOT) {
-    await page.addStyleTag({ content: '.loaderContainer { display: none !important; }' });
     await page.screenshot({ path: process.env.KT_PREVIEW_SHOT.replace(/\.png$/, '-full.png') });
   }
 

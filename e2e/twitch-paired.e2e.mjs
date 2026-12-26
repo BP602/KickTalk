@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { exposeChatStore, REPO, startMediaServer } from "../scripts/lib/isolated-gui-smoke.mjs";
-import { expect, readStore, test, windowMatching } from "./support/fixtures.mjs";
+import { expect, readStore, test, windowMatching, windowVisible } from "./support/fixtures.mjs";
 
 // Mixed Kick + Twitch workflow on synthetic data. The Kick room's realtime registration is stubbed, Playwright
 // fulfills the Add Chatroom fixture requests, and the main process fakes the public twitch:<method> IPC channels
@@ -9,7 +9,6 @@ import { expect, readStore, test, windowMatching } from "./support/fixtures.mjs"
 const SHOTS = path.join(REPO, ".scratch", "twitch");
 mkdirSync(SHOTS, { recursive: true });
 const shot = async (page, name) => {
-  await expect(page.locator(".loaderContainer")).toHaveCSS("opacity", "0");
   await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
 };
 
@@ -199,8 +198,8 @@ const installTwitchFake = (electronApp, channels) =>
       handle("history", (query) => query.after && fake.gapHistory
         ? fake.gapHistory.promise
         : { ok: false, reason: "disabled" });
-      handle("emotes", (id) => {
-        fake.emoteReads.push(id);
+      handle("emotes", ({ broadcasterId }) => {
+        fake.emoteReads.push(broadcasterId);
         return [];
       });
       handle("chatSettings", () => ({
@@ -273,7 +272,7 @@ const installTwitchFake = (electronApp, channels) =>
     { account: ACCOUNT, channels, ipcSource: path.join(REPO, "src/main/services/twitch/ipc.js") },
   );
 
-async function withEmoteRefreshAssets(electronApp, revision, run) {
+async function withEmoteRefreshAssets(electronApp, revision, run, { preServeSolo = false } = {}) {
   const stvSet = (id, name) => ({ id, name, emotes: [] });
   const fixtures = new Map([
     [`https://kick.com/emotes/${KICK_CHANNEL.slug}`, [{ name: `Kick ${revision}`, emotes: [] }]],
@@ -289,7 +288,10 @@ async function withEmoteRefreshAssets(electronApp, revision, run) {
   const server = await startMediaServer(0, async (request, response) => {
     const url = paths.get(request.url);
     requests.push(url);
-    if (url?.includes("/v3/users/")) await pending.promise;
+    // The solo room's hydrate retry (5s, 15s, ...) must not race the held
+    // /v3/users/ requests: serve it from the start when preServeSolo is set.
+    if (url?.includes("/v3/users/") && !(preServeSolo && url === `https://7tv.io/v3/users/twitch/${SOLO_BROADCASTER}`))
+      await pending.promise;
     response.writeHead(url ? 200 : 404, { "content-type": "application/json", "access-control-allow-origin": "*" })
       .end(JSON.stringify(fixtures.get(url) ?? {}));
   });
@@ -1412,7 +1414,8 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await expect(splitPane.locator('[data-message-id="card-unmuted"]')).toBeVisible();
     await expect(card.getByText("Hidden while muted")).toHaveCount(0);
     await card.getByRole("button", { name: "Close", exact: true }).click();
-    await expect.poll(() => card.isClosed()).toBe(true);
+    // A closed user card stays hidden for a minute so the next one opens quickly.
+    await expect.poll(() => windowVisible(electronApp, "user.html")).toBe(false);
   });
 
   await test.step("native Twitch GIFs render in both panes and the detached card, with caption fallbacks", async () => {
@@ -1475,7 +1478,7 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
       const card = await windowMatching(electronApp, "user.html");
       await loaded(card.getByRole("img", { name: caption, exact: true }));
       await card.getByRole("button", { name: "Close", exact: true }).click();
-      await expect.poll(() => card.isClosed()).toBe(true);
+      await expect.poll(() => windowVisible(electronApp, "user.html")).toBe(false);
       await page.mouse.move(2, 2);
 
       await post("gif-missing", "[Missing GIF]", missing);
@@ -1631,7 +1634,17 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
       await expect(warning).toHaveCount(1);
 
       // Opt in and exercise the same gap line as a delayed history response restores it.
-      await page.evaluate(() => window.app.store.set("twitch", { recentMessages: true }));
+      // History consent is only accepted from the Settings window, so enable it there.
+      await page.locator(".titleBarSettingsBtn").click();
+      const historySettings = await windowMatching(electronApp, "settings.html");
+      await historySettings.getByRole("button", { name: "Accounts", exact: true }).click();
+      const historyToggle = historySettings.getByRole("switch", { name: "Load Twitch chat history", exact: true });
+      await expect(historyToggle).toHaveAttribute("aria-checked", "false");
+      await historyToggle.press("Space");
+      await expect(historyToggle).toHaveAttribute("aria-checked", "true");
+      await expect.poll(() => page.evaluate(() => window.app.store.get("twitch"))).toMatchObject({ recentMessages: true });
+      await historySettings.getByRole("button", { name: "Close", exact: true }).click();
+      await expect.poll(() => historySettings.isClosed()).toBe(true);
       await electronApp.evaluate(() => { globalThis.__ktTwitchFake.gapHistory = Promise.withResolvers(); });
       await reconnect();
       await gapEvent("connected");
@@ -1640,9 +1653,18 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
       await electronApp.evaluate(() => {
         globalThis.__ktTwitchFake.gapHistory.resolve({ ok: true, events: [], incomplete: false, truncated: false });
       });
-      await expect(recovery).toHaveText("Twitch reconnected. No missed messages found.");
-      await expect(recovery.locator(".systemMessageDots")).toHaveCount(0);
-      await page.evaluate(() => window.app.store.set("twitch", { recentMessages: false }));
+      // Nothing was missed, so the notice goes away.
+      await expect(recovery).toHaveCount(0);
+      await page.locator(".titleBarSettingsBtn").click();
+      const historySettingsOff = await windowMatching(electronApp, "settings.html");
+      await historySettingsOff.getByRole("button", { name: "Accounts", exact: true }).click();
+      const historyToggleOff = historySettingsOff.getByRole("switch", { name: "Load Twitch chat history", exact: true });
+      await expect(historyToggleOff).toHaveAttribute("aria-checked", "true");
+      await historyToggleOff.press("Space");
+      await expect(historyToggleOff).toHaveAttribute("aria-checked", "false");
+      await expect.poll(() => page.evaluate(() => window.app.store.get("twitch"))).toMatchObject({ recentMessages: false });
+      await historySettingsOff.getByRole("button", { name: "Close", exact: true }).click();
+      await expect.poll(() => historySettingsOff.isClosed()).toBe(true);
 
       // Focus the standalone editor, then refresh it without restarting the combined pane's requests.
       const editor = mainPane.getByRole("textbox", { name: "Twitch message" });
@@ -1656,7 +1678,7 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
       await expect.poll(readEmoteRooms).toEqual([...beforeShortcut, SOLO_BROADCASTER]);
       expect(requests.slice(beforeRequests).filter((url) => url?.includes("/users/")))
         .toEqual([`https://7tv.io/v3/users/twitch/${SOLO_BROADCASTER}`]);
-    });
+    }, { preServeSolo: true });
   });
 
   await test.step("Twitch mentions and phrases use the existing alert preferences", async () => {
@@ -1791,7 +1813,8 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     const card = await windowMatching(electronApp, "user.html");
     await expect(card.getByText("Twitch card before logout", { exact: true })).toBeVisible();
     await page.evaluate(() => window.app.twitch.logout());
-    await expect.poll(() => card.isClosed()).toBe(true);
+    // The faked logout skips main's account hook, which destroys the hidden window (tests/twitchUserCardIpc.test.js).
+    await expect.poll(() => windowVisible(electronApp, "user.html")).toBe(false);
     await expect.poll(() => thread.isClosed()).toBe(true);
     await expect(splitPane.getByText("Kick moderation fixture", { exact: true })).toBeVisible();
   });

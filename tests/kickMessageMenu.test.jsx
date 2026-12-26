@@ -8,7 +8,6 @@ import useChatStore from "../src/renderer/src/providers/ChatProvider";
 
 vi.mock("../src/renderer/src/components/Messages/ModActions", () => ({ default: () => null }));
 vi.mock("../src/renderer/src/utils/MessageParser", () => ({
-  clearChatroomEmoteCache: vi.fn(),
   MessageParser: ({ message }) => message.content,
 }));
 

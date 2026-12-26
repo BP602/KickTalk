@@ -3,7 +3,6 @@
 import { vi } from 'vitest';
 
 vi.mock('../../src/renderer/src/utils/MessageParser', () => ({
-  clearChatroomEmoteCache: vi.fn(),
   MessageParser: ({ message }) => message.content,
 }));
 vi.mock('../../src/renderer/src/utils/ChatUtils', () => ({ getTimestampFormat: () => '' }));

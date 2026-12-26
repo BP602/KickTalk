@@ -71,7 +71,7 @@ const fakeTwitch = (electronApp) => electronApp.evaluate(({ ipcMain, BrowserWind
     logout: () => setAccount(null),
     resolve: () => channel,
     badges: () => ({}),
-    emotes: (_event, broadcasterId) => {
+    emotes: (_event, { broadcasterId }) => {
       emoteAssets.roomIds.push(broadcasterId);
       if (!emoteAssets.emotes) throw new Error('Synthetic native emote failure');
       return emoteAssets.emotes;
@@ -145,7 +145,6 @@ test('the Twitch composer scrolls its emote drawer, completes, suggests and reca
   await expect.poll(() => page.evaluate((id) =>
     window.__fixtureStore.getState().twitchStvEmotes[id]?.map((set) => `${set.type}:${set.emotes.map((e) => e.name)}`), TWITCH_ID))
     .toEqual(['global:Clap,RainTime', 'channel:ChannelPog']);
-  await expect(page.locator('.loaderContainer')).toHaveCSS('opacity', '0');
 
   const field = page.getByRole('textbox', { name: 'Twitch message' });
   await expect(field).toBeEnabled();

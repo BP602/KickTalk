@@ -292,8 +292,6 @@ test("Jump to message from Mentions centers the retained row, keeps context and 
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await expect(page.locator(".chatPageContainer")).toBeVisible();
-  // The loader must be gone before the first measured click, or its fade overlaps the highlight window.
-  await expect(page.locator(".loaderContainer")).toHaveCSS("opacity", "0");
   await exposeChatStore(page, path.join(REPO, "out"));
   await electronApp.evaluate(({ ipcMain, BrowserWindow }) => {
     for (const method of ["resolve", "setRooms", "badges"]) {
@@ -346,17 +344,32 @@ test("Jump to message from Mentions centers the retained row, keeps context and 
     if (!(await mentionsDialog.isVisible())) await page.getByRole("button", { name: "Mentions", exact: true }).click();
     await expect(mentionsDialog).toBeVisible();
   };
-  const jumpButton = (spec) =>
-    page
-      .locator(".mentionItem")
-      .filter({ hasText: new RegExp(`\\b${escapeRe(spec.text)}\\b`) })
-      .getByRole("button", { name: "Jump to message", exact: true });
+  // The Mentions list renders only the rows near the viewport, so walk it from the top. `visit` sees the rendered
+  // rows at each position; returning true stops there.
+  const walkMentions = async (visit) => {
+    const scroller = mentionsDialog.locator(".mentionsList");
+    await scroller.evaluate((el) => el.scrollTo(0, 0));
+    for (;;) {
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      if (await visit()) return true;
+      const moved = await scroller.evaluate((el) => {
+        const from = el.scrollTop;
+        el.scrollTop += el.clientHeight / 2;
+        return el.scrollTop > from;
+      });
+      if (!moved) return false;
+    }
+  };
+  const mentionRow = (spec) =>
+    page.locator(".mentionItem").filter({ hasText: new RegExp(`\\b${escapeRe(spec.text)}\\b`) });
+  const jumpButton = (spec) => mentionRow(spec).getByRole("button", { name: "Jump to message", exact: true });
 
   // One real click on Jump to message. Returns what a user would see: whether the right row came into view, how
   // fast, and whether it ended up centred, uncovered and alone in carrying the highlight.
   let failureShot = false;
   const jump = async (spec) => {
     await openMentions();
+    expect(await walkMentions(async () => (await mentionRow(spec).count()) === 1), spec.name).toBe(true);
     await page.evaluate((arm) => window.__mj.arm(arm), {
       id: spec.id,
       platform: spec.platform,
@@ -397,10 +410,11 @@ test("Jump to message from Mentions centers the retained row, keeps context and 
 
   await test.step("Jump to message sits beside Go to channel on every mention", async () => {
     await openMentions();
-    const total = ENTRIES.length + EXPIRED.length;
-    await expect(page.locator(".mentionItem")).toHaveCount(total);
-    await expect(page.getByRole("button", { name: "Jump to message", exact: true })).toHaveCount(total);
-    await expect(page.getByRole("button", { name: "Go to channel", exact: true })).toHaveCount(total);
+    for (const spec of [...ENTRIES, ...EXPIRED]) {
+      expect(await walkMentions(async () => (await mentionRow(spec).count()) === 1), spec.name).toBe(true);
+      await expect(jumpButton(spec)).toHaveCount(1);
+      await expect(mentionRow(spec).getByRole("button", { name: "Go to channel", exact: true })).toHaveCount(1);
+    }
   });
 
   await test.step("a combined Kick mention centers its row, holds it while chat arrives, clears and resumes", async () => {
@@ -471,6 +485,7 @@ test("Jump to message from Mentions centers the retained row, keeps context and 
         });
         window.__highlightWatch.observe(document.body, { subtree: true, childList: true, attributes: true });
       });
+      expect(await walkMentions(async () => (await mentionRow(spec).count()) === 1), spec.name).toBe(true);
       await jumpButton(spec).click();
       await expect(paneRoot.locator(".chatMessageScroller")).toBeVisible();
       // The outer pane container has no id attribute; the message list's does.

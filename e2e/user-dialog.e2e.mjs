@@ -37,9 +37,10 @@ test('Open Channel in the user dialog opens the sender channel slug', async ({ a
   await dialog.getByRole('button', { name: 'Open Channel' }).click();
   await expect.poll(openedUrls).toEqual(['https://kick.com/sino-tf', 'https://kick.com/mf-g00n']);
 
-  // The dialog no longer closes on its own blur, so the close button and Escape must close it.
+  // The dialog no longer closes on its own blur, so the close button and Escape must close it. The window itself is
+  // kept hidden for reuse, so "closed" means not visible.
   const dialogOpen = () => electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
-    .some((win) => win.webContents.getURL().endsWith('user.html')));
+    .some((win) => win.webContents.getURL().endsWith('user.html') && win.isVisible()));
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect.poll(dialogOpen).toBe(false);
 

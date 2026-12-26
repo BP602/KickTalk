@@ -6,7 +6,6 @@ import Search from "../src/renderer/src/components/Dialogs/Search";
 
 vi.mock("../src/renderer/src/components/Messages/ModActions", () => ({ default: () => null }));
 vi.mock("../src/renderer/src/utils/MessageParser", () => ({
-  clearChatroomEmoteCache: vi.fn(),
   MessageParser: ({ message }) => message.content,
 }));
 // jsdom cannot measure a scroll viewport; render all items with the real row renderer.

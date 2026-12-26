@@ -9,7 +9,6 @@ import { expect, test } from "./support/fixtures.mjs";
 const SHOTS = path.join(REPO, ".scratch", "chat-actions");
 mkdirSync(SHOTS, { recursive: true });
 const shot = async (page, name) => {
-  await expect(page.locator(".loaderContainer")).toHaveCSS("opacity", "0");
   await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
 };
 

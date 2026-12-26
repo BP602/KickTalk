@@ -10,6 +10,7 @@ vi.mock('../../utils/services/connectionManager', () => ({
     this.initializeConnections = vi.fn(async () => {});
     this.syncTwitchStvRooms = vi.fn();
     this.cleanup = vi.fn();
+    this.removeChatroom = vi.fn();
   }),
 }));
 vi.mock('../../utils/services/seventv/stvAPI', () => ({ sendUserPresence: vi.fn() }));

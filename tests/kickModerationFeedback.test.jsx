@@ -5,7 +5,6 @@ import ModActions from "../src/renderer/src/components/Messages/ModActions";
 import User from "../src/renderer/src/components/Dialogs/User";
 
 vi.mock("../src/renderer/src/components/Messages/Message", () => ({ default: () => null }));
-vi.mock("../src/renderer/src/utils/MessageParser", () => ({ clearChatroomEmoteCache: vi.fn() }));
 
 const ALICE = { id: 8, username: "alice" };
 const ROOM = { id: 42, username: "fixture_room" };

@@ -25,11 +25,16 @@ export const readStore = profile => JSON.parse(readFileSync(path.join(profile, '
 // Under headless Gamescope a show:false window that is not yet mapped may never fire ready-to-show, so the app never
 // shows it. If the window the URL fragment names is still hidden after a short grace period, the harness calls
 // showInactive() on it, the same non-focusing call the tab-avatar driver makes on the main window.
-async function showIfHidden(electronApp, fragment) {
-  const isVisible = () => electronApp.evaluate(({ BrowserWindow }, match) => BrowserWindow.getAllWindows()
-    .find(win => win.webContents.getURL().includes(match))?.isVisible() ?? false, fragment);
-  const shown = await waitFor(`${fragment} visible`, isVisible, { timeoutMs: 3000 }).then(() => true, () => false);
+export const windowVisible = (electronApp, fragment) => electronApp.evaluate(({ BrowserWindow }, match) =>
+  BrowserWindow.getAllWindows().find(win => win.webContents.getURL().includes(match))?.isVisible() ?? false, fragment);
+
+// The main window is shown by the app on ready-to-show; a reused card that never shows
+// itself must fail instead of being shown here, which would mask the app never presenting it.
+async function showIfHidden(electronApp, fragment, { failIfHidden = false } = {}) {
+  const shown = await waitFor(`${fragment} visible`, () => windowVisible(electronApp, fragment), { timeoutMs: 3000 })
+    .then(() => true, () => false);
   if (!shown) {
+    if (failIfHidden) throw new Error(`window ${fragment} never showed itself`);
     await electronApp.evaluate(({ BrowserWindow }, match) => BrowserWindow.getAllWindows()
       .find(win => win.webContents.getURL().includes(match))?.showInactive(), fragment);
   }
@@ -37,8 +42,12 @@ async function showIfHidden(electronApp, fragment) {
 
 // Returns the first Electron window whose URL contains `fragment` (e.g. 'settings.html').
 export async function windowMatching(electronApp, fragment) {
+  // A window already open when this is called is a reused window: the app must
+  // show it itself. A fresh window gets the showInactive fallback for headless
+  // ready-to-show, which may never fire for a show:false window.
+  const reused = electronApp.windows().some(win => win.url().includes(fragment));
   const page = await waitFor(`window ${fragment}`, () => electronApp.windows().find(win => win.url().includes(fragment)), { timeoutMs: 20000 });
-  await showIfHidden(electronApp, fragment);
+  await showIfHidden(electronApp, fragment, { failIfHidden: reused });
   await page.waitForLoadState('domcontentloaded');
   return page;
 }

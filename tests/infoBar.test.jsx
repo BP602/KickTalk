@@ -12,7 +12,6 @@ import { getChatModes } from '../src/renderer/src/components/Chat/Input/chatMode
 
 vi.mock('../src/renderer/src/providers/SettingsProvider', () => ({ useSettings: () => ({ updateSettings: vi.fn() }) }));
 vi.mock('../src/renderer/src/utils/MessageParser', () => ({
-  clearChatroomEmoteCache: vi.fn(),
   MessageParser: ({ message }) => message?.content ?? null,
 }));
 

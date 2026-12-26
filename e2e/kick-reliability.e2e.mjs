@@ -53,7 +53,6 @@ const rowsForReply = (page) =>
   );
 
 // Screenshot evidence must show the marker: rendered, fully inside the viewport and not covered by another element.
-// elementFromPoint ignores pointer-events:none overlays such as the splash loader, so callers also wait for it separately.
 const expectPresented = async (locator) => {
   await expect(locator).toBeVisible();
   await expect(locator).toBeInViewport({ ratio: 1 });
@@ -100,8 +99,6 @@ const expectReadable = async (locator, minimum = 4.5) => {
   });
   expect(ratio, 'rendered text/background contrast').toBeGreaterThanOrEqual(minimum);
 };
-
-const expectSplashGone = (page) => expect(page.locator('.loaderContainer')).toHaveCSS('opacity', '0');
 
 const connection = (page) =>
   page.evaluate((room) => window.__fixtureStore.getState().kickConnectionStates[room]?.state, ROOM_ID);
@@ -184,7 +181,6 @@ test('Kick confirms a detached reply from the main echo and shows an unrecoverab
     const { page } = app;
     await page.reload();
     await expect(page.locator('.chatPageContainer')).toBeVisible();
-    await expectSplashGone(page);
     await exposeChatStore(page, path.join(REPO, 'out'));
     await page.evaluate((kick) => window.__fixtureStore.getState().addRooms({ kick }), CHANNEL);
     await expect(page.locator('.chatroomStreamerActive')).toContainText(CHANNEL.slug);
@@ -252,7 +248,6 @@ test('Kick confirms a detached reply from the main echo and shows an unrecoverab
       await expect.poll(() => failedHistoryRequests).toBeGreaterThan(0);
       await expect(gap).toHaveCount(1);
       await expect(gap).toBeVisible();
-      await expectSplashGone(page);
       await expectPresented(gap);
       await page.screenshot({ path: path.join(shots, 'gap.png') });
     });

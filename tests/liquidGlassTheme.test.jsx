@@ -14,7 +14,6 @@ import { THEME_OPTIONS } from "../utils/constants";
 
 vi.mock("../src/renderer/src/providers/SettingsProvider", () => ({ useSettings: () => ({}) }));
 vi.mock("../src/renderer/src/utils/MessageParser", () => ({
-  clearChatroomEmoteCache: vi.fn(),
   MessageParser: ({ message }) => message.content,
 }));
 
