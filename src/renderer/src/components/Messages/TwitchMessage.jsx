@@ -5,7 +5,7 @@ import { useShallow } from "zustand/shallow";
 import { ArrowBendUpLeftIcon, ArrowBendUpRightIcon, ArrowClockwiseIcon, CopyIcon, EyeSlashIcon, PencilSimpleIcon, PushPinIcon } from "@phosphor-icons/react";
 import useChatStore from "../../providers/ChatProvider";
 import useCosmeticsStore from "../../providers/CosmeticsProvider";
-import { isTwitchId, twitchId } from "../../providers/twitchMessages";
+import { isTwitchId, twitchId, twitchMutedIds } from "../../providers/twitchMessages";
 import { ComposerIdentityContext } from "../Chat/composerIdentity";
 import { getTimestampFormat } from "../../utils/ChatUtils";
 import { highlightRowStyle } from "../../utils/messageIdentity";
@@ -417,7 +417,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
 
   const sender = message?.sender;
   const muted = useChatStore(
-    (state) => !detached && !!sender?.id && !!state.twitchMutedUsers?.some((user) => twitchId(user.id) === sender.id),
+    (state) => !detached && !!sender?.id && twitchMutedIds(state.twitchMutedUsers).has(sender.id),
   );
   const mayModerate = useChatStore((state) => !detached && type !== "dialog" && state.canModerateTwitch?.(message?.chatroom_id) === true);
   const moderation = useTwitchModeration(message?.chatroom_id, sender?.id, message?.id);

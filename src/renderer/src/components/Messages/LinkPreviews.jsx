@@ -74,7 +74,7 @@ const ClipPreview = ({ url, clipId }) => {
       rel="noreferrer"
       title={clip?.title || url}>
       <span className="linkPreviewThumb">
-        {clip && <img src={clip.thumbnailUrl} alt="" referrerPolicy="no-referrer" />}
+        {clip && <img src={clip.thumbnailUrl} alt="" referrerPolicy="no-referrer" loading="lazy" decoding="async" fetchpriority="low" />}
         {clip?.duration && <span className="linkPreviewDuration">{formatDuration(clip.duration)}</span>}
       </span>
       <span className="linkPreviewInfo">
@@ -97,6 +97,9 @@ const ImagePreview = ({ url }) => {
         src={url}
         alt=""
         referrerPolicy="no-referrer"
+        loading="lazy"
+        decoding="async"
+        fetchpriority="low"
         onError={() => {
           failedImages.set(url, epoch);
           setFailedEpoch(epoch);
@@ -128,7 +131,7 @@ const PagePreview = ({ url }) => {
       title={page?.title || url}>
       {showThumb && (
         <span className="linkPreviewThumb">
-          {page && <img src={page.image} alt="" referrerPolicy="no-referrer" onError={() => setFailedEpoch(epoch)} />}
+          {page && <img src={page.image} alt="" referrerPolicy="no-referrer" loading="lazy" decoding="async" fetchpriority="low" onError={() => setFailedEpoch(epoch)} />}
         </span>
       )}
       <span className="linkPreviewInfo">

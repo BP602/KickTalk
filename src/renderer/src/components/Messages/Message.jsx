@@ -264,12 +264,17 @@ const MessageComponent = ({
     message?.type !== "mod_action";
 
   const handleOpenReplyThread = useCallback(
-    async (chatStoreMessageThread) => {
+    async () => {
       const originalMessageId = message?.metadata?.original_message?.id;
       if (!originalMessageId) return;
 
       const accountId = useChatStore.getState().currentUser?.id ?? window.app.auth?.getKickAccountId?.();
       const messageThread = await window.app.replyLogs.get({ originalMessageId, chatroomId });
+      // Gathered at open time only: the thread window stays live through main's
+      // replyLogs:updated pushes, so no mounted reply needs a store subscription.
+      const chatStoreMessageThread = useChatStore
+        .getState()
+        .messages[chatroomId]?.filter((m) => m?.metadata?.original_message?.id === originalMessageId);
       const messagesById = new Map();
       for (const row of chatStoreMessageThread ?? []) messagesById.set(row.id, row);
       for (const row of messageThread) {

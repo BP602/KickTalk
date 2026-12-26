@@ -129,6 +129,99 @@ describe("first-frame cache", () => {
     expect(revoke).toHaveBeenCalledWith("blob:shared");
   });
 
+  it("skips queued decodes whose consumers released before they start and decodes again later", async () => {
+    let finishActive;
+    const decodeFirstFrame = vi.fn((url) => {
+      if (url === "active") return new Promise((resolve) => { finishActive = () => resolve("blob:active"); });
+      return Promise.resolve(`blob:${url}`);
+    });
+    const revoke = vi.fn();
+    const cache = createFirstFrameCache({ decodeFirstFrame, concurrency: 1, revoke });
+
+    const active = cache.request("active");
+    const abandonedA = cache.request("abandoned-a");
+    const abandonedB = cache.request("abandoned-b");
+    cache.release("abandoned-a");
+    cache.release("abandoned-b");
+    await flushMicrotasks();
+    expect(decodeFirstFrame.mock.calls.map(([url]) => url)).toEqual(["active"]);
+
+    finishActive();
+    expect(await active).toEqual({ src: "blob:active" });
+    expect(await abandonedA).toEqual({ failed: true });
+    expect(await abandonedB).toEqual({ failed: true });
+    expect(decodeFirstFrame).toHaveBeenCalledTimes(1);
+    expect(revoke).not.toHaveBeenCalled();
+
+    expect(await cache.request("abandoned-a")).toEqual({ src: "blob:abandoned-a" });
+    expect(decodeFirstFrame.mock.calls.map(([url]) => url)).toEqual(["active", "abandoned-a"]);
+    expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it("keeps shared queued work for a remaining consumer and finishes active work after release", async () => {
+    const finish = new Map();
+    const decodeFirstFrame = vi.fn((url) => new Promise((resolve) => {
+      finish.set(url, () => resolve(`blob:${url}`));
+    }));
+    const cache = createFirstFrameCache({ decodeFirstFrame, concurrency: 1 });
+
+    const active = cache.request("active");
+    const sharedA = cache.request("shared");
+    const sharedB = cache.request("shared");
+    cache.release("active"); // The decode already started; it must still finish.
+    cache.release("shared"); // One consumer still holds the URL.
+    await flushMicrotasks();
+    expect(decodeFirstFrame).toHaveBeenCalledTimes(1);
+
+    finish.get("active")();
+    await flushMicrotasks();
+    expect(decodeFirstFrame.mock.calls.map(([url]) => url)).toEqual(["active", "shared"]);
+    finish.get("shared")();
+    expect(await active).toEqual({ src: "blob:active" });
+    expect(await sharedA).toEqual({ src: "blob:shared" });
+    expect(await sharedB).toEqual({ src: "blob:shared" });
+    expect(decodeFirstFrame).toHaveBeenCalledTimes(2);
+
+    expect(await cache.request("active")).toEqual({ src: "blob:active" });
+    expect(decodeFirstFrame).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not cache skipped queued work as failed while a delayed active failure retries on a new epoch", async () => {
+    let failActive;
+    let failedOnce = false;
+    const decodeFirstFrame = vi.fn((url) => {
+      if (url === "bad" && !failedOnce) {
+        return new Promise((_, reject) => {
+          failActive = () => { failedOnce = true; reject(new Error("offline")); };
+        });
+      }
+      return Promise.resolve(`blob:${url}`);
+    });
+    let epoch = 0;
+    const cache = createFirstFrameCache({ decodeFirstFrame, concurrency: 1, getEpoch: () => epoch });
+
+    const bad = cache.request("bad");
+    const skipped = cache.request("skipped");
+    cache.release("skipped");
+    await flushMicrotasks();
+    expect(decodeFirstFrame).toHaveBeenCalledTimes(1);
+
+    failActive();
+    expect(await bad).toEqual({ failed: true });
+    expect(await skipped).toEqual({ failed: true });
+    expect(decodeFirstFrame).toHaveBeenCalledTimes(1);
+
+    expect(await cache.request("bad")).toEqual({ failed: true });
+    expect(decodeFirstFrame).toHaveBeenCalledTimes(1);
+
+    expect(await cache.request("skipped")).toEqual({ src: "blob:skipped" });
+    expect(decodeFirstFrame).toHaveBeenCalledTimes(2);
+
+    epoch = 1;
+    expect(await cache.request("bad")).toEqual({ src: "blob:bad" });
+    expect(decodeFirstFrame).toHaveBeenCalledTimes(3);
+  });
+
   it("bounds simultaneous decodes when a picker mounts many unique sources", async () => {
     const completions = [];
     let active = 0;

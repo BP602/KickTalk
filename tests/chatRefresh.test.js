@@ -3,6 +3,7 @@ import { createStore } from "zustand/vanilla";
 import { chatRefreshInterval } from "../utils/chatRefresh";
 import { createChatFeed } from "../src/renderer/src/components/Chat/chatFeed";
 import { createChatMeter } from "../src/renderer/src/components/Chat/chatMeter";
+import { isHighlightedMessage } from "../src/renderer/src/utils/messageIdentity";
 
 const KICK = 42;
 const TWITCH = "twitch:42";
@@ -129,4 +130,154 @@ it("separates late, skipped and mounted rows across samples without counting his
   vi.advanceTimersByTime(1000);
   expect(meter.sample()).toEqual({ received: 0, mounted: 0, skipped: 0, pending: 0, p95: null });
   stop();
+});
+
+it.each([100, 250, 500])("publishes every %i ms on the paused beat even when the user interval is faster", (pausedInterval) => {
+  vi.useFakeTimers();
+  const frame = display();
+  const store = room();
+  const feed = createChatFeed(store, KICK, TWITCH, 1000 / 60, { pausedInterval });
+  const updates = [];
+  const stop = feed.subscribe(() => updates.push(feed.getSnapshot().map((row) => row.arrival)));
+  feed.setPaused(true);
+  for (let n = 1; n <= 6; n++) {
+    append(store, n % 2 ? KICK : TWITCH, n);
+    vi.advanceTimersByTime(pausedInterval - 1);
+    frame((n - 1) * pausedInterval + pausedInterval - 1);
+    expect(updates).toHaveLength(n - 1);
+    vi.advanceTimersByTime(1);
+    frame(n * pausedInterval);
+    expect(updates).toHaveLength(n);
+  }
+  expect(updates.at(-1)).toEqual([1, 2, 3, 4, 5, 6]);
+  stop();
+});
+
+it("keeps the user's chosen interval while paused when it is slower than the paused beat", () => {
+  vi.useFakeTimers();
+  const frame = display();
+  const store = room();
+  const feed = createChatFeed(store, KICK, TWITCH, 500, { pausedInterval: 100 });
+  const updates = [];
+  const stop = feed.subscribe(() => updates.push(feed.getSnapshot().length));
+  feed.setPaused(true);
+  append(store, KICK, 1);
+  vi.advanceTimersByTime(499);
+  frame(499);
+  expect(updates).toEqual([]);
+  vi.advanceTimersByTime(1);
+  frame(500);
+  expect(updates).toEqual([1]);
+  stop();
+});
+
+it("flushes a mention or highlight at once for either platform while ordinary rows wait", () => {
+  vi.useFakeTimers();
+  display();
+  const store = room();
+  const notifications = { background: true, phrases: ["ping"] };
+  const isHighlight = (row) =>
+    row.platform === "twitch"
+      ? row.isMention === true || notifications.phrases.some((phrase) => row.content.toLowerCase().includes(phrase))
+      : isHighlightedMessage(row, { username: "me", userId: 9, notifications });
+  const feed = createChatFeed(store, KICK, TWITCH, 60, { pausedInterval: 250, isHighlight });
+  const updates = [];
+  const stop = feed.subscribe(() => updates.push(feed.getSnapshot().map((row) => row.arrival)));
+  feed.setPaused(true);
+  append(store, KICK, 1, { content: "ordinary", isRead: false });
+  append(store, TWITCH, 2, { platform: "twitch", content: "ordinary" });
+  expect(updates).toEqual([]);
+  append(store, TWITCH, 3, { platform: "twitch", content: "ordinary", isMention: true });
+  expect(updates).toEqual([[1, 2, 3]]);
+  append(store, KICK, 4, { content: "ordinary" });
+  expect(updates).toEqual([[1, 2, 3]]);
+  append(store, KICK, 5, { content: "ping there" });
+  expect(updates).toEqual([[1, 2, 3], [1, 2, 3, 4, 5]]);
+  append(store, KICK, 6, { content: "hey @me" });
+  expect(updates).toEqual([[1, 2, 3], [1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 6]]);
+  stop();
+});
+
+it("flushes pending rows at once on unpause, resume/flush, clear, delete, edit and account change", () => {
+  vi.useFakeTimers();
+  display();
+  const store = room();
+  store.setState({ currentUser: { id: 1 }, twitchStatus: { account: { id: "a" } } });
+  const feed = createChatFeed(store, KICK, TWITCH, 60, { pausedInterval: 500 });
+  const updates = [];
+  const stop = feed.subscribe(() => updates.push(feed.getSnapshot().map((row) => row.arrival)));
+  feed.setPaused(true);
+
+  append(store, KICK, 1);
+  feed.setPaused(false);
+  expect(updates).toEqual([[1]]);
+  feed.setPaused(true);
+
+  append(store, KICK, 2);
+  feed.flush();
+  expect(updates.at(-1)).toEqual([1, 2]);
+
+  append(store, KICK, 3);
+  store.setState(({ messages }) => ({ messages: { ...messages, [KICK]: messages[KICK].map((row) => row.arrival === 2 ? { ...row, content: "edited" } : row) } }));
+  expect(feed.getSnapshot().find((row) => row.arrival === 2).content).toBe("edited");
+
+  append(store, KICK, 4);
+  store.setState(({ messages }) => ({ messages: { ...messages, [KICK]: messages[KICK].map((row) => row.arrival === 3 ? { ...row, deleted: true } : row) } }));
+  expect(feed.getSnapshot().find((row) => row.arrival === 3).deleted).toBe(true);
+
+  append(store, KICK, 5);
+  store.setState(({ messages }) => ({ messages: { ...messages, [KICK]: messages[KICK].filter((row) => row.arrival !== 1) } }));
+  expect(feed.getSnapshot().some((row) => row.arrival === 1)).toBe(false);
+
+  append(store, TWITCH, 6);
+  store.setState(({ messages }) => ({ messages: { ...messages, [TWITCH]: [] } }));
+  expect(feed.getSnapshot().some((row) => row.arrival === 6)).toBe(false);
+
+  append(store, TWITCH, 7);
+  store.setState({ currentUser: { id: 2 } });
+  expect(feed.getSnapshot().some((row) => row.arrival === 7)).toBe(true);
+
+  append(store, TWITCH, 8);
+  store.setState({ twitchStatus: { account: { id: "b" } } });
+  expect(feed.getSnapshot().some((row) => row.arrival === 8)).toBe(true);
+
+  append(store, KICK, 9);
+  store.setState(({ messages }) => ({ messages: { [TWITCH]: messages[TWITCH] } }));
+  expect(feed.getSnapshot().map((row) => row.arrival)).not.toContain(9);
+  stop();
+});
+
+it("merges every paused row once and never loses pending rows on unmount or room switch", () => {
+  vi.useFakeTimers();
+  const frame = display();
+  const store = room();
+  const feed = createChatFeed(store, KICK, TWITCH, 60, { pausedInterval: 500 });
+  const updates = [];
+  const stop = feed.subscribe(() => updates.push(feed.getSnapshot().length));
+  feed.setPaused(true);
+  for (let n = 1; n <= 8; n++) append(store, n % 2 ? KICK : TWITCH, n);
+  expect(updates).toEqual([]);
+  vi.advanceTimersByTime(500);
+  frame(500);
+  expect(updates).toEqual([8]);
+  expect(feed.getSnapshot().map((row) => row.arrival)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+
+  // Unmount cancels the beat but the store keeps the rows; a new feed starts current.
+  append(store, KICK, 9);
+  append(store, TWITCH, 10);
+  stop();
+  expect(feed.getSnapshot()).toHaveLength(8);
+  const resubscribed = [];
+  const stopAgain = feed.subscribe(() => resubscribed.push(feed.getSnapshot().length));
+  expect(resubscribed).toEqual([10]);
+  stopAgain();
+
+  const otherFeed = createChatFeed(store, 77, undefined, 60, { pausedInterval: 500 });
+  const stopOther = otherFeed.subscribe(() => {});
+  otherFeed.setPaused(true);
+  store.setState(({ messages }) => ({ messages: { ...messages, 77: [{ arrival: 11, type: "message" }] } }));
+  expect(otherFeed.getSnapshot()).toEqual([]);
+  stopOther();
+  const switched = createChatFeed(store, 77, undefined, 60);
+  expect(switched.getSnapshot().map((row) => row.arrival)).toEqual([11]);
 });

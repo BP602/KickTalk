@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { Profiler } from "react";
 import "./support/memoryLocalStorage";
 import "./support/storeIsolation";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -20,7 +21,6 @@ import { AccountsSection } from "../src/renderer/src/components/Dialogs/Settings
 vi.mock("../src/renderer/src/components/Messages/ModActions", () => ({ default: () => null }));
 vi.mock("../src/renderer/src/providers/SettingsProvider", () => ({ useSettings: () => ({}) }));
 vi.mock("../src/renderer/src/utils/MessageParser", () => ({
-  clearChatroomEmoteCache: vi.fn(),
   MessageParser: ({ message }) => message.content,
 }));
 // jsdom cannot measure a scroll viewport; render all items with the real row renderer.
@@ -707,6 +707,40 @@ it("runs the menu's copy, reply, card and mute actions for the row, and unmutes 
   expect(menuItems()).toContain("Unmute User");
   fireEvent.click(screen.getByRole("menuitem", { name: "Unmute User" }));
   expect(useChatStore.getState().twitchMutedUsers).toEqual([]);
+});
+
+it("does not rerender unaffected rows on mute-list replacement, and honors replaced or missing lists", () => {
+  const renders = vi.fn();
+  const view = render(
+    <Profiler id="alice" onRender={renders}>
+      <TwitchMessage message={ALICE_ROW} room={TWITCH} badges={{}} settings={settings} />
+    </Profiler>,
+  );
+  const mounted = renders.mock.calls.length;
+
+  // A replacement list for someone else, another platform or no list leaves this row's muted state, and its render, unchanged.
+  act(() => useChatStore.setState({ twitchMutedUsers: [{ id: "21", username: "Bob" }] }));
+  act(() => useChatStore.setState({ twitchMutedUsers: undefined }));
+  act(() => useChatStore.setState({ twitchMutedUsers: [{ id: "kick:13", username: "Alice" }] }));
+  expect(renders).toHaveBeenCalledTimes(mounted);
+
+  // A replacement list that mutes the sender updates the open row menu; a replacement list without it unmutes again.
+  act(() => useChatStore.setState({ twitchMutedUsers: [{ id: "13", username: "Alice" }] }));
+  expect(renders.mock.calls.length).toBeGreaterThan(mounted);
+  fireEvent.contextMenu(view.getByRole("link", { name: "Alice" }));
+  expect(menuItems()).toContain("Unmute User");
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+  const muted = renders.mock.calls.length;
+  act(() => useChatStore.setState({ twitchMutedUsers: [{ id: "21", username: "Bob" }] }));
+  expect(renders.mock.calls.length).toBeGreaterThan(muted);
+  fireEvent.contextMenu(view.getByRole("link", { name: "Alice" }));
+  expect(menuItems()).toContain("Mute User");
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+  const unmuted = renders.mock.calls.length;
+  act(() => useChatStore.setState({ twitchMutedUsers: undefined }));
+  expect(renders).toHaveBeenCalledTimes(unmuted);
 });
 
 it("offers the emote links of the Twitch or 7TV emote under the pointer, and none elsewhere in the row", () => {
@@ -1451,6 +1485,37 @@ it("pushes a card update only when the sender's retained rows change", () => {
   expect(dialog.update).toHaveBeenCalledTimes(2);
   expect(contents(1)).toEqual(["alice two", "alice three"]);
   expect(dialog.invalidate).not.toHaveBeenCalled();
+});
+
+it("follows the sender's mute state across actual changes and replaced or missing lists", () => {
+  const dialog = userWindow();
+  useChatStore.setState({ twitchMutedUsers: undefined });
+  const { sessionId } = openAliceCard(dialog);
+  expect(dialog.open.mock.calls[0][0].muted).toBe(false);
+  dialog.update.mockClear();
+
+  // An unrelated replacement, another platform's same numeric id or a missing list leaves the card unmuted.
+  act(() => useChatStore.setState({ twitchMutedUsers: [{ id: "21", username: "Bob" }] }));
+  act(() => useChatStore.setState({ twitchMutedUsers: [{ id: "kick:13", username: "Alice" }] }));
+  act(() => useChatStore.setState({ twitchMutedUsers: undefined }));
+  expect(dialog.update).not.toHaveBeenCalled();
+
+  // Actual mute and unmute flip the card once each; message-list updates from muting are ignored here.
+  const mutedUpdates = () =>
+    dialog.update.mock.calls.filter((call) => typeof call[2] === "boolean").map(([, logs, muted]) => [logs, muted]);
+  act(() => void useChatStore.getState().muteTwitchUser("twitch:13", "Alice"));
+  act(() => void useChatStore.getState().unmuteTwitchUser("twitch:13"));
+  // Replaced lists do the same, and a missing list keeps it unmuted.
+  act(() => useChatStore.setState({ twitchMutedUsers: [{ id: "13", username: "Alice" }] }));
+  act(() => useChatStore.setState({ twitchMutedUsers: [{ id: "21", username: "Bob" }] }));
+  act(() => useChatStore.setState({ twitchMutedUsers: undefined }));
+  expect(mutedUpdates()).toEqual([
+    [undefined, true],
+    [undefined, false],
+    [undefined, true],
+    [undefined, false],
+  ]);
+  expect(dialog.update.mock.calls.some((call) => call[0] !== sessionId)).toBe(false);
 });
 
 it("ends the card when the signed-in Twitch account changes", () => {

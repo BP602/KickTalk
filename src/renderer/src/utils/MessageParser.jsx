@@ -54,10 +54,6 @@ const endSpanError = (span, err) => {
 
 const messageContentCache = new Map();
 const MAX_MESSAGE_CACHE_SIZE = 800;
-
-const chatroomEmoteCache = new Map();
-const MAX_EMOTE_CACHE_SIZE = 300;
-const MAX_EMOTES_PER_ROOM = 50;
 const WHITESPACE_REGEX = /(\s+)/;
 
 // Parsed content depends on the 7TV emote sets, so each list gets its own cache key. Lists keep their identity until
@@ -74,29 +70,9 @@ const emoteListKey = (list) => {
   return key;
 };
 
-const clearEmoteCache = () => {
-  if (chatroomEmoteCache.size > MAX_EMOTE_CACHE_SIZE) {
-    const entries = Array.from(chatroomEmoteCache.entries());
-    chatroomEmoteCache.clear();
-    entries.slice(-MAX_EMOTE_CACHE_SIZE / 2).forEach(([key, value]) => {
-      chatroomEmoteCache.set(key, value);
-    });
-  }
-};
-
-// Export function to clear specific chatroom emote cache
-export const clearChatroomEmoteCache = (chatroomId) => {
-  if (chatroomEmoteCache.has(chatroomId)) {
-    chatroomEmoteCache.delete(chatroomId);
-    console.log(`[MessageParser] Cleared emote cache for chatroom ${chatroomId}`);
-  }
-};
-
-// Export function to clear all emote caches
-export const clearAllEmoteCaches = () => {
-  chatroomEmoteCache.clear();
-  console.log(`[MessageParser] Cleared all emote caches`);
-};
+// Name -> emote lookup is keyed by object identity, so replaced or late-loading sets rebuild and old sets are
+// collectable. Misses are not stored.
+const emoteIndexes = new WeakMap();
 
 const clearMessageCache = () => {
   if (messageContentCache.size > MAX_MESSAGE_CACHE_SIZE) {
@@ -223,53 +199,41 @@ const rules = [
   },
 ];
 
-const getEmoteData = (emoteName, sevenTVEmotes, chatroomId) => {
-  if (!chatroomEmoteCache?.has(chatroomId)) {
-    chatroomEmoteCache.set(chatroomId, new Map());
+const getEmoteIndex = (sevenTVEmotes) => {
+  if (!Array.isArray(sevenTVEmotes) || !sevenTVEmotes.length) return null;
+  let index = emoteIndexes.get(sevenTVEmotes);
+  if (!index) {
+    index = new Map();
+    for (const set of sevenTVEmotes) {
+      for (const emote of set?.emotes || []) {
+        // First matching exact-case name across sets wins.
+        if (!emote?.name || index.has(emote.name)) continue;
+        index.set(emote.name, emote);
+      }
+    }
+    emoteIndexes.set(sevenTVEmotes, index);
   }
+  return index;
+};
 
-  const roomEmotes = chatroomEmoteCache.get(chatroomId);
+const toEmoteData = (emote) => ({
+  id: emote.id,
+  flags: emote.flags,
+  isZeroWidth: emote.flags !== 0,
+  width: emote.file?.width || 28,
+  height: emote.file?.height || 28,
+  file: emote.file,
+  name: emote.name,
+  alias: emote.alias,
+  owner: emote.owner,
+  added_timestamp: emote.added_timestamp,
+  listed: emote.data?.listed !== false,
+  platform: "7tv",
+});
 
-  // Limit per-room cache size
-  if (roomEmotes.size > MAX_EMOTES_PER_ROOM) {
-    const entries = Array.from(roomEmotes.entries());
-    roomEmotes.clear();
-    entries.slice(-MAX_EMOTES_PER_ROOM / 2).forEach(([k, v]) => {
-      roomEmotes.set(k, v);
-    });
-  }
-
-  if (roomEmotes?.has(emoteName)) {
-    return roomEmotes.get(emoteName);
-  }
-
-  // Flatten all emote sets and search through them
-  const allEmotes = sevenTVEmotes?.flatMap((set) => set?.emotes || []) || [];
-  const emote = allEmotes.find((e) => e.name === emoteName);
-
-  if (emote) {
-    const emoteData = {
-      id: emote.id,
-      flags: emote.flags,
-      isZeroWidth: emote.flags !== 0,
-      width: emote.file?.width || 28,
-      height: emote.file?.height || 28,
-      file: emote.file,
-      name: emote.name,
-      alias: emote.alias,
-      owner: emote.owner,
-      added_timestamp: emote.added_timestamp,
-      listed: emote.data?.listed !== false,
-      platform: "7tv",
-    };
-
-    // Cache the emote data
-    roomEmotes.set(emoteName, emoteData);
-
-    return emoteData;
-  }
-
-  return null;
+const getEmoteData = (emoteName, emoteIndex) => {
+  const emote = emoteIndex?.get(emoteName);
+  return emote ? toEmoteData(emote) : null;
 };
 
 // Main parsing function (extracted for caching)
@@ -359,6 +323,8 @@ const parseMessageContent = ({
   const finalParts = [];
   let pendingTextParts = [];
   let lastEmoteComponent = null;
+  let emoteIndex = null;
+  let emoteIndexResolved = false;
 
   parts.forEach((part, i) => {
     if (typeof part !== "string") {
@@ -389,7 +355,11 @@ const parseMessageContent = ({
       }
 
       if (sevenTVSettings?.emotes) {
-        const emoteData = getEmoteData(textPart, sevenTVEmotes, chatroomId || message?.chatroom_id);
+        if (!emoteIndexResolved) {
+          emoteIndex = getEmoteIndex(sevenTVEmotes);
+          emoteIndexResolved = true;
+        }
+        const emoteData = getEmoteData(textPart, emoteIndex);
 
         if (emoteData) {
           // CheckIcon if this is a zero width emote and we have a previous emote
@@ -547,7 +517,6 @@ export const MessageParser = ({
 
     // Cleanup caches
     clearMessageCache();
-    clearEmoteCache();
 
     const parseTime = performance.now() - startTime;
     parserSpan?.setAttributes?.({

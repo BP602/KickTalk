@@ -89,6 +89,7 @@ const EmoteTooltip = memo(({ showEmoteInfo, mousePos, emoteInfo, type, overlaidE
             className={type === "stv" ? "stvEmote emote " : "kickEmote emote "}
             width={"100%"}
             height={64}
+            stillSize={64}
             loading="lazy"
             fetchpriority="low"
             decoding="async"

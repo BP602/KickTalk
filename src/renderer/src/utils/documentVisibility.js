@@ -28,7 +28,8 @@ export const useDocumentVisible = () => useSyncExternalStore(signal.subscribe, s
 const intersections = new Map();
 let intersectionObserver = null;
 
-export const useElementVisible = (elementRef) => {
+// Pass `rendered` when the element comes and goes while its owner stays mounted, so the new element is observed.
+export const useElementVisible = (elementRef, rendered = true) => {
   const [visible, setVisible] = useState(true);
   useEffect(() => {
     const element = elementRef.current;
@@ -48,6 +49,6 @@ export const useElementVisible = (elementRef) => {
         intersectionObserver = null;
       }
     };
-  }, [elementRef]);
+  }, [elementRef, rendered]);
   return visible;
 };

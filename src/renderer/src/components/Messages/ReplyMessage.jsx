@@ -1,9 +1,7 @@
 import { MessageParser } from "../../utils/MessageParser";
 import RegularMessage from "./RegularMessage";
 import { ArrowBendUpRightIcon } from "@phosphor-icons/react";
-import useChatStore from "../../providers/ChatProvider";
-import { useShallow } from "zustand/shallow";
-import { memo, useMemo } from "react";
+import { memo } from "react";
 
 const ReplyMessage = ({
   message,
@@ -23,12 +21,6 @@ const ReplyMessage = ({
   type,
   menuFeedback,
 }) => {
-  const chatStoreMessageThread = useChatStore(
-    useShallow((state) =>
-      state.messages[chatroomId]?.filter((m) => m?.metadata?.original_message?.id === message?.metadata?.original_message?.id),
-    ),
-  );
-
   return (
     <div className="chatMessageReply">
       <span className="chatMessageReplyText">
@@ -42,7 +34,7 @@ const ReplyMessage = ({
         </span>
         <span
           className="chatMessageReplyTextContent"
-          onClick={() => handleOpenReplyThread(chatStoreMessageThread)}
+          onClick={() => handleOpenReplyThread()}
           title={message?.metadata?.original_message?.content}>
           <MessageParser
             type="reply"

@@ -3,6 +3,9 @@ import { userKickTalkBadges } from "@utils/kickTalkBadges";
 import ChatInput from "./Input";
 import useChatStore from "../../providers/ChatProvider";
 import useCosmeticsStore from "../../providers/CosmeticsProvider";
+import { twitchId as toTwitchId } from "../../providers/twitchMessages";
+import { isTwitchHighlighted, isTwitchRow } from "../Messages/TwitchMessage";
+import { isHighlightedMessage } from "../../utils/messageIdentity";
 import { buildSearchData } from "../Dialogs/chatSearch";
 import { useShallow } from "zustand/shallow";
 import MessagesHandler from "../Messages/MessagesHandler";
@@ -30,15 +33,35 @@ const markUnreadRows = (roomId) => {
 
 // Only the list consumes frame snapshots; incoming rows don't rerender the header or composer.
 const LiveMessages = (props) => {
-  const { chatroomId, twitchRoom, paired, settings } = props;
+  const { chatroomId, twitchRoom, paired, settings, username, userId } = props;
   const pairedId = paired ? twitchRoom.id : undefined;
   const interval = chatRefreshInterval(settings?.chatrooms);
+  const identityRef = useRef(null);
+  identityRef.current = { username, userId, notifications: settings?.notifications };
   const feed = useMemo(
-    () => createChatFeed(useChatStore, chatroomId, pairedId, interval),
+    () =>
+      createChatFeed(useChatStore, chatroomId, pairedId, interval, {
+        isHighlight: (message) => {
+          const identity = identityRef.current;
+          if (isTwitchRow(message)) {
+            const account = useChatStore.getState().twitchStatus?.account;
+            return isTwitchHighlighted(
+              message,
+              identity.notifications,
+              account ? toTwitchId(account.id) : null,
+            );
+          }
+          return isHighlightedMessage(message, identity);
+        },
+      }),
     [chatroomId, pairedId, interval],
   );
   const messages = useSyncExternalStore(feed.subscribe, feed.getSnapshot);
-  return <MessagesHandler {...props} messages={messages} />;
+  const notifications = settings?.notifications;
+  useEffect(() => {
+    feed.flush();
+  }, [feed, username, userId, notifications]);
+  return <MessagesHandler {...props} messages={messages} feed={feed} />;
 };
 
 const ChatPane = ({

@@ -50,6 +50,10 @@ const StreamerCardImage = ({ sources, alt, chatroomId }) => {
           src={src}
           alt={alt}
           hidden={src !== shown}
+          decoding="async"
+          // The banner is the fallback: keep it fetching in parallel so the card never waits on the
+          // thumbnail (deliberate, see fix/live-thumbnail-merge), but below the preferred thumbnail.
+          fetchpriority={src === thumbnail ? "high" : "low"}
           onLoad={(event) => mark(event.currentTarget, src, "loaded")}
           onError={(event) => mark(event.currentTarget, src, "failed")}
         />

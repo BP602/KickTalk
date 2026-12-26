@@ -10,8 +10,8 @@ import { isTwitchId, twitchId as toTwitchId } from "../../providers/twitchMessag
 import { ArrowDownIcon } from "@phosphor-icons/react";
 import { DEFAULT_SCROLL_SEEK_VELOCITY } from "@utils/constants";
 import { isHighlightedMessage, isOwnMessage } from "../../utils/messageIdentity";
-import { isChatEventVisible, moderationNoticeMode } from "../../utils/ChatUtils";
 import { computeMarkerBuckets, markerTrackStyle } from "../../utils/messageMarkers";
+import { createChatFilterCache, filterChatMessages } from "./chatFilter";
 import { readKickMutedIds, subscribeKickMutes } from "../../utils/kickMutes";
 import { createKickTalkBadgeMap, getKickTalkBadgesForUsername } from "@utils/kickTalkBadges";
 
@@ -21,34 +21,6 @@ const DONATOR_BADGE = Object.freeze([
     title: "KickTalk Donator",
   },
 ]);
-
-// Settings > Chat Events keys for Twitch notice types; other notices (announcements, bits badges...) always show.
-const TWITCH_SUB_NOTICES = new Set([
-  "sub",
-  "resub",
-  "sub_gift",
-  "community_sub_gift",
-  "gift_paid_upgrade",
-  "prime_paid_upgrade",
-  "pay_it_forward",
-]);
-const twitchVisibilityKey = (notice) => {
-  const type = notice?.type;
-  if (TWITCH_SUB_NOTICES.has(type)) return "subscriptions";
-  switch (type) {
-    case "raid":
-    case "unraid": return "raids";
-    case "stream_live":
-    case "stream_end": return "streamStatus";
-    case "reward": return "rewards";
-    case "goal_progress": return "goalProgress";
-    case "hype_train": return "hypeTrain";
-    case "charity": return "charity";
-    case "ad_break": return "ads";
-    case "shoutout": return "shoutouts";
-    default: return null;
-  }
-};
 
 // Carbon passes the icon class and aria-hidden; the button's text names it.
 const ScrollToBottomIcon = (props) => <ArrowDownIcon size={16} weight="bold" {...props} />;
@@ -135,6 +107,7 @@ const MentionJumpItem = ({ item, context, ...props }) => (
 const MessagesHandler = memo(
   ({
     messages,
+    feed,
     meter,
     chatroomId,
     slug,
@@ -169,80 +142,11 @@ const MessagesHandler = memo(
     const twitchOwnId = twitchAccountId ? toTwitchId(twitchAccountId) : null;
 
     const eventVisibility = settings?.chatrooms?.eventVisibility;
+    const chatFilterCacheRef = useRef(null);
 
     const filteredMessages = useMemo(() => {
-      if (!messages?.length) return [];
-
-      const showRemovals = isChatEventVisible(eventVisibility, "messageRemovals");
-      return messages.filter((message) => {
-        // Twitch rows carry no Kick metadata or Kick silencing; the store already drops muted senders.
-        if (isTwitchRow(message)) {
-          if (twitchId == null || message?.chatroom_id !== twitchId) return false;
-          if (message.deleted && showRemovals) return false;
-          if (message.notice?.type === "moderation") return moderationNoticeMode(eventVisibility, message.notice.action) !== null;
-          const key = twitchVisibilityKey(message.notice);
-          return !key || isChatEventVisible(eventVisibility, key);
-        }
-
-        if (kickId == null || message?.chatroom_id != kickId) return false;
-        if (showRemovals && message.deleted && (message.modAction === "banned" || message.modAction === "ban_temporary")) return false;
-
-        let metadata = {};
-        if (typeof message?.metadata === "string") {
-          try {
-            metadata = JSON.parse(message.metadata);
-          } catch {
-            metadata = {};
-          }
-        } else {
-          metadata = message?.metadata || {};
-        }
-
-        const eventType = message?.type === "metadata" ? metadata?.type : message?.type;
-        if (eventType === "moderation") return moderationNoticeMode(eventVisibility, metadata?.action) !== null;
-
-        const visibilityKey = (() => {
-          switch (eventType) {
-            case "subscription":
-              return "subscriptions";
-            case "donation":
-            case "reward":
-              return "rewards";
-            case "stream_live":
-            case "stream_end":
-              return "streamStatus";
-            case "host":
-              return "hosts";
-            case "raid":
-              return "raids";
-            case "goal_progress":
-              return "goalProgress";
-            case "kick_gift":
-              return "kickGifts";
-            default:
-              return null;
-          }
-        })();
-
-        if (
-          visibilityKey &&
-          eventVisibility &&
-          Object.prototype.hasOwnProperty.call(eventVisibility, visibilityKey) &&
-          eventVisibility[visibilityKey] === false
-        ) {
-          return false;
-        }
-
-        if (message?.type === "system") {
-          return true;
-        }
-
-        if (message?.type !== "reply" && message?.type !== "message") {
-          return true;
-        }
-
-        return message.sender?.id && (!silencedUserIds.size || !silencedUserIds.has(String(message.sender.id)));
-      });
+      const cache = chatFilterCacheRef.current ?? (chatFilterCacheRef.current = createChatFilterCache());
+      return filterChatMessages(messages, { kickId, twitchId, silencedUserIds, eventVisibility }, cache);
     }, [messages, kickId, twitchId, silencedUserIds, eventVisibility]);
 
     // Opening from Mentions mounts a fresh timeline. Virtuoso places and measures the target itself, rather
@@ -286,6 +190,10 @@ const MessagesHandler = memo(
     const [highlightedMention, setHighlightedMention] = useState(jumping ? mentionJump : null);
     const isPaused = pauseReason !== null;
     const paused = isPaused || interacting;
+    // Only the scrolled-up pause slows the list beat; text selection/hover keeps its frame cadence.
+    useLayoutEffect(() => {
+      feed?.setPaused(isPaused);
+    }, [feed, isPaused]);
 
     useEffect(() => {
       if (mentionJump) onMentionJumpConsumed(mentionJump);

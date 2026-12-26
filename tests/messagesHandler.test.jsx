@@ -10,7 +10,6 @@ import { ComposerIdentityContext } from '../src/renderer/src/components/Chat/com
 
 // Emote parsing is outside this suite: each message renders its plain content.
 vi.mock('../src/renderer/src/utils/MessageParser', () => ({
-  clearChatroomEmoteCache: vi.fn(),
   MessageParser: ({ message }) => message?.content ?? null,
 }));
 // jsdom has no layout, so the real virtualizer would render zero rows. Render every row instead.
@@ -82,24 +81,25 @@ const system = (id, content) => ({
   deleted: false,
 });
 
-const renderList = (messages, chatrooms) =>
-  render(
-    <ComposerIdentityContext.Provider value="main">
-      <MessagesHandler
-        messages={messages}
-        chatroomId={ROOM}
-        slug={SLUG}
-        allStvEmotes={[]}
-        subscriberBadges={[]}
-        kickTalkBadges={[]}
-        settings={settingsWith(chatrooms)}
-        userChatroomInfo={{}}
-        username="me"
-        userId={9}
-        donators={[]}
-      />
-    </ComposerIdentityContext.Provider>,
-  );
+const listElement = (messages, chatrooms) => (
+  <ComposerIdentityContext.Provider value="main">
+    <MessagesHandler
+      messages={messages}
+      chatroomId={ROOM}
+      slug={SLUG}
+      allStvEmotes={[]}
+      subscriberBadges={[]}
+      kickTalkBadges={[]}
+      settings={settingsWith(chatrooms)}
+      userChatroomInfo={{}}
+      username="me"
+      userId={9}
+      donators={[]}
+    />
+  </ComposerIdentityContext.Provider>
+);
+
+const renderList = (messages, chatrooms) => render(listElement(messages, chatrooms));
 
 const textOf = (node) => node?.textContent.replace(/\s+/g, ' ').trim();
 const rowTexts = (container) => [...container.querySelectorAll('.chatMessageItem')].map(textOf);
@@ -395,6 +395,65 @@ describe('event visibility and filtering', () => {
     expect(rowTexts(renderList([row]).container)).toEqual(['viewer_e subscribed for 3 months!']);
     cleanup();
     expect(rowTexts(renderList([row], { eventVisibility: { subscriptions: false } }).container)).toEqual([]);
+  });
+
+  it('updates cached rows when settings, mutes and row replacements change without remounting', () => {
+    const plain = chat('m1', 'alice', 'hello there', 1);
+    const subscription = support('s1', 'subscription', { username: 'viewer_e', months: 3 });
+    const target = chat('m2', 'troll', 'affected line', 13);
+    const view = renderList([plain, subscription, target]);
+    expect(rowTexts(view.container)).toEqual([
+      'alice hello there',
+      'viewer_e subscribed for 3 months!',
+      'troll affected line',
+    ]);
+
+    view.rerender(listElement([plain, subscription, target], { eventVisibility: { subscriptions: false } }));
+    expect(rowTexts(view.container)).toEqual(['alice hello there', 'troll affected line']);
+
+    view.rerender(listElement([plain, subscription, target], { eventVisibility: { subscriptions: true, messageRemovals: true } }));
+    expect(rowTexts(view.container)).toEqual([
+      'alice hello there',
+      'viewer_e subscribed for 3 months!',
+      'troll affected line',
+    ]);
+
+    const banned = { ...target, deleted: true, modAction: 'banned' };
+    view.rerender(listElement([plain, subscription, banned], { eventVisibility: { messageRemovals: true } }));
+    expect(rowTexts(view.container)).toEqual(['alice hello there', 'viewer_e subscribed for 3 months!']);
+
+    const unbanned = { ...target, deleted: false, modAction: 'unbanned' };
+    view.rerender(listElement([plain, subscription, unbanned], { eventVisibility: { messageRemovals: true } }));
+    expect(rowTexts(view.container)).toEqual([
+      'alice hello there',
+      'viewer_e subscribed for 3 months!',
+      'troll affected line',
+    ]);
+
+    act(() => {
+      localStorage.setItem('silencedUsers', JSON.stringify({ data: [{ id: 1, username: 'alice' }] }));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'silencedUsers' }));
+    });
+    expect(rowTexts(view.container)).toEqual([
+      'viewer_e subscribed for 3 months!',
+      'troll affected line',
+    ]);
+  });
+
+  it('keeps late history prepends in order when earlier rows were already cached', () => {
+    const liveA = chat('m2', 'alice', 'live first', 1);
+    const liveB = chat('m3', 'bob', 'live second', 2);
+    const view = renderList([liveA, liveB], { eventVisibility: { subscriptions: false } });
+    expect(rowTexts(view.container)).toEqual(['alice live first', 'bob live second']);
+
+    const older = { ...chat('m1', 'carol', 'older line', 3), is_old: true };
+    const hiddenEvent = { ...support('s1', 'subscription', { username: 'viewer_e', months: 3 }), is_old: true };
+    view.rerender(listElement([hiddenEvent, older, liveA, liveB], { eventVisibility: { subscriptions: false } }));
+    expect(rowTexts(view.container)).toEqual([
+      'carol older line',
+      'alice live first',
+      'bob live second',
+    ]);
   });
 });
 
