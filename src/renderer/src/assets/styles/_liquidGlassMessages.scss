@@ -156,6 +156,17 @@
       }
     }
 
+    // Hidden by visibility because an opacity: 0 pill still paints every frame. Only the hover toolbar: a failed
+    // message's Retry and Edit row always shows. Twitch rows and replies wrap the container, so match any depth.
+    .chatMessageContainer > .chatMessageActions {
+      visibility: hidden;
+    }
+
+    &:hover .chatMessageContainer > .chatMessageActions,
+    &:focus-within .chatMessageContainer > .chatMessageActions {
+      visibility: visible;
+    }
+
     // Everything after the content line stacks in the content column, below the avatar column.
     .twitchSharedSource,
     .twitchMessageTag,

@@ -171,6 +171,7 @@
     }
 
     // Hover actions: bare icons at the row's right edge, vertically centred on the first line.
+    // Visibility, not opacity: an opacity: 0 toolbar still paints on every frame.
     .chatMessageContainer > .chatMessageActions {
       position: absolute;
       top: 0;
@@ -180,14 +181,17 @@
       align-items: center;
       border: 0;
       background: transparent;
+      visibility: hidden;
 
-      // Keep Reply in place while the rest of the toolbar opens to its left.
+      // Keep Reply in place while the rest of the toolbar opens to its left, once the toolbar itself is hovered or
+      // focused. A row without Reply shows its buttons right away.
       .chatMessageReplyButton { order: 1; }
-      &:has(.chatMessageReplyButton):not(:hover, :focus-within) > :not(.chatMessageReplyButton) {
-        opacity: 0;
-        pointer-events: none;
+      &:has(.chatMessageReplyButton) > :not(.chatMessageReplyButton) { visibility: hidden; }
+      &:is(:hover, :focus-within) {
+        visibility: visible;
+        background: var(--swiss-hover);
       }
-      &:is(:hover, :focus-within) { background: var(--swiss-hover); }
+      &:has(.chatMessageReplyButton):is(:hover, :focus-within) > :not(.chatMessageReplyButton) { visibility: visible; }
 
       > button {
         padding: calc(4 * var(--su)) calc(5 * var(--su));
@@ -208,6 +212,12 @@
           height: calc(22 * var(--su));
         }
       }
+    }
+
+    // Reveal the toolbar on row hover or keyboard focus, mirroring the base row rule.
+    &:hover .chatMessageContainer > .chatMessageActions,
+    &:focus-within .chatMessageContainer > .chatMessageActions {
+      visibility: visible;
     }
 
     .chatMessageContainer > .chatMessageFailure {
