@@ -5,6 +5,21 @@ const PREFIX = "twitch:";
 export const twitchId = (id) => `${PREFIX}${id}`;
 export const isTwitchId = (id) => typeof id === "string" && id.startsWith(PREFIX);
 
+const mutedIds = new WeakMap();
+const NO_MUTED_IDS = new Set();
+
+// Prefixed Twitch user IDs of an immutable muted-user list, indexed once per list identity.
+export function twitchMutedIds(users) {
+  if (!Array.isArray(users) || !users.length) return NO_MUTED_IDS;
+  let ids = mutedIds.get(users);
+  if (!ids) {
+    ids = new Set();
+    for (const user of users) ids.add(twitchId(user?.id));
+    mutedIds.set(users, ids);
+  }
+  return ids;
+}
+
 const messageType = "channel.chat.message";
 const noticeType = "channel.chat.notification";
 const MAX_MODERATION_ENTRIES = 4096;
@@ -271,48 +286,177 @@ function remember(map, key, value) {
   if (map.size > MAX_MODERATION_ENTRIES) map.delete(map.keys().next().value);
 }
 
-function forTwitchRows(state, visit) {
-  for (const [id, rows] of Object.entries(state.messages)) {
-    if (isTwitchId(id)) rows.forEach(visit);
+const rowListIndexes = new WeakMap();
+const mentionListIndexes = new WeakMap();
+
+const addPosition = (map, key, pos) => {
+  const found = map.get(key);
+  if (found === undefined) map.set(key, pos);
+  else if (typeof found === "number") map.set(key, [found, pos]);
+  else found.push(pos);
+};
+
+const addRoomPosition = (map, key, pos) => {
+  let group = map.get(key);
+  if (!group) map.set(key, (group = { positions: [], minAt: undefined }));
+  group.positions.push(pos);
+};
+
+const forEachPosition = (positions, visit) => {
+  if (typeof positions === "number") visit(positions);
+  else for (let i = 0; i < positions.length; i++) visit(positions[i]);
+};
+
+// Rows arrive as immutable list replacements, so an index keyed by the list itself survives unrelated updates.
+function listIndex(entries, isMention) {
+  const cache = isMention ? mentionListIndexes : rowListIndexes;
+  const cached = cache.get(entries);
+  if (cached && cached.length === entries.length) return cached;
+  const byLocal = new Map();
+  const byOrigin = new Map();
+  const bySender = new Map();
+  const byChatroom = new Map();
+  const byOriginRoom = new Map();
+  const deleted = [];
+  const replyPositions = [];
+  for (let pos = 0; pos < entries.length; pos++) {
+    const row = isMention ? entries[pos]?.message : entries[pos];
+    if (!row) continue;
+    const source = originRoom(row);
+    const sender = row.sender?.id;
+    const local = seenKey(row.chatroom_id, row.id);
+    const origin = source === row.chatroom_id && !row.sourceMessageId
+      ? local
+      : seenKey(source, row.sourceMessageId || row.id);
+    addPosition(byLocal, local, pos);
+    addPosition(byOrigin, origin, pos);
+    if (sender !== undefined) addPosition(bySender, sender, pos);
+    addRoomPosition(byChatroom, row.chatroom_id, pos);
+    addRoomPosition(byOriginRoom, source, pos);
+    if (row.deleted) deleted.push(pos);
+    if (row.reply?.parent_message_id && !row.reply.parent_message_deleted) replyPositions.push(pos);
   }
-  // Mentions can outlive the corresponding timeline row.
-  for (const [id, mentions] of Object.entries(state.mentions)) {
-    if (isTwitchId(id)) mentions.forEach(({ message }) => visit(message));
-  }
+  const index = { length: entries.length, byLocal, byOrigin, bySender, byChatroom, byOriginRoom, deleted, replyPositions };
+  cache.set(entries, index);
+  return index;
 }
 
-function editLists(lists, update) {
-  let next = lists;
-  for (const [id, rows] of Object.entries(lists)) {
-    if (!isTwitchId(id)) continue;
-    let edited;
-    rows.forEach((row, index) => {
-      const value = update(row);
-      if (value !== row && !edited) edited = rows.slice(0, index);
-      if (edited && value) edited.push(value);
-    });
-    if (edited) {
-      if (next === lists) next = { ...lists };
-      next[id] = edited;
-    }
+const rowAt = (record, pos) => (record.isMention ? record.entries[pos]?.message : record.entries[pos]);
+
+const roomGroupMinAt = (record, group) => {
+  if (group.minAt !== undefined) return group.minAt;
+  let min = Infinity;
+  for (const pos of group.positions) {
+    const at = time(rowAt(record, pos).created_at);
+    if (at < min) min = at;
   }
-  return next;
+  group.minAt = min;
+  return min;
+};
+
+function buildListSnapshot(messages, mentions) {
+  const records = [];
+  const byRoom = new Map();
+  const add = (id, entries, isMention) => {
+    if (!isTwitchId(id) || !entries?.length) return;
+    const record = { id, entries, isMention, index: listIndex(entries, isMention) };
+    records.push(record);
+    for (const room of record.index.byChatroom.keys()) {
+      let found = byRoom.get(room);
+      if (found) found.add(record);
+      else byRoom.set(room, new Set([record]));
+    }
+    for (const room of record.index.byOriginRoom.keys()) {
+      let found = byRoom.get(room);
+      if (found) found.add(record);
+      else byRoom.set(room, new Set([record]));
+    }
+  };
+  for (const [id, entries] of Object.entries(messages)) add(id, entries, false);
+  // Mentions can outlive the corresponding timeline row.
+  for (const [id, entries] of Object.entries(mentions)) add(id, entries, true);
+  return { records, byRoom };
 }
 
 const DIM = 1;
 const REMOVE = 2;
+const KNOWN_PARENT = { has: () => true };
+
+// A reply only needs to know whether any live row still holds the parent key. Check the reply's own
+// and shared source room backwards first (recent parents are at the end), then the rest of the state.
+function hasLiveParent(state, row, parentId) {
+  const room = String(row.chatroom_id);
+  const origin = String(originRoom(row));
+  const matches = (candidate) => {
+    if (candidate.deleted) return false;
+    if (candidate.id === parentId) {
+      const candidateRoom = String(candidate.chatroom_id);
+      if (candidateRoom === room || candidateRoom === origin) return true;
+    }
+    if ((candidate.sourceMessageId || candidate.id) !== parentId) return false;
+    const candidateOrigin = originRoom(candidate);
+    return (
+      candidateOrigin === room ||
+      candidateOrigin === origin ||
+      String(candidateOrigin) === room ||
+      String(candidateOrigin) === origin
+    );
+  };
+  const scanRows = (rows) => {
+    for (let i = rows.length - 1; i >= 0; i--) if (matches(rows[i])) return true;
+    return false;
+  };
+  const scanMentions = (mentions) => {
+    for (let i = mentions.length - 1; i >= 0; i--) {
+      const message = mentions[i]?.message;
+      if (message && matches(message)) return true;
+    }
+    return false;
+  };
+  const scanRoom = (id) => {
+    if (!isTwitchId(id)) return false;
+    const rows = state.messages[id];
+    if (rows?.length && scanRows(rows)) return true;
+    const mentions = state.mentions[id];
+    return !!mentions?.length && scanMentions(mentions);
+  };
+  if (scanRoom(row.chatroom_id) || (origin !== room && scanRoom(originRoom(row)))) return true;
+  for (const [id, rows] of Object.entries(state.messages)) {
+    if (!isTwitchId(id) || id === row.chatroom_id || id === originRoom(row)) continue;
+    if (rows?.length && scanRows(rows)) return true;
+  }
+  // Mentions can outlive the corresponding timeline row.
+  for (const [id, mentions] of Object.entries(state.mentions)) {
+    if (!isTwitchId(id) || id === row.chatroom_id || id === originRoom(row)) continue;
+    if (mentions?.length && scanMentions(mentions)) return true;
+  }
+  return false;
+}
 
 // Keep moderation markers for late/replayed notifications and send ACKs. Only rows already in the
 // timeline may be dimmed; this never admits new copies of cleared messages into scrollback.
 // Direct receive-room and shared source IDs are distinct, even for the same shared message.
 export function createTwitchModeration(savedMutes = []) {
   const deleted = new Map();
+  const deletedRooms = new Map();
   const cleared = new Map();
   const clearedUsers = new Map();
   // Twitch user id -> the name shown for the mute in Settings.
   const muted = new Map();
   for (const { id, username } of savedMutes) muted.set(twitchId(id), username);
 
+  const rememberDeleted = (key, value, room) => {
+    if (deleted.get(key) >= value) return;
+    deleted.delete(key);
+    deleted.set(key, value);
+    deletedRooms.delete(key);
+    deletedRooms.set(key, room);
+    if (deleted.size > MAX_MODERATION_ENTRIES) {
+      const oldest = deleted.keys().next().value;
+      deleted.delete(oldest);
+      deletedRooms.delete(oldest);
+    }
+  };
   const userCutoff = (roomId, userId) => clearedUsers.get(seenKey(roomId, userId)) ?? -1;
   const cutoff = (roomId, userId) => Math.max(cleared.get(roomId) ?? -1, userCutoff(roomId, userId));
   const disposition = (row) => {
@@ -325,8 +469,9 @@ export function createTwitchModeration(savedMutes = []) {
     return Math.max(deleted.get(seenKey(row.chatroom_id, row.id)) ?? 0, deleted.get(originKey(row)) ?? 0, userCleared ? DIM : 0);
   };
   const rememberMessage = (row, rank) => {
-    remember(deleted, seenKey(row.chatroom_id, row.id), rank);
-    remember(deleted, originKey(row), rank);
+    const source = originRoom(row);
+    rememberDeleted(seenKey(row.chatroom_id, row.id), rank, row.chatroom_id);
+    rememberDeleted(seenKey(source, row.sourceMessageId || row.id), rank, source);
   };
   const redact = (row, knownParents, removedIds) => {
     const parent = row.reply;
@@ -352,57 +497,241 @@ export function createTwitchModeration(savedMutes = []) {
     return row;
   };
 
-  const apply = (state) => {
-    const affectedOrigins = new Map();
-    const removedIds = new Set();
-    const knownParents = cleared.size || clearedUsers.size ? new Set() : null;
-    // Discover the strongest action on each shared origin before updating any copies.
-    forTwitchRows(state, (row) => {
-      const rank = disposition(row);
-      if (!rank) return;
-      const key = originKey(row);
-      if (rank > (affectedOrigins.get(key) ?? 0)) affectedOrigins.set(key, rank);
-    });
-    forTwitchRows(state, (row) => {
-      const local = seenKey(row.chatroom_id, row.id);
-      const origin = originKey(row);
-      const rank = affectedOrigins.get(origin);
-      if (rank) {
-        removedIds.add(local);
-        rememberMessage(row, rank);
-      } else if (knownParents) {
-        knownParents.add(local);
-        knownParents.add(origin);
+  let lastMessages;
+  let lastMentions;
+  let lastSnapshot;
+  const snapshotFor = (state) => {
+    if (state.messages === lastMessages && state.mentions === lastMentions && lastSnapshot) return lastSnapshot;
+    lastMessages = state.messages;
+    lastMentions = state.mentions;
+    lastSnapshot = buildListSnapshot(state.messages, state.mentions);
+    return lastSnapshot;
+  };
+
+  const apply = (state, providedSnapshot) => {
+    const { records, byRoom } = providedSnapshot || snapshotFor(state);
+    const candidates = new Map();
+    const addCandidate = (record, positions) => {
+      let found = candidates.get(record);
+      if (!found) candidates.set(record, (found = new Set()));
+      if (typeof positions === "number") found.add(positions);
+      else for (const pos of positions) found.add(pos);
+    };
+    const addCandidateAt = (record, pos) => {
+      let found = candidates.get(record);
+      if (!found) candidates.set(record, (found = new Set()));
+      found.add(pos);
+    };
+
+    for (const userId of muted.keys()) {
+      for (const record of records) {
+        const positions = record.index.bySender.get(userId);
+        if (positions !== undefined) addCandidate(record, positions);
       }
-    });
-    const messages = editLists(state.messages, (row) => {
-      const rank = affectedOrigins.get(originKey(row));
-      if (rank === REMOVE) return null;
-      const message = redact(row, knownParents, removedIds);
-      return rank === DIM && !message.deleted ? { ...message, deleted: true, isMention: false } : message;
-    });
-    const mentions = editLists(state.mentions, (mention) => {
-      if (affectedOrigins.has(originKey(mention.message))) return null;
-      const message = redact(mention.message, knownParents, removedIds);
-      return message === mention.message ? mention : { ...mention, message };
-    });
-    return messages === state.messages && mentions === state.mentions ? state : { messages, mentions };
+    }
+    for (const [room, cutoffTime] of cleared) {
+      const roomRecords = byRoom.get(room);
+      if (!roomRecords) continue;
+      for (const record of roomRecords) {
+        for (const group of [record.index.byChatroom.get(room), record.index.byOriginRoom.get(room)]) {
+          if (group && roomGroupMinAt(record, group) <= cutoffTime) addCandidate(record, group.positions);
+        }
+      }
+    }
+    for (const key of clearedUsers.keys()) {
+      const slash = key.lastIndexOf("/");
+      if (slash < 0) continue;
+      const room = key.slice(0, slash);
+      const userId = key.slice(slash + 1);
+      const roomRecords = byRoom.get(room);
+      if (!roomRecords) continue;
+      for (const record of roomRecords) {
+        const positions = record.index.bySender.get(userId);
+        if (positions === undefined) continue;
+        forEachPosition(positions, (pos) => {
+          const row = rowAt(record, pos);
+          if (row.chatroom_id === room || originRoom(row) === room) addCandidateAt(record, pos);
+        });
+      }
+    }
+    for (const key of deleted.keys()) {
+      const room = deletedRooms.get(key);
+      const roomRecords = room === undefined ? records : byRoom.get(room);
+      if (!roomRecords) continue;
+      for (const record of roomRecords) {
+        const local = record.index.byLocal.get(key);
+        if (local !== undefined) addCandidate(record, local);
+        const origin = record.index.byOrigin.get(key);
+        if (origin !== undefined) addCandidate(record, origin);
+      }
+    }
+    for (const record of records) {
+      if (record.index.deleted.length) addCandidate(record, record.index.deleted);
+    }
+
+    // Discover the strongest action on each shared origin before updating any copies.
+    const affectedOrigins = new Map();
+    const originsByRoom = new Map();
+    for (const [record, positions] of candidates) {
+      for (const pos of positions) {
+        const row = rowAt(record, pos);
+        const rank = disposition(row);
+        if (!rank) continue;
+        const room = originRoom(row);
+        const key = seenKey(room, row.sourceMessageId || row.id);
+        if (rank > (affectedOrigins.get(key) ?? 0)) affectedOrigins.set(key, rank);
+        let origins = originsByRoom.get(room);
+        if (!origins) originsByRoom.set(room, (origins = new Set()));
+        origins.add(key);
+      }
+    }
+
+    const affectedPositions = new Map();
+    for (const [room, origins] of originsByRoom) {
+      const roomRecords = byRoom.get(room);
+      if (!roomRecords) continue;
+      for (const record of roomRecords) {
+        const group = record.index.byOriginRoom.get(room);
+        if (!group) continue;
+        let found = affectedPositions.get(record);
+        if (origins.size <= group.positions.length) {
+          for (const origin of origins) {
+            const positions = record.index.byOrigin.get(origin);
+            if (positions === undefined) continue;
+            if (!found) affectedPositions.set(record, (found = new Set()));
+            forEachPosition(positions, (pos) => found.add(pos));
+          }
+        } else {
+          if (!found) affectedPositions.set(record, (found = new Set()));
+          for (const pos of group.positions) {
+            const row = rowAt(record, pos);
+            if (origins.has(seenKey(room, row.sourceMessageId || row.id))) found.add(pos);
+          }
+        }
+      }
+    }
+
+    const removedIds = new Set();
+    for (const record of records) {
+      const positions = affectedPositions.get(record);
+      if (!positions) continue;
+      for (const pos of [...positions].sort((a, b) => a - b)) {
+        const row = rowAt(record, pos);
+        const room = originRoom(row);
+        const rank = affectedOrigins.get(seenKey(room, row.sourceMessageId || row.id));
+        if (!rank) continue;
+        removedIds.add(seenKey(row.chatroom_id, row.id));
+        rememberMessage(row, rank);
+      }
+    }
+
+    const knownCache = new Map();
+    const knownParents = cleared.size || clearedUsers.size
+      ? {
+          has(key) {
+            const cached = knownCache.get(key);
+            if (cached !== undefined) return cached;
+            let known = !affectedOrigins.has(key) && records.some((record) => record.index.byOrigin.has(key));
+            if (!known) {
+              for (const record of records) {
+                const positions = record.index.byLocal.get(key);
+                if (positions === undefined) continue;
+                forEachPosition(positions, (pos) => {
+                  if (known) return;
+                  const row = rowAt(record, pos);
+                  const source = originRoom(row);
+                  if (!affectedOrigins.has(seenKey(source, row.sourceMessageId || row.id))) known = true;
+                });
+                if (known) break;
+              }
+            }
+            knownCache.set(key, known);
+            return known;
+          },
+        }
+      : null;
+
+    const changedLists = new Map();
+    for (const record of records) {
+      const affected = affectedPositions.get(record);
+      const replies = record.index.replyPositions;
+      if (!affected?.size && !replies.length) continue;
+      const changes = new Map();
+      if (record.isMention) {
+        if (affected) for (const pos of affected) changes.set(pos, null);
+        for (const pos of replies) {
+          if (affected?.has(pos)) continue;
+          const mention = record.entries[pos];
+          const message = redact(mention.message, knownParents, removedIds);
+          if (message !== mention.message) changes.set(pos, { ...mention, message });
+        }
+      } else {
+        if (affected) {
+          for (const pos of affected) {
+            const row = record.entries[pos];
+            const room = originRoom(row);
+            const rank = affectedOrigins.get(seenKey(room, row.sourceMessageId || row.id));
+            if (rank === REMOVE) {
+              changes.set(pos, null);
+              continue;
+            }
+            let message = redact(row, knownParents, removedIds);
+            if (rank === DIM && !message.deleted) message = { ...message, deleted: true, isMention: false };
+            if (message !== row) changes.set(pos, message);
+          }
+        }
+        for (const pos of replies) {
+          if (affected?.has(pos)) continue;
+          const row = record.entries[pos];
+          const message = redact(row, knownParents, removedIds);
+          if (message !== row) changes.set(pos, message);
+        }
+      }
+      if (changes.size) changedLists.set(record, changes);
+    }
+    if (!changedLists.size) return state;
+
+    let messages = state.messages;
+    let mentions = state.mentions;
+    for (const [record, changes] of changedLists) {
+      const next = [];
+      for (let pos = 0; pos < record.entries.length; pos++) {
+        if (changes.has(pos)) {
+          const value = changes.get(pos);
+          if (value) next.push(value);
+        } else next.push(record.entries[pos]);
+      }
+      if (record.isMention) {
+        if (mentions === state.mentions) mentions = { ...mentions };
+        mentions[record.id] = next;
+      } else {
+        if (messages === state.messages) messages = { ...messages };
+        messages[record.id] = next;
+      }
+    }
+    return { messages, mentions };
   };
 
   return {
     event(state, roomId, { type, event, timestamp }) {
       if (type === "channel.chat.message_delete" && event?.message_id) {
         const key = seenKey(roomId, event.message_id);
-        remember(deleted, key, REMOVE);
+        rememberDeleted(key, REMOVE, roomId);
         if (event.source_broadcaster_user_id && event.source_message_id) {
-          remember(deleted, seenKey(twitchId(event.source_broadcaster_user_id), event.source_message_id), REMOVE);
+          const sourceRoom = twitchId(event.source_broadcaster_user_id);
+          rememberDeleted(seenKey(sourceRoom, event.source_message_id), REMOVE, sourceRoom);
         }
         // If a destination's deletion uses its local ID, find the shared origin before scanning
         // other rooms. Without that association never delete unrelated rooms' messages.
-        forTwitchRows(state, (row) => {
-          if (seenKey(row.chatroom_id, row.id) === key) rememberMessage(row, REMOVE);
-        });
-      } else if (type === "channel.chat.clear") {
+        const snapshot = snapshotFor(state);
+        for (const record of snapshot.records) {
+          const positions = record.index.byLocal.get(key);
+          if (positions === undefined) continue;
+          forEachPosition(positions, (pos) => rememberMessage(rowAt(record, pos), REMOVE));
+        }
+        return apply(state, snapshot);
+      }
+      if (type === "channel.chat.clear") {
         remember(cleared, roomId, time(timestamp) || Date.now());
       } else if (type === "channel.chat.clear_user_messages" && event?.target_user_id) {
         remember(clearedUsers, seenKey(roomId, twitchId(event.target_user_id)), time(timestamp) || Date.now());
@@ -430,13 +759,7 @@ export function createTwitchModeration(savedMutes = []) {
       const parent = row.reply;
       const userId = twitchId(parent.parent_user_id);
       if (cutoff(row.chatroom_id, userId) < 0 && cutoff(originRoom(row), userId) < 0) return redact(row);
-      const parents = new Set();
-      forTwitchRows(state, (candidate) => {
-        if (candidate.deleted) return;
-        if (candidate.id === parent.parent_message_id) parents.add(seenKey(candidate.chatroom_id, candidate.id));
-        if ((candidate.sourceMessageId || candidate.id) === parent.parent_message_id) parents.add(originKey(candidate));
-      });
-      return redact(row, parents);
+      return redact(row, hasLiveParent(state, row, parent.parent_message_id) ? KNOWN_PARENT : null);
     },
   };
 }

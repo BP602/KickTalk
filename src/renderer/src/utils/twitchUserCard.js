@@ -1,6 +1,6 @@
 import useChatStore from "../providers/ChatProvider";
 import useCosmeticsStore from "../providers/CosmeticsProvider";
-import { isTwitchId, twitchId } from "../providers/twitchMessages";
+import { isTwitchId, twitchId, twitchMutedIds } from "../providers/twitchMessages";
 import { isChatEventVisible } from "./ChatUtils";
 import { twitchCardRows } from "./twitchCardRows";
 
@@ -9,7 +9,6 @@ import { twitchCardRows } from "./twitchCardRows";
 // account or room goes away. A mute from the card changes only the opener's in-memory Twitch chat filter.
 
 const sameRows = (a, b) => a.length === b.length && a.every((row, index) => row === b[index]);
-const isMuted = (users, id) => users.some((user) => twitchId(user.id) === id);
 
 let active = null;
 
@@ -49,7 +48,7 @@ export function openTwitchUserCard({ message, room, badges, settings, point }) {
     chatrooms: state.chatrooms,
     messages: state.messages[roomId],
     users: state.twitchMutedUsers,
-    muted: isMuted(state.twitchMutedUsers, sender.id),
+    muted: twitchMutedIds(state.twitchMutedUsers).has(sender.id),
     rows,
   };
   active = session;
@@ -79,7 +78,7 @@ export function openTwitchUserCard({ message, room, badges, settings, point }) {
     }
     if (next.twitchMutedUsers !== session.users) {
       session.users = next.twitchMutedUsers;
-      const muted = isMuted(session.users, sender.id);
+      const muted = twitchMutedIds(session.users).has(sender.id);
       if (muted !== session.muted) {
         session.muted = muted;
         userDialog.update(session.id, logs, muted);

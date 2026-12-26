@@ -13,6 +13,10 @@ import {
 import { createTwitchRoomEvents, twitchOverlay } from "./twitchEvents.js";
 import { announceWentLive, isPartnerLive, playNotificationAudio } from "../utils/liveNotifications";
 import { noteNetworkRecovered } from "../utils/networkRecovery";
+import { createNotificationSettingsMirror } from "../utils/notificationSettings.js";
+
+// Rooms restored together after a reconnect: gentle on the services, without making many background rooms wait long.
+const RECOVERY_MAX = 10;
 
 const initialStatus = { configured: false, account: null, pending: false, sessionOnly: false, elevated: false };
 const OVERLAYS = ["pollDetails", "predictionDetails"];
@@ -68,36 +72,14 @@ const GAP_RECONNECT_FAILED = "Couldn’t reconnect to Twitch. Some messages may 
 // Kick's freshness window for alert entries and sounds (ChatProvider.handleNotification).
 const ALERT_MAX_AGE_MS = 5000;
 
-// Keeps `transport.notifications` equal to the main-owned `notifications` setting without per-row IPC: one read,
-// then pushes from `store:updated`. Full-object writes replace by key (as SettingsProvider merges them);
-// deletes and any other shape re-read. Without a store bridge alerts stay off.
+// Keeps `transport.notifications` equal to the main-owned `notifications` setting without per-row IPC.
+// Without a store bridge alerts stay off.
 function mirrorNotifications(transport, store) {
   if (typeof store?.get !== "function") return () => {};
-  let revision = 0;
-  const load = async () => {
-    const seen = ++revision;
-    try {
-      const value = await store.get("notifications");
-      if (seen === revision) transport.notifications = value;
-    } catch (error) {
-      console.error("[Notifications]: Failed to read Twitch alert settings:", error);
-    }
-  };
-  const off = store.onUpdate?.((data) => {
-    if (!data || !Object.hasOwn(data, "notifications")) return;
-    const value = data.notifications;
-    if (value && typeof value === "object") {
-      revision++;
-      transport.notifications = { ...transport.notifications, ...value };
-    } else {
-      void load();
-    }
+  const mirror = createNotificationSettingsMirror(store, (value) => {
+    transport.notifications = value;
   });
-  void load();
-  return () => {
-    revision++;
-    off?.();
-  };
+  return mirror.stop;
 }
 
 // A Shared Chat message arrives once per joined room, each with the shared source IDs. Only the first plays a sound.
@@ -301,7 +283,7 @@ export function createTwitchSlice(set, get) {
     const login = String(lease.room.username || lease.room.slug || "").toLowerCase();
     if (!LOGIN.test(login)) {
       if (gap) set((state) => editGapNotice(state, id, gap.noticeId, GAP_HISTORY_UNAVAILABLE) ?? state);
-      return;
+      return Promise.resolve();
     }
     const current = () => isCurrent(transport, lease, account) && lease.sendEpoch === epoch && !gap?.superseded;
     const now = Math.max(Date.now(), (gap?.from ?? 0) + 1);
@@ -324,7 +306,7 @@ export function createTwitchSlice(set, get) {
         }
       }, () => {});
     }
-    void transport.bridge.history(query).then(
+    return transport.bridge.history(query).then(
       (result) => {
         settled = true;
         if (!current()) return;
@@ -381,14 +363,14 @@ export function createTwitchSlice(set, get) {
           return noteUnavailable(state);
         });
       },
-    );
+    ).catch(() => {});
   }
 
   function loadChatSettings(transport, lease) {
     const account = transport.account;
     const revision = ++lease.settingsRevision;
     const { id, broadcasterId } = lease.room;
-    void transport.bridge.chatSettings(broadcasterId).then(
+    return transport.bridge.chatSettings(broadcasterId).then(
       (settings) => {
         if (settings && isCurrent(transport, lease, account) && lease.settingsRevision === revision) {
           set((state) => ({ twitchChatSettings: { ...state.twitchChatSettings, [id]: settings } }));
@@ -433,8 +415,8 @@ export function createTwitchSlice(set, get) {
   }
 
   // The room's own Twitch emotes: cached for the session, shared by the drawer and suggestions. A failure keeps
-  // the last successful list.
-  function fetchNative(transport, lease) {
+  // the last successful list. An explicit refresh re-reads the global set (`fresh`).
+  function fetchNative(transport, lease, fresh = false) {
     const id = lease.room.id;
     return shared(transport, lease, "native", async (account) => {
       set((state) => {
@@ -443,7 +425,7 @@ export function createTwitchSlice(set, get) {
       });
       let list;
       try {
-        const result = await transport.bridge.emotes(lease.room.broadcasterId);
+        const result = await transport.bridge.emotes(lease.room.broadcasterId, fresh);
         list = Array.isArray(result) ? result : [];
       } catch {
         list = null;
@@ -526,10 +508,13 @@ export function createTwitchSlice(set, get) {
       );
     }
     // 7TV global and channel sets for the Twitch account, as Kick rooms keep theirs in `channel7TVEmotes`.
+    // Hydrate loads share one global read per signed-in session through the scope, like Kick's initial
+    // load; an explicit refresh fetches fresh sets and never joins the scope.
     if (parts.has("stv") && typeof transport.stv?.getChannelEmotesResult === "function") {
       const stvVersion = lease.stvVersion;
       const before = get().twitchStvEmotes[id];
-      void transport.stv.getChannelEmotesResult(broadcasterId, "twitch").then(
+      const scope = transport.stvScope;
+      void transport.stv.getChannelEmotesResult(broadcasterId, "twitch", scope).then(
         (produced) => {
           if (!current() || lease.stvVersion !== stvVersion || get().twitchStvEmotes[id] !== before) return;
           const sets = Array.isArray(produced?.emotes) ? produced.emotes : [];
@@ -542,6 +527,56 @@ export function createTwitchSlice(set, get) {
         (error) => fail("stv", rejectionCode(error)),
       );
     }
+  }
+
+  // Reconnect recovery for many rooms at once: at most RECOVERY_MAX history/settings
+  // requests in flight, visible rooms first, a room that was removed or disconnected
+  // again is dropped before it starts, and a requeue never duplicates a room already
+  // waiting or running.
+  function visibleRoomIds() {
+    const state = get();
+    const visible = new Set([state.currentChatroomId, ...(state.splitPaneChatrooms ?? [])].filter((id) => id != null));
+    for (const pair of state.pairs ?? []) if (visible.has(pair.kickId)) visible.add(pair.twitchId);
+    return visible;
+  }
+
+  function pumpRecovery(transport) {
+    const recovery = transport.recovery;
+    while (recovery.active.size < RECOVERY_MAX && recovery.queue.length) {
+      // Visible rooms first, then the rest in arrival order.
+      const visible = visibleRoomIds();
+      const index = recovery.queue.findIndex((entry) => visible.has(entry.lease.room.id));
+      const [entry] = recovery.queue.splice(index === -1 ? 0 : index, 1);
+      recovery.active.add(entry.lease);
+      void restoreRoom(transport, entry.lease, entry.gap, entry.epoch).finally(() => {
+        recovery.active.delete(entry.lease);
+        pumpRecovery(transport);
+      });
+    }
+  }
+
+  function scheduleRestore(transport, lease, gap) {
+    if (!isCurrent(transport, lease, transport.account)) return;
+    const recovery = transport.recovery;
+    // A newer gap supersedes an older queued restore for the same room; a restore
+    // already running keeps its slot and the newer one starts as soon as a slot frees.
+    const queued = recovery.queue.find((entry) => entry.lease === lease);
+    if (queued) {
+      // Connecting again without a new gap must not lose the one still waiting to be filled.
+      queued.gap = gap ?? (queued.gap === lease.gap ? queued.gap : null);
+      queued.epoch = lease.sendEpoch;
+    } else recovery.queue.push({ lease, gap, epoch: lease.sendEpoch });
+    pumpRecovery(transport);
+  }
+
+  // Restores one room after it connects: chat settings, plus the missed history when there was a gap, holding the
+  // slot until both settle. A room that went away or disconnected again is dropped.
+  async function restoreRoom(transport, lease, gap, epoch) {
+    const account = transport.account;
+    if (!isCurrent(transport, lease, account) || lease.sendEpoch !== epoch) return;
+    if (gap && lease.gap !== gap) return;
+    const settings = loadChatSettings(transport, lease);
+    await Promise.allSettled([settings, gap && loadHistory(transport, lease, gap)]);
   }
 
   function onEvent(transport, message) {
@@ -595,10 +630,9 @@ export function createTwitchSlice(set, get) {
         const gap = lease.gap;
         const needsBackfill = gap && !gap.backfillStarted;
         if (get().twitchStates[roomId]?.state !== "connected") noteNetworkRecovered();
-        if (needsBackfill || get().twitchStates[roomId]?.state !== "connected") loadChatSettings(transport, lease);
-        if (needsBackfill) {
-          gap.backfillStarted = true;
-          loadHistory(transport, lease, gap);
+        if (needsBackfill || get().twitchStates[roomId]?.state !== "connected") {
+          if (needsBackfill) gap.backfillStarted = true;
+          scheduleRestore(transport, lease, needsBackfill ? gap : null);
         }
       }
       set((state) => {
@@ -763,7 +797,7 @@ export function createTwitchSlice(set, get) {
       const transport = active;
       const lease = transport?.rooms.get(roomId);
       if (!lease || !transport.account) return { ok: false, reason: "unauthenticated" };
-      if (source === "native") return fetchNative(transport, lease);
+      if (source === "native") return fetchNative(transport, lease, true);
       if (source !== "7tv" || typeof transport.stv?.getChannelEmotesResult !== "function")
         return { ok: false, reason: "unavailable" };
       return fetchStv(transport, lease);
@@ -779,6 +813,23 @@ export function createTwitchSlice(set, get) {
         account: null,
         moderation: createTwitchModeration(),
         notifications: undefined,
+        recovery: { queue: [], active: new Set() },
+        stvScope: undefined,
+        stvScopeOpened: false,
+      };
+      // One 7TV global loader per signed-in session: hydrate loads for every room share it,
+      // and a switch opens a fresh one so a new account never reads another's global sets.
+      const openStvScope = () => {
+        const begin = stv?.begin7tvGlobalEmoteScope;
+        if (typeof begin !== "function") return;
+        transport.stvScope = begin.call(stv);
+        transport.stvScopeOpened = true;
+      };
+      const closeStvScope = () => {
+        const end = stv?.end7tvGlobalEmoteScope;
+        if (transport.stvScopeOpened && typeof end === "function") end.call(stv, transport.stvScope);
+        transport.stvScope = undefined;
+        transport.stvScopeOpened = false;
       };
       active = transport;
       const stopNotifications = mirrorNotifications(transport, globalThis.window?.app?.store);
@@ -797,8 +848,10 @@ export function createTwitchSlice(set, get) {
           }
           return;
         }
+        closeStvScope();
         transport.account = accountId === null ? null : { id: accountId };
         transport.moderation = createTwitchModeration(accountId === null ? [] : readTwitchMutes(accountId));
+        transport.recovery.queue.length = 0;
         for (const lease of transport.rooms.values()) {
           cancelHydrateRetry(lease);
           lease.gap = null;
@@ -814,6 +867,7 @@ export function createTwitchSlice(set, get) {
           twitchMutedUsers: users,
         }));
         if (!transport.account) return;
+        openStvScope();
         publishMuted(transport, users);
         for (const lease of transport.rooms.values()) hydrate(transport, lease);
         // Connection states that arrived before the account was known were dropped; resending the rooms makes
@@ -848,6 +902,7 @@ export function createTwitchSlice(set, get) {
           if (desired.has(id)) continue;
           resetOverlayTimers(lease);
           cancelHydrateRetry(lease);
+          transport.recovery.queue = transport.recovery.queue.filter((entry) => entry.lease !== lease);
           transport.rooms.delete(id);
           removed.add(id);
         }
@@ -889,6 +944,8 @@ export function createTwitchSlice(set, get) {
         offUnmute?.();
         offStore();
         stopNotifications();
+        closeStvScope();
+        transport.recovery.queue.length = 0;
         for (const lease of transport.rooms.values()) {
           resetOverlayTimers(lease);
           cancelHydrateRetry(lease);

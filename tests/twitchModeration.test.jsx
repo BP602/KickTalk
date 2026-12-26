@@ -11,7 +11,6 @@ import { AccountsSection } from "../src/renderer/src/components/Dialogs/Settings
 vi.mock("../src/renderer/src/components/Messages/ModActions", () => ({ default: () => null }));
 vi.mock("../src/renderer/src/providers/SettingsProvider", () => ({ useSettings: () => ({}) }));
 vi.mock("../src/renderer/src/utils/MessageParser", () => ({
-  clearChatroomEmoteCache: vi.fn(),
   MessageParser: ({ message }) => message.content,
 }));
 

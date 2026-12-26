@@ -240,8 +240,8 @@ describe("Twitch store transport", () => {
     stale.resolve({ emotes: [{ setInfo: { id: "stale" }, emotes: [], type: "channel" }], failed: false });
     await settle();
     expect(stv.getChannelEmotesResult.mock.calls).toEqual([
-      ["42", "twitch"],
-      ["42", "twitch"],
+      ["42", "twitch", undefined],
+      ["42", "twitch", undefined],
     ]);
     expect(h.get().twitchStvEmotes[ORIGIN.id]).toBe(sets);
 
@@ -326,7 +326,7 @@ describe("Twitch emote cache and refresh", () => {
     const [a, b] = await Promise.all([h.get().loadTwitchEmotes(ORIGIN.id), h.get().loadTwitchEmotes(ORIGIN.id)]);
     expect(a).toEqual({ ok: true });
     expect(b).toEqual({ ok: true });
-    expect(h.bridge.emotes.mock.calls).toEqual([["42"]]);
+    expect(h.bridge.emotes.mock.calls).toEqual([["42", false]]);
     await h.get().loadTwitchEmotes(ORIGIN.id);
     expect(h.bridge.emotes).toHaveBeenCalledTimes(1);
     expect(h.get().twitchEmotes[ORIGIN.id]).toEqual({ list: NATIVE, loading: false, failed: false });

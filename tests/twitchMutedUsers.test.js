@@ -3,6 +3,7 @@ import { createStore } from "zustand/vanilla";
 import { registerTwitchIpc, TWITCH_CHANNELS } from "../src/main/services/twitch/ipc.js";
 import { createTwitchBridge } from "../src/preload/twitch.js";
 import { createTwitchSlice, startTwitch } from "../src/renderer/src/providers/twitchSlice.js";
+import { twitchMutedIds } from "../src/renderer/src/providers/twitchMessages.js";
 
 const ACCOUNT = { id: "7", login: "viewer" };
 const OTHER_ACCOUNT = { id: "8", login: "other" };
@@ -233,6 +234,26 @@ describe("Twitch muted users in main", () => {
     off();
     expect(seen).toEqual([{ revision: 3 }, { accountId: "7", userId: "10" }]);
     expect(listeners[TWITCH_CHANNELS.mutedChanged]).toBeUndefined();
+  });
+});
+
+describe("Twitch muted ID index", () => {
+  it("indexes prefixed IDs once per immutable list and separates platform and user IDs", () => {
+    const list = [{ id: "13", username: "Alice" }, { id: "21", username: "Bob" }];
+    const index = twitchMutedIds(list);
+    expect(index).toBe(twitchMutedIds(list));
+    expect([...index].sort()).toEqual(["twitch:13", "twitch:21"]);
+    expect(index.has("twitch:13")).toBe(true);
+    expect(index.has("13")).toBe(false);
+    expect(index.has("kick:13")).toBe(false);
+    expect(twitchMutedIds([{ id: 13, username: "Alice" }]).has("twitch:13")).toBe(true);
+    expect(twitchMutedIds([{ id: "kick:13", username: "Alice" }]).has("twitch:13")).toBe(false);
+
+    const replacement = [{ id: "21", username: "Bob" }];
+    expect(twitchMutedIds(replacement)).not.toBe(index);
+    expect(twitchMutedIds(replacement).has("twitch:13")).toBe(false);
+    expect(twitchMutedIds(replacement).has("twitch:21")).toBe(true);
+    for (const missing of [undefined, null, []]) expect(twitchMutedIds(missing).size).toBe(0);
   });
 });
 
