@@ -12,7 +12,11 @@ const MODERATED = [...VIEWER, ...MODERATOR];
 const ELEVATED = new Set([...BROADCASTER, ...MODERATOR]);
 const JOIN_LIMIT = 20;
 const JOIN_WINDOW_MS = 10_000;
-const CONCURRENT_JOINS = 4;
+// Twitch's documented chat join rate limit is 20 channels per 10 seconds, and a channel.chat.message
+// subscription is the join (other chat room subscriptions do not join again once it exists). One join
+// batch is therefore a safe global ceiling for subscription POSTs in flight across all rooms and sockets.
+const MAX_IN_FLIGHT = 20;
+const CHAT_TYPE = "channel.chat.message";
 const WELCOME_TIMEOUT_MS = 10_000;
 const STABLE_SESSION_MS = 30_000;
 const DEDUP_LIMIT = 4096;
@@ -164,8 +168,9 @@ export function createEventSub({ helix, emit, diagnose, WebSocketImpl = WebSocke
   }
 
   function dropSession(shard) {
-    const { primary, handoff, retiring } = shard;
+    const { primary, handoff, retiring, session } = shard;
     shard.primary = shard.handoff = shard.session = undefined;
+    if (session) for (const join of session.joins.values()) join.controller.abort();
     dispose(primary);
     dispose(handoff);
     if (retiring) {
@@ -375,10 +380,12 @@ export function createEventSub({ helix, emit, diagnose, WebSocketImpl = WebSocke
   function cancelJoin(owner, join) {
     if (join.cancelled) return;
     join.cancelled = true;
+    // A live session's POST may already be accepted by Twitch; let it finish so retireJoin can
+    // delete its returned ID. Only dropSession aborts requests, once the session itself is gone.
     for (const [type, slot] of join.slots) {
       if (!slot.id && !slot.pending) join.slots.delete(type);
     }
-    if (!join.provisioning) void retireJoin(owner, join);
+    if (!join.pending) void retireJoin(owner, join);
   }
 
   async function retireJoin(owner, join) {
@@ -422,80 +429,135 @@ export function createEventSub({ helix, emit, diagnose, WebSocketImpl = WebSocke
     }
   }
 
-  function nextType(join) {
-    for (const [type, slot] of join.slots) if (!slot.id) return type;
-    return undefined;
+  function waitHandoff(join, link) {
+    const { signal } = join.controller;
+    if (!link || signal.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        signal.removeEventListener("abort", done);
+        resolve();
+      };
+      signal.addEventListener("abort", done, { once: true });
+      link.ready.then(done, done);
+    });
   }
 
   async function subscribe(owner, join, type) {
     const { shard } = owner;
     const source = shard.primary;
-    const request = () => helix.subscribe({ type, broadcasterId: join.room.id, sessionId: owner.id });
+    const request = () =>
+      helix.subscribe({ type, broadcasterId: join.room.id, sessionId: owner.id, signal: join.controller.signal });
     try {
       return await request();
     } catch (error) {
       // A request sent on the old welcome ID can miss if Twitch moves the session mid-request.
       if (error?.status !== 404) throw error;
-      while (shard.handoff && live(owner) && !join.cancelled) await shard.handoff.ready;
-      if (!live(owner) || join.cancelled || !join.wanted.includes(type)) return undefined;
+      while (shard.handoff && live(owner) && !join.cancelled && !join.controller.signal.aborted)
+        await waitHandoff(join, shard.handoff);
+      if (!live(owner) || join.cancelled || join.controller.signal.aborted || !join.wanted.includes(type))
+        return undefined;
       if (source === shard.primary) throw error;
       return request();
     }
   }
 
-  async function provision(owner, join) {
-    const { shard } = owner;
+  function slotReady(join, type, slot) {
+    if (join.cancelled || slot.id || slot.pending || slot.retiring) return false;
+    if (!join.wanted.includes(type) || join.unavailable?.has(type)) return false;
+    // channel.chat.message is the documented join; the remaining chat room subscriptions wait for it so
+    // one room consumes one join and does not count against the join limit several times over.
+    if (type !== CHAT_TYPE && join.wanted.includes(CHAT_TYPE) && !join.slots.get(CHAT_TYPE)?.id) return false;
+    return true;
+  }
+
+  function allSubscribed(join) {
+    for (const [type, slot] of join.slots) {
+      if (!slot.id && join.wanted.includes(type) && !join.unavailable?.has(type)) return false;
+    }
+    return true;
+  }
+
+  function settle(owner, join) {
+    if (!live(owner) || join.cancelled || join.pending || !allSubscribed(join)) return;
+    join.joined = true;
+    state(join.room, owner.shard.handoff ? "reconnecting" : "connected");
+  }
+
+  async function provisionSlot(owner, join, type, slot) {
     try {
-      while (live(owner) && !join.cancelled) {
-        if (shard.handoff) {
-          await shard.handoff.ready;
-          continue;
+      let id;
+      let error;
+      try {
+        id = await subscribe(owner, join, type);
+      } catch (caught) {
+        error = caught;
+      } finally {
+        slot.pending = false;
+      }
+      if (error) {
+        if (!live(owner) || join.cancelled) return;
+        if (!ELEVATED.has(type)) {
+          failRoom(owner, join, error?.status === 429 ? "subscription-limit" : "subscription-failed", error?.status);
+          return;
         }
-        const type = nextType(join);
-        if (!type) break;
-        const slot = join.slots.get(type);
-        slot.pending = true;
-        try {
-          slot.id = await subscribe(owner, join, type);
-        } catch (error) {
-          if (!ELEVATED.has(type)) throw error;
-          if (join.wanted.includes(type)) unavailable(join, type);
-          else join.slots.delete(type);
-        } finally {
-          slot.pending = false;
-        }
-        const { early, id } = slot;
-        slot.early = undefined;
-        if (!live(owner) || join.cancelled) break;
-        if (!join.wanted.includes(type)) {
-          if (id) void deleteSubscription(owner, join, type, slot);
-          else join.slots.delete(type);
-          continue;
-        }
-        if (id && early) {
-          for (const frame of early) {
-            if (frame.id !== id) continue;
-            if (frame.metadata.message_type === "revocation") {
-              revoke(owner, join, type);
-              break;
-            }
-            deliver(join, type, frame.metadata, frame.event);
+        if (join.wanted.includes(type)) unavailable(join, type);
+        else join.slots.delete(type);
+        return;
+      }
+      slot.id = id;
+      const { early } = slot;
+      slot.early = undefined;
+      if (!live(owner) || join.cancelled) {
+        // A POST may finish after its session was dropped or cancelled. Remove a late subscription
+        // when the transport is still running; Twitch drops it itself after close.
+        if (id && !closed && !live(owner)) void helix.unsubscribe(id).catch(() => {});
+        return;
+      }
+      if (!join.wanted.includes(type)) {
+        if (id) void deleteSubscription(owner, join, type, slot);
+        else join.slots.delete(type);
+        return;
+      }
+      if (id && early) {
+        for (const frame of early) {
+          if (frame.id !== id) continue;
+          if (frame.metadata.message_type === "revocation") {
+            revoke(owner, join, type);
+            break;
           }
+          deliver(join, type, frame.metadata, frame.event);
         }
-      }
-      if (live(owner) && !join.cancelled) {
-        join.joined = true;
-        state(join.room, shard.handoff ? "reconnecting" : "connected");
-      }
-    } catch (error) {
-      if (live(owner) && !join.cancelled) {
-        failRoom(owner, join, error?.status === 429 ? "subscription-limit" : "subscription-failed", error?.status);
       }
     } finally {
-      join.provisioning = false;
+      join.pending -= 1;
       inFlight -= 1;
-      if (join.cancelled) void retireJoin(owner, join);
+      if (!join.cancelled) settle(owner, join);
+      else if (!join.pending) void retireJoin(owner, join);
       pump();
+    }
+  }
+
+  function startSlot(owner, join, type, slot) {
+    slot.pending = true;
+    join.pending += 1;
+    inFlight += 1;
+    void provisionSlot(owner, join, type, slot);
+  }
+
+  function dispatch(primary) {
+    for (const room of rooms.values()) {
+      if (inFlight >= MAX_IN_FLIGHT) return;
+      if (!eligible(room)) continue;
+      const shard = room.shard;
+      const owner = shard?.session;
+      const join = owner?.joins.get(room.id);
+      if (!join || join.cancelled) continue;
+      if (shard.handoff || shard.retryTimer || (shard.primary && !owner)) continue;
+      for (const [type, slot] of join.slots) {
+        if (inFlight >= MAX_IN_FLIGHT) return;
+        if ((type === CHAT_TYPE) !== primary || !slotReady(join, type, slot)) continue;
+        startSlot(owner, join, type, slot);
+      }
     }
   }
 
@@ -506,58 +568,51 @@ export function createEventSub({ helix, emit, diagnose, WebSocketImpl = WebSocke
     for (const shard of shards) {
       if (!shard.rooms.size && !shard.session?.joins.size) removeShard(shard);
     }
-    if (inFlight >= CONCURRENT_JOINS) return;
     const now = Date.now();
     while (joinTimes.length && now - joinTimes[0] >= JOIN_WINDOW_MS) joinTimes.shift();
     for (const room of rooms.values()) {
       if (!eligible(room)) continue;
       let shard = room.shard;
       let owner = shard?.session;
-      let join = owner?.joins.get(room.id);
+      if (owner?.joins.has(room.id)) continue;
       if (shard?.handoff || shard?.retryTimer || (shard?.primary && !owner)) continue;
-      if (join) {
-        if (join.cancelled || join.provisioning || !nextType(join)) continue;
-      } else {
-        // Re-adds and moves must wait for the previous join's DELETEs, even on another shard.
-        if (hasJoin(room.id)) continue;
-        if (joinTimes.length >= JOIN_LIMIT) {
-          joinTimer ??= setTimeout(pump, joinTimes[0] + JOIN_WINDOW_MS - now);
-          continue;
-        }
-        const wanted = typesFor(room);
-        if (!shard) {
-          let waiting = false;
-          for (const candidate of shards) {
-            if (plannedFree(candidate) < wanted.length) continue;
-            if (candidate.session && !candidate.handoff && freeSlots(candidate) >= wanted.length) {
-              shard = candidate;
-              break;
-            }
-            waiting = true;
-          }
-          if (!shard) {
-            if (waiting || shards.size >= MAX_SOCKETS) continue;
-            shard = addShard();
-          }
-          assign(room, shard);
-          owner = shard.session;
-        }
-        if (!owner) {
-          openSocket(shard, ENDPOINT);
-          continue;
-        }
-        if (freeSlots(shard) + VIEWER.length < wanted.length) continue;
-        const slots = new Map();
-        for (const type of wanted) slots.set(type, {});
-        join = { room, slots, wanted };
-        owner.joins.set(room.id, join);
-        joinTimes.push(now);
+      // Re-adds and moves must wait for the previous join's DELETEs, even on another shard.
+      if (hasJoin(room.id)) continue;
+      if (joinTimes.length >= JOIN_LIMIT) {
+        joinTimer ??= setTimeout(pump, joinTimes[0] + JOIN_WINDOW_MS - now);
+        continue;
       }
-      join.provisioning = true;
-      inFlight += 1;
-      void provision(owner, join);
-      if (inFlight >= CONCURRENT_JOINS) break;
+      const wanted = typesFor(room);
+      if (!shard) {
+        let waiting = false;
+        for (const candidate of shards) {
+          if (plannedFree(candidate) < wanted.length) continue;
+          if (candidate.session && !candidate.handoff && freeSlots(candidate) >= wanted.length) {
+            shard = candidate;
+            break;
+          }
+          waiting = true;
+        }
+        if (!shard) {
+          if (waiting || shards.size >= MAX_SOCKETS) continue;
+          shard = addShard();
+        }
+        assign(room, shard);
+        owner = shard.session;
+      }
+      if (!owner) {
+        openSocket(shard, ENDPOINT);
+        continue;
+      }
+      if (freeSlots(shard) + VIEWER.length < wanted.length) continue;
+      const slots = new Map();
+      for (const type of wanted) slots.set(type, {});
+      owner.joins.set(room.id, { room, slots, wanted, controller: new AbortController(), pending: 0 });
+      joinTimes.push(now);
     }
+    // Start every room's chat join before any room's remaining subscriptions.
+    dispatch(true);
+    dispatch(false);
   }
 
   return {

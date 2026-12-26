@@ -225,6 +225,361 @@ describe("Twitch Helix", () => {
     ]);
   });
 
+  it("shares concurrent global badge and emote reads and reuses the session cache until a fresh refresh", async () => {
+    const image = (name) => `https://static.example/${name}.png`;
+    let revision = 1;
+    const { helix, requests } = await fixture(({ path }, res) => {
+      const tag = `r${revision}`;
+      const badge = (set, name) => ({ set_id: set, versions: [{ id: "1", image_url_2x: image(name) }] });
+      const emote = (id, name) => ({ id, name, images: { url_2x: image(name) } });
+      const rows = {
+        "/helix/chat/badges/global": [badge("global", `badge-${tag}`)],
+        "/helix/chat/badges": [badge("channel", "channel-badge")],
+        "/helix/chat/emotes/global": [emote("g1", `Global-${tag}`)],
+        "/helix/chat/emotes": [emote("c1", "Channel-Emote")],
+      };
+      data(res, rows[path]);
+    });
+    const rooms = Array.from({ length: 8 }, (_, index) => String(97 + index));
+    const [badges, emotes] = await Promise.all([
+      Promise.all(rooms.map((id) => helix.badges(id))),
+      Promise.all(rooms.map((id) => helix.emotes(id))),
+    ]);
+    for (const result of badges) {
+      expect(result).toEqual({
+        "global/1": image("badge-r1"),
+        "channel/1": image("channel-badge"),
+      });
+    }
+    for (const result of emotes) {
+      expect(result).toEqual([
+        { id: "g1", name: "Global-r1", url: image("Global-r1") },
+        { id: "c1", name: "Channel-Emote", url: image("Channel-Emote") },
+      ]);
+    }
+    const count = (path) => requests.filter((request) => request.path === path).length;
+    expect(count("/helix/chat/badges/global")).toBe(1);
+    expect(count("/helix/chat/badges")).toBe(8);
+    expect(count("/helix/chat/emotes/global")).toBe(1);
+    expect(count("/helix/chat/emotes")).toBe(8);
+
+    // A later plain read reuses the session cache and still observes the first globals.
+    revision = 2;
+    await expect(helix.badges("97")).resolves.toMatchObject({ "global/1": image("badge-r1") });
+    await expect(helix.emotes("97")).resolves.toEqual([
+      { id: "g1", name: "Global-r1", url: image("Global-r1") },
+      { id: "c1", name: "Channel-Emote", url: image("Channel-Emote") },
+    ]);
+    expect(count("/helix/chat/badges/global")).toBe(1);
+    expect(count("/helix/chat/emotes/global")).toBe(1);
+
+    // A fresh refresh re-reads the globals and observes the updated ones.
+    await expect(helix.badges("97", { fresh: true })).resolves.toMatchObject({ "global/1": image("badge-r2") });
+    await expect(helix.emotes("97", { fresh: true })).resolves.toEqual([
+      { id: "g1", name: "Global-r2", url: image("Global-r2") },
+      { id: "c1", name: "Channel-Emote", url: image("Channel-Emote") },
+    ]);
+    expect(count("/helix/chat/badges/global")).toBe(2);
+    expect(count("/helix/chat/emotes/global")).toBe(2);
+  });
+
+  it("does not cache a failed shared global read and isolates a failing channel room", async () => {
+    let globalAllowed = false;
+    let failingChannel = null;
+    const { helix, requests } = await fixture(({ path, query }, res) => {
+      if (path === "/helix/chat/badges/global") {
+        if (!globalAllowed) {
+          res.writeHead(429, { "Retry-After": "3" }).end("private");
+          return;
+        }
+        data(res, [{ set_id: "global", versions: [{ id: "1", image_url_2x: "https://static.example/global.png" }] }]);
+        return;
+      }
+      if (path === "/helix/chat/badges") {
+        if (query.broadcaster_id === failingChannel) {
+          res.writeHead(503).end("private");
+          return;
+        }
+        data(res, [
+          { set_id: "channel", versions: [{ id: "1", image_url_2x: `https://static.example/${query.broadcaster_id}.png` }] },
+        ]);
+      }
+    });
+    const count = (path) => requests.filter((request) => request.path === path).length;
+
+    const limited = await Promise.allSettled([helix.badges("97"), helix.badges("98")]);
+    for (const result of limited) {
+      expect(result).toMatchObject({
+        status: "rejected",
+        reason: { code: "rate_limited", status: 429, retryAfterMs: 3000 },
+      });
+    }
+    expect(count("/helix/chat/badges/global")).toBe(1);
+    // The channel reads already started for both rooms still complete after the shared global failure.
+    await vi.waitFor(() => expect(count("/helix/chat/badges")).toBe(2));
+
+    globalAllowed = true;
+    failingChannel = "98";
+    const partial = await Promise.allSettled([helix.badges("97"), helix.badges("98")]);
+    expect(partial[0]).toMatchObject({
+      status: "fulfilled",
+      value: {
+        "global/1": "https://static.example/global.png",
+        "channel/1": "https://static.example/97.png",
+      },
+    });
+    expect(partial[1]).toMatchObject({
+      status: "rejected",
+      reason: { code: "unavailable", status: 503 },
+    });
+    expect(count("/helix/chat/badges/global")).toBe(2);
+
+    failingChannel = null;
+    await expect(helix.badges("98")).resolves.toMatchObject({
+      "global/1": "https://static.example/global.png",
+      "channel/1": "https://static.example/98.png",
+    });
+    // The recovered read reuses the cached global set from the previous round.
+    expect(count("/helix/chat/badges/global")).toBe(2);
+  });
+
+  it("retries a shared global badge read once after a 401 and refreshes once", async () => {
+    const { helix, requests, auth } = await fixture(({ path, headers }, res) => {
+      if (path.endsWith("/global") && headers.authorization === "Bearer synthetic-access") {
+        res.writeHead(401).end();
+        return;
+      }
+      if (path.endsWith("/global")) {
+        data(res, [{ set_id: "global", versions: [{ id: "1", image_url_2x: "https://static.example/global.png" }] }]);
+      } else {
+        data(res, [{ set_id: "channel", versions: [{ id: "1", image_url_2x: "https://static.example/channel.png" }] }]);
+      }
+    });
+    const results = await Promise.all(["97", "98", "99", "100"].map((id) => helix.badges(id)));
+    for (const result of results) {
+      expect(result).toEqual({
+        "global/1": "https://static.example/global.png",
+        "channel/1": "https://static.example/channel.png",
+      });
+    }
+    expect(auth.refresh).toHaveBeenCalledTimes(1);
+    expect(requests.filter(({ path }) => path === "/helix/chat/badges/global")).toHaveLength(2);
+    expect(requests.filter(({ path }) => path === "/helix/chat/badges")).toHaveLength(4);
+  });
+
+  it("does not share pending globals across accounts or a replaced token", async () => {
+    let arriveA;
+    let arriveOld;
+    let releaseA;
+    let releaseOld;
+    const arrivedA = new Promise((resolve) => {
+      arriveA = resolve;
+    });
+    const arrivedOld = new Promise((resolve) => {
+      arriveOld = resolve;
+    });
+    const releasedA = new Promise((resolve) => {
+      releaseA = resolve;
+    });
+    const releasedOld = new Promise((resolve) => {
+      releaseOld = resolve;
+    });
+    const badge = (name) => [{ set_id: "global", versions: [{ id: "1", image_url_2x: `https://static.example/${name}.png` }] }];
+    const { helix, requests, setCredentials } = await fixture(async ({ path, headers }, res) => {
+      if (path === "/helix/chat/badges/global") {
+        const token = headers.authorization?.replace("Bearer ", "");
+        if (token === "token-a") {
+          arriveA();
+          await releasedA;
+          data(res, badge("a"));
+          return;
+        }
+        if (token === "token-old") {
+          arriveOld();
+          await releasedOld;
+          data(res, badge("old"));
+          return;
+        }
+        data(res, badge(token === "token-b" ? "b" : "new"));
+        return;
+      }
+      data(res, [{ set_id: "channel", versions: [{ id: "1", image_url_2x: "https://static.example/channel.png" }] }]);
+    });
+
+    setCredentials({ ...credentials, userId: "23", accessToken: "token-a" });
+    const first = helix.badges("97");
+    await arrivedA;
+    setCredentials({ ...credentials, userId: "24", accessToken: "token-b" });
+    await expect(helix.badges("98")).resolves.toMatchObject({ "global/1": "https://static.example/b.png" });
+    releaseA();
+    await expect(first).resolves.toMatchObject({ "global/1": "https://static.example/a.png" });
+
+    setCredentials({ ...credentials, userId: "23", accessToken: "token-old" });
+    const old = helix.badges("97");
+    await arrivedOld;
+    setCredentials({ ...credentials, userId: "23", accessToken: "token-new" });
+    await expect(helix.badges("97")).resolves.toMatchObject({ "global/1": "https://static.example/new.png" });
+    releaseOld();
+    await expect(old).resolves.toMatchObject({ "global/1": "https://static.example/old.png" });
+
+    expect(
+      requests.filter(({ path }) => path === "/helix/chat/badges/global").map(({ headers }) => headers.authorization),
+    ).toEqual(["Bearer token-a", "Bearer token-b", "Bearer token-old", "Bearer token-new"]);
+  });
+
+  it("keeps completed globals cached per session and re-reads them for a new account", async () => {
+    const { helix, requests, setCredentials } = await fixture(({ path, headers }, res) => {
+      const token = headers.authorization?.replace("Bearer ", "");
+      if (path === "/helix/chat/badges/global") {
+        data(res, [{ set_id: "global", versions: [{ id: "1", image_url_2x: `https://static.example/${token}.png` }] }]);
+        return;
+      }
+      data(res, [{ set_id: "channel", versions: [{ id: "1", image_url_2x: "https://static.example/channel.png" }] }]);
+    });
+    const count = () => requests.filter(({ path }) => path === "/helix/chat/badges/global").length;
+
+    setCredentials({ ...credentials, userId: "23", accessToken: "token-a" });
+    await expect(helix.badges("97")).resolves.toMatchObject({ "global/1": "https://static.example/token-a.png" });
+    await expect(helix.badges("98")).resolves.toMatchObject({ "global/1": "https://static.example/token-a.png" });
+    expect(count()).toBe(1);
+
+    setCredentials({ ...credentials, userId: "24", accessToken: "token-b" });
+    await expect(helix.badges("97")).resolves.toMatchObject({ "global/1": "https://static.example/token-b.png" });
+    expect(count()).toBe(2);
+
+    // A fresh refresh bypasses the cache for the current session.
+    await expect(helix.badges("97", { fresh: true })).resolves.toMatchObject({ "global/1": "https://static.example/token-b.png" });
+    expect(count()).toBe(3);
+  });
+
+  it("batches concurrent room stream lookups into one Streams request and ignores unknown users", async () => {
+    const ids = ["301", "302", "303", "304", "305", "306", "307", "999"];
+    const { helix, requests } = await fixture(({ path, query }, res) => {
+      if (path === "/helix/users") {
+        data(
+          res,
+          query.id === "999"
+            ? []
+            : [
+                {
+                  id: query.id,
+                  login: `user${query.id}`,
+                  display_name: `User ${query.id}`,
+                  profile_image_url: `https://static.example/${query.id}.png`,
+                },
+              ],
+        );
+        return;
+      }
+      if (path === "/helix/streams") {
+        data(res, [
+          { id: "s1", user_id: "301", type: "live", title: "First", viewer_count: 7, started_at: "2026-12-16T10:00:00Z" },
+          { id: "s2", user_id: "305", type: "live", title: "Fifth", viewer_count: 2, started_at: "2026-12-16T11:00:00Z" },
+          { id: "s3", user_id: "999", type: "live", title: "Unknown", viewer_count: 99 },
+        ]);
+      }
+    });
+    const resolved = await Promise.all(ids.map((id) => helix.resolve({ id })));
+    expect(resolved[0]).toEqual({
+      id: "301",
+      login: "user301",
+      displayName: "User 301",
+      avatar: "https://static.example/301.png",
+      live: true,
+      title: "First",
+      viewers: 7,
+    });
+    expect(resolved[1]).toEqual({
+      id: "302",
+      login: "user302",
+      displayName: "User 302",
+      avatar: "https://static.example/302.png",
+      live: false,
+    });
+    expect(resolved[4]).toMatchObject({ id: "305", live: true, title: "Fifth", viewers: 2 });
+    expect(resolved[7]).toBeNull();
+    const streamRequests = requests.filter(({ path }) => path === "/helix/streams");
+    expect(streamRequests).toHaveLength(1);
+    const streamQuery = new URLSearchParams(streamRequests[0].search);
+    expect(streamQuery.getAll("user_id")).toEqual(ids);
+    expect(streamQuery.get("first")).toBe("100");
+  });
+
+  it("keeps concurrent resolves when a shared Streams read fails and retries the next batch", async () => {
+    let streamsFail = true;
+    const known = new Set(["401", "402"]);
+    const { helix, requests } = await fixture(({ path, query }, res) => {
+      if (path === "/helix/users") {
+        data(res, known.has(query.id) ? [{ id: query.id, login: `u${query.id}` }] : []);
+        return;
+      }
+      if (path === "/helix/streams") {
+        if (streamsFail) {
+          res.writeHead(503).end("private");
+          return;
+        }
+        data(res, [{ id: "s1", user_id: "401", type: "live", title: "Back", viewer_count: 4, started_at: "2026-12-16T10:00:00Z" }]);
+      }
+    });
+    const failed = await Promise.all([helix.resolve({ id: "401" }), helix.resolve({ id: "402" })]);
+    expect(failed).toEqual([
+      { id: "401", login: "u401", displayName: "u401", avatar: null },
+      { id: "402", login: "u402", displayName: "u402", avatar: null },
+    ]);
+    // No caller awaits the failed prefetched read for unknown users; it still must not surface unhandled.
+    await expect(Promise.all([helix.resolve({ id: "999" }), helix.resolve({ id: "998" })])).resolves.toEqual([null, null]);
+    streamsFail = false;
+    const retried = await Promise.all([helix.resolve({ id: "401" }), helix.resolve({ id: "402" })]);
+    expect(retried[0]).toEqual({
+      id: "401",
+      login: "u401",
+      displayName: "u401",
+      avatar: null,
+      live: true,
+      title: "Back",
+      viewers: 4,
+    });
+    expect(retried[1]).toEqual({ id: "402", login: "u402", displayName: "u402", avatar: null, live: false });
+    expect(requests.filter(({ path }) => path === "/helix/streams")).toHaveLength(3);
+  });
+
+  it("does not mix stream lookups across accounts", async () => {
+    let arriveA;
+    let releaseA;
+    const arrivedA = new Promise((resolve) => {
+      arriveA = resolve;
+    });
+    const releasedA = new Promise((resolve) => {
+      releaseA = resolve;
+    });
+    const { helix, requests, setCredentials } = await fixture(async ({ path, query, headers }, res) => {
+      if (path === "/helix/users") {
+        data(res, [{ id: query.id, login: `u${query.id}` }]);
+        return;
+      }
+      if (path === "/helix/streams") {
+        if (headers.authorization === "Bearer token-a") {
+          arriveA();
+          await releasedA;
+          data(res, [{ id: "sa", user_id: "510", type: "live", title: "A", viewer_count: 1, started_at: "2026-12-16T10:00:00Z" }]);
+        } else {
+          data(res, [{ id: "sb", user_id: "520", type: "live", title: "B", viewer_count: 2, started_at: "2026-12-16T10:00:00Z" }]);
+        }
+      }
+    });
+    setCredentials({ ...credentials, userId: "23", accessToken: "token-a" });
+    const first = helix.resolve({ id: "510" });
+    await arrivedA;
+    setCredentials({ ...credentials, userId: "24", accessToken: "token-b" });
+    await expect(helix.resolve({ id: "520" })).resolves.toMatchObject({ id: "520", live: true, title: "B", viewers: 2 });
+    releaseA();
+    await expect(first).resolves.toMatchObject({ id: "510", live: true, title: "A", viewers: 1 });
+    const streamRequests = requests.filter(({ path }) => path === "/helix/streams");
+    expect(streamRequests).toHaveLength(2);
+    expect(streamRequests.map(({ headers }) => headers.authorization)).toEqual(["Bearer token-a", "Bearer token-b"]);
+    expect(streamRequests.map(({ search }) => new URLSearchParams(search).getAll("user_id"))).toEqual([["510"], ["520"]]);
+  });
+
   it("sends a 500-character reply and refuses longer and blank messages locally", async () => {
     const { helix, requests } = await fixture((_request, res) => sent(res));
     const text = "💜".repeat(500);
@@ -488,6 +843,55 @@ describe("Twitch Helix", () => {
     });
     await expect(helix.subscribe(subscription)).rejects.toMatchObject({ status: 409, code: "account_changed" });
     expect(requests).toEqual([]);
+  });
+
+  it("aborts a pending subscription request without a late retry", async () => {
+    let arrived;
+    const reached = new Promise((resolve) => {
+      arrived = resolve;
+    });
+    let held;
+    const { helix, requests, auth } = await fixture((_request, res) => {
+      held = res;
+      arrived();
+    });
+    const controller = new AbortController();
+    const pending = helix.subscribe({ ...subscription, signal: controller.signal });
+    await reached;
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ code: "aborted", status: 0 });
+    expect(requests).toHaveLength(1);
+    expect(auth.refresh).not.toHaveBeenCalled();
+    held.destroy();
+  });
+
+  it("does not contact Twitch or refresh auth for an already aborted subscription", async () => {
+    const { helix, requests, auth } = await fixture((_request, res) => data(res, [{ id: "sub-1" }], 202));
+    const credentialsSpy = vi.spyOn(auth, "credentials");
+    const controller = new AbortController();
+    controller.abort();
+    await expect(helix.subscribe({ ...subscription, signal: controller.signal })).rejects.toMatchObject({
+      code: "aborted",
+      status: 0,
+    });
+    expect(requests).toEqual([]);
+    expect(credentialsSpy).not.toHaveBeenCalled();
+    expect(auth.refresh).not.toHaveBeenCalled();
+  });
+
+  it("stops after a shared auth refresh when the subscription was aborted in the meantime", async () => {
+    const { helix, requests, auth, setCredentials } = await fixture((_request, res) => res.writeHead(401).end());
+    const controller = new AbortController();
+    auth.refresh.mockImplementationOnce(async () => {
+      controller.abort();
+      setCredentials({ ...credentials, accessToken: "synthetic-refreshed" });
+    });
+    await expect(helix.subscribe({ ...subscription, signal: controller.signal })).rejects.toMatchObject({
+      code: "aborted",
+      status: 0,
+    });
+    expect(requests).toHaveLength(1);
+    expect(auth.refresh).toHaveBeenCalledTimes(1);
   });
 
   it("surfaces subscription rate limits without disclosing the response body", async () => {

@@ -396,6 +396,29 @@ it("retains selected rooms across account swaps but retires the old transport an
   expect(helix.send).toHaveBeenCalledTimes(1);
 });
 
+it("rejects a subscription that resolves after the account changed", async () => {
+  const auth = controlledAuth();
+  const transport = controlledEventSub();
+  const pending = Promise.withResolvers();
+  const helix = {
+    subscribe: vi.fn(() => pending.promise),
+    unsubscribe: vi.fn(async () => {}),
+  };
+  const { main } = await fixture({
+    twitchServices: { createAuth: auth.createAuth, createEventSub: transport.createEventSub, createHelix: () => helix },
+  });
+  await main.twitch.setRooms([message.broadcasterId]);
+  auth.setAccount(account);
+  const [old] = transport.transports;
+  const subscription = { broadcasterId: message.broadcasterId, type: "channel.chat.message", sessionId: "session" };
+  const request = old.helix.subscribe(subscription);
+  expect(helix.subscribe).toHaveBeenCalledTimes(1);
+  auth.setAccount(replacement);
+  pending.resolve("stale-subscription");
+  await expect(request).rejects.toMatchObject({ code: "account_changed" });
+  expect(helix.unsubscribe).not.toHaveBeenCalled();
+});
+
 it("polls open rooms' live status once per minute while signed in and reports only changes", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   onTestFinished(() => vi.useRealTimers());

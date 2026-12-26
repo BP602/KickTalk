@@ -114,7 +114,9 @@ function scopeHelix({ helix, auth, accountId, isCurrent }) {
   return {
     async subscribe(args) {
       if (stale()) throw Object.assign(new Error("account_changed"), { code: "account_changed", status: 409 });
-      return helix.subscribe(args);
+      const id = await helix.subscribe(args);
+      if (stale()) throw Object.assign(new Error("account_changed"), { code: "account_changed", status: 409 });
+      return id;
     },
     unsubscribe(subscriptionId) {
       if (stale()) return Promise.resolve();
@@ -138,6 +140,10 @@ export function registerTwitchIpc({
   // Failure diagnostics (see services/twitchTelemetry.cjs). Handlers receive codes and counts only, and a
   // failing handler never changes what main does.
   telemetry = {},
+  // Called when the signed-in account changes (sign-in, sign-out, or a swap),
+  // never when login merely opens the browser. The host uses it to drop
+  // per-account windows such as a user card.
+  onAccountChanged = () => {},
   services = {},
 }) {
   const makeAuth = services.createAuth ?? createTwitchAuth;
@@ -413,8 +419,12 @@ export function registerTwitchIpc({
     moderation = accountId !== null && snapshot?.moderation === true;
     const changed = accountId !== activeAccount;
     if (!wantsModerated()) resetModerated();
-    if (changed) swapAccount(accountId);
-    else applyAccess();
+    if (changed) {
+      swapAccount(accountId);
+      // Only an actual account change (login completing, logout, or a swap)
+      // reaches here; opening the sign-in browser does not.
+      onAccountChanged();
+    } else applyAccess();
     syncModerated(changed || !wasWanted);
   };
 
@@ -544,19 +554,28 @@ export function registerTwitchIpc({
     }
   });
 
-  handle(TWITCH_CHANNELS.badges, "main", async (broadcasterId) => {
-    requireId(broadcasterId);
+  // `{ broadcasterId, fresh: true }` re-reads the global sets; without `fresh`
+  // they are served from the session cache.
+  const chatAssetsPayload = (payload) => {
+    if (!isPlainObject(payload) || !hasOnly(payload, ["broadcasterId", "fresh"])) throw invalid();
+    if (typeof payload.fresh !== "boolean" && payload.fresh !== undefined) throw invalid();
+    requireId(payload.broadcasterId);
+    return { broadcasterId: payload.broadcasterId, fresh: payload.fresh === true };
+  };
+
+  handle(TWITCH_CHANNELS.badges, "main", async (payload) => {
+    const { broadcasterId, fresh } = chatAssetsPayload(payload);
     try {
-      return await helix.badges(broadcasterId);
+      return await helix.badges(broadcasterId, { fresh });
     } catch (error) {
       throw sanitized(error);
     }
   });
 
-  handle(TWITCH_CHANNELS.emotes, "main", async (broadcasterId) => {
-    requireId(broadcasterId);
+  handle(TWITCH_CHANNELS.emotes, "main", async (payload) => {
+    const { broadcasterId, fresh } = chatAssetsPayload(payload);
     try {
-      return await helix.emotes(broadcasterId);
+      return await helix.emotes(broadcasterId, { fresh });
     } catch (error) {
       throw sanitized(error);
     }

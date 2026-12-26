@@ -497,7 +497,7 @@ describe("Twitch EventSub", () => {
     expect(fixture.urls).toEqual([ENDPOINT, ENDPOINT, url, ENDPOINT]);
   });
 
-  it("accounts for elevated subscriptions when sharding and shares the concurrent join budget", async () => {
+  it("accounts for elevated subscriptions when sharding and joins beyond four concurrent rooms", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     const blocked = new Map(["23", "24", "25", "26"].map((id) => [id, Promise.withResolvers()]));
     fixture = await startFixture((sub) =>
@@ -511,8 +511,11 @@ describe("Twitch EventSub", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     await fixture.until(() => fixture.sockets.length === 2, "second shard after reserving rooms through 25");
     fixture.welcome(1, "second-session", 600);
-    await fixture.until(() => roomSubscriptions("26").length === 1, "fourth concurrent join across sockets");
-    expect(roomSubscriptions("27")).toEqual([]);
+    await fixture.until(
+      () => roomSubscriptions("26").length === 1 && roomSubscriptions("27").length >= 1,
+      "chat joins for rooms beyond the first four pending joins",
+    );
+    expect(roomSubscriptions("27")[0].type).toBe(TYPES[0]);
 
     blocked.get("23").resolve(roomSubscriptions("23")[0].id);
     await fixture.connected("27");
@@ -671,8 +674,8 @@ describe("Twitch EventSub", () => {
     await welcomeFirst(["mod"]);
     await fixture.connected("mod");
     fixture.service.setAccess({ accountId: "own", elevated: true, moderated: ["mod"] });
-    const moderate = roomSubscriptions("mod").at(-1);
-    expect(moderate.type).toBe("channel.moderate");
+    const moderate = roomSubscriptions("mod").find(({ type }) => type === "channel.moderate");
+    expect(moderate).toBeDefined();
     const received = once(fixture.clients[0], "message");
     fixture.chat(0, moderate, "buffered");
     await received;
@@ -684,7 +687,189 @@ describe("Twitch EventSub", () => {
     fixture.chat(0, roomSubscriptions("mod")[0], "viewer");
     await fixture.until(() => notifications().some(({ type }) => type === TYPES[0]), "viewer notification");
     expect(notifications().map(({ type }) => type)).toEqual([TYPES[0]]);
-    expect(subscriptionTypes("mod")).toEqual([...TYPES, moderate.type]);
+    expect(subscriptionTypes("mod")).toEqual([...TYPES, ...moderatorTypes]);
+  });
+
+  it("aborts pending subscription POSTs on socket loss and joins the replacement session before the old timeout", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const aborted = [];
+    fixture = await startFixture((sub) => {
+      if (sub.sessionId !== "first-session") return sub.id;
+      return new Promise((_resolve, reject) => {
+        sub.signal.addEventListener(
+          "abort",
+          () => {
+            aborted.push(sub);
+            reject(Object.assign(new Error("aborted"), { code: "aborted", status: 0 }));
+          },
+          { once: true },
+        );
+      });
+    });
+    await welcomeFirst(["1", "2", "3", "4"], 600);
+    await fixture.until(() => fixture.subscriptions.length === 4, "four pending old POSTs");
+    expect(fixture.subscriptions.every((sub) => sub.signal && !sub.signal.aborted)).toBe(true);
+    await vi.advanceTimersByTimeAsync(5.9);
+    fixture.sockets[0].terminate();
+    await fixture.until(() => aborted.length === 4, "old POSTs aborted");
+    expect(fixture.subscriptions.slice(0, 4).every((sub) => sub.signal.aborted)).toBe(true);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fixture.urls).toEqual([ENDPOINT]);
+    await vi.advanceTimersByTimeAsync(1);
+    await fixture.until(() => fixture.sockets.length === 2, "replacement socket on the retry delay");
+    fixture.welcome(1, "fresh-session", 600);
+    await Promise.all(["1", "2", "3", "4"].map((id) => fixture.connected(id)));
+    const fresh = fixture.subscriptions.filter(({ sessionId }) => sessionId === "fresh-session");
+    expect(fresh).toHaveLength(4 * TYPES.length);
+    expect(fresh.every((sub) => sub.signal && !sub.signal.aborted)).toBe(true);
+    expect(fixture.subscriptions.filter(({ sessionId }) => sessionId === "first-session")).toHaveLength(4);
+    fixture.chat(1, fixture.subscriptions[0], "old-session");
+    fixture.chat(1, fresh[0], "fresh-session");
+    await fixture.until(() => notifications().length === 1, "fresh session notification");
+    expect(notifications()).toMatchObject([
+      { broadcasterId: "1", type: TYPES[0], event: { broadcaster_user_id: "1" } },
+    ]);
+    expect(fixture.events.some(({ state }) => state === "failed")).toBe(false);
+  });
+
+  it("deletes a subscription that resolves after its session was dropped", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const late = Promise.withResolvers();
+    fixture = await startFixture((sub) => (sub.sessionId === "first-session" ? late.promise : sub.id));
+    await welcomeFirst(["7"], 600);
+    await fixture.until(() => fixture.subscriptions.length === 1, "pending old subscription");
+    const stale = fixture.subscriptions[0];
+    await vi.advanceTimersByTimeAsync(5.9);
+    fixture.sockets[0].terminate();
+    await fixture.until(() => fixture.events.some(({ reason }) => reason === "connection-lost"), "reconnecting");
+    await vi.advanceTimersByTimeAsync(1000);
+    await fixture.until(() => fixture.sockets.length === 2, "replacement socket");
+    fixture.welcome(1, "fresh-session", 600);
+    await fixture.connected("7");
+    expect(fixture.subscriptions.filter(({ sessionId }) => sessionId === "fresh-session")).toHaveLength(TYPES.length);
+    late.resolve(stale.id);
+    await fixture.until(() => fixture.deleted.includes(stale.id), "DELETE for late old-session result");
+    expect(fixture.deleted).toEqual([stale.id]);
+    expect(fixture.subscriptions).toHaveLength(TYPES.length + 1);
+    expect(fixture.events.some(({ state }) => state === "failed")).toBe(false);
+    fixture.chat(1, stale, "stale-old-session");
+    fixture.chat(1, fixture.subscriptions.at(-1), "fresh");
+    await fixture.until(() => notifications().length === 1, "only fresh subscription delivers");
+    expect(notifications()).toHaveLength(1);
+  });
+
+  it("replaces a partially joined room after a drop without duplicate deliveries or late subscriptions", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const pending = Promise.withResolvers();
+    let completed = 0;
+    fixture = await startFixture((sub) => {
+      if (sub.type === TYPES[3] && sub.sessionId === "first-session") return pending.promise;
+      if (sub.sessionId === "first-session") completed += 1;
+      return sub.id;
+    });
+    await welcomeFirst(["7"], 600);
+    await fixture.until(() => completed === 3, "three old subscriptions");
+    const old = fixture.subscriptions.filter(({ sessionId }) => sessionId === "first-session");
+    const late = old[3];
+    await vi.advanceTimersByTimeAsync(5.9);
+    fixture.sockets[0].terminate();
+    await fixture.until(() => gaps().length === 1, "gap state");
+    await vi.advanceTimersByTimeAsync(1000);
+    await fixture.until(() => fixture.sockets.length === 2, "replacement socket");
+    fixture.welcome(1, "fresh-session", 600);
+    await fixture.connected("7");
+    const fresh = roomSubscriptions("7").filter(({ sessionId }) => sessionId === "fresh-session");
+    expect(fresh.map(({ type }) => type)).toEqual(TYPES);
+    fixture.chat(1, old[0], "stale-subscription");
+    fixture.chat(1, fresh[0], "fresh-subscription");
+    await fixture.until(() => notifications().length === 1, "only fresh subscription delivers");
+    expect(notifications()).toMatchObject([{ broadcasterId: "7", type: TYPES[0] }]);
+    pending.resolve(late.id);
+    await fixture.until(() => fixture.deleted.includes(late.id), "DELETE for late mid-join subscription");
+    expect(fixture.deleted).toEqual([late.id]);
+    expect(fixture.subscriptions.filter(({ sessionId }) => sessionId === "first-session")).toHaveLength(old.length);
+  });
+
+  it("lets a live-session cancellation finish its pending POST and removes exactly that subscription", async () => {
+    const pending = Promise.withResolvers();
+    fixture = await startFixture((sub) => (sub.broadcasterId === "42" ? pending.promise : sub.id));
+    await welcomeFirst(["42", "7"], 600);
+    await fixture.connected("7");
+    const old = roomSubscriptions("42")[0];
+    expect(old.signal?.aborted).toBe(false);
+    fixture.service.setRooms(["7"]);
+    expect(old.signal?.aborted).toBe(false);
+    await Promise.resolve();
+    pending.resolve(old.id);
+    await fixture.until(() => fixture.deleted.includes(old.id), "DELETE for accepted live-cancelled subscription");
+    expect(fixture.deleted).toEqual([old.id]);
+    expect(roomSubscriptions("42")).toEqual([old]);
+    expect(notifications()).toEqual([]);
+  });
+
+  it("aborts pending subscriptions on stop and never removes a late result", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const pending = Promise.withResolvers();
+    fixture = await startFixture(() => pending.promise);
+    await welcomeFirst(["7"], 600);
+    await fixture.until(() => fixture.subscriptions.length === 1, "pending subscription");
+    const old = fixture.subscriptions[0];
+    fixture.service.close();
+    expect(old.signal.aborted).toBe(true);
+    const eventCount = fixture.events.length;
+    pending.resolve(old.id);
+    await Promise.resolve();
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(fixture.deleted).toEqual([]);
+    expect(fixture.events).toHaveLength(eventCount);
+  });
+
+  it("keeps the join window after a dropped session", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    fixture = await startFixture();
+    await welcomeFirst(roomIds(21), 600);
+    await fixture.connected("20");
+    expect(fixture.subscriptions).toHaveLength(20 * TYPES.length);
+    fixture.sockets[0].terminate();
+    await fixture.until(() => gaps().length === 20, "gap states");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fixture.urls).toEqual([ENDPOINT]);
+    expect(fixture.subscriptions).toHaveLength(20 * TYPES.length);
+    await vi.advanceTimersByTimeAsync(8999);
+    expect(fixture.urls).toEqual([ENDPOINT]);
+    await vi.advanceTimersByTimeAsync(1);
+    await fixture.until(() => fixture.sockets.length === 2, "replacement after the join window");
+    fixture.welcome(1, "fresh-session", 600);
+    await fixture.connected("20", 2);
+    expect(fixture.subscriptions.filter(({ sessionId }) => sessionId === "fresh-session")).toHaveLength(20 * TYPES.length);
+    expect(roomSubscriptions("21")).toEqual([]);
+  });
+
+  it("keeps an in-flight subscription active across handoff and retries its 404 on the migrated session", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const pending = Promise.withResolvers();
+    fixture = await startFixture((sub) =>
+      sub.broadcasterId === "7" && sub.type === TYPES[0] && sub.sessionId === "first-session" ? pending.promise : sub.id,
+    );
+    await welcomeFirst(["7"], 600);
+    await fixture.until(() => fixture.subscriptions.length === 1, "pending subscription on old session");
+    const initial = fixture.subscriptions[0];
+    const url = `${ENDPOINT}?reconnect_token=synthetic`;
+    fixture.reconnect(0, url);
+    await fixture.until(() => fixture.sockets.length === 2, "handoff socket");
+    expect(initial.signal.aborted).toBe(false);
+    const oldClosed = once(fixture.sockets[0], "close");
+    fixture.welcome(1, "migrated-session", 600);
+    await oldClosed;
+    expect(initial.signal.aborted).toBe(false);
+    pending.reject(Object.assign(new Error("Session migrated"), { status: 404 }));
+    await fixture.connected("7");
+    const migrated = roomSubscriptions("7").filter(({ sessionId }) => sessionId === "migrated-session");
+    expect(migrated.map(({ type }) => type)).toEqual(TYPES);
+    expect(migrated.every(({ signal }) => signal && !signal.aborted)).toBe(true);
+    expect(initial.signal.aborted).toBe(false);
+    expect(fixture.deleted).toEqual([]);
   });
 
   describe("diagnostics", () => {

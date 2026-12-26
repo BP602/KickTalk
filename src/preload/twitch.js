@@ -30,8 +30,9 @@ export function createTwitchBridge(ipcRenderer) {
     moderatedChannels: () => call("moderated"),
     onModeratedChanged: (callback) => subscribe(ipcRenderer, "twitch:moderatedChanged", callback),
     resolve: (query) => call("resolve", query),
-    badges: (broadcasterId) => call("badges", broadcasterId),
-    emotes: (broadcasterId) => call("emotes", broadcasterId),
+    // `fresh` skips main's session cache for the global sets on a manual refresh.
+    badges: (broadcasterId, fresh = false) => call("badges", { broadcasterId, fresh }),
+    emotes: (broadcasterId, fresh = false) => call("emotes", { broadcasterId, fresh }),
     // The room's chat modes, or null when unavailable.
     chatSettings: (broadcasterId) => call("chatSettings", broadcasterId),
     send: (payload) => call("send", payload),

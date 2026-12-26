@@ -191,14 +191,20 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
     return credentials;
   }
 
-  async function request(path, { method = "GET", query, body, accountId, paged = false, badRequest } = {}) {
+  async function request(path, { method = "GET", query, body, accountId, credentials, paged = false, badRequest, signal } = {}) {
     const url = new URL(`${base}${path}`);
     if (query) url.search = new URLSearchParams(query);
+    const aborted = () => helixError("aborted", 0);
+    const checkSignal = () => {
+      if (signal?.aborted) throw aborted();
+    };
 
     const attempt = async (credentials) => {
       // Node fetch does not use the app's instrumented HTTP client. Do not follow redirects
       // or attach raw request/response data or error causes to failures.
       assertAccount(credentials.userId);
+      checkSignal();
+      const timeout = AbortSignal.timeout(timeoutMs);
       try {
         return await fetch(url, {
           method,
@@ -209,18 +215,23 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
           },
           body: body && JSON.stringify(body(credentials.userId)),
           redirect: "error",
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         });
       } catch (error) {
+        if (signal?.aborted) throw aborted();
         throw helixError(error?.name === "TimeoutError" ? "timeout" : "network");
       }
     };
 
-    const initial = await credentialsFor(accountId);
+    checkSignal();
+    const initial = credentials ?? (await credentialsFor(accountId));
+    checkSignal();
     let response = await attempt(initial);
     if (response.status === 401) {
       await response.body?.cancel().catch(() => {});
+      checkSignal();
       let current = await credentialsFor(initial.userId);
+      checkSignal();
       if (current.accessToken === initial.accessToken) {
         assertAccount(initial.userId);
         try {
@@ -263,10 +274,122 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
     return paged ? { data, cursor: pagination?.cursor } : data;
   }
 
+  // Global chat assets are cached for the signed-in session (keyed by user, client and token, so a fresh
+  // account or rotated token never joins another session's read), and concurrent callers share one read.
+  // A manual refresh bypasses the cache and fetches fresh data; a failed read is dropped so the next caller
+  // retries instead of inheriting the failure.
+  const credentialKey = (credentials) =>
+    JSON.stringify([credentials.userId, credentials.clientId, credentials.accessToken]);
+  const globalAssets = new Map();
+  let globalAssetsOwner;
+
+  function globalAssetKey(path, credentials) {
+    const owner = credentialKey(credentials);
+    // Tokens rotate every few hours; results read with an earlier one are no longer reachable.
+    if (owner !== globalAssetsOwner) globalAssets.clear();
+    globalAssetsOwner = owner;
+    return `${owner}\u0000${path}`;
+  }
+
+  function globalAsset(path, credentials) {
+    const key = globalAssetKey(path, credentials);
+    const cached = globalAssets.get(key);
+    if (cached) return cached;
+    const pending = request(path, { credentials }).then(
+      (data) => {
+        if (globalAssets.get(key) === pending) globalAssets.set(key, data);
+        return data;
+      },
+      (error) => {
+        if (globalAssets.get(key) === pending) globalAssets.delete(key);
+        throw error;
+      },
+    );
+    globalAssets.set(key, pending);
+    return pending;
+  }
+
+  // A manual refresh re-reads the globals and writes them through to the session cache.
+  async function freshGlobalAsset(path, credentials) {
+    const data = await request(path, { credentials });
+    globalAssets.set(globalAssetKey(path, credentials), data);
+    return data;
+  }
+
+  // Resolve lookups for room IDs that begin in the same turn share one Streams request, started alongside their
+  // Users reads. A lone lookup keeps the original Users-then-Streams order, so no lookup waits on a timer.
+  let resolveTurn = null;
+
+  function prefetchStream(id, credentials) {
+    if (!resolveTurn) {
+      resolveTurn = new Map();
+      setImmediate(flushResolveTurn);
+    }
+    const key = credentialKey(credentials);
+    let group = resolveTurn.get(key);
+    if (!group) {
+      group = { credentials, entries: [] };
+      resolveTurn.set(key, group);
+    }
+    const entry = { id };
+    entry.decision = new Promise((resolve) => {
+      entry.resolve = resolve;
+    });
+    group.entries.push(entry);
+    return entry;
+  }
+
+  function flushResolveTurn() {
+    const turn = resolveTurn;
+    resolveTurn = null;
+    if (!turn) return;
+    for (const group of turn.values()) {
+      if (group.entries.length < 2) {
+        for (const entry of group.entries) entry.resolve(null);
+        continue;
+      }
+      const ids = [...new Set(group.entries.map((entry) => entry.id))];
+      for (let offset = 0; offset < ids.length; offset += MAX_STREAM_IDS) {
+        const chunk = ids.slice(offset, offset + MAX_STREAM_IDS);
+        const requested = new Set(chunk);
+        const pending = fetchStreams(chunk, group.credentials);
+        for (const entry of group.entries) {
+          if (!requested.has(entry.id)) continue;
+          const stream = pending.then((live) => live.get(entry.id) ?? null);
+          // A failed or empty Users read may never await this lookup; keep its rejection observed.
+          stream.catch(() => {});
+          entry.resolve({ promise: stream });
+        }
+      }
+    }
+  }
+
+  function readStream(stream) {
+    if (stream?.type !== "live") return null;
+    return {
+      // The broadcast's own id and start time; a going-live notification announces each broadcast once, while fresh.
+      id: valid(USER_ID, stream.id) ? stream.id : null,
+      startedAt: typeof stream.started_at === "string" ? stream.started_at : null,
+      title: typeof stream.title === "string" ? stream.title : "",
+      viewers: Number.isSafeInteger(stream.viewer_count) && stream.viewer_count >= 0 ? stream.viewer_count : 0,
+    };
+  }
+
+  async function liveStreamFor(userId, credentials) {
+    const [stream] = await request("/streams", { credentials, query: { user_id: userId } });
+    return readStream(stream);
+  }
+
   async function resolve({ id, login, identityOnly = false } = {}) {
     const normalized = typeof login === "string" ? login.trim().toLowerCase() : null;
     if (id != null ? !valid(USER_ID, id) : !valid(LOGIN, normalized)) return null;
-    const [user] = await request("/users", { query: id != null ? { id } : { login: normalized } });
+    const credentials = await credentialsFor();
+    const userRequest = request("/users", {
+      credentials,
+      query: id != null ? { id } : { login: normalized },
+    });
+    const prefetched = id != null && identityOnly !== true ? prefetchStream(id, credentials) : undefined;
+    const [user] = await userRequest;
     if (!valid(USER_ID, user?.id) || !valid(LOGIN, user?.login)) return null;
     const broadcaster = {
       id: user.id,
@@ -277,11 +400,12 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
     // Identity-only lookups feed source validation and prefill; they must not wait on live metadata.
     if (identityOnly === true) return broadcaster;
     try {
-      const [stream] = await request("/streams", { query: { user_id: user.id } });
-      broadcaster.live = stream?.type === "live";
-      if (broadcaster.live) {
+      const shared = prefetched?.id === user.id ? await prefetched.decision : null;
+      const stream = shared ? await shared.promise : await liveStreamFor(user.id, credentials);
+      broadcaster.live = stream !== null;
+      if (stream) {
         broadcaster.title = stream.title;
-        broadcaster.viewers = stream.viewer_count;
+        broadcaster.viewers = stream.viewers;
       }
     } catch (error) {
       // Live metadata can be unknown; don't turn a Streams outage into a missing channel.
@@ -290,36 +414,40 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
     return broadcaster;
   }
 
+  async function fetchStreams(ids, credentials) {
+    const rows = await request("/streams", {
+      credentials,
+      query: [...ids.map((id) => ["user_id", id]), ["first", String(MAX_STREAM_IDS)]],
+    });
+    const live = new Map();
+    for (const stream of rows) {
+      if (!ids.includes(stream?.user_id)) continue;
+      const entry = readStream(stream);
+      if (entry) live.set(stream.user_id, entry);
+    }
+    return live;
+  }
+
   /** Live metadata for up to MAX_STREAM_IDS broadcasters in one request: broadcaster ID to `{title, viewers}`, live ones only. */
   async function streams(ids) {
     if (!Array.isArray(ids) || !ids.length || ids.length > MAX_STREAM_IDS || !ids.every((id) => valid(USER_ID, id))) {
       throw helixError("invalid_request", 400);
     }
-    const rows = await request("/streams", {
-      query: [...ids.map((id) => ["user_id", id]), ["first", String(MAX_STREAM_IDS)]],
-    });
-    const live = new Map();
-    for (const stream of rows) {
-      if (stream?.type !== "live" || !ids.includes(stream.user_id)) continue;
-      live.set(stream.user_id, {
-        // The broadcast's own id and start time; a going-live notification announces each broadcast once, while fresh.
-        id: valid(USER_ID, stream.id) ? stream.id : null,
-        startedAt: typeof stream.started_at === "string" ? stream.started_at : null,
-        title: typeof stream.title === "string" ? stream.title : "",
-        viewers: Number.isSafeInteger(stream.viewer_count) && stream.viewer_count >= 0 ? stream.viewer_count : 0,
-      });
-    }
-    return live;
+    return fetchStreams(ids);
   }
 
-  async function chatAssets(path, broadcasterId) {
+  async function chatAssets(path, broadcasterId, { fresh = false } = {}) {
     if (!valid(USER_ID, broadcasterId)) throw helixError("invalid_request", 400);
-    return Promise.all([request(`${path}/global`), request(path, { query: { broadcaster_id: broadcasterId } })]);
+    const credentials = await credentialsFor();
+    return Promise.all([
+      fresh ? freshGlobalAsset(`${path}/global`, credentials) : globalAsset(`${path}/global`, credentials),
+      request(path, { credentials, query: { broadcaster_id: broadcasterId } }),
+    ]);
   }
 
-  async function badges(broadcasterId) {
+  async function badges(broadcasterId, { fresh = false } = {}) {
     const result = {};
-    for (const sets of await chatAssets("/chat/badges", broadcasterId)) {
+    for (const sets of await chatAssets("/chat/badges", broadcasterId, { fresh })) {
       for (const { set_id: set, versions } of sets) {
         for (const version of versions) {
           const url = safeImage(version.image_url_2x) ?? safeImage(version.image_url_1x);
@@ -330,9 +458,9 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
     return result;
   }
 
-  async function emotes(broadcasterId) {
+  async function emotes(broadcasterId, { fresh = false } = {}) {
     const result = new Map();
-    for (const rows of await chatAssets("/chat/emotes", broadcasterId)) {
+    for (const rows of await chatAssets("/chat/emotes", broadcasterId, { fresh })) {
       for (const { id, name, images } of rows) {
         const url = safeImage(images?.url_2x) ?? safeImage(images?.url_1x);
         if (url) result.set(id, { id, name, url });
@@ -467,7 +595,7 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
     }
   };
 
-  async function subscribe({ type, broadcasterId, sessionId } = {}) {
+  async function subscribe({ type, broadcasterId, sessionId, signal } = {}) {
     const spec = typeSpec(type);
     if (!spec || !valid(USER_ID, broadcasterId) || !valid(EVENTSUB_ID, sessionId)) {
       throw helixError("invalid_request", 400);
@@ -480,6 +608,7 @@ export function createHelix({ auth, baseUrl = HELIX_URL, timeoutMs = 10_000 }) {
         condition: condition(spec.access, broadcasterId, userId),
         transport: { method: "websocket", session_id: sessionId },
       }),
+      signal,
     });
     if (!valid(EVENTSUB_ID, subscription?.id)) throw helixError("invalid_response", 202);
     return subscription.id;
