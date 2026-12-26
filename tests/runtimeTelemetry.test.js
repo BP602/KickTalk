@@ -273,4 +273,64 @@ describe('runtime telemetry', () => {
     reporter.recordFailure({ source: 'renderer_exception', errorType: 'TypeError' });
     expect(recorded).toEqual([['renderer_exception', 'TypeError'], ['renderer_exception', 'Error']]);
   });
+
+  it('reads consent once per synchronous event and re-reads it for each later event', () => {
+    let consent = true;
+    let reads = 0;
+    const recorded = [];
+    const reporter = createRuntimeTelemetry({
+      tracer, isEnabled: () => { reads++; return consent; },
+      onFailure: (source, type) => recorded.push([source, type]),
+    });
+    const asset = { role: 'stream_thumbnail', host: 'kick_stream', fallback: 'placeholder' };
+    const anomaly = { result: 'missing_identifier', setKind: 'personal', matchCount: 0, action: 'dispatch_as_personal' };
+
+    for (const [call, spanName] of [
+      [() => reporter.recordFailure({ source: 'renderer_exception', errorType: 'TypeError' }), 'app.runtime.failure'],
+      [() => reporter.recordAuth({ outcome: 'anonymous' }), 'app.auth.validation'],
+      [() => reporter.recordTransport({ transport: '7tv', state: 'recovered' }), 'transport.recovery'],
+      [() => reporter.recordAssetFailure(asset), 'asset.load_failed'],
+      [() => reporter.recordStvRouteAnomaly(anomaly), 'seventv.route_anomaly'],
+    ]) {
+      reads = 0;
+      expect(call()).toBe(true);
+      expect(reads).toBe(1);
+      expect(spans(spanName)).toHaveLength(1);
+    }
+    expect(recorded).toEqual([['renderer_exception', 'TypeError']]);
+
+    consent = false;
+    reads = 0;
+    reporter.recordFailure({ source: 'renderer_exception', errorType: 'TypeError' });
+    expect(reads).toBe(1);
+    expect(spans('app.runtime.failure')).toHaveLength(1);
+    expect(recorded).toHaveLength(1);
+
+    consent = true;
+    reads = 0;
+    reporter.recordFailure({ source: 'renderer_exception', errorType: 'TypeError' });
+    expect(reads).toBe(1);
+    expect(spans('app.runtime.failure')).toHaveLength(2);
+    expect(recorded).toHaveLength(2);
+  });
+
+  it('propagates a consent getter failure without exporting spans or recording failures', () => {
+    let reads = 0;
+    const recorded = [];
+    const reporter = createRuntimeTelemetry({
+      tracer, isEnabled: () => { reads++; throw new Error('consent unavailable'); },
+      onFailure: (source, type) => recorded.push([source, type]),
+    });
+    for (const call of [
+      () => reporter.recordFailure({ source: 'renderer_exception', errorType: 'TypeError' }),
+      () => reporter.recordAssetFailure({ role: 'stream_thumbnail', host: 'kick_stream', fallback: 'placeholder' }),
+      () => reporter.recordStvRouteAnomaly({ result: 'missing_identifier', setKind: 'personal', matchCount: 0, action: 'dispatch_as_personal' }),
+    ]) {
+      reads = 0;
+      expect(call).toThrow('consent unavailable');
+      expect(reads).toBe(1);
+    }
+    expect(recorded).toEqual([]);
+    expect(exporter.getFinishedSpans()).toEqual([]);
+  });
 });

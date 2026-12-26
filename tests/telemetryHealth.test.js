@@ -69,6 +69,67 @@ describe('telemetry health state', () => {
     health.recordResult('main');
     expect(listener).toHaveBeenCalledTimes(1);
   });
+
+  it('reads consent once per synchronous operation and re-reads it for each call', () => {
+    let enabled = true;
+    let reads = 0;
+    const health = createTelemetryHealth({ now: () => 1000 });
+    health.setEnabledGetter(() => { reads++; return enabled; });
+    const snapshots = [];
+    const unsubscribe = health.subscribe((snapshot) => snapshots.push(snapshot));
+    health.configure('main', { configured: true });
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0].main.state).toBe('no_data');
+
+    reads = 0;
+    expect(health.snapshot().main.state).toBe('no_data');
+    expect(reads).toBe(1);
+
+    reads = 0;
+    health.recordResult('main', 'receiver_rejected');
+    expect(reads).toBe(1);
+    expect(snapshots.at(-1).main).toMatchObject({ state: 'failed', reason: 'receiver_rejected' });
+
+    reads = 0;
+    health.notify();
+    expect(reads).toBe(1);
+
+    enabled = false;
+    reads = 0;
+    expect(health.snapshot().main.state).toBe('disabled');
+    expect(reads).toBe(1);
+    const notifications = snapshots.length;
+    reads = 0;
+    health.recordResult('main', 'none');
+    expect(reads).toBe(1);
+    expect(snapshots).toHaveLength(notifications);
+    expect(health.snapshot().main).toMatchObject({ state: 'disabled', lastResultAt: 1000 });
+
+    enabled = true;
+    reads = 0;
+    expect(health.snapshot().main).toMatchObject({ state: 'failed', lastResultAt: 1000 });
+    expect(reads).toBe(1);
+    unsubscribe();
+  });
+
+  it('propagates a consent getter failure without recording results or notifying', () => {
+    let fail = false;
+    const health = createTelemetryHealth({ now: () => 1000 });
+    health.setEnabledGetter(() => {
+      if (fail) throw new Error('store unavailable');
+      return true;
+    });
+    health.configure('main', { configured: true });
+    const listener = vi.fn();
+    health.subscribe(listener);
+    fail = true;
+    expect(() => health.snapshot()).toThrow('store unavailable');
+    expect(() => health.notify()).toThrow('store unavailable');
+    expect(() => health.recordResult('main', 'receiver_rejected')).toThrow('store unavailable');
+    expect(listener).not.toHaveBeenCalled();
+    fail = false;
+    expect(health.snapshot().main).toMatchObject({ state: 'no_data', lastResultAt: null });
+  });
 });
 
 describe('consent exporter', () => {

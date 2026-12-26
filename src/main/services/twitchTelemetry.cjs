@@ -101,8 +101,10 @@ function createTwitchTelemetry(options = {}) {
   };
 
   // Consent, per-event cap and per-(event, reason, room) repeat window, shared by every span.
-  const report = (name, reason, room, attributes, failed = false) => {
-    if (!isEnabled()) return false;
+  // `enabled` lets a synchronous caller that already checked consent avoid a second store read.
+  const report = (name, reason, room, attributes, failed = false, enabled) => {
+    const consented = enabled === undefined ? isEnabled() : enabled;
+    if (!consented) return false;
     const total = reports.get(name) ?? 0;
     if (total >= SPAN_LIMITS[name]) return false;
     const key = `${name}:${reason}:${room ?? ''}`;
@@ -204,7 +206,7 @@ function createTwitchTelemetry(options = {}) {
   };
 
   // Payload comes from the renderer, so each field is checked and unknown error codes become `other`.
-  const recordHydrateFailure = (payload) => {
+  const recordHydrateFailure = (payload, enabled) => {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
     const { broadcasterId, part, attempt, exhausted, errorType: type } = payload;
     const room = roomId(broadcasterId);
@@ -213,7 +215,7 @@ function createTwitchTelemetry(options = {}) {
     return report('twitch.room.hydrate_failed', `${part}:${exhausted}`, room, {
       'twitch.hydrate.part': part, 'twitch.hydrate.attempt': attempt, 'twitch.hydrate.exhausted': exhausted,
       'error.type': errorType(type),
-    }, true);
+    }, true, enabled);
   };
 
   return {

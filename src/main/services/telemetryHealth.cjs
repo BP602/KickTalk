@@ -8,8 +8,8 @@ function createTelemetryHealth({ now = Date.now } = {}) {
     renderer: { enabled: true, configured: false, configurationReason: 'restart_required', reason: 'none', result: null, lastResultAt: null, lastFailureAt: null }
   };
   const listeners = new Set();
-  const snapshot = () => Object.fromEntries(Object.entries(sources).map(([name, source]) => {
-    const enabled = isEnabled() && source.enabled;
+  const buildSnapshot = (consented) => Object.fromEntries(Object.entries(sources).map(([name, source]) => {
+    const enabled = consented && source.enabled;
     return [name, {
       state: !enabled ? 'disabled' : !source.configured ? 'not_configured' : source.result || 'no_data',
       reason: !enabled ? 'none' : !source.configured ? source.configurationReason : source.result === 'failed' ? source.reason : 'none',
@@ -17,7 +17,9 @@ function createTelemetryHealth({ now = Date.now } = {}) {
       lastFailureAt: source.lastFailureAt
     }];
   }));
-  const notify = () => { for (const listener of listeners) listener(snapshot()); };
+  const snapshot = () => buildSnapshot(isEnabled());
+  const publish = (next) => { for (const listener of listeners) listener(next); };
+  const notify = () => publish(snapshot());
   return {
     snapshot,
     notify,
@@ -35,7 +37,7 @@ function createTelemetryHealth({ now = Date.now } = {}) {
       source.reason = REASONS.has(reason) ? reason : 'export_error';
       source.lastResultAt = now();
       if (source.result === 'failed') source.lastFailureAt = source.lastResultAt;
-      notify();
+      publish(buildSnapshot(true));
     },
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
   };

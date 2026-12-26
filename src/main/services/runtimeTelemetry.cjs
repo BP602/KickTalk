@@ -69,9 +69,11 @@ function createRuntimeTelemetry(options = {}) {
     listeners.push(() => target.removeListener(name, handler));
   };
 
-  const emit = (name, attributes, failed = false) => {
+  // `enabled` lets a synchronous caller that already checked consent avoid a second store read.
+  const emit = (name, attributes, failed = false, enabled) => {
     // State tracking never depends on consent; export does.
-    if (!isEnabled()) return null;
+    const consented = enabled === undefined ? isEnabled() : enabled;
+    if (!consented) return null;
     try {
       const span = tracer.startSpan(name, { attributes: {
         ...attributes, ...(options.sessionId ? { 'app.session.id': options.sessionId } : {}),
@@ -122,23 +124,23 @@ function createRuntimeTelemetry(options = {}) {
     emit('app.power.resume', { ...(suspendedMs === undefined ? {} : { 'power.suspended_ms': suspendedMs }), ...loadAge() });
   };
 
-  const recordFailure = (event) => {
+  const recordFailure = (event, enabled) => {
     if (!FAILURE_SOURCES.has(event?.source)) return false;
     const type = errorType(event.errorType);
     // A dev-server renderer reports Vite hot updates: failures soon after one are usually stale-module artifacts.
     const hmr = nonNegativeInteger(event.hmrUpdates) && event.hmrUpdates > 0 && nonNegativeInteger(event.hmrMsSinceUpdate)
       ? { 'dev.hmr.updates': event.hmrUpdates, 'dev.hmr.ms_since_update': event.hmrMsSinceUpdate } : {};
-    emit('app.runtime.failure', {
-      ...powerAttributes(), 'runtime.source': event.source, 'error.type': type, ...hmr,
-    }, true);
+    const attributes = { ...powerAttributes(), 'runtime.source': event.source, 'error.type': type, ...hmr };
+    const consented = enabled === undefined ? isEnabled() : enabled;
+    emit('app.runtime.failure', attributes, true, consented);
     // Keeps the existing error-count/SLO metrics fed with the same fixed, bounded categories.
-    if (isEnabled()) {
+    if (consented) {
       try { options.onFailure?.(event.source, type); } catch { /* A diagnostic failure must not change behavior. */ }
     }
     return true;
   };
 
-  const recordAuth = (event) => {
+  const recordAuth = (event, enabled) => {
     if (!AUTH_OUTCOMES.has(event?.outcome)) return false;
     const attributes = {
       ...powerAttributes(), 'auth.outcome': event.outcome,
@@ -149,11 +151,12 @@ function createRuntimeTelemetry(options = {}) {
     lastAuthOutcome = event.outcome;
     if (FAILURE_TYPES.has(event.failureType)) attributes['error.type'] = event.failureType;
     if (httpStatus(event.status)) attributes['http.response.status_code'] = event.status;
-    emit('app.auth.validation', attributes, !['anonymous', 'valid'].includes(event.outcome));
+    const consented = enabled === undefined ? isEnabled() : enabled;
+    emit('app.auth.validation', attributes, !['anonymous', 'valid'].includes(event.outcome), consented);
     return true;
   };
 
-  const recordTransport = (event) => {
+  const recordTransport = (event, enabled) => {
     if (event?.transport !== '7tv' || !TRANSPORT_STATES.has(event?.state)) return false;
     const attributes = {
       ...powerAttributes(), 'transport.name': event.transport, 'transport.state': event.state,
@@ -162,12 +165,14 @@ function createRuntimeTelemetry(options = {}) {
     if (Number.isFinite(event.delayMs) && event.delayMs >= 0) attributes['transport.retry_delay_ms'] = event.delayMs;
     if (Number.isSafeInteger(event.code)) attributes['transport.close_code'] = event.code;
     if (TRANSPORT_REASONS.has(event.reason)) attributes['transport.reason'] = event.reason;
-    emit('transport.recovery', attributes, event.reason === 'invalid_payload');
+    const consented = enabled === undefined ? isEnabled() : enabled;
+    emit('transport.recovery', attributes, event.reason === 'invalid_payload', consented);
     return true;
   };
 
-  const recordStvRouteAnomaly = ({ result, setKind, matchCount, action }) => {
-    if (!isEnabled() || stvRouteReports >= STV_ROUTE_REPORT_LIMIT) return false;
+  const recordStvRouteAnomaly = ({ result, setKind, matchCount, action }, enabled) => {
+    const consented = enabled === undefined ? isEnabled() : enabled;
+    if (!consented || stvRouteReports >= STV_ROUTE_REPORT_LIMIT) return false;
     if (!STV_ROUTE_RESULTS.has(result) || !STV_SET_KINDS.has(setKind) ||
         matchCount !== 0 || action !== 'dispatch_as_personal') return false;
 
@@ -178,14 +183,15 @@ function createRuntimeTelemetry(options = {}) {
     if (!emit('seventv.route_anomaly', {
       'event.type': 'emote_set.update', 'seventv.set_kind': setKind,
       'route.result': result, 'route.match_count': matchCount, 'route.action': action,
-    })) return false;
+    }, false, consented)) return false;
     lastStvRouteReports.set(key, at);
     stvRouteReports++;
     return true;
   };
 
   const recordAssetFailure = (payload) => {
-    if (!isEnabled() || assetReports >= ASSET_REPORT_LIMIT || !payload || Array.isArray(payload)) return false;
+    const consented = isEnabled();
+    if (!consented || assetReports >= ASSET_REPORT_LIMIT || !payload || Array.isArray(payload)) return false;
     const { role, host, fallback, chatroomId } = payload;
     if (!ASSET_ROLES.has(role) || !ASSET_HOSTS.has(host) || !ASSET_FALLBACKS.has(fallback)) return false;
     const room = parsePublicRoomId(chatroomId);
@@ -200,7 +206,7 @@ function createRuntimeTelemetry(options = {}) {
     const span = emit('asset.load_failed', {
       'asset.role': role, 'asset.host': host, 'asset.fallback': fallback,
       ...(room === undefined ? {} : { 'chatroom.id': room }),
-    }, true);
+    }, true, consented);
     if (!span) return false;
     lastAssetFailures.set(key, at);
     assetReports++;

@@ -1,6 +1,6 @@
 // Renderer OpenTelemetry bootstrap (ESM). Loads config via preload bridge to avoid bundling secrets.
 import { defaultResource, resourceFromAttributes } from '@opentelemetry/resources';
-import { TracerProvider, SimpleSpanProcessor, AlwaysOnSampler, StackContextManager } from '@opentelemetry/sdk-trace';
+import { TracerProvider, BatchSpanProcessor, AlwaysOnSampler, StackContextManager } from '@opentelemetry/sdk-trace';
 import { registerInstrumentations } from '@opentelemetry/instrumentation';
 import { FetchInstrumentation } from '@opentelemetry/instrumentation-fetch';
 import { XMLHttpRequestInstrumentation } from '@opentelemetry/instrumentation-xml-http-request';
@@ -9,6 +9,7 @@ import { context, propagation, trace, SpanStatusCode } from '@opentelemetry/api'
 
 // Check if telemetry is enabled before doing anything
 let telemetryEnabled = false;
+let consentEpoch = 0;
 const readSettingsEnabled = () => {
   try {
     const settings = JSON.parse(localStorage.getItem('settings') || '{}');
@@ -37,9 +38,154 @@ const reportRendererHealth = () => {
   })?.catch(() => {});
 };
 reportRendererHealth();
+
+// Early WebSocket activity is buffered as plain event records only until the
+// renderer tracer exists. Bounds apply if provider setup never completes.
+const MAX_EARLY_WEBSOCKET_ENTRIES = 100;
+const MAX_EARLY_WEBSOCKET_EVENTS = 8;
+
+const getWebSocketTracer = () => {
+  const tracer = typeof window !== 'undefined' ? window.__KT_TRACER__ : null;
+  return tracer?.startSpan ? tracer : null;
+};
+const releaseWebSocketActivity = (activity) => {
+  if (!activity) return;
+  activity.events = null;
+  activity.connectSpan = null;
+  activity.sessionSpan = null;
+};
+const removeEarlyWebSocketActivity = (activity) => {
+  const list = window.__KT_EARLY_WEBSOCKET_ACTIVITY__;
+  if (!Array.isArray(list)) return;
+  const index = list.indexOf(activity);
+  if (index !== -1) list.splice(index, 1);
+};
+const pushEarlyWebSocketActivity = (activity) => {
+  if (!Array.isArray(window.__KT_EARLY_WEBSOCKET_ACTIVITY__)) {
+    window.__KT_EARLY_WEBSOCKET_ACTIVITY__ = [];
+  }
+  const list = window.__KT_EARLY_WEBSOCKET_ACTIVITY__;
+  if (list.length >= MAX_EARLY_WEBSOCKET_ENTRIES) releaseWebSocketActivity(list.shift());
+  list.push(activity);
+};
+const clearEarlyWebSocketActivity = () => {
+  if (typeof window === 'undefined') return;
+  const list = window.__KT_EARLY_WEBSOCKET_ACTIVITY__;
+  if (!Array.isArray(list)) return;
+  for (const activity of list) releaseWebSocketActivity(activity);
+  list.length = 0;
+};
+
+const ensureWebSocketConnectSpan = (activity, tracer) => {
+  if (!activity.connectSpan) {
+    activity.connectSpan = tracer.startSpan('websocket.connect', {
+      attributes: {
+        'ws.url': activity.url,
+        'ws.host': activity.host,
+        'service.name': 'kicktalk-renderer',
+      },
+      startTime: activity.connectTime,
+    });
+  }
+  return activity.connectSpan;
+};
+
+// One span lifecycle for live and replayed events alike.
+const applyWebSocketEvent = (activity, tracer, event) => {
+  if (event.type === 'open') {
+    const connectSpan = ensureWebSocketConnectSpan(activity, tracer);
+    connectSpan.addEvent?.('open');
+    if (event.readyState !== undefined) connectSpan.setAttribute?.('ws.readyState', event.readyState);
+    connectSpan.end(event.time);
+    if (!activity.sessionSpan) {
+      activity.sessionSpan = tracer.startSpan('websocket.session', {
+        attributes: {
+          'ws.url': activity.url,
+          'ws.host': activity.host,
+          'service.name': 'kicktalk-renderer',
+        },
+        startTime: event.time,
+      });
+    }
+  } else if (event.type === 'close') {
+    activity.closed = true;
+    const span = activity.sessionSpan || ensureWebSocketConnectSpan(activity, tracer);
+    span.addEvent?.('close');
+    span.setAttribute?.('ws.code', event.code ?? 0);
+    span.setAttribute?.('ws.wasClean', !!event.wasClean);
+    if (typeof event.reason === 'string' && event.reason) span.setAttribute?.('ws.reason', event.reason.slice(0, 256));
+    span.end(event.time);
+  } else if (event.type === 'error') {
+    const span = activity.sessionSpan || ensureWebSocketConnectSpan(activity, tracer);
+    span.addEvent?.('error');
+    const error = event.error || (event.message ? new Error(event.message) : null);
+    if (error) span.recordException?.(error);
+    span.setStatus?.({ code: 2, message: event.message || error?.message || 'error' });
+  }
+};
+
+const handleWebSocketEvent = (activity, event) => {
+  if (!telemetryEnabled) {
+    releaseWebSocketActivity(activity);
+    removeEarlyWebSocketActivity(activity);
+    return;
+  }
+  try {
+    const tracer = getWebSocketTracer();
+    if (!tracer) {
+      if (Array.isArray(activity.events) && activity.events.length < MAX_EARLY_WEBSOCKET_EVENTS) {
+        const eventRecord = event.type === 'error'
+          ? { type: 'error', time: event.time, message: event.message }
+          : event;
+        activity.events.push(eventRecord);
+      }
+      return;
+    }
+    const buffered = activity.events;
+    if (buffered) {
+      activity.events = null;
+      removeEarlyWebSocketActivity(activity);
+      for (const bufferedEvent of buffered) applyWebSocketEvent(activity, tracer, bufferedEvent);
+    }
+    applyWebSocketEvent(activity, tracer, event);
+    if (activity.closed) {
+      releaseWebSocketActivity(activity);
+      removeEarlyWebSocketActivity(activity);
+    }
+  } catch {}
+};
+
+// Replay buffered events through the same lifecycle and detach the history.
+const replayEarlyWebSockets = () => {
+  if (typeof window === 'undefined') return;
+  const list = window.__KT_EARLY_WEBSOCKET_ACTIVITY__;
+  if (!Array.isArray(list) || list.length === 0) return;
+  const tracer = getWebSocketTracer();
+  if (!tracer) return;
+  const snapshot = list.splice(0, list.length);
+  try {
+    for (const activity of snapshot) {
+      if (!activity) continue;
+      const buffered = activity.events;
+      activity.events = null;
+      if (buffered) {
+        for (const event of buffered) applyWebSocketEvent(activity, tracer, event);
+      }
+      if (activity.closed) releaseWebSocketActivity(activity);
+    }
+  } catch {} finally {
+    if (typeof window.__KT_OTEL_PROVIDER__?.forceFlush === 'function') {
+      window.__KT_OTEL_PROVIDER__.forceFlush().catch(() => {});
+    }
+  }
+};
+
 window.app?.store?.onUpdate?.(settings => {
   if (!settings?.telemetry) return;
-  telemetryEnabled = settings.telemetry.enabled === true;
+  const enabled = settings.telemetry.enabled === true;
+  if (enabled !== telemetryEnabled) consentEpoch += 1;
+  telemetryEnabled = enabled;
+  if (!enabled) clearEarlyWebSocketActivity();
   reportRendererHealth();
 });
 
@@ -62,120 +208,58 @@ if (telemetryEnabled) {
       let urlHost = '';
       try { urlHost = new URL(urlStr).host; } catch {}
       console.log('[WebSocket Instrumentation]: WebSocket created:', urlStr);
-      
-      const socket = new NativeWS(url, protocols);
-      
-      // Track early activity; upgrade to OTEL spans when tracer is ready
-      try {
-        if (!window.__KT_EARLY_WEBSOCKET_ACTIVITY__) window.__KT_EARLY_WEBSOCKET_ACTIVITY__ = [];
-        const activityEntry = {
-          url: urlStr,
-          connectTime: Date.now(),
-          events: [],
-          __spanned: false,
-        };
-        window.__KT_EARLY_WEBSOCKET_ACTIVITY__.push(activityEntry);
 
-        let connectSpan = null;
-        let sessionSpan = null;
-        const getTracer = () => (window.__KT_TRACER__ || trace.getTracer('kicktalk-renderer-websocket'));
-        const ensureConnectSpan = () => {
-          if (connectSpan || activityEntry.__spanned) return;
-          try {
-            const t = getTracer();
-            if (t?.startSpan) {
-              connectSpan = t.startSpan('websocket.connect', {
-                attributes: {
-                  'ws.url': urlStr,
-                  'ws.host': urlHost,
-                  'service.name': 'kicktalk-renderer',
-                },
-                startTime: activityEntry.connectTime,
-              });
-            }
-          } catch {}
+      const socket = new NativeWS(url, protocols);
+
+      // Opted out (including dynamic updates): pass through with no listeners or capture.
+      if (!telemetryEnabled) return socket;
+
+      try {
+        const activity = {
+          url: urlStr,
+          host: urlHost,
+          connectTime: Date.now(),
+          // History exists only before the tracer; live events after readiness never allocate it.
+          events: getWebSocketTracer() ? null : [],
+          connectSpan: null,
+          sessionSpan: null,
+          closed: false,
         };
-        
+        if (activity.events) pushEarlyWebSocketActivity(activity);
+
         socket.addEventListener('open', () => {
-          const openTime = Date.now();
-          activityEntry.events.push({ type: 'open', time: openTime });
           console.log('[WebSocket Instrumentation]: WebSocket opened:', urlStr);
-          try {
-            ensureConnectSpan();
-            if (connectSpan?.end) {
-              try {
-                connectSpan.addEvent?.('open');
-                connectSpan.setAttribute?.('ws.readyState', socket.readyState);
-              } catch {}
-              connectSpan.end(openTime);
-            }
-            const t = getTracer();
-            if (t?.startSpan) {
-              sessionSpan = t.startSpan('websocket.session', {
-                attributes: {
-                  'ws.url': urlStr,
-                  'ws.host': urlHost,
-                  'service.name': 'kicktalk-renderer',
-                },
-                startTime: openTime,
-              });
-              activityEntry.__spanned = true;
-            }
-          } catch {}
-        });
-        
-        socket.addEventListener('close', (event) => {
-          const closeTime = Date.now();
-          activityEntry.events.push({ 
-            type: 'close', 
-            time: closeTime, 
-            code: event.code,
-            wasClean: event.wasClean 
+          handleWebSocketEvent(activity, {
+            type: 'open',
+            time: Date.now(),
+            readyState: socket.readyState,
           });
-          console.log('[WebSocket Instrumentation]: WebSocket closed:', urlStr, 'code:', event.code);
-          try {
-            if (sessionSpan?.end) {
-              try {
-                sessionSpan.addEvent?.('close');
-                sessionSpan.setAttribute?.('ws.code', event?.code ?? 0);
-                sessionSpan.setAttribute?.('ws.wasClean', !!event?.wasClean);
-                if (typeof event?.reason === 'string' && event.reason) sessionSpan.setAttribute?.('ws.reason', event.reason.slice(0, 256));
-              } catch {}
-              sessionSpan.end(closeTime);
-            } else {
-              // No session (e.g., close before open). End connect instead.
-              ensureConnectSpan();
-              if (connectSpan?.end) {
-                try {
-                  connectSpan.addEvent?.('close');
-                  connectSpan.setAttribute?.('ws.code', event?.code ?? 0);
-                  connectSpan.setAttribute?.('ws.wasClean', !!event?.wasClean);
-                  if (typeof event?.reason === 'string' && event.reason) connectSpan.setAttribute?.('ws.reason', event.reason.slice(0, 256));
-                } catch {}
-                connectSpan.end(closeTime);
-              }
-            }
-          } catch {}
         });
-        
+
+        socket.addEventListener('close', (event) => {
+          console.log('[WebSocket Instrumentation]: WebSocket closed:', urlStr, 'code:', event?.code);
+          handleWebSocketEvent(activity, {
+            type: 'close',
+            time: Date.now(),
+            code: event?.code,
+            wasClean: event?.wasClean,
+            reason: event?.reason,
+          });
+        });
+
         socket.addEventListener('error', (err) => {
-          const time = Date.now();
-          activityEntry.events.push({ type: 'error', time });
           console.log('[WebSocket Instrumentation]: WebSocket error:', urlStr);
-          try {
-            const targetSpan = sessionSpan || connectSpan;
-            if (targetSpan) {
-              targetSpan.addEvent?.('error');
-              targetSpan.recordException?.(err);
-              targetSpan.setStatus?.({ code: 2, message: (err?.message || String(err)) });
-            }
-          } catch {}
+          handleWebSocketEvent(activity, {
+            type: 'error',
+            time: Date.now(),
+            message: err?.message || String(err),
+            error: err,
+          });
         });
-        
       } catch (e) {
         console.error('[WebSocket Instrumentation]: Failed to track WebSocket:', e);
       }
-      
+
       return socket;
     };
     
@@ -289,8 +373,10 @@ if (telemetryEnabled && typeof window !== 'undefined') {
 // If telemetry is disabled, ensure any previous wrapper is restored
 if (!telemetryEnabled && typeof window !== 'undefined') {
   try {
+    clearEarlyWebSocketActivity();
     if (window.__KT_ORIGINAL_WEBSOCKET__ && window.WebSocket !== window.__KT_ORIGINAL_WEBSOCKET__) {
       window.WebSocket = window.__KT_ORIGINAL_WEBSOCKET__;
+      window.__KT_WEBSOCKET_INSTRUMENTED__ = false;
       console.log('[WebSocket Instrumentation]: Telemetry disabled - restored native WebSocket');
     }
     if (window.__KT_ORIGINAL_CONSOLE_ERROR__ && console.error !== window.__KT_ORIGINAL_CONSOLE_ERROR__) {
@@ -455,45 +541,59 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
  
       const { deploymentEnv, appVersion } = cfg;
 
+      const BATCH_DELAY_MS = 1000;
+      const MAX_EXPORT_BATCH_SIZE = 256;
+      const MAX_QUEUE_SIZE = 1024;
+      const spanConsent = new WeakMap();
+      const isSpanConsentEligible = (span) => telemetryEnabled && spanConsent.get(span) === consentEpoch;
+
       // SDK processors export finalized ReadableSpans; only main owns the OTLP transport/auth.
       class IPCSpanExporter {
         diagnosticResults = new Map();
-        async export(spans, resultCallback) {
-          let result;
-          if (!telemetryEnabled) {
+        _exportError = undefined;
+        _pending = new Set();
+
+        export(spans, resultCallback) {
+          const eligible = spans.filter(isSpanConsentEligible);
+          if (eligible.length === 0) {
             resultCallback({ code: 0 });
             return;
           }
-          let receiver = 'unavailable';
-          try {
-            const response = await window.telemetry.exportTracesJson(this._toOtlpJson(spans));
-            const ok = response?.ok && (!response.status || (response.status >= 200 && response.status < 300));
-            receiver = ok ? 'accepted' : response?.reason === 'receiver_rejected' ? 'rejected'
-              : response?.reason === 'disabled' ? 'not_run' : 'unavailable';
-            result = ok
-              ? { code: 0 }
-              : { code: 1, error: new Error(`OTLP IPC export failed (${response?.status || 'no response'})`) };
-            if (shouldLogDebug()) {
-              console.debug('[Renderer OTEL] IPC export completed', {
-                spanCount: spans.length,
-                ok: !!ok,
-                status: response?.status
-              });
-            }
-          } catch (error) {
-            result = { code: 1, error };
-            await window.telemetry.reportExportFailure?.().catch(() => {});
-          }
-          for (const span of spans) {
-            const traceId = span.spanContext().traceId;
-            if (this.diagnosticResults.has(traceId)) this.diagnosticResults.set(traceId, receiver);
-          }
-          if (result.code !== 0) this._exportError ||= result.error;
-          resultCallback(result);
+          const pending = Promise.resolve()
+            .then(() => window.telemetry.exportTracesJson(this._toOtlpJson(eligible)))
+            .then(response => {
+              const ok = response?.ok && (!response.status || (response.status >= 200 && response.status < 300));
+              const receiver = ok ? 'accepted' : response?.reason === 'receiver_rejected' ? 'rejected'
+                : response?.reason === 'disabled' ? 'not_run' : 'unavailable';
+              const result = ok
+                ? { code: 0 }
+                : { code: 1, error: new Error(`OTLP IPC export failed (${response?.status || 'no response'})`) };
+              if (shouldLogDebug()) {
+                console.debug('[Renderer OTEL] IPC export completed', {
+                  spanCount: eligible.length,
+                  ok: !!ok,
+                  status: response?.status
+                });
+              }
+              return { result, receiver };
+            }, async error => {
+              try { await window.telemetry?.reportExportFailure?.(); } catch {}
+              return { result: { code: 1, error }, receiver: 'unavailable' };
+            })
+            .then(({ result, receiver }) => {
+              for (const span of eligible) {
+                const traceId = span.spanContext().traceId;
+                if (this.diagnosticResults.has(traceId)) this.diagnosticResults.set(traceId, receiver);
+              }
+              if (result.code !== 0) this._exportError ||= result.error;
+              resultCallback(result);
+            });
+          this._pending.add(pending);
+          void pending.then(() => this._pending.delete(pending), () => this._pending.delete(pending));
         }
 
         async forceFlush() {
-          // SimpleSpanProcessor waits for its pending IPC callbacks before invoking this hook.
+          await Promise.allSettled(this._pending);
           const error = this._exportError;
           this._exportError = undefined;
           if (error) throw error;
@@ -612,6 +712,39 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
       // A new ID for every renderer load, so telemetry is not linked across app starts.
       const instanceId = crypto.randomUUID();
       const exporter = new IPCSpanExporter();
+      const batchProcessor = new BatchSpanProcessor({
+        exporter,
+        scheduledDelayMillis: BATCH_DELAY_MS,
+        maxExportBatchSize: MAX_EXPORT_BATCH_SIZE,
+        maxQueueSize: MAX_QUEUE_SIZE,
+      });
+      const spanProcessor = {
+        onStart(span, parentContext) {
+          if (telemetryEnabled) spanConsent.set(span, consentEpoch);
+          batchProcessor.onStart(span, parentContext);
+        },
+        onEnd(span) {
+          if (!isSpanConsentEligible(span)) return;
+          batchProcessor.onEnd(span);
+        },
+        async forceFlush() {
+          let flushError;
+          try {
+            await batchProcessor.forceFlush();
+          } catch (error) {
+            flushError = error;
+          }
+          try {
+            await exporter.forceFlush();
+          } catch (error) {
+            flushError ??= error;
+          }
+          if (flushError) throw flushError;
+        },
+        shutdown() {
+          return batchProcessor.shutdown();
+        },
+      };
       const provider = new TracerProvider({
         sampler: new AlwaysOnSampler(),
         resource: defaultResource().merge(resourceFromAttributes({
@@ -622,7 +755,7 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
           ...(cfg.appSessionId ? { 'app.session.id': cfg.appSessionId } : {}),
           'deployment.environment': deploymentEnv || 'development'
         })),
-        spanProcessors: [new SimpleSpanProcessor({ exporter })]
+        spanProcessors: [spanProcessor]
       });
       trace.setGlobalTracerProvider(provider);
       propagation.setGlobalPropagator(new CompositePropagator({
@@ -673,6 +806,10 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
       try {
         window.__KT_OTEL_PROVIDER__ = provider;
         window.__KT_TRACER__ = trace.getTracer('kicktalk-renderer');
+        // Chromium dispatches pagehide on window, not the SDK's document listener.
+        window.addEventListener?.('pagehide', () => {
+          if (telemetryEnabled) provider.forceFlush().catch(() => {});
+        });
         if (typeof provider.forceFlush === 'function') {
           // Configurable periodic forceFlush interval (defaults to 60s, min threshold applied)
           const defaultFlushMs = 60000; // safer production default
@@ -711,54 +848,7 @@ if (!window.__KT_RENDERER_OTEL_INITIALIZED__ && telemetryEnabled) {
       }
 
       // Backfill early WebSocket activity into OTEL spans once tracer is ready
-      try {
-        const t = window.__KT_TRACER__ || trace.getTracer('kicktalk-renderer-websocket');
-        const early = window.__KT_EARLY_WEBSOCKET_ACTIVITY__ || [];
-        for (const a of early) {
-          if (a.__spanned) continue;
-          let urlHost = ''; try { urlHost = new URL(a.url).host; } catch {}
-          const openEvt = a.events.find(e => e.type === 'open');
-          const closeEvt = a.events.find(e => e.type === 'close');
-          const errEvt = a.events.find(e => e.type === 'error');
-
-          const connect = t.startSpan('websocket.connect', {
-            attributes: { 'ws.url': a.url, 'ws.host': urlHost, 'service.name': 'kicktalk-renderer' },
-            startTime: a.connectTime,
-          });
-
-          if (openEvt) {
-            connect.addEvent?.('open');
-            connect.end(openEvt.time);
-            const session = t.startSpan('websocket.session', {
-              attributes: { 'ws.url': a.url, 'ws.host': urlHost, 'service.name': 'kicktalk-renderer' },
-              startTime: openEvt.time,
-            });
-            if (errEvt) session.addEvent?.('error');
-            if (closeEvt) {
-              session.setAttribute?.('ws.code', closeEvt.code ?? 0);
-              session.setAttribute?.('ws.wasClean', !!closeEvt.wasClean);
-              if (typeof closeEvt.reason === 'string' && closeEvt.reason) session.setAttribute?.('ws.reason', closeEvt.reason.slice(0, 256));
-              session.end(closeEvt.time);
-            } else {
-              session.end();
-            }
-          } else {
-            if (errEvt) connect.addEvent?.('error');
-            if (closeEvt) {
-              connect.setAttribute?.('ws.code', closeEvt.code ?? 0);
-              connect.setAttribute?.('ws.wasClean', !!closeEvt.wasClean);
-              if (typeof closeEvt.reason === 'string' && closeEvt.reason) connect.setAttribute?.('ws.reason', closeEvt.reason.slice(0, 256));
-              connect.end(closeEvt.time);
-            } else {
-              connect.end();
-            }
-          }
-          a.__spanned = true;
-        }
-        if (typeof window.__KT_OTEL_PROVIDER__?.forceFlush === 'function') {
-          window.__KT_OTEL_PROVIDER__.forceFlush().catch(() => {});
-        }
-      } catch {}
+      replayEarlyWebSockets();
 
       // Establish a sampled parent span to ensure children (fetch/XHR) are recorded
       const tracer = trace.getTracer('kicktalk-renderer');

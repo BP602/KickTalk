@@ -336,6 +336,26 @@ describe('twitch telemetry', () => {
     expect(broken.recordEventSubState({ reason: 'socket_closed' })).toBe(false);
   });
 
+  it('validates hydrate payloads before reading consent and reads it once for valid calls', () => {
+    let consent = true;
+    let reads = 0;
+    const reporter = createTwitchTelemetry({
+      tracer, isEnabled: () => { reads++; return consent; }, elapsedNow: () => clock,
+      recordSendOutcome: recordMetric,
+    });
+    reads = 0;
+    expect(reporter.recordHydrateFailure({ broadcasterId: '1', part: 'stv', attempt: 0, exhausted: false })).toBe(false);
+    expect(reads).toBe(0);
+    reads = 0;
+    expect(reporter.recordHydrateFailure({ broadcasterId: '1', part: 'stv', attempt: 1, exhausted: false })).toBe(true);
+    expect(reads).toBe(1);
+    consent = false;
+    reads = 0;
+    expect(reporter.recordHydrateFailure({ broadcasterId: '2', part: 'stv', attempt: 1, exhausted: false })).toBe(false);
+    expect(reads).toBe(1);
+    expect(spans('twitch.room.hydrate_failed')).toHaveLength(1);
+  });
+
   it('keeps the send error vocabulary equal to the Helix drop reasons', () => {
     expect([...HELIX_DROP_REASONS].sort()).toEqual([...DROP_REASONS].sort());
     for (const reason of HELIX_DROP_REASONS) expect(TWITCH_ERROR_TYPES.has(reason)).toBe(true);
