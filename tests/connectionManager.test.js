@@ -82,6 +82,8 @@ function createApp() {
     kick: {
       realtime,
       initialLoad: {
+        begin7tvGlobalEmoteScope: vi.fn(() => 7),
+        end7tvGlobalEmoteScope: vi.fn(),
         channelEmotes: vi.fn(async (slug) => ({ ok: true, value: [{ name: `KickEmote-${slug}` }] })),
         channel7tvEmotes: vi.fn(async (userId) => ({ ok: true, value: channelEmotes(userId - 1000) })),
         messages: vi.fn(async () => ({ ok: true, value: { data: { data: { messages: [{ id: 'initial-message' }] } } } })),
@@ -148,11 +150,13 @@ describe('ConnectionManager prioritized startup', () => {
   it('hydrates a visible room and replaces its saved 7TV subscription while history is still pending', async () => {
     const history = deferred();
     const emotes = deferred();
+    const stv = deferred();
     app.kick.initialLoad.messages.mockImplementationOnce(() => history.promise);
     app.kick.initialLoad.channelEmotes.mockImplementationOnce(() => emotes.promise);
+    app.kick.initialLoad.channel7tvEmotes.mockImplementationOnce(() => stv.promise);
     const initializing = manager.initializeConnections([room(1), room(2), room(3), room(4, channelEmotes(99))], {
       onStvMessage: (event) => events.push(event.detail),
-    }, { ...callbacks, visibleRoomIds: new Set([4]) });
+    }, { ...callbacks, getVisibleRoomIds: () => new Set([4]) });
     await vi.advanceTimersByTimeAsync(0);
 
     expect(app.kick.initialLoad.messages).toHaveBeenNthCalledWith(1, 504);
@@ -164,11 +168,15 @@ describe('ConnectionManager prioritized startup', () => {
     const subscription = { type: 'emote_set.*', condition: { object_id: 'stv-set-99' } };
     expect(socket.sent).toContainEqual(expect.objectContaining({ op: 35, d: subscription }));
 
+    // The 7TV result applies when it arrives, before the Kick read settles.
+    stv.resolve({ ok: true, value: channelEmotes(4) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(callbacks.updateChannel7TVEmotes).toHaveBeenCalledWith(4, channelEmotes(4));
+    expect(socket.sent).toContainEqual(expect.objectContaining({ op: 36, d: subscription }));
+
     emotes.resolve({ ok: true, value: [{ name: 'VisibleKickEmote' }] });
     await vi.advanceTimersByTimeAsync(0);
     expect(callbacks.setKickEmotes).toHaveBeenCalledWith(4, [{ name: 'VisibleKickEmote' }]);
-    expect(callbacks.updateChannel7TVEmotes).toHaveBeenCalledWith(4, channelEmotes(4));
-    expect(socket.sent).toContainEqual(expect.objectContaining({ op: 36, d: subscription }));
     expectChannelEvent(socket, 4);
     expect(callbacks.addInitialChatroomMessages.mock.calls.map(([id]) => id)).not.toContain(4);
 
@@ -177,6 +185,122 @@ describe('ConnectionManager prioritized startup', () => {
     await initializing;
     expect(callbacks.addInitialChatroomMessages).toHaveBeenCalledWith(4, [{ id: 'visible-history' }]);
     expectChannelEvent(socket, 4);
+  });
+
+  it('loads room info and user/poll data while history is still pending', async () => {
+    const history = deferred();
+    manager.storeCallbacks = callbacks;
+    app.kick.initialLoad.messages.mockImplementationOnce(() => history.promise);
+    const activeRoom = room(1);
+    manager.chatrooms.set('1', activeRoom);
+    const adding = manager.addChatroom(activeRoom);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(app.kick.initialLoad.messages).toHaveBeenCalledOnce();
+    expect(app.kick.initialLoad.chatroomInfo).toHaveBeenCalledWith('streamer-1');
+    expect(app.kick.initialLoad.selfChatroomInfo).toHaveBeenCalledWith('streamer-1');
+    expect(app.kick.initialLoad.pollInfo).toHaveBeenCalledWith('streamer-1');
+    expect(callbacks.setInitialChatroomInfo).toHaveBeenCalledWith(1, { chatroom: { slug: 'streamer-1' } });
+    expect(callbacks.setUserChatroomInfo).toHaveBeenCalledWith(1, { is_subscribed: false });
+    expect(callbacks.handlePollDelete).toHaveBeenCalledWith(1);
+    expect(callbacks.addInitialChatroomMessages).not.toHaveBeenCalled();
+
+    history.resolve({ ok: true, value: { data: { data: { messages: [{ id: 'late-history' }] } } } });
+    await expect(adding).resolves.toBe('ready');
+    expect(callbacks.addInitialChatroomMessages).toHaveBeenCalledWith(1, [{ id: 'late-history' }]);
+  });
+
+  it('shares in-flight room info and skips only a fresh connect refresh or startup-owned read', async () => {
+    const info = deferred();
+    app.kick.initialLoad.chatroomInfo.mockImplementationOnce(() => info.promise);
+    const activeRoom = room(1);
+    manager.chatrooms.set('1', activeRoom);
+    const adding = manager.addChatroom(activeRoom);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(app.kick.initialLoad.chatroomInfo).toHaveBeenCalledTimes(1);
+    const shared = manager.fetchInitialChatroomInfo(activeRoom);
+    expect(app.kick.initialLoad.chatroomInfo).toHaveBeenCalledTimes(1);
+    info.resolve({ ok: true, value: { chatroom: { slug: 'streamer-1' } } });
+    await Promise.all([adding, shared]);
+
+    manager.refreshRoomInfoOnConnect(activeRoom);
+    expect(app.kick.initialLoad.chatroomInfo).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    manager.refreshRoomInfoOnConnect(activeRoom);
+    expect(app.kick.initialLoad.chatroomInfo).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(9000);
+    await manager.refreshRoomInfoOnConnect(activeRoom);
+    expect(app.kick.initialLoad.chatroomInfo).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(100);
+    manager.noteRealtimeDisconnected(1);
+    await manager.refreshRoomInfoOnConnect(activeRoom);
+    expect(app.kick.initialLoad.chatroomInfo).toHaveBeenCalledTimes(3);
+  });
+
+  it('refreshes room info on connect when a startup read began while another stage is still pending', async () => {
+    const history = deferred();
+    app.kick.initialLoad.messages.mockImplementationOnce(() => history.promise);
+    const activeRoom = room(1);
+    manager.startupRoomIds.add('1');
+    const adding = manager.addChatroom(activeRoom);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.kick.initialLoad.chatroomInfo).toHaveBeenCalledTimes(1);
+    // The info read has begun, so the room no longer waits on startup ownership.
+    expect(manager.startupRoomIds.has('1')).toBe(false);
+
+    // The connect racing the still-pending history stage must fetch fresh, not
+    // skip or join the pre-drop read.
+    manager.noteRealtimeDisconnected(1);
+    await manager.refreshRoomInfoOnConnect(activeRoom);
+    expect(app.kick.initialLoad.chatroomInfo).toHaveBeenCalledTimes(2);
+
+    history.resolve({ ok: true, value: { data: { data: { messages: [] } } } });
+    await expect(adding).resolves.toBe('ready');
+  });
+
+  it('does not let a pre-drop info answer overwrite a newer read started after a disconnect', async () => {
+    const first = deferred();
+    const second = deferred();
+    app.kick.initialLoad.chatroomInfo
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+    const activeRoom = room(1);
+    manager.storeCallbacks = callbacks;
+    manager.chatrooms.set('1', activeRoom);
+    const firstRead = manager.fetchInitialChatroomInfo(activeRoom);
+    expect(app.kick.initialLoad.chatroomInfo).toHaveBeenCalledTimes(1);
+
+    // The drop discards the pending read, so a reconnect starts a fresh one.
+    manager.noteRealtimeDisconnected(1);
+    const secondRead = manager.fetchInitialChatroomInfo(activeRoom);
+    expect(app.kick.initialLoad.chatroomInfo).toHaveBeenCalledTimes(2);
+
+    // The stale pre-drop answer lands after the fresh one and must be ignored.
+    second.resolve({ ok: true, value: { chatroom: { slug: 'streamer-1' }, livestream: { is_live: true } } });
+    await secondRead;
+    expect(callbacks.setInitialChatroomInfo).toHaveBeenLastCalledWith(1, {
+      chatroom: { slug: 'streamer-1' }, livestream: { is_live: true },
+    });
+    first.resolve({ ok: true, value: { chatroom: { slug: 'streamer-1' }, livestream: { is_live: false } } });
+    await firstRead;
+    expect(callbacks.setInitialChatroomInfo).toHaveBeenCalledTimes(1);
+    expect(callbacks.setInitialChatroomInfo).toHaveBeenLastCalledWith(1, {
+      chatroom: { slug: 'streamer-1' }, livestream: { is_live: true },
+    });
+  });
+
+  it('skips connect-triggered info for rooms still in the initial startup batch', async () => {
+    const pending = deferred();
+    app.kick.realtime.setRooms.mockImplementationOnce(() => pending.promise);
+    const activeRoom = room(1);
+    const initializing = manager.initializeConnections([activeRoom], {}, callbacks);
+    manager.refreshRoomInfoOnConnect(activeRoom);
+    expect(app.kick.initialLoad.chatroomInfo).not.toHaveBeenCalled();
+    pending.resolve([]);
+    await vi.advanceTimersByTimeAsync(1000);
+    await initializing;
+    expect(app.kick.initialLoad.chatroomInfo).toHaveBeenCalledTimes(1);
   });
 
   it('submits every realtime room immediately and bounds emotes without blocking history priority', async () => {
@@ -197,7 +321,7 @@ describe('ConnectionManager prioritized startup', () => {
     const order = [3, 6, 7, 2, 4, 1, 5, 8];
     const cap = manager.config.maxConcurrentEmoteFetches;
     const initializing = manager.initializeConnections(rooms, {}, {
-      ...callbacks, visibleRoomIds: new Set([6, '3', 7]),
+      ...callbacks, getVisibleRoomIds: () => new Set([6, '3', 7]),
     });
 
     expect(app.kick.realtime.setRooms).toHaveBeenCalledOnce();
@@ -292,6 +416,72 @@ describe('ConnectionManager prioritized startup', () => {
     expect([...starts]).toEqual([[1, 0], [2, 0], [3, 0], [4, 200], [5, 200], [6, 400]]);
   });
 
+  it('moves a newly visible room into the next free slot without disturbing rolling pacing or remaining order', async () => {
+    const gates = new Map([1, 2, 3].map((id) => [id, deferred()]));
+    const starts = trackRoomStarts((id) => gates.get(id)?.promise);
+    let visible = ['1'];
+    const initializing = manager.initializeConnections(
+      Array.from({ length: 8 }, (_, index) => room(index + 1)), {},
+      { ...callbacks, getVisibleRoomIds: () => visible });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect([...starts.keys()]).toEqual([1, 2, 3]);
+
+    visible = ['6'];
+    gates.get(2).resolve();
+    await vi.advanceTimersByTimeAsync(200);
+    expect([...starts.keys()]).toEqual([1, 2, 3, 6]);
+
+    visible = [7];
+    gates.get(3).resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([...starts.keys()]).toEqual([1, 2, 3, 6, 7]);
+
+    gates.get(1).resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([...starts.keys()]).toEqual([1, 2, 3, 6, 7, 4]);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    await initializing;
+    expect([...starts.keys()]).toEqual([1, 2, 3, 6, 7, 4, 5, 8]);
+    expect(app.kick.initialLoad.messages).toHaveBeenCalledTimes(8);
+  });
+
+  it('settles emote chunks awaiting room starts when a queued room is removed during a priority change', async () => {
+    const gates = new Map([1, 2, 3].map((id) => [id, deferred()]));
+    const starts = trackRoomStarts((id) => gates.get(id)?.promise);
+    let activeEmoteFetches = 0;
+    let maxActiveEmoteFetches = 0;
+    app.kick.initialLoad.channelEmotes.mockImplementation(async (slug) => {
+      activeEmoteFetches += 1;
+      maxActiveEmoteFetches = Math.max(maxActiveEmoteFetches, activeEmoteFetches);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      activeEmoteFetches -= 1;
+      return { ok: true, value: [{ name: `KickEmote-${slug}` }] };
+    });
+    let visible = ['1'];
+    const initializing = manager.initializeConnections(
+      Array.from({ length: 6 }, (_, index) => room(index + 1)), {},
+      { ...callbacks, getVisibleRoomIds: () => visible });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect([...starts.keys()]).toEqual([1, 2, 3]);
+    await manager.removeChatroom(4);
+    visible = ['6'];
+
+    gates.get(2).resolve();
+    await vi.advanceTimersByTimeAsync(200);
+    expect([...starts.keys()]).toEqual([1, 2, 3, 6]);
+    for (const gate of gates.values()) gate.resolve();
+    await vi.advanceTimersByTimeAsync(10000);
+    await initializing;
+
+    expect([...starts.keys()]).toEqual([1, 2, 3, 6, 5]);
+    expect(app.kick.initialLoad.messages).toHaveBeenCalledTimes(5);
+    expect(app.kick.initialLoad.channelEmotes).toHaveBeenCalledTimes(5);
+    expect(maxActiveEmoteFetches).toBeLessThanOrEqual(manager.config.maxConcurrentEmoteFetches);
+  });
+
   it('starts only as many slots as there are rooms when the first group is partial', async () => {
     const starts = trackRoomStarts(() => undefined);
     await manager.initializeConnections([room(1), room(2)], {}, callbacks);
@@ -312,10 +502,27 @@ describe('ConnectionManager prioritized startup', () => {
     await initializing;
     expect([...starts.keys()]).toEqual([1, 2, 3]);
   });
+
+  it('shares one 7TV global emote scope across emote batches and releases it afterward', async () => {
+    const rooms = Array.from({ length: 6 }, (_, index) => room(index + 1));
+    manager.chatrooms = new Map(rooms.map((entry) => [String(entry.id), entry]));
+    const batching = manager.batchFetchEmotes(rooms);
+    await vi.advanceTimersByTimeAsync(200);
+    await expect(batching).resolves.toMatchObject({ successCount: 6, failureCount: 0, cancelledCount: 0 });
+    expect(app.kick.initialLoad.begin7tvGlobalEmoteScope).toHaveBeenCalledOnce();
+    expect(app.kick.initialLoad.channel7tvEmotes.mock.calls.map(([, scope]) => scope))
+      .toEqual(Array(6).fill(7));
+    expect(app.kick.initialLoad.end7tvGlobalEmoteScope).toHaveBeenCalledExactlyOnceWith(7);
+
+    const laterRoom = room(7);
+    manager.chatrooms.set('7', laterRoom);
+    await manager.fetchChannel7TVEmotes(laterRoom);
+    expect(app.kick.initialLoad.channel7tvEmotes).toHaveBeenLastCalledWith(1007, undefined);
+  });
 });
 
 describe('ConnectionManager concurrent 7TV hydration', () => {
-  it('keeps warm channel routing after remove/readd when Kick IPC resolves after cached provider hydration', async () => {
+  it('keeps channel routing after remove/readd when Kick IPC resolves after emote hydration', async () => {
     const socket = await initialize([room(1), room(2)]);
     expectChannelEvent(socket, 2);
     expect(socket.sent).toContainEqual(expect.objectContaining({
@@ -336,8 +543,8 @@ describe('ConnectionManager concurrent 7TV hydration', () => {
     const hydrating = manager.fetchChatroomEmotes(readdedRoom);
     await hydrating;
 
-    expect(app.kick.initialLoad.channelEmotes).toHaveBeenCalledTimes(kickFetches);
-    expect(app.kick.initialLoad.channel7tvEmotes).toHaveBeenCalledTimes(stvFetches);
+    expect(app.kick.initialLoad.channelEmotes).toHaveBeenCalledTimes(kickFetches + 1);
+    expect(app.kick.initialLoad.channel7tvEmotes).toHaveBeenCalledTimes(stvFetches + 1);
     expect(app.kick.initialLoad.messages).not.toHaveBeenCalled();
     expectChannelEvent(socket, 2);
 
@@ -513,7 +720,7 @@ describe('ConnectionManager room-load stage telemetry', () => {
     });
     await manager.initializeConnections([room(1)], {}, callbacks);
     expect(callbacks.updateChannel7TVEmotes).toHaveBeenCalledWith(1, fallback);
-    expect(manager.channelStvEmoteCache.get('1001')).toBe(fallback);
+    expect(manager.channelStvEmoteCache.has('1001')).toBe(false);
     const spans = spanExporter.getFinishedSpans();
     const stv = spans.find((span) => span.name === 'connection_manager.fetch_channel_7tv_emotes');
     expect(stv.attributes['room_load.stage.initial_emotes_7tv']).toBe('failed');
@@ -570,16 +777,17 @@ describe('ConnectionManager room-load stage telemetry', () => {
     const oldSpans = () => spanExporter.getFinishedSpans().filter((span) =>
       span.attributes['chatroom.slug'] === 'pending-emotes'
       && ['connection_manager.fetch_chatroom_emotes', 'connection_manager.fetch_channel_7tv_emotes'].includes(span.name));
-    const expectedCount = bridge === 'channelEmotes' ? 1 : 2;
-    expect(oldSpans()).toHaveLength(expectedCount);
-    for (const span of oldSpans()) {
-      const stage = span.name === 'connection_manager.fetch_chatroom_emotes' ? 'initial_emotes' : 'initial_emotes_7tv';
-      expect(span.attributes[`room_load.stage.${stage}`]).toBe('cancelled');
-      expect(span.status.code).toBe(0);
-    }
+    expect(oldSpans()).toHaveLength(2);
+    const pendingSpanName = bridge === 'channelEmotes'
+      ? 'connection_manager.fetch_chatroom_emotes' : 'connection_manager.fetch_channel_7tv_emotes';
+    const pendingSpans = oldSpans().filter((span) => span.name === pendingSpanName);
+    expect(pendingSpans).toHaveLength(1);
+    const stage = bridge === 'channelEmotes' ? 'initial_emotes' : 'initial_emotes_7tv';
+    expect(pendingSpans[0].attributes[`room_load.stage.${stage}`]).toBe('cancelled');
+    expect(pendingSpans[0].status.code).toBe(0);
     pending.resolve({ ok: true, value: [] });
     await expect(batching).resolves.toMatchObject({ cancelledCount: 1, successCount: 0, failureCount: 0 });
-    expect(oldSpans()).toHaveLength(expectedCount);
+    expect(oldSpans()).toHaveLength(2);
   });
 
   it('preserves public emote helper values, caches and callbacks across provider failures', async () => {
@@ -607,7 +815,9 @@ describe('ConnectionManager room-load stage telemetry', () => {
     manager.chatrooms.set('3', failedRoom);
     app.kick.initialLoad.channelEmotes.mockResolvedValueOnce({ ok: false, failure: { type: 'request_failed' } });
     await expect(manager.fetchChatroomEmotes(failedRoom)).resolves.toBeNull();
-    expect(app.kick.initialLoad.channel7tvEmotes).toHaveBeenCalledTimes(2);
+    expect(app.kick.initialLoad.channel7tvEmotes).toHaveBeenCalledTimes(3);
+    // The 7TV read applies on its own, so a failed Kick read no longer suppresses it.
+    expect(callbacks.updateChannel7TVEmotes).toHaveBeenCalledWith(3, channelEmotes(3));
   });
 
   it.each(['kick', '7tv'])('correlates %s emote failure without changing the ready room outcome', async (provider) => {
@@ -1078,6 +1288,80 @@ describe('7TV connection health', () => {
   });
 });
 
+describe('ConnectionManager emote cache freshness', () => {
+  beforeEach(() => {
+    manager.storeCallbacks = callbacks;
+  });
+
+  it('applies a 7TV result when it arrives instead of waiting for the Kick read', async () => {
+    const activeRoom = room(1);
+    manager.chatrooms.set('1', activeRoom);
+    const kickGate = deferred();
+    app.kick.initialLoad.channelEmotes.mockImplementationOnce(() => kickGate.promise);
+    const pending = manager.fetchChatroomEmotes(activeRoom);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // The 7TV read resolves while the Kick read is still pending; it must be
+    // applied and cached immediately rather than held back.
+    expect(callbacks.updateChannel7TVEmotes).toHaveBeenCalledWith(1, channelEmotes(1));
+    expect(manager.channelStvEmoteCache.get('1001')).toEqual(channelEmotes(1));
+
+    kickGate.resolve({ ok: true, value: [{ name: 'KickEmote' }] });
+    await expect(pending).resolves.toEqual([{ name: 'KickEmote' }]);
+    expect(callbacks.updateChannel7TVEmotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not let a cached 7TV list from a failed Kick read overwrite a newer live update', async () => {
+    const activeRoom = room(1);
+    manager.chatrooms.set('1', activeRoom);
+    const oldList = channelEmotes(1);
+    const liveList = [{ ...channelEmotes(1)[0], emotes: [{ id: 'live-emote', name: 'LiveEmote' }] }];
+    app.kick.initialLoad.channel7tvEmotes.mockResolvedValueOnce({ ok: true, value: oldList });
+    app.kick.initialLoad.channelEmotes.mockResolvedValueOnce({ ok: false, failure: { type: 'request_failed' } });
+    await expect(manager.fetchChatroomEmotes(activeRoom)).resolves.toBeNull();
+
+    // A moderator change lands before the retry; the failed load's cached list
+    // must not be allowed to replace it.
+    callbacks.updateChannel7TVEmotes.mockClear();
+    callbacks.updateChannel7TVEmotes(1, liveList);
+
+    await vi.advanceTimersByTimeAsync(manager.config.stageRetryDelays[0]);
+    expect(app.kick.initialLoad.channel7tvEmotes).toHaveBeenCalledTimes(2);
+    expect(callbacks.updateChannel7TVEmotes).toHaveBeenLastCalledWith(1, channelEmotes(1));
+    expect(manager.channelStvEmoteCache.get('1001')).toEqual(channelEmotes(1));
+  });
+
+  it.each([
+    ['keeps saved 7TV emotes', channelEmotes(9), channelEmotes(4), false],
+    ['shows the global emotes in a room without any', [], channelEmotes(4), true],
+    ['leaves a room without any alone when nothing loaded', [], [], false],
+  ])('%s when the 7TV read fails, then retries it', async (_label, saved, partial, applied) => {
+    const activeRoom = room(1, saved);
+    manager.chatrooms.set('1', activeRoom);
+    app.kick.initialLoad.channel7tvEmotes.mockResolvedValueOnce({ ok: false, value: partial, failure: { type: 'request_failed' } });
+    await manager.fetchChatroomEmotes(activeRoom);
+    expect(callbacks.updateChannel7TVEmotes.mock.calls).toEqual(applied ? [[1, partial]] : []);
+
+    await vi.advanceTimersByTimeAsync(manager.config.stageRetryDelays[0]);
+    expect(app.kick.initialLoad.channel7tvEmotes).toHaveBeenCalledTimes(2);
+    expect(callbacks.updateChannel7TVEmotes).toHaveBeenLastCalledWith(1, channelEmotes(1));
+  });
+
+  it('refetches the 7TV list when the Kick read succeeds on retry', async () => {
+    const activeRoom = room(1);
+    manager.chatrooms.set('1', activeRoom);
+    const staleList = [{ ...channelEmotes(1)[0], emotes: [{ id: 'stale-emote', name: 'StaleEmote' }] }];
+    app.kick.initialLoad.channel7tvEmotes.mockResolvedValueOnce({ ok: true, value: staleList });
+    app.kick.initialLoad.channelEmotes.mockResolvedValueOnce({ ok: false, failure: { type: 'request_failed' } });
+    await expect(manager.fetchChatroomEmotes(activeRoom)).resolves.toBeNull();
+
+    await vi.advanceTimersByTimeAsync(manager.config.stageRetryDelays[0]);
+    expect(app.kick.initialLoad.channel7tvEmotes).toHaveBeenCalledTimes(2);
+    expect(callbacks.updateChannel7TVEmotes).toHaveBeenLastCalledWith(1, channelEmotes(1));
+    expect(manager.channelStvEmoteCache.get('1001')).toEqual(channelEmotes(1));
+  });
+});
+
 describe('ConnectionManager initial-load recovery', () => {
   const failedHistory = { ok: false, failure: { type: 'timeout' } };
 
@@ -1179,7 +1463,8 @@ describe('ConnectionManager initial-load recovery', () => {
     expect(app.kick.initialLoad.channelEmotes).toHaveBeenCalledTimes(2);
     expect(callbacks.addInitialChatroomMessages).toHaveBeenCalledOnce();
     expect(callbacks.setKickEmotes).toHaveBeenCalledOnce();
-    expect(callbacks.updateChannel7TVEmotes).toHaveBeenCalledOnce();
+    // The first attempt applies its 7TV result, and the retry applies a fresh one.
+    expect(callbacks.updateChannel7TVEmotes).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -1197,5 +1482,118 @@ describe('ConnectionManager initial-load recovery', () => {
 
     expect(app.kick.initialLoad.messages).toHaveBeenCalledTimes(expectedMessageLoads);
     expect(callbacks.addInitialChatroomMessages).toHaveBeenCalledTimes(action === 'replace' ? 1 : 0);
+  });
+});
+
+describe('ConnectionManager emote cache ownership', () => {
+  beforeEach(() => {
+    manager.storeCallbacks = callbacks;
+  });
+
+  it('drops both emote caches when each of 20 distinct rooms closes', async () => {
+    for (let id = 1; id <= 20; id++) {
+      await manager.addChatroom(room(id));
+      await manager.fetchChatroomEmotes(manager.chatrooms.get(String(id)));
+      expect(manager.emoteCache.size).toBe(1);
+      expect(manager.channelStvEmoteCache.size).toBe(1);
+
+      await manager.removeChatroom(id);
+      expect(manager.emoteCache.size).toBe(0);
+      expect(manager.channelStvEmoteCache.size).toBe(0);
+    }
+    expect(app.kick.initialLoad.channelEmotes).toHaveBeenCalledTimes(20);
+    expect(app.kick.initialLoad.channel7tvEmotes).toHaveBeenCalledTimes(20);
+  });
+
+  it('keeps shared emote caches while another active room uses the same slug or user id', async () => {
+    const first = room(1);
+    const second = room(2);
+    first.streamerData.slug = second.streamerData.slug = 'shared-channel';
+    first.streamerData.user_id = second.streamerData.user_id = 7777;
+    await manager.addChatroom(first);
+    await manager.addChatroom(second);
+    await manager.fetchChatroomEmotes(first);
+
+    await manager.removeChatroom(1);
+    expect(manager.emoteCache.has('shared-channel')).toBe(true);
+    expect(manager.channelStvEmoteCache.has('7777')).toBe(true);
+
+    await manager.fetchChatroomEmotes(second);
+    expect(app.kick.initialLoad.channelEmotes).toHaveBeenCalledTimes(1);
+    expect(app.kick.initialLoad.channel7tvEmotes).toHaveBeenCalledTimes(1);
+    expect(callbacks.setKickEmotes).toHaveBeenLastCalledWith(2, [{ name: 'KickEmote-shared-channel' }]);
+    expect(callbacks.updateChannel7TVEmotes).toHaveBeenLastCalledWith(2, channelEmotes(7777 - 1000));
+
+    await manager.removeChatroom(2);
+    expect(manager.emoteCache.size).toBe(0);
+    expect(manager.channelStvEmoteCache.size).toBe(0);
+  });
+
+  it('evicts only the cache key the closed room no longer shares', async () => {
+    const slugOwner = room(1);
+    const slugTwin = room(2);
+    slugOwner.streamerData.slug = slugTwin.streamerData.slug = 'slug-shared';
+    await manager.addChatroom(slugOwner);
+    await manager.addChatroom(slugTwin);
+    await manager.fetchChatroomEmotes(slugOwner);
+
+    await manager.removeChatroom(1);
+    expect(manager.emoteCache.has('slug-shared')).toBe(true);
+    expect(manager.channelStvEmoteCache.has(String(slugOwner.streamerData.user_id))).toBe(false);
+
+    const userOwner = room(3);
+    const userTwin = room(4);
+    userOwner.streamerData.user_id = userTwin.streamerData.user_id = 8888;
+    await manager.addChatroom(userOwner);
+    await manager.addChatroom(userTwin);
+    await manager.fetchChatroomEmotes(userOwner);
+
+    await manager.removeChatroom(3);
+    expect(manager.emoteCache.has(userOwner.streamerData.slug)).toBe(false);
+    expect(manager.channelStvEmoteCache.has('8888')).toBe(true);
+  });
+
+  it.each(['kick', '7tv'])('ignores a late %s emote reply after the room closes and reopens', async (provider) => {
+    const stale = deferred();
+    const requested = deferred();
+    const bridge = provider === 'kick' ? 'channelEmotes' : 'channel7tvEmotes';
+    app.kick.initialLoad[bridge].mockImplementationOnce(() => {
+      requested.resolve();
+      return stale.promise;
+    });
+    const first = room(1);
+    await manager.addChatroom(first);
+    const pending = manager.fetchChatroomEmotes(first);
+    await requested.promise;
+
+    const cache = provider === 'kick' ? manager.emoteCache : manager.channelStvEmoteCache;
+    const key = provider === 'kick' ? 'streamer-1' : '1001';
+    await manager.removeChatroom(1);
+    expect(cache.size).toBe(0);
+
+    const reopened = room(1);
+    await manager.addChatroom(reopened);
+    await manager.fetchChatroomEmotes(reopened);
+    const fresh = cache.get(key);
+    stale.resolve({ ok: true, value: provider === 'kick' ? [{ name: 'StaleKick' }] : channelEmotes(999) });
+    await pending;
+    expect(cache.get(key)).toBe(fresh);
+  });
+
+  it('keeps unchanged room caches across a new room list and drops rooms missing from it', async () => {
+    const first = room(1);
+    const second = room(2);
+    await manager.initializeConnections([first, second], {}, callbacks);
+    expect(app.kick.initialLoad.channelEmotes).toHaveBeenCalledTimes(2);
+    expect(app.kick.initialLoad.channel7tvEmotes).toHaveBeenCalledTimes(2);
+
+    const third = room(3);
+    await manager.initializeConnections([first, third], {}, callbacks);
+    expect(app.kick.initialLoad.channelEmotes.mock.calls.map(([slug]) => slug)).toEqual([
+      'streamer-1', 'streamer-2', 'streamer-3',
+    ]);
+    expect(app.kick.initialLoad.channel7tvEmotes.mock.calls.map(([userId]) => userId)).toEqual([1001, 1002, 1003]);
+    expect([...manager.emoteCache.keys()].sort()).toEqual(['streamer-1', 'streamer-3']);
+    expect([...manager.channelStvEmoteCache.keys()].sort()).toEqual(['1001', '1003']);
   });
 });

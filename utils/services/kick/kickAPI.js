@@ -464,6 +464,8 @@ const withoutDeniedThumbnail = (channel) => {
 
 const withWorkingLiveThumbnail = async (channelName, channel) => {
   if (!channel?.livestream) return channel;
+  const existing = channel.livestream.thumbnail?.url;
+  if (existing && !isDeniedThumbnailUrl(existing)) return channel;
 
   try {
     const response = await axios.get(`${APIUrl}/api/v1/channels/${channel.slug || channelName}`);
@@ -741,6 +743,9 @@ const getSelfInfo = (sessionCookie, kickSession) => {
     method: "GET",
     mode: "cors",
     credentials: "include",
+    // Callers share one in-flight read, so a hung request would block every
+    // later attempt until it failed on its own.
+    timeout: 10_000,
   });
 };
 

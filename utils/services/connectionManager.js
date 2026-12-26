@@ -4,6 +4,7 @@ import SharedStvWebSocket from "./seventv/sharedStvWebSocket.js";
 import { context as otelContext, trace as otelTrace } from '@opentelemetry/api';
 
 const tracer = otelTrace.getTracer('kicktalk-connection-manager', '1.0.0');
+const ROOM_INFO_CONNECT_FRESH_WINDOW_MS = 2000;
 
 // Legacy Kick rooms did not carry a platform. Native Kick room ids are numeric;
 // a prefixed Twitch room must not reach realtime, optional stages or telemetry.
@@ -71,6 +72,10 @@ class ConnectionManager {
     this.roomLoadSpanContexts = new Map();
     this.stageRetryTimers = new Map();
     this.abandonedStageRetries = new Map();
+    // A room's initial info is shared while in flight; its start time gates duplicate connect refreshes.
+    this.chatroomInfoRequests = new Map();
+    this.roomInfoStartedAt = new Map();
+    this.startupRoomIds = new Set();
     // The network coming back retries pending and abandoned initial-load stages at once.
     this.onNetworkOnline = () => this.retryStagesNow();
     globalThis.window?.addEventListener?.('online', this.onNetworkOnline);
@@ -145,7 +150,11 @@ class ConnectionManager {
       for (const load of this.activeRoomLoads.values()) load.finishCancelled();
       this.cancelEmoteSpans();
       this.clearStageRetries();
+      this.chatroomInfoRequests.clear();
+      this.roomInfoStartedAt.clear();
+      this.startupRoomIds = new Set(chatrooms.map((room) => String(room.id)));
       this.chatrooms = new Map(chatrooms.map((room) => [String(room.id), room]));
+      this.pruneEmoteCaches();
       await this.kickRealtime.setRooms(chatrooms);
       if (this.closed) return;
       this.startSharedConnections();
@@ -208,6 +217,7 @@ class ConnectionManager {
       throw error;
     } finally {
       this.initializationInProgress = false;
+      this.startupRoomIds.clear();
       ensureSpan().end();
     }
   }
@@ -259,7 +269,14 @@ class ConnectionManager {
       span.setAttribute('chatroom.slot_count', slotCount);
 
       const totals = { successCount: 0, partialCount: 0, failureCount: 0, cancelledCount: 0 };
-      let nextRoom = 0;
+      // Visibility can change while startup is running, so each free slot picks the first
+      // currently visible queued room and otherwise keeps the initial stable order.
+      const pendingRooms = [...chatrooms];
+      const takeNextRoom = () => {
+        const visible = this.visibleRoomIds();
+        const visibleIndex = pendingRooms.findIndex((room) => visible.has(String(room.id)));
+        return pendingRooms.splice(visibleIndex === -1 ? 0 : visibleIndex, 1)[0];
+      };
 
       const runSlot = async (slotIndex) => {
         const slotSpan = tracer.startSpan(`connection_manager.chatroom_slot_${slotIndex + 1}`, {
@@ -270,8 +287,8 @@ class ConnectionManager {
         try {
           // Room spans take the slot span as parent.
           const roomParentContext = otelTrace.setSpan(otelContext.active(), slotSpan);
-          while (nextRoom < chatrooms.length) {
-            const room = chatrooms[nextRoom++];
+          while (pendingRooms.length) {
+            const room = takeNextRoom();
             slot.chatroomCount++;
             if (!this.isActiveRoom(room)) {
               onRoomStart?.(room, false);
@@ -289,7 +306,7 @@ class ConnectionManager {
             else if (result.value === 'cancelled') slot.cancelledCount++;
 
             // Pace the next start of this slot; time the room already took counts toward the delay.
-            if (nextRoom < chatrooms.length && !this.closed) {
+            if (pendingRooms.length && !this.closed) {
               const remaining = this.config.staggerDelay - (Date.now() - startedAt);
               if (remaining > 0) {
                 await this.delay(remaining);
@@ -358,6 +375,7 @@ class ConnectionManager {
       this.cancelEmoteSpans(previousRoom);
     }
     this.chatrooms.set(String(chatroom.id), chatroom);
+    if (previousRoom) this.pruneEmoteCaches();
     this.clearStageRetry(String(chatroom.id));
     const kickRegistration = this.kickRealtime.addChatroom(chatroom);
 
@@ -455,20 +473,26 @@ class ConnectionManager {
         if (result === 'cancelled') cancelledStages += 1;
         return result;
       };
-      // Fetch initial messages for this chatroom
-      span.addEvent('initial_messages_fetch_start');
-      if (recordOptionalStage('initial_messages', await this.fetchInitialMessages(chatroom)) === 'succeeded' && !load.finished) {
-        span.addEvent('initial_messages_fetch_complete');
-      }
-
-      // Fetch initial chatroom info (including livestream status)
-      if (!load.finished) span.addEvent('chatroom_info_fetch_start');
-      if (recordOptionalStage('initial_chatroom_info', await this.fetchInitialChatroomInfo(chatroom)) === 'succeeded' && !load.finished) {
-        span.addEvent('chatroom_info_fetch_complete');
-      }
-      for (const [stage, outcome] of await this.fetchInitialUserAndPollInfo(chatroom)) {
-        recordOptionalStage(stage, outcome);
-      }
+      // History, room info and user/poll data are independent once realtime registration
+      // has settled; run them together so one slow or failed stage cannot delay the others.
+      const historyStage = (async () => {
+        if (!load.finished) span.addEvent('initial_messages_fetch_start');
+        const outcome = await this.fetchInitialMessages(chatroom);
+        const result = recordOptionalStage('initial_messages', outcome);
+        if (result === 'succeeded' && !load.finished) span.addEvent('initial_messages_fetch_complete');
+      })();
+      const infoStage = (async () => {
+        if (!load.finished) span.addEvent('chatroom_info_fetch_start');
+        const outcome = await this.fetchInitialChatroomInfo(chatroom);
+        const result = recordOptionalStage('initial_chatroom_info', outcome);
+        if (result === 'succeeded' && !load.finished) span.addEvent('chatroom_info_fetch_complete');
+      })();
+      const userAndPollStage = (async () => {
+        for (const [stage, outcome] of await this.fetchInitialUserAndPollInfo(chatroom)) {
+          recordOptionalStage(stage, outcome);
+        }
+      })();
+      await Promise.all([historyStage, infoStage, userAndPollStage]);
       if (load.finished) return 'cancelled';
 
       if (this.isActiveRoom(chatroom) && !realtimeFailed
@@ -505,6 +529,7 @@ class ConnectionManager {
         span.end();
         if (this.activeRoomLoads.get(chatroom) === load) this.activeRoomLoads.delete(chatroom);
       }
+      this.startupRoomIds.delete(String(chatroom.id));
     }
   }
 
@@ -513,8 +538,12 @@ class ConnectionManager {
     this.activeRoomLoads.get(this.chatrooms.get(String(chatroomId)))?.finishCancelled();
     if (this.chatrooms.has(String(chatroomId))) this.cancelEmoteSpans(this.chatrooms.get(String(chatroomId)));
     this.chatrooms.delete(String(chatroomId));
+    this.pruneEmoteCaches();
     this.clearStageRetry(String(chatroomId));
     this.roomLoadSpanContexts.delete(String(chatroomId));
+    this.chatroomInfoRequests.delete(String(chatroomId));
+    this.roomInfoStartedAt.delete(String(chatroomId));
+    this.startupRoomIds.delete(String(chatroomId));
     const update = this.kickRealtime.removeChatroom(chatroomId);
     this.stvWebSocket.removeChatroom(chatroomId);
     await update;
@@ -531,6 +560,7 @@ class ConnectionManager {
     }, parentContext);
     const emoteParentContext = otelTrace.setSpan(otelContext.active(), span);
     const totals = { successCount: 0, failureCount: 0, cancelledCount: 0 };
+    let stvEmoteScope;
 
     console.log("[ConnectionManager] Starting batch emote fetching...");
     span.addEvent('batch_emote_fetch_started');
@@ -546,6 +576,7 @@ class ConnectionManager {
       const emoteBatches = this.chunkArray(chatrooms, this.config.maxConcurrentEmoteFetches);
       span.setAttribute('emote.batch_count', emoteBatches.length);
       span.addEvent('channel_emotes_batch_preparation_complete');
+      stvEmoteScope = window.app.kick.initialLoad.begin7tvGlobalEmoteScope?.();
 
       for (let i = 0; i < emoteBatches.length; i++) {
         const batch = emoteBatches[i];
@@ -561,7 +592,7 @@ class ConnectionManager {
         try {
           const results = await Promise.allSettled(batch.map(async (room) => {
             if (waitForRoomStart && !(await waitForRoomStart(room))) return { result: 'cancelled' };
-            return this.loadRoomEmotes(room, emoteParentContext);
+            return this.loadRoomEmotes(room, emoteParentContext, stvEmoteScope);
           }));
           
           const successCount = results.filter(r => r.status === 'fulfilled' && r.value.result === 'succeeded').length;
@@ -613,6 +644,7 @@ class ConnectionManager {
       span.setStatus({ code: 2, message: error.message }); // ERROR
       throw error;
     } finally {
+      if (stvEmoteScope !== undefined) window.app.kick.initialLoad.end7tvGlobalEmoteScope?.(stvEmoteScope);
       span.end();
     }
   }
@@ -692,18 +724,37 @@ class ConnectionManager {
     }
   }
 
+  // Emote caches are owned by the active rooms that use them: every active room
+  // with the same slug (Kick) or user id (7TV) shares the key. Drop entries left
+  // without an owner so closed rooms do not stay cached.
+  pruneEmoteCaches() {
+    const activeSlugs = new Set();
+    const activeUserIds = new Set();
+    for (const room of this.chatrooms.values()) {
+      activeSlugs.add(`${room.streamerData?.slug}`);
+      const userId = room.streamerData?.user_id;
+      if (userId) activeUserIds.add(`${userId}`);
+    }
+    for (const key of this.emoteCache.keys()) {
+      if (!activeSlugs.has(key)) this.emoteCache.delete(key);
+    }
+    for (const key of this.channelStvEmoteCache.keys()) {
+      if (!activeUserIds.has(key)) this.channelStvEmoteCache.delete(key);
+    }
+  }
+
   async fetchChatroomEmotes(chatroom, parentContext) {
     return (await this.loadRoomEmotes(chatroom, parentContext)).value;
   }
 
   // A room's emotes load once; a failed load (Kick or 7TV) joins the room's stage retry.
-  async loadRoomEmotes(chatroom, parentContext) {
-    const outcome = await this.fetchChatroomEmotesOutcome(chatroom, parentContext);
+  async loadRoomEmotes(chatroom, parentContext, stvEmoteScope) {
+    const outcome = await this.fetchChatroomEmotesOutcome(chatroom, parentContext, stvEmoteScope);
     if (outcome.result === 'failed') this.scheduleStageRetry(chatroom, ['initial_emotes']);
     return outcome;
   }
 
-  async fetchChatroomEmotesOutcome(chatroom, parentContext) {
+  async fetchChatroomEmotesOutcome(chatroom, parentContext, stvEmoteScope) {
     if (!this.isActiveRoom(chatroom)) return { value: null, result: 'cancelled' };
     const cacheKey = `${chatroom.streamerData?.slug}`;
     const retainedContext = this.roomLoadSpanContexts.get(String(chatroom.id));
@@ -730,18 +781,22 @@ class ConnectionManager {
       span.setStatus({ code: 1 }); // SUCCESS
       load.end();
 
-      const channelOutcome = await this.fetchChannel7TVEmotesOutcome(chatroom, channelParentContext);
+      const cachedEmotes = this.emoteCache.get(cacheKey);
+      const channelOutcome = await this.fetchChannel7TVEmotesOutcome(chatroom, channelParentContext, stvEmoteScope);
       if (this.isActiveRoom(chatroom)) {
-        this.storeCallbacks?.setKickEmotes?.(chatroom.id, this.emoteCache.get(cacheKey));
+        this.storeCallbacks?.setKickEmotes?.(chatroom.id, cachedEmotes);
       }
-      return { value: this.emoteCache.get(cacheKey), result: channelOutcome.result, failure: channelOutcome.failure };
+      return { value: cachedEmotes, result: channelOutcome.result, failure: channelOutcome.failure };
     }
 
     try {
       console.log(`[ConnectionManager] Fetching emotes for ${chatroom.streamerData?.user?.username}`);
       span.addEvent('api_fetch_start');
 
-      // Fetch Kick emotes
+      // Kick and 7TV emote sets are independent; fetch both together and let the
+      // 7TV read apply when it arrives, even if the Kick read fails.
+      const channelPromise = this.fetchChannel7TVEmotesOutcome(chatroom, channelParentContext, stvEmoteScope);
+      channelPromise.catch(() => {});
       const settled = await window.app.kick.initialLoad.channelEmotes(chatroom.streamerData?.slug);
       if (!this.isActiveRoom(chatroom)) {
         load.record({ result: 'cancelled' });
@@ -752,6 +807,9 @@ class ConnectionManager {
         console.error(`[ConnectionManager] Error fetching emotes for ${chatroom.streamerData?.user?.username}:`, {
           type, ...(Number.isInteger(status) && status >= 100 && status <= 599 ? { status } : {}),
         });
+        // Drop the cached 7TV list so the retry fetches it again instead of
+        // replaying a list a live update may have superseded.
+        this.channelStvEmoteCache.delete(`${chatroom.streamerData.user_id}`);
         load.record({ result: 'failed', failure: settled.failure });
         span.setStatus({ code: 2, message: 'initial_emotes_failed' });
         return { value: null, result: 'failed', failure: settled.failure };
@@ -768,8 +826,10 @@ class ConnectionManager {
       });
       load.record({ result: 'succeeded' });
 
-      const channelOutcome = await this.fetchChannel7TVEmotesOutcome(chatroom, channelParentContext);
-      if (this.isActiveRoom(chatroom)) this.storeCallbacks?.setKickEmotes?.(chatroom.id, kickEmotes);
+      const channelOutcome = await channelPromise;
+      if (this.isActiveRoom(chatroom)) {
+        this.storeCallbacks?.setKickEmotes?.(chatroom.id, kickEmotes);
+      }
       if (!load.finished) span.setStatus({ code: 1 }); // SUCCESS
 
       return { value: kickEmotes, result: channelOutcome.result, failure: channelOutcome.failure };
@@ -790,7 +850,7 @@ class ConnectionManager {
     return (await this.fetchChannel7TVEmotesOutcome(chatroom, parentContext)).value;
   }
 
-  async fetchChannel7TVEmotesOutcome(chatroom, parentContext) {
+  async fetchChannel7TVEmotesOutcome(chatroom, parentContext, stvEmoteScope) {
     if (!this.isActiveRoom(chatroom) || !chatroom?.streamerData?.user_id) {
       return { value: null, result: 'cancelled' };
     }
@@ -824,7 +884,7 @@ class ConnectionManager {
 
     try {
       span.addEvent('api_fetch_start');
-      const settled = await window.app.kick.initialLoad.channel7tvEmotes(chatroom.streamerData.user_id);
+      const settled = await window.app.kick.initialLoad.channel7tvEmotes(chatroom.streamerData.user_id, stvEmoteScope);
       if (!this.isActiveRoom(chatroom)) {
         load.record({ result: 'cancelled' });
         return { value: null, result: 'cancelled' };
@@ -841,9 +901,12 @@ class ConnectionManager {
       const channel7TVEmotes = settled.value;
       span.addEvent('api_fetch_complete');
 
-      if (channel7TVEmotes) {
+      if (settled.ok) {
         this.channelStvEmoteCache.set(cacheKey, channel7TVEmotes);
         span.addEvent('cache_stored');
+      }
+      // A failed read still carries the global emotes; they help an empty room but must not replace saved ones.
+      if (settled.ok || (channel7TVEmotes.length && !chatroom.channel7TVEmotes?.length)) {
         this.storeCallbacks?.updateChannel7TVEmotes?.(chatroom.id, channel7TVEmotes);
         this.syncSharedStvChatroom(chatroom, channel7TVEmotes);
         span.setAttributes({
@@ -906,10 +969,15 @@ class ConnectionManager {
     );
   }
 
+  visibleRoomIds() {
+    const ids = this.storeCallbacks?.getVisibleRoomIds?.();
+    return new Set(Array.from(ids || [], (id) => String(id)));
+  }
+
   prioritizeChatrooms(chatrooms) {
-    const visibleRoomIds = this.storeCallbacks?.visibleRoomIds;
+    const visible = this.visibleRoomIds();
     const priority = (room) => {
-      if (visibleRoomIds?.has(room.id) || visibleRoomIds?.has(String(room.id))) return 0;
+      if (visible.has(String(room.id))) return 0;
       return room.isStreamerLive ? 1 : 2;
     };
     return chatrooms.sort((a, b) => priority(a) - priority(b));
@@ -997,12 +1065,55 @@ class ConnectionManager {
     }
   }
 
-  // Fetch initial chatroom info (including livestream status)
+  // The connect refresh catches mode/live changes between the last info read and the
+  // subscription becoming ready. Skip it only while the info read has not begun yet
+  // (startup owns the room and will fetch it), or when the read started just before
+  // connect. A drop drops the pending read and its start time, so a reconnect after
+  // one always fetches again.
+  refreshRoomInfoOnConnect(chatroom) {
+    if (!this.isActiveRoom(chatroom)) return;
+    const key = String(chatroom.id);
+    if (this.startupRoomIds.has(key)) return;
+    const startedAt = this.roomInfoStartedAt.get(key);
+    if (startedAt !== undefined && Date.now() - startedAt < ROOM_INFO_CONNECT_FRESH_WINDOW_MS) return;
+    return this.fetchInitialChatroomInfo(chatroom);
+  }
+
+  noteRealtimeDisconnected(chatroomId) {
+    if (chatroomId == null) return;
+    const key = String(chatroomId);
+    const pending = this.chatroomInfoRequests.get(key);
+    if (pending) pending.dropped = true;
+    this.roomInfoStartedAt.delete(key);
+  }
+
+  // Fetch initial chatroom info (including livestream status). Concurrent callers for
+  // the same room share one in-flight request.
   async fetchInitialChatroomInfo(chatroom) {
+    if (!this.isActiveRoom(chatroom)) return { result: 'cancelled' };
+    const key = String(chatroom.id);
+    const pending = this.chatroomInfoRequests.get(key);
+    // A read from before a drop may miss what changed meanwhile: start a new one instead of joining it.
+    if (pending?.chatroom === chatroom && !pending.dropped) return pending.promise;
+    this.roomInfoStartedAt.set(key, Date.now());
+    // The room leaves startup ownership once its read begins; the fresh window
+    // above then handles a connect refresh racing this same read.
+    this.startupRoomIds.delete(key);
+    const request = { chatroom, dropped: false };
+    request.promise = this.fetchInitialChatroomInfoUnshared(chatroom, request).finally(() => {
+      if (this.chatroomInfoRequests.get(key) === request) this.chatroomInfoRequests.delete(key);
+    });
+    this.chatroomInfoRequests.set(key, request);
+    return request.promise;
+  }
+
+  async fetchInitialChatroomInfoUnshared(chatroom, request) {
     if (!this.isActiveRoom(chatroom)) return { result: 'cancelled' };
     try {
       const settled = await window.app.kick.initialLoad.chatroomInfo(chatroom.streamerData.slug);
       if (!this.isActiveRoom(chatroom)) return { result: 'cancelled' };
+      // A newer read replaced this one; its answer wins even if it arrived first.
+      if (this.chatroomInfoRequests.get(String(chatroom.id)) !== request) return { result: 'cancelled' };
       if (!settled.ok) {
         const { type, status } = settled.failure;
         console.error(`[ConnectionManager] Error fetching initial chatroom info for chatroom ${chatroom.id}:`, {
@@ -1180,6 +1291,9 @@ class ConnectionManager {
     this.closed = true;
     this.chatrooms.clear();
     this.roomLoadSpanContexts.clear();
+    this.chatroomInfoRequests.clear();
+    this.roomInfoStartedAt.clear();
+    this.startupRoomIds.clear();
     this.handlerCleanups.forEach((cleanup) => cleanup());
     this.handlerCleanups = [];
     this.kickRealtime.close();

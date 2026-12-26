@@ -3,6 +3,7 @@ import "./support/storeIsolation";
 import "./support/componentStubs";
 import "./support/messageStubs";
 import { readSavedLayout } from "../src/renderer/src/utils/splitPaneLayout";
+import { expandStoredRoom } from "../src/renderer/src/providers/chatroomStorage.js";
 
 let useChatStore;
 let storage;
@@ -51,6 +52,7 @@ const installManager = async () => {
     this.syncTwitchStvRooms = vi.fn();
     this.fetchChatroomEmotes = vi.fn();
     this.fetchInitialChatroomInfo = vi.fn();
+    this.refreshRoomInfoOnConnect = vi.fn();
     this.cleanup = vi.fn();
     this.getConnectionStatus = vi.fn(() => ({}));
     this.kickRealtime = { retry: vi.fn(), addChatroom: vi.fn() };
@@ -73,6 +75,7 @@ const loadStore = async (seed = {}) => {
 
 const snapshot = () => Object.fromEntries(storage);
 const savedRooms = () => JSON.parse(storage.get("chatrooms"));
+const expandedSavedRooms = () => savedRooms().map((room) => expandStoredRoom(room));
 const ids = (rooms) => rooms.map((room) => room.id);
 
 const pairedSeed = () => ({
@@ -122,7 +125,7 @@ describe("storage migration", () => {
     expect(migrated.chatrooms).toEqual([keyed(SAME), keyed(OTHER)]);
     expect(migrated.splitPaneChatrooms).toEqual([7]);
     expect(migrated.pairs).toEqual([]);
-    expect(storage.get("chatrooms_version")).toBe("3");
+    expect(storage.get("chatrooms_version")).toBe("4");
     expect(storage.get("splitPaneLayout")).toBe(V2_LAYOUT);
     expect(readSavedLayout()).toMatchObject({
       mainChatroomKey: "kick:42",
@@ -151,10 +154,10 @@ describe("storage migration", () => {
     // The original v2 snapshot migrates to the same rooms every time.
     await loadStore(v2Seed());
     expect(useChatStore.getState().chatrooms).toEqual(migrated.chatrooms);
-    expect(savedRooms()).toEqual(migrated.chatrooms);
+    expect(expandedSavedRooms()).toEqual(migrated.chatrooms);
   });
 
-  it("leaves an already migrated Kick-only profile untouched and sends all of it to the Kick transport", async () => {
+  it("migrates a v3 Kick-only profile once, leaves later starts untouched, and sends all of it to the Kick transport", async () => {
     const rooms = [keyed(SAME), keyed(OTHER)];
     const seed = { chatrooms: JSON.stringify(rooms), chatrooms_version: "3", splitPaneChatrooms: JSON.stringify([7]) };
     await loadStore(seed);
@@ -162,12 +165,20 @@ describe("storage migration", () => {
     expect(store.chatrooms).toEqual(rooms);
     expect(store.pairs).toEqual([]);
     expect(store.splitPaneChatrooms).toEqual([7]);
-    expect(snapshot()).toEqual(seed);
+    expect(storage.get("chatrooms_version")).toBe("4");
+    expect(savedRooms().every((room) => !Object.prototype.hasOwnProperty.call(room, "channel7TVEmotes"))).toBe(true);
+    expect(expandedSavedRooms()).toEqual(rooms);
+    const migrated = snapshot();
 
-    await store.initializeConnections();
+    await loadStore(migrated);
+    expect(useChatStore.getState().chatrooms).toEqual(rooms);
+    expect(snapshot()).toEqual(migrated);
+
+    const reloaded = useChatStore.getState();
+    await reloaded.initializeConnections();
     expect(manager.initializeConnections.mock.calls[0][0]).toEqual(rooms);
 
-    store.removeChatroom(7);
+    reloaded.removeChatroom(7);
     expect(manager.removeChatroom).toHaveBeenCalledExactlyOnceWith(7);
     expect(ids(savedRooms())).toEqual([42]);
     expect(storage.has("chatroomPairs")).toBe(false);
@@ -254,7 +265,7 @@ describe("room events in paired chats", () => {
     let state = useChatStore.getState();
     const names = (set) => set.emotes.map(({ name }) => name);
     expect(names(state.chatrooms[0].channel7TVEmotes[0])).toEqual(["After", "Fresh"]);
-    expect(names(savedRooms()[0].channel7TVEmotes[0])).toEqual(["After", "Fresh"]);
+    expect(names(expandedSavedRooms()[0].channel7TVEmotes[0])).toEqual(["After", "Fresh"]);
     expect(state.twitchStvEmotes["twitch:42"][0]).toBe(globalSet);
     expect(names(state.twitchStvEmotes["twitch:42"][1])).toEqual(["After", "Fresh"]);
     expect(state.twitchStvEmotes["twitch:42"][1].emotes[1].flags).toBe(1);
@@ -390,7 +401,7 @@ describe("Twitch room names and moderation", () => {
     const twitch = useChatStore.getState().chatrooms[1];
     expect(twitch).toMatchObject({ displayName: "Alias", customDisplayName: true });
     expect(savedRooms()[1]).toMatchObject({ id: "twitch:42", displayName: "Alias", customDisplayName: true });
-    expect(savedRooms()[0]).toEqual(keyed(SAME));
+    expect(expandedSavedRooms()[0]).toEqual(keyed(SAME));
 
     store.renameChatroom(42, "Kick alias");
     expect(useChatStore.getState().chatrooms[0]).toMatchObject({ id: 42, displayName: "Kick alias" });
