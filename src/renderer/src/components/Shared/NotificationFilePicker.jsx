@@ -16,7 +16,8 @@ const getSelectedName = (notifications) => {
 const NotificationFilePicker = ({ getOptions, onChange, settingsData, disabled }) => {
   const [options, setOptions] = useState([]);
   const name = getSelectedName(settingsData?.notifications);
-  const selectedItem = options.find((opt) => opt.name === name) ?? { name, value: settingsData?.notifications?.soundFile };
+  // Match playback's fallback when an upgrade removes a bundled sound.
+  const selectedItem = options.find((opt) => opt.name === name) ?? options.find((opt) => opt.name === "default");
 
   useEffect(() => {
     const fetchOptions = async () => {
