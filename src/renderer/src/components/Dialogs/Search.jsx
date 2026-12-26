@@ -10,6 +10,10 @@ import { filterSearchRows, isTwitchSearchRow, searchRowKey, searchRowsByQuery } 
 
 const PLATFORM_LABELS = { kick: "Kick", twitch: "Twitch" };
 
+// Show the first result immediately, but coalesce rapid typing.
+const SEARCH_DEBOUNCE_OPTIONS = { leading: true, trailing: true };
+const LAST_RESULT = { index: "LAST", align: "end" };
+
 // A Twitch row is read-only here: native badges, the room's emotes and the sender's cosmetics come from the snapshot.
 const TwitchResult = memo(({ message, twitch, settings }) => {
   const userStyle = twitch.userStyles?.[message.sender?.id];
@@ -31,7 +35,7 @@ const Search = () => {
   const [searchData, setSearchData] = useState(null);
   const [messages, setMessages] = useState([]);
   const [inputKey, setInputKey] = useState(0);
-  const [debouncedValue, setDebouncedValue] = useDebounceValue("", 200);
+  const [debouncedValue, setDebouncedValue] = useDebounceValue("", 100, SEARCH_DEBOUNCE_OPTIONS);
   const virtuosoRef = useRef(null);
   const inputRef = useRef(null);
 
@@ -76,16 +80,9 @@ const Search = () => {
   }, [inputKey]);
 
   useEffect(() => {
-    if (filteredMessages.length > 0 && virtuosoRef.current) {
-      const timer = setTimeout(() => {
-        virtuosoRef.current?.scrollToIndex({
-          index: filteredMessages.length - 1,
-          align: "end",
-          behavior: "auto",
-        });
-      }, 100);
-      return () => clearTimeout(timer);
-    }
+    if (!filteredMessages.length) return;
+    const frame = requestAnimationFrame(() => virtuosoRef.current?.scrollToIndex(LAST_RESULT));
+    return () => cancelAnimationFrame(frame);
   }, [filteredMessages]);
 
   const handleOpenUserDialog = useCallback(
@@ -211,7 +208,9 @@ const Search = () => {
           </div>
         ) : (
           <Virtuoso
+            key={inputKey}
             ref={virtuosoRef}
+            initialTopMostItemIndex={LAST_RESULT}
             style={{ height: "100%" }}
             data={filteredMessages}
             computeItemKey={(index, message) => searchRowKey(message)}

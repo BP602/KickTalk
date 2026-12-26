@@ -12,6 +12,14 @@ afterEach(() => {
 const dead = 'https://files.kick.com/avatar-old.webp';
 const live = 'https://fixture.invalid/avatar-new.webp';
 
+it('loads lazily and decodes asynchronously so hidden tabs stay unfetched', () => {
+  render(<TabAvatar src={live} alt="fixture profile" />);
+  const img = screen.getByAltText('fixture profile');
+  expect(img.getAttribute('loading')).toBe('lazy');
+  expect(img.getAttribute('decoding')).toBe('async');
+  expect(img.getAttribute('fetchpriority')).toBe('low');
+});
+
 it('removes a tab avatar whose URL fails to load instead of leaving a broken image', () => {
   const reportAssetFailure = vi.fn();
   vi.stubGlobal('telemetry', { reportAssetFailure });

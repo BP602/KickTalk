@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@carbon/react";
+import { Virtuoso } from "react-virtuoso";
 import { readKickMutedUsers, setKickUserMuted, subscribeKickMutes } from "../../../../utils/kickMutes";
 
 const UNMUTE_ERROR = "Couldn't unmute this user. Try again.";
@@ -56,36 +57,157 @@ const describeTwitchList = (snapshot, unavailable) => {
   return snapshot.accountId ? "No muted users." : "Sign in to Twitch to manage muted users.";
 };
 
-const MutedList = ({ label, users, emptyText, pendingIds, failedIds, onUnmute }) =>
-  users.length > 0 ? (
-    <div className="settingsItems" role="list" aria-label={label}>
-      {users.map(({ id, username }) => (
-        <div className="settingsItem" role="listitem" key={id}>
-          <div className="settingSwitchItem">
-            <div className="settingsItemTitleWithInfo">
-              <span className="settingsItemTitle">{username}</span>
-            </div>
+const mutedUserKey = (_, user) => user.id;
+const ROW_SPACING = { paddingBottom: "var(--space-02)" };
 
-            <Button
-              kind="secondary"
-              size="sm"
-              aria-label={`Unmute ${username}`}
-              disabled={pendingIds.has(id)}
-              onClick={() => onUnmute(id)}>
-              Unmute
-            </Button>
+const MutedRow = memo(function MutedRow({
+  id,
+  username,
+  pending,
+  failed,
+  isLast,
+  autoFocus,
+  onUnmute,
+  onAutoFocus,
+}) {
+  const buttonRef = useRef(null);
+  const restoreFocus = useRef(false);
+  const wasPending = useRef(pending);
 
-            {failedIds.has(id) && (
-              <p className="settingsItemError" role="alert">
-                {UNMUTE_ERROR}
-              </p>
-            )}
-          </div>
+  useEffect(() => {
+    if (!autoFocus) return;
+    buttonRef.current?.focus();
+    onAutoFocus();
+  }, [autoFocus, onAutoFocus]);
+
+  useEffect(() => {
+    if (wasPending.current && !pending) {
+      const active = document.activeElement;
+      if (restoreFocus.current && failed && (active === null || active === document.body)) {
+        buttonRef.current?.focus();
+      }
+      restoreFocus.current = false;
+    }
+    wasPending.current = pending;
+  }, [pending, failed]);
+
+  return (
+    <div
+      className="settingsItem"
+      role="listitem"
+      style={isLast ? undefined : ROW_SPACING}>
+      <div className="settingSwitchItem">
+        <div className="settingsItemTitleWithInfo">
+          <span className="settingsItemTitle">{username}</span>
         </div>
-      ))}
+
+        <Button
+          ref={buttonRef}
+          kind="secondary"
+          size="sm"
+          aria-label={`Unmute ${username}`}
+          disabled={pending}
+          onClick={(event) => {
+            restoreFocus.current = document.activeElement === event.currentTarget;
+            onUnmute(id);
+          }}>
+          Unmute
+        </Button>
+
+        {failed && (
+          <p className="settingsItemError" role="alert">
+            {UNMUTE_ERROR}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+});
+
+const MutedList = ({ label, users, emptyText, pendingIds, failedIds, onUnmute }) => {
+  const containerRef = useRef(null);
+  const [scrollParent, setScrollParent] = useState(undefined);
+  const [focusId, setFocusId] = useState(null);
+  const pendingFocus = useRef(null);
+  const previousPending = useRef(pendingIds);
+  const usersRef = useRef(users);
+  usersRef.current = users;
+
+  useLayoutEffect(() => {
+    setScrollParent(containerRef.current?.closest(".settingsContent") ?? null);
+  }, []);
+
+  const handleUnmute = useCallback(
+    (id) => {
+      const index = usersRef.current.findIndex((user) => user.id === id);
+      if (index !== -1) pendingFocus.current = { id, index, users: usersRef.current };
+      onUnmute(id);
+    },
+    [onUnmute],
+  );
+
+  const handleAutoFocus = useCallback(() => setFocusId(null), []);
+
+  useEffect(() => {
+    const wasPending = previousPending.current;
+    previousPending.current = pendingIds;
+    const attempt = pendingFocus.current;
+    if (!attempt) return;
+
+    if (!users.some((user) => user.id === attempt.id)) {
+      pendingFocus.current = null;
+      // The unmuted row's own button is disabled or already gone. Anything else focused means the user moved on.
+      const active = document.activeElement;
+      if (active && active !== document.body && !active.disabled) return;
+      const remaining = new Set(users.map((user) => user.id));
+      const previousIds = attempt.users.map((user) => user.id);
+      let nextId = null;
+      for (let i = attempt.index + 1; i < previousIds.length && nextId === null; i++) {
+        if (remaining.has(previousIds[i])) nextId = previousIds[i];
+      }
+      if (nextId === null) {
+        for (let i = attempt.index - 1; i >= 0 && nextId === null; i--) {
+          if (remaining.has(previousIds[i])) nextId = previousIds[i];
+        }
+      }
+      setFocusId(nextId);
+      if (nextId === null) containerRef.current?.focus();
+      return;
+    }
+
+    if (wasPending.has(attempt.id) && !pendingIds.has(attempt.id)) pendingFocus.current = null;
+  }, [users, pendingIds]);
+
+  const rowProps = useCallback(
+    (user, index) => ({
+      id: user.id,
+      username: user.username,
+      pending: pendingIds.has(user.id),
+      failed: failedIds.has(user.id),
+      isLast: index === users.length - 1,
+      autoFocus: focusId === user.id,
+      onUnmute: handleUnmute,
+      onAutoFocus: handleAutoFocus,
+    }),
+    [pendingIds, failedIds, users.length, focusId, handleUnmute, handleAutoFocus],
+  );
+
+  const renderRow = useCallback((index, user) => <MutedRow {...rowProps(user, index)} />, [rowProps]);
+
+  return users.length > 0 ? (
+    <div ref={containerRef} className="settingsItems" role="list" aria-label={label} style={{ gap: 0 }}>
+      {scrollParent === undefined ? null : (
+        <Virtuoso
+          {...(scrollParent ? { customScrollParent: scrollParent } : { useWindowScroll: true })}
+          data={users}
+          computeItemKey={mutedUserKey}
+          itemContent={renderRow}
+          increaseViewportBy={300}
+        />
+      )}
     </div>
   ) : (
-    <div className="settingsItems">
+    <div ref={containerRef} className="settingsItems" tabIndex={-1}>
       <div className="settingsItem">
         <div className="settingInputItem">
           <div className="highlightPhrases">
@@ -95,6 +217,7 @@ const MutedList = ({ label, users, emptyText, pendingIds, failedIds, onUnmute })
       </div>
     </div>
   );
+};
 
 const MutedPlatform = ({ id, title, note, children }) => (
   <section className="settingsAccount" aria-labelledby={id}>
@@ -154,6 +277,7 @@ const MutedUsersSection = () => {
 
   const twitchUsers = useMemo(() => (twitchMuted ? [...twitchMuted.users].sort(byName) : []), [twitchMuted]);
   const twitchAccountId = twitchMuted?.accountId;
+  const unmuteTwitchUser = useCallback((id) => unmuteTwitch(twitchAccountId, id), [twitchAccountId, unmuteTwitch]);
 
   return (
     <div className="settingsContentSection">
@@ -184,7 +308,7 @@ const MutedUsersSection = () => {
             emptyText={describeTwitchList(twitchMuted, twitchUnavailable)}
             pendingIds={twitchPendingIds}
             failedIds={twitchFailedIds}
-            onUnmute={(id) => unmuteTwitch(twitchAccountId, id)}
+            onUnmute={unmuteTwitchUser}
           />
         </MutedPlatform>
       </div>

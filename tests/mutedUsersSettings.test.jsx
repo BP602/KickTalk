@@ -1,8 +1,21 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import './support/memoryLocalStorage';
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MutedUsersSection } from '../src/renderer/src/components/Dialogs/Settings/Sections/MutedUsers';
+
+const buttonRenders = vi.hoisted(() => new Map());
+
+vi.mock('@carbon/react', async (importOriginal) => {
+  const actual = await importOriginal();
+  const { createElement, forwardRef } = await import('react');
+  const Button = forwardRef(function CountingButton(props, ref) {
+    const label = props['aria-label'];
+    buttonRenders.set(label, (buttonRenders.get(label) ?? 0) + 1);
+    return createElement(actual.Button, { ...props, ref });
+  });
+  return { ...actual, Button };
+});
 
 const seed = (value) => localStorage.setItem('silencedUsers', typeof value === 'string' ? value : JSON.stringify(value));
 const storedIds = () => JSON.parse(localStorage.getItem('silencedUsers')).data.map((user) => user.id);
@@ -11,7 +24,55 @@ const kick = () => region('Kick');
 const twitch = () => region('Twitch');
 const names = (section) => section.queryAllByRole('listitem').map((row) => row.querySelector('.settingsItemTitle').textContent);
 const rowOf = (section, username) => section.getByText(username).closest('[role="listitem"]');
-const show = () => act(async () => void render(<MutedUsersSection />));
+const ROW_HEIGHT = 40;
+const VIEWPORT_HEIGHT = 400;
+const show = () => act(async () => void render(<div className="settingsContent"><MutedUsersSection /></div>));
+
+const rect = (top, height) => ({ top, height, width: 600, bottom: top + height, left: 0, right: 600, x: 0, y: top, toJSON() {} });
+let originalOffsetParent;
+let originalOffsetHeight;
+let originalGetBoundingClientRect;
+let originalRequestAnimationFrame;
+
+beforeAll(() => {
+  originalOffsetParent = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetParent');
+  originalOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+  originalGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+  originalRequestAnimationFrame = globalThis.requestAnimationFrame;
+  globalThis.ResizeObserver = class {
+    constructor(callback) { this.callback = callback; }
+    observe(element) { this.callback([{ target: element }]); }
+    unobserve() {}
+    disconnect() {}
+  };
+  globalThis.requestAnimationFrame = (callback) => { callback(0); return 0; };
+  Object.defineProperty(HTMLElement.prototype, 'offsetParent', {
+    configurable: true,
+    get() { return this.parentElement; },
+  });
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get() {
+      if (this.classList.contains('settingsContent')) return VIEWPORT_HEIGHT;
+      return this.hasAttribute('data-index') ? ROW_HEIGHT : 40;
+    },
+  });
+  HTMLElement.prototype.getBoundingClientRect = function getBoundingClientRect() {
+    if (this.classList.contains('settingsContent')) return rect(0, VIEWPORT_HEIGHT);
+    if (this.hasAttribute('data-index')) return rect(0, ROW_HEIGHT);
+    return rect(0, ROW_HEIGHT);
+  };
+});
+
+afterAll(() => {
+  if (originalOffsetParent) Object.defineProperty(HTMLElement.prototype, 'offsetParent', originalOffsetParent);
+  else delete HTMLElement.prototype.offsetParent;
+  if (originalOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', originalOffsetHeight);
+  else delete HTMLElement.prototype.offsetHeight;
+  HTMLElement.prototype.getBoundingClientRect = originalGetBoundingClientRect;
+  globalThis.requestAnimationFrame = originalRequestAnimationFrame;
+  delete globalThis.ResizeObserver;
+});
 
 const MUTED = { data: [{ id: 3, username: 'zed' }, { id: 1, username: 'Alice' }, { id: 2, username: 'bob' }] };
 const snapshot = (revision, users, accountId = '7') => ({ revision, accountId, users });
@@ -24,6 +85,7 @@ let push;
 
 beforeEach(() => {
   localStorage.clear();
+  buttonRenders.clear();
   getUnsilenceUser = vi.fn();
   muted = vi.fn(() => Promise.resolve(snapshot(1, [])));
   unmute = vi.fn();
@@ -44,6 +106,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  document.body.removeAttribute('tabindex');
   delete window.app;
 });
 
@@ -120,6 +183,120 @@ describe('Muted Users settings', () => {
 
     expect(kick().getByText('No muted users.')).toBeTruthy();
     expect(kick().queryAllByRole('listitem')).toEqual([]);
+  });
+
+  it('rerenders only the row whose pending or failed state changed', async () => {
+    seed(MUTED);
+    let respond;
+    getUnsilenceUser.mockReturnValue(new Promise((resolve) => { respond = resolve; }));
+    await show();
+
+    const aliceBefore = buttonRenders.get('Unmute Alice');
+    const bobBefore = buttonRenders.get('Unmute bob');
+    const zedBefore = buttonRenders.get('Unmute zed');
+
+    const button = within(rowOf(kick(), 'bob')).getByRole('button', { name: 'Unmute bob' });
+    fireEvent.click(button);
+    await waitFor(() => expect(button.disabled).toBe(true));
+
+    expect(buttonRenders.get('Unmute bob')).toBe(bobBefore + 1);
+    expect(buttonRenders.get('Unmute Alice')).toBe(aliceBefore);
+    expect(buttonRenders.get('Unmute zed')).toBe(zedBefore);
+
+    const pendingCount = buttonRenders.get('Unmute bob');
+    await act(async () => respond({ status: 500, data: null }));
+    await waitFor(() => expect(within(rowOf(kick(), 'bob')).getByRole('alert')).toBeTruthy());
+    await waitFor(() => expect(button.disabled).toBe(false));
+
+    expect(buttonRenders.get('Unmute bob')).toBe(pendingCount + 1);
+    expect(buttonRenders.get('Unmute Alice')).toBe(aliceBefore);
+    expect(buttonRenders.get('Unmute zed')).toBe(zedBefore);
+  });
+
+  it('virtualises a long Kick list to a bounded window and keeps short lists at their natural height', async () => {
+    const many = Array.from({ length: 2000 }, (_, index) => ({
+      id: index + 1,
+      username: `user ${String(index).padStart(4, '0')}`,
+    }));
+    seed({ data: many });
+    await show();
+
+    const rendered = kick().queryAllByRole('listitem');
+    expect(rendered.length).toBeGreaterThan(0);
+    expect(rendered.length).toBeLessThan(100);
+    expect(names(kick())).toHaveLength(rendered.length);
+    expect(rendered[0].textContent).toContain('user 0000');
+
+    cleanup();
+    localStorage.clear();
+    seed(MUTED);
+    await show();
+
+    const scroller = screen.getByRole('list', { name: 'Muted Kick users' }).querySelector('[data-virtuoso-scroller]');
+    expect(scroller).toBeTruthy();
+    expect(scroller.style.height).toBe(`${3 * ROW_HEIGHT}px`);
+    expect(scroller.style.overflowY).toBe('');
+  });
+
+  it('moves focus to the next row after an unmute, then previous, then the empty list', async () => {
+    seed(MUTED);
+    getUnsilenceUser.mockResolvedValue({ status: 204, data: null });
+    await show();
+
+    fireEvent.click(within(rowOf(kick(), 'bob')).getByRole('button', { name: 'Unmute bob' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(rowOf(kick(), 'zed')).getByRole('button', { name: 'Unmute zed' })),
+    );
+    expect(names(kick())).toEqual(['Alice', 'zed']);
+
+    fireEvent.click(within(rowOf(kick(), 'zed')).getByRole('button', { name: 'Unmute zed' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(rowOf(kick(), 'Alice')).getByRole('button', { name: 'Unmute Alice' })),
+    );
+    expect(names(kick())).toEqual(['Alice']);
+
+    fireEvent.click(within(rowOf(kick(), 'Alice')).getByRole('button', { name: 'Unmute Alice' }));
+    await waitFor(() => expect(names(kick())).toEqual([]));
+    expect(kick().getByText('No muted users.')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Kick' }).querySelector('.settingsItems'));
+  });
+
+  it('leaves focus alone when the user moved on before the unmute finished', async () => {
+    seed(MUTED);
+    let respond;
+    getUnsilenceUser.mockReturnValue(new Promise((resolve) => { respond = resolve; }));
+    await show();
+    const other = document.body.appendChild(document.createElement('input'));
+
+    fireEvent.click(within(rowOf(kick(), 'bob')).getByRole('button', { name: 'Unmute bob' }));
+    other.focus();
+    await act(async () => respond({ status: 204, data: null }));
+    await waitFor(() => expect(names(kick())).toEqual(['Alice', 'zed']));
+    expect(document.activeElement).toBe(other);
+    other.remove();
+  });
+
+  it('returns focus to the Unmute button when the request fails', async () => {
+    seed(MUTED);
+    let respond;
+    getUnsilenceUser.mockReturnValue(new Promise((resolve) => { respond = resolve; }));
+    await show();
+
+    const button = within(rowOf(kick(), 'bob')).getByRole('button', { name: 'Unmute bob' });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(button.disabled).toBe(true));
+    act(() => {
+      document.body.tabIndex = -1;
+      document.body.focus();
+    });
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => respond({ status: 500, data: null }));
+    await waitFor(() => expect(within(rowOf(kick(), 'bob')).getByRole('alert')).toBeTruthy());
+    await waitFor(() => expect(button.disabled).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    document.body.removeAttribute('tabindex');
   });
 
   it('follows mutes made in another window through the storage event', async () => {

@@ -56,7 +56,8 @@
 
   .mentionsContent {
     flex: 1;
-    overflow-y: auto;
+    min-height: 0;
+    overflow: hidden;
     padding: 0;
 
     .mentionsEmpty {
@@ -77,8 +78,7 @@
     }
 
     .mentionsList {
-      display: flex;
-      flex-direction: column;
+      height: 100%;
     }
   }
 

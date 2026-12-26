@@ -1,4 +1,4 @@
-import { memo, useState, useEffect, useRef } from "react";
+import { memo, useState, useEffect, useLayoutEffect, useRef } from "react";
 import { IconButton, TextInput } from "@carbon/react";
 import { draggable, dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import { combine } from "@atlaskit/pragmatic-drag-and-drop/combine";
@@ -34,15 +34,134 @@ const retryLabelId = (platform, domId) =>
 
 const SIGNED_OUT_TWITCH = { state: "disconnected", reason: "Sign in to Twitch to connect" };
 
-const countUnread = (messages) => {
-  let count = 0;
-  if (messages) {
-    for (const message of messages) {
-      if (!message.isRead && message.type !== "system") count++;
+// Every store write re-runs each mounted tab's selector. Message lists are replaced, never edited in
+// place, so remember each list's counts by identity and only scan lists that actually changed.
+const unreadCounts = new WeakMap();
+const unreadPresence = new WeakMap();
+
+const hasUnreadMessages = (messages) => {
+  if (!messages?.length) return false;
+  const cached = unreadPresence.get(messages);
+  if (cached !== undefined) return cached;
+  let unread = false;
+  // Live rows append at the tail, where an unread room is found immediately.
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (!message.isRead && message.type !== "system") {
+      unread = true;
+      break;
     }
   }
+  unreadPresence.set(messages, unread);
+  return unread;
+};
+
+const countUnread = (messages) => {
+  if (!messages) return 0;
+  const cached = unreadCounts.get(messages);
+  if (cached !== undefined) return cached;
+  let count = 0;
+  for (const message of messages) {
+    if (!message.isRead && message.type !== "system") count++;
+  }
+  unreadCounts.set(messages, count);
   return count;
 };
+
+const countUnreadFor = (state, roomId, twitchChildId) =>
+  countUnread(state.messages[roomId]) + (twitchChildId != null ? countUnread(state.messages[twitchChildId]) : 0);
+
+// Count text changes coalesce to one shared timer so a busy room cannot rewrite the live region per
+// message. Clears, first unread and returning to a visible document settle immediately.
+const UNREAD_SETTLE_MS = 1000;
+const pendingUnreadPublishes = new Set();
+let unreadPublishTimer = null;
+
+const flushUnreadCounts = () => {
+  unreadPublishTimer = null;
+  const publishes = Array.from(pendingUnreadPublishes);
+  pendingUnreadPublishes.clear();
+  for (const publish of publishes) publish();
+};
+
+const scheduleUnreadPublish = (publish) => {
+  pendingUnreadPublishes.add(publish);
+  if (unreadPublishTimer === null) {
+    unreadPublishTimer = setTimeout(flushUnreadCounts, UNREAD_SETTLE_MS);
+  }
+};
+
+const cancelUnreadPublish = (publish) => {
+  pendingUnreadPublishes.delete(publish);
+  if (pendingUnreadPublishes.size === 0 && unreadPublishTimer !== null) {
+    clearTimeout(unreadPublishTimer);
+    unreadPublishTimer = null;
+  }
+};
+
+const UnreadCountIndicator = memo(({ id, roomId, twitchChildId, hasUnread }) => {
+  const [count, setCount] = useState(() => countUnreadFor(useChatStore.getState(), roomId, twitchChildId));
+  const roomsRef = useRef({ roomId, twitchChildId });
+  roomsRef.current = { roomId, twitchChildId };
+  const appliedRef = useRef(count);
+  const publishRef = useRef(null);
+  if (publishRef.current === null) {
+    publishRef.current = () => {
+      if (document.hidden) return;
+      const rooms = roomsRef.current;
+      const next = countUnreadFor(useChatStore.getState(), rooms.roomId, rooms.twitchChildId);
+      if (next === appliedRef.current) return;
+      appliedRef.current = next;
+      setCount(next);
+    };
+  }
+
+  useEffect(() => {
+    const publish = publishRef.current;
+    const unsubscribe = useChatStore.subscribe((state, previous) => {
+      if (
+        state.messages[roomId] === previous.messages[roomId] &&
+        (twitchChildId == null || state.messages[twitchChildId] === previous.messages[twitchChildId])
+      ) {
+        return;
+      }
+      if (document.hidden) return;
+      scheduleUnreadPublish(publish);
+    });
+    const handleVisibilityChange = () => {
+      cancelUnreadPublish(publish);
+      if (!document.hidden) publish();
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      unsubscribe();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      cancelUnreadPublish(publish);
+    };
+  }, [roomId, twitchChildId]);
+
+  // The tab's unread state changes only on clear and first unread; settle those exact counts before paint.
+  useLayoutEffect(() => {
+    const publish = publishRef.current;
+    cancelUnreadPublish(publish);
+    publish();
+  }, [hasUnread, roomId, twitchChildId]);
+
+  return (
+    <span
+      id={id}
+      className={clsx("unreadCountIndicator", hasUnread && "hasUnread")}
+      role="status"
+      aria-live="polite"
+      aria-hidden={!hasUnread}
+    >
+      {count > 0 ? `${count} unread messages` : ""}
+    </span>
+  );
+});
+
+UnreadCountIndicator.displayName = "UnreadCountIndicator";
 
 // One platform's connection to show on the tab: its label, icon and what a screen reader hears.
 const describeConnection = (platform, connection, retry) => {
@@ -117,9 +236,12 @@ const ChatroomTab = memo(
     // Room ids can hold ":", which an element id may not.
     const domId = String(chatroom.id).replace(/[^\w-]/g, "-");
 
-    // A combined tab counts the unread messages of both rooms.
-    const unreadCount = useChatStore(
-      (state) => countUnread(state.messages[chatroom.id]) + (twitchChild ? countUnread(state.messages[twitchChild.id]) : 0),
+    // A combined tab is unread while either room has unread messages; the exact count lives in a
+    // separate indicator so count changes do not re-render the whole tab.
+    const hasUnread = useChatStore(
+      (state) =>
+        hasUnreadMessages(state.messages[chatroom.id]) ||
+        (twitchChild ? hasUnreadMessages(state.messages[twitchChild.id]) : false),
     );
     const kickConnection = useChatStore(
       (state) => (hasKick ? state.kickConnectionStates?.[String(chatroom.id)] : undefined),
@@ -206,7 +328,7 @@ const ChatroomTab = memo(
                   aria-label={`Chatroom ${name}${platformLabel}`}
                   aria-describedby={[
                     `chatroom-connection-${domId}`,
-                    unreadCount > 0 ? `chatroom-unread-${domId}` : null,
+                    hasUnread ? `chatroom-unread-${domId}` : null,
                   ].filter(Boolean).join(" ")}
                   onDoubleClick={() =>
                     onRename({ chatroomId: chatroom.id, currentDisplayName: name })
@@ -223,7 +345,7 @@ const ChatroomTab = memo(
                     isConsole && inSplitPane && "chatroomStreamerSplit",
                     isLive && "chatroomStreamerLive",
                     isDragging && "dragging",
-                    unreadCount > 0 && chatroom.id !== currentChatroomId && "hasUnread",
+                    hasUnread && chatroom.id !== currentChatroomId && "hasUnread",
                   )}>
                   <div className="streamerInfo">
                     <div className="tabIdentity">
@@ -260,15 +382,12 @@ const ChatroomTab = memo(
                     ) : (
                       <>
                         <span className="tabName">{name}</span>
-                        <span
+                        <UnreadCountIndicator
                           id={`chatroom-unread-${domId}`}
-                          className={clsx("unreadCountIndicator", unreadCount > 0 && "hasUnread")}
-                          role="status"
-                          aria-live="polite"
-                          aria-hidden={unreadCount === 0}
-                        >
-                          {unreadCount > 0 ? `${unreadCount} unread messages` : ""}
-                        </span>
+                          roomId={chatroom.id}
+                          twitchChildId={twitchChild?.id}
+                          hasUnread={hasUnread}
+                        />
                       </>
                     )}
                   </div>

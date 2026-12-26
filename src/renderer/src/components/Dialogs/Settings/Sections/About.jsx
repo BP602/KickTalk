@@ -23,6 +23,7 @@ const AboutSection = ({ appInfo }) => {
         <div className="settingsSectionHeader">
           <h4>About KickTalk</h4>
           <p>A chat client for Kick.com.</p>
+          <p>Created by DRKNESS and ftk789</p>
         </div>
 
         <div className="settingsContentAboutDevsContainer">

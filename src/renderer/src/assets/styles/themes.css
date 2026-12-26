@@ -45,9 +45,6 @@
   --scrollbar-track: #ffffff26;
   --scrollbar-thumb: #b6d2c277;
 
-  /* Loader */
-  --loader-bg: #041307;
-
   /* Tooltip */
   --tooltip-bg: #313c36f4;
 
@@ -162,9 +159,6 @@
   --scrollbar-secondary: #666666;
   --scrollbar-track: #ffffff26;
   --scrollbar-thumb: #90909077;
-
-  /* Loader */
-  --loader-bg: #121212;
 
   /* Tooltip */
   --tooltip-bg: #3b3b3bf4;
@@ -283,7 +277,6 @@
   --scrollbar-secondary: #2444ff;
   --scrollbar-track: #142346;
   --scrollbar-thumb: var(--swiss-blue);
-  --loader-bg: #050d25;
   --navbar-bg: #07122e;
   --bg-primary: #050d25;
   --bg-secondary: #172646;
@@ -386,7 +379,6 @@
   --bg-dialog-tertiary: linear-gradient(#101f49, #080f27);
   --bg-error: var(--bg-dialog-tertiary);
   --navbar-bg: #050b20;
-  --loader-bg: var(--bg-primary);
 
   --text-primary: #f3f8ff;
   --text-secondary: #c3d8ff;
@@ -464,9 +456,6 @@
   --scrollbar-secondary: #2d3748;
   --scrollbar-track: #1a202c;
   --scrollbar-thumb: #4a5568;
-
-  /* Loader */
-  --loader-bg: #1a202c;
 
   /* Tooltip */
   --tooltip-bg: #2d3748f4;
@@ -574,9 +563,6 @@
   --scrollbar-track: #1a0933;
   --scrollbar-thumb: #553c9a;
 
-  /* Loader */
-  --loader-bg: #1a0933;
-
   /* Tooltip */
   --tooltip-bg: #2d1b69f4;
   --tooltip-border: #553c9a;
@@ -682,9 +668,6 @@
   --scrollbar-secondary: #450a0a;
   --scrollbar-track: #1a0505;
   --scrollbar-thumb: #7f1d1d;
-
-  /* Loader */
-  --loader-bg: #1a0505;
 
   /* Tooltip */
   --tooltip-bg: #7f1d1df4;
@@ -822,9 +805,6 @@
   --scrollbar-track: #e6e8ec;
   --scrollbar-thumb: #9ba5b4;
 
-  /* Loader */
-  --loader-bg: #e7e8eb;
-
   /* Tooltip */
   --tooltip-bg: #14325c;
   --tooltip-border: #0e2444;
@@ -955,8 +935,6 @@
   --scrollbar-track: transparent;
   --scrollbar-thumb: rgba(17, 19, 26, 0.18);
 
-  --loader-bg: #eef2fb;
-
   --tooltip-bg: rgba(255, 255, 255, 0.94);
   --tooltip-border: rgba(114, 138, 178, 0.28);
   --tooltip-text: var(--lg-ink);
@@ -1055,9 +1033,6 @@
   --scrollbar-secondary: #80868b;
   --scrollbar-track: #e8eaed;
   --scrollbar-thumb: #9aa0a6;
-
-  /* Loader */
-  --loader-bg: #f1f3f4;
 
   /* Tooltip */
   --tooltip-bg: #e8eaedf4;

@@ -1,13 +1,42 @@
-import { useState, useCallback } from "react";
-import { Button, DismissibleTag, TextInput, Toggle } from "@carbon/react";
+import { memo, useState, useCallback } from "react";
+import { Button, TextInput, Toggle } from "@carbon/react";
 import SettingsInfo from "./SettingsInfo";
 import clsx from "clsx";
-import { FolderOpen } from "@phosphor-icons/react";
+import { FolderOpen, XIcon } from "@phosphor-icons/react";
 import ColorPicker from "../../../Shared/ColorPicker";
 import NotificationFilePicker from "../../../Shared/NotificationFilePicker";
 import SettingsSlider from "./SettingsSlider";
 
+// Keep Carbon's tag styling without mounting a tooltip controller for every saved phrase.
+const PhraseTag = memo(({ phrase, onRemove }) => (
+  <span
+    className="cds--tag cds--tag--filter cds--tag--gray"
+    onMouseDown={(e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        onRemove(phrase);
+      }
+    }}>
+    <span className="cds--interactive--tag-children">
+      <span className="cds--tag__label" title={phrase}>
+        {phrase}
+      </span>
+      <button
+        type="button"
+        className="cds--tag__close-icon"
+        aria-label={`Remove ${phrase}`}
+        title={`Remove ${phrase}`}
+        onClick={() => onRemove(phrase)}>
+        <XIcon size={16} aria-hidden="true" />
+      </button>
+    </span>
+  </span>
+));
+
+PhraseTag.displayName = "PhraseTag";
+
 const MentionsSection = ({ settingsData, onChange }) => {
+  const phrases = settingsData?.notifications?.phrases;
   const [openColorPicker, setOpenColorPicker] = useState(false);
 
   const handleColorChange = useCallback(
@@ -39,10 +68,10 @@ const MentionsSection = ({ settingsData, onChange }) => {
     (phrase) => {
       onChange("notifications", {
         ...settingsData?.notifications,
-        phrases: settingsData?.notifications?.phrases.filter((p) => p !== phrase),
+        phrases: phrases.filter((p) => p !== phrase),
       });
     },
-    [settingsData?.notifications, onChange],
+    [settingsData?.notifications, phrases, onChange],
   );
 
   const getNotificationFiles = useCallback(async () => {
@@ -249,20 +278,10 @@ const MentionsSection = ({ settingsData, onChange }) => {
             </div>
 
             <div className="highlightPhrases">
-              {settingsData?.notifications?.phrases.length > 0 ? (
-                <>
-                  {settingsData?.notifications?.phrases.map((phrase) => (
-                    <DismissibleTag
-                      key={phrase}
-                      type="gray"
-                      text={phrase}
-                      title={`Remove ${phrase}`}
-                      dismissTooltipLabel={`Remove ${phrase}`}
-                      onMouseDown={(e) => e.button === 1 && removePhrase(phrase)}
-                      onClose={() => removePhrase(phrase)}
-                    />
-                  ))}
-                </>
+              {phrases?.length > 0 ? (
+                phrases.map((phrase) => (
+                  <PhraseTag key={phrase} phrase={phrase} onRemove={removePhrase} />
+                ))
               ) : (
                 <p>No highlight phrases added.</p>
               )}
