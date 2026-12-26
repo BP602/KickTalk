@@ -38,6 +38,7 @@ class SharedStvWebSocket extends EventTarget {
     this.closedWhenEmpty = false; // The last room left, so the next added room has to reopen the socket
     this.connectionSpan = null; // Track current connection span
     this.recoveryAttempts = 0; // Actual scheduled shared-socket retries, independent of the backoff step.
+    this.reconnectTimer = null; // Pending retry for the current socket lifecycle.
   }
 
   // Channel subscriptions are platform-scoped; emote sets are shared by object ID.
@@ -172,6 +173,11 @@ class SharedStvWebSocket extends EventTarget {
         'seventv.version': '420.69'
       }
     });
+
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
 
     this.connectionState = 'connecting';
     console.log(`[Shared7TV]: Connecting to WebSocket for ${this.chatrooms.size} chatrooms (attempt ${this.reconnectAttempts + 1})`);
@@ -340,7 +346,12 @@ class SharedStvWebSocket extends EventTarget {
     this.recoveryAttempts += 1;
     this.publishRecovery('retry_scheduled', { attempt: this.recoveryAttempts, delayMs: delay });
 
-    setTimeout(() => {
+    if (this.reconnectTimer !== null) clearTimeout(this.reconnectTimer);
+    const sourceChat = this.chat;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      // The lifecycle that scheduled this retry may have been closed or replaced.
+      if (this.chat !== sourceChat) return;
       this.connect();
     }, delay);
   }
@@ -657,6 +668,11 @@ class SharedStvWebSocket extends EventTarget {
         attempt: this.recoveryAttempts, reason: this.chatrooms.size === 0 ? 'no_rooms' : 'manual_close',
       });
     }
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.reconnectAttempts = 0;
     this.recoveryAttempts = 0;
     this.shouldReconnect = false;
     this.connectionState = 'disconnected';

@@ -5,67 +5,113 @@ const getPersonalEmoteSet = async (userId) => {
   return response.data;
 };
 
+const freezeShared = (value) => {
+  if (!value || typeof value !== "object" || Object.isFrozen(value)) return value;
+  if (Array.isArray(value)) {
+    for (const item of value) freezeShared(item);
+  } else {
+    for (const key of Object.keys(value)) freezeShared(value[key]);
+  }
+  return Object.freeze(value);
+};
+
+const fetchFormattedGlobalEmotes = async () => {
+  const globalResponse = await axios.get(`https://7tv.io/v3/emote-sets/global`);
+
+  if (globalResponse.status !== 200) {
+    const error = new Error(`[7TV Emotes] Error while fetching Global Emotes. Status: ${globalResponse.status}`);
+    error.response = { status: globalResponse.status };
+    throw error;
+  }
+
+  const emoteGlobalData = globalResponse?.data;
+  if (!emoteGlobalData) return undefined;
+
+  return freezeShared([
+    {
+      setInfo: {
+        id: emoteGlobalData.id,
+        name: emoteGlobalData.name,
+        emote_count: emoteGlobalData.emote_count,
+        capacity: emoteGlobalData.capacity,
+      },
+      emotes: emoteGlobalData.emotes.map((emote) => {
+        return {
+          id: emote.id,
+          actor_id: emote.actor_id,
+          flags: emote.flags,
+          name: emote.name,
+          alias: emote.data.name !== emote.name ? emote.data.name : null,
+          owner: emote.data.owner,
+          file: emote.data.host.files?.[0] || emote.data.host.files?.[1],
+          added_timestamp: emote.timestamp,
+          platform: "7tv",
+          type: "global",
+        };
+      }),
+      type: "global",
+    },
+  ]);
+};
+
+// One initialization scope shares a single global read and format pass. Every channel result
+// references the same frozen global set and emote objects. Rejected reads are released so the
+// next caller retries instead of inheriting the failure.
+const createGlobalEmoteLoader = () => {
+  let shared;
+  return () => {
+    if (!shared) {
+      shared = fetchFormattedGlobalEmotes().catch((error) => {
+        shared = undefined;
+        throw error;
+      });
+    }
+    return shared;
+  };
+};
+
 // `platform` names the native account the 7TV channel set is linked to: "kick" or "twitch".
-const getChannelEmotesResult = async (channelId, platform = "kick") => {
+const getChannelEmotesResult = async (channelId, platform = "kick", { loadGlobalEmotes = fetchFormattedGlobalEmotes } = {}) => {
   if (!LINK_PLATFORMS[platform]) throw new Error("Unsupported 7TV channel platform");
   console.log("[7tv Emotes] Fetching channel emotes for", platform, channelId);
   let formattedGlobalEmotes;
-  let phase = "global";
 
-  // Try to fetch channel emotes
+  // Both reads are independent; start them together and keep the global read's failure
+  // authoritative so callers see the same fallback values as a serial global-then-channel load.
+  const globalLoad = (async () => loadGlobalEmotes())();
+  const channelLoad = (async () => axios.get(`https://7tv.io/v3/users/${platform}/${encodeURIComponent(channelId)}`))();
+  // Attach a handler immediately so an early global failure never leaves the channel rejection unhandled.
+  channelLoad.catch(() => {});
+
   try {
-    const globalResponse = await axios.get(`https://7tv.io/v3/emote-sets/global`);
+    formattedGlobalEmotes = await globalLoad;
+  } catch (error) {
+    console.error("[7TV Emotes] Error fetching channel emotes:", error.message);
+    return { emotes: [], failure: { error } };
+  }
 
-    if (globalResponse.status !== 200) {
-      const error = new Error(`[7TV Emotes] Error while fetching Global Emotes. Status: ${globalResponse.status}`);
-      error.response = { status: globalResponse.status };
-      throw error;
-    }
+  let channelResponse;
+  try {
+    channelResponse = await channelLoad;
+  } catch (error) {
+    console.error("[7TV Emotes] Error fetching channel emotes:", error.message);
+    if (error.response?.status === 404) return { emotes: formattedGlobalEmotes };
+    return { emotes: formattedGlobalEmotes, failure: { error } };
+  }
 
-    const emoteGlobalData = globalResponse?.data;
+  // Only a rejected channel 404 means no linked account; resolved non-200s are failures.
+  if (channelResponse?.status !== 200) {
+    return { emotes: formattedGlobalEmotes, failure: { status: channelResponse?.status } };
+  }
+  if (!channelResponse?.data?.emote_set?.emotes) return { emotes: formattedGlobalEmotes };
 
-    if (emoteGlobalData) {
-      formattedGlobalEmotes = [
-        {
-          setInfo: {
-            id: emoteGlobalData.id,
-            name: emoteGlobalData.name,
-            emote_count: emoteGlobalData.emote_count,
-            capacity: emoteGlobalData.capacity,
-          },
-          emotes: emoteGlobalData.emotes.map((emote) => {
-            return {
-              id: emote.id,
-              actor_id: emote.actor_id,
-              flags: emote.flags,
-              name: emote.name,
-              alias: emote.data.name !== emote.name ? emote.data.name : null,
-              owner: emote.data.owner,
-              file: emote.data.host.files?.[0] || emote.data.host.files?.[1],
-              added_timestamp: emote.timestamp,
-              platform: "7tv",
-              type: "global",
-            };
-          }),
-          type: "global",
-        },
-      ];
-    }
+  const emoteSetData = channelResponse.data?.emote_set;
+  const emotes = emoteSetData?.emotes;
+  if (!emotes) return { emotes: formattedGlobalEmotes };
 
-    // [7TV] Fetch channel emotes
-    phase = "channel";
-    const channelResponse = await axios.get(`https://7tv.io/v3/users/${platform}/${encodeURIComponent(channelId)}`);
-    // Only a rejected channel 404 means no linked account; resolved non-200s are failures.
-    if (channelResponse?.status !== 200) {
-      return { emotes: formattedGlobalEmotes, failure: { status: channelResponse?.status } };
-    }
-    if (!channelResponse?.data?.emote_set?.emotes) return { emotes: formattedGlobalEmotes };
-
-    const emoteSetData = channelResponse.data?.emote_set;
-    const emotes = emoteSetData?.emotes;
-    if (!emotes) return { emotes: formattedGlobalEmotes };
-
-    const emoteChannelData = emotes?.map((emote) => {
+  let emoteChannelData;
+  try {
+    emoteChannelData = emotes?.map((emote) => {
       return {
         id: emote.id,
         actor_id: emote.actor_id,
@@ -79,34 +125,33 @@ const getChannelEmotesResult = async (channelId, platform = "kick") => {
         type: "channel",
       };
     });
-
-    console.log("[7tv Emotes] Successfully fetched channel and global emotes");
-
-    const channelFormattedSets = [
-      ...formattedGlobalEmotes,
-      {
-        setInfo: {
-          id: emoteSetData.id,
-          name: emoteSetData.name,
-          owner: emoteSetData.owner,
-          emote_count: emoteSetData?.emote_count,
-          capacity: emoteSetData?.capacity,
-        },
-        user: channelResponse?.data?.user,
-        emotes: emoteChannelData,
-        type: "channel",
-      },
-    ];
-
-    console.log("[7TV Emotes] Channel Formatted Sets:", channelFormattedSets);
-
-    return { emotes: channelFormattedSets };
   } catch (error) {
-    console.error("[7TV Emotes] Error fetching channel emotes:", error.message);
-    const emotes = formattedGlobalEmotes || [];
-    if (phase === "channel" && error.response?.status === 404) return { emotes };
-    return { emotes, failure: { error } };
+    // A malformed channel emote must not lose the global emotes.
+    console.error("[7TV Emotes] Error formatting channel emotes:", error.message);
+    return { emotes: formattedGlobalEmotes, failure: { error } };
   }
+
+  console.log("[7tv Emotes] Successfully fetched channel and global emotes");
+
+  const channelFormattedSets = [
+    ...formattedGlobalEmotes,
+    {
+      setInfo: {
+        id: emoteSetData.id,
+        name: emoteSetData.name,
+        owner: emoteSetData.owner,
+        emote_count: emoteSetData?.emote_count,
+        capacity: emoteSetData?.capacity,
+      },
+      user: channelResponse?.data?.user,
+      emotes: emoteChannelData,
+      type: "channel",
+    },
+  ];
+
+  console.log("[7TV Emotes] Channel Formatted Sets:", channelFormattedSets);
+
+  return { emotes: channelFormattedSets };
 };
 
 const getChannelEmotes = async (channelId, platform) => (await getChannelEmotesResult(channelId, platform)).emotes;
@@ -151,7 +196,15 @@ const getLinkedConnections = async (platform, platformId, { signal } = {}) => {
     : [];
 };
 
-const sendUserPresence = async (stvId, userId) => {
+const sendUserPresence = async (stvId, userId, signal) => {
+  const request = {
+    headers: {
+      "Content-Type": "application/json",
+    },
+    timeout: 10 * 1000,
+    validateStatus: (status) => status >= 100 && status <= 599,
+    ...(signal ? { signal } : {}),
+  };
   try {
     const response = await axios.post(
       `https://7tv.io/v3/users/${stvId}/presences`,
@@ -164,106 +217,89 @@ const sendUserPresence = async (stvId, userId) => {
           id: `${userId}`,
         },
       },
-      {
-        headers: {
-          "Content-Type": "application/json",
-        },
-      },
+      request,
     );
-    if (response.status !== 200) {
-      throw new Error(`[7TV Presence] Error while sending user presence: ${response.status}`);
-    }
-
-    return response.data;
+    return { status: response.status, retryAfter: response.headers?.["retry-after"] };
   } catch (error) {
+    if (signal?.aborted) return null;
     console.error("[7TV Presence] Error while sending user presence:", error.message);
+    return null;
   }
 };
 
 const getUserStvProfile = async (platformId) => {
   try {
-    const getUserByConnectionQuery = `
-    query GetUserProfile($platformId: String!) {
-      users {
-        userByConnection(platform: KICK, platformId: $platformId) {
+    const emoteSetSelection = `
+      id
+      name
+      capacity
+      emotes {
+        items {
           id
-          emoteSets {
+          alias
+          addedAt
+          addedById
+          flags {
+            zeroWidth
+          }
+          emote {
             id
-            name
-            capacity
-            description
-            ownerId
-            kind
-            emotes {
-              items {
-                id
-                alias
-                addedAt
-                addedById
-                originSetId
-                flags {
-                  zeroWidth
-                }
-                emote {
-                  id
-                  ownerId
-                  defaultName
-                  tags
-                  aspectRatio
-                  deleted
-                  updatedAt
-                  owner {
-                    id
-                    stripeCustomerId
-                    updatedAt
-                    searchUpdatedAt
-                    highestRoleRank
-                    roleIds
-                  }
-                  images {
-                    url
-                    mime
-                    size
-                    scale
-                    width
-                    height
-                  }
-                }
-              }
+            defaultName
+            images {
+              url
+              mime
+              size
+              scale
+              width
+              height
+              frameCount
             }
           }
         }
       }
-    }
-  `;
-    // End of Selection
-    const response = await axios.post(
-      "https://7tv.io/v4/gql",
-      {
-        query: getUserByConnectionQuery,
-        variables: { platformId: `${platformId}` },
-      },
-      {
-        headers: {
-          "Content-Type": "application/json",
-        },
-      },
-    );
+    `;
+    const getUserByConnectionQuery = `
+      query GetUserProfile($platformId: String!) {
+        users {
+          userByConnection(platform: KICK, platformId: $platformId) {
+            id
+            personalEmoteSet {
+              ${emoteSetSelection}
+            }
+            emoteSets {
+              id
+              kind
+            }
+          }
+        }
+      }
+    `;
+    const getEmoteSetsQuery = `
+      query GetEmoteSets($ids: [Id!]!) {
+        emoteSets {
+          emoteSets(ids: $ids) {
+            ${emoteSetSelection}
+          }
+        }
+      }
+    `;
 
-    if (response.status !== 200) {
-      throw new Error(`[7TV Emotes] Error while fetching user STV ID: ${response.status}`);
-    }
+    const postGraphQL = async (query, variables) => {
+      const response = await axios.post(
+        "https://7tv.io/v4/gql",
+        { query, variables },
+        { headers: { "Content-Type": "application/json" } },
+      );
+      if (response.status !== 200) {
+        throw new Error(`[7TV Emotes] Error while fetching user STV ID: ${response.status}`);
+      }
+      return response?.data?.data;
+    };
 
-    const data = response?.data?.data?.users?.userByConnection;
-    if (!data?.id) return null;
-    if (!data?.emoteSets) {
-      return {
-        user_id: data?.id,
-        emoteSets: [],
-      };
-    }
-
-    const transformedEmoteSets = data?.emoteSets?.map((set) => {
+    // Every set fetched here is personal by construction (the primary
+    // personalEmoteSet plus PERSONAL ids from the index), so type is fixed.
+    const transformEmoteSet = (set) => {
+      const type = "personal";
       return {
         setInfo: {
           id: set.id,
@@ -271,19 +307,20 @@ const getUserStvProfile = async (platformId) => {
           emote_count: set.emotes?.items?.length,
           capacity: set.capacity,
         },
-        emotes: set?.emotes?.items?.map((emote) => {
-          const image = emote.emote.images?.[0];
+        emotes: (set.emotes?.items ?? []).map((emote) => {
+          const image = emote.emote?.images?.[0];
+          const extension = image?.mime?.split("/")[1];
           return {
             id: emote.id,
             actor_id: emote.addedById,
             // v3 numeric flags, which the message parser reads: 1 is zero-width.
             flags: emote.flags?.zeroWidth ? 1 : 0,
             name: emote.alias,
-            alias: emote.emote.defaultName !== emote.alias ? emote.emote.defaultName : null,
-            owner: emote.emote.owner,
+            alias: emote.emote?.defaultName !== emote.alias ? emote.emote?.defaultName : null,
+            owner: null,
             file: {
-              name: image?.mime.split("/")[1],
-              static_name: image?.mime.split("/")[1].replace(".webp", "_static.webp"),
+              name: extension,
+              static_name: extension?.replace(".webp", "_static.webp"),
               width: image?.width,
               height: image?.height,
               frame_count: image?.frameCount,
@@ -292,20 +329,44 @@ const getUserStvProfile = async (platformId) => {
             },
             added_timestamp: new Date(emote.addedAt).getTime(),
             platform: "7tv",
-            type: set.kind.toLowerCase(),
+            type,
           };
         }),
-        type: set.kind.toLowerCase(),
+        type,
       };
-    });
+    };
+
+    const payload = await postGraphQL(getUserByConnectionQuery, { platformId: `${platformId}` });
+    const data = payload?.users?.userByConnection;
+    if (!data?.id) return null;
+
+    // Users can be granted personal sets besides their own. The index names them all, in the order that decides which
+    // set wins when two emotes share a name; 7TV accepts at most 50 ids per request.
+    const primary = data.personalEmoteSet;
+    const loaded = new Map(primary ? [[primary.id, primary]] : []);
+    const ids = new Set((data.emoteSets ?? []).filter((set) => set.kind === "PERSONAL").map((set) => set.id));
+    if (primary) ids.add(primary.id);
+    const missing = [...ids].filter((id) => !loaded.has(id));
+    for (let offset = 0; offset < missing.length; offset += 50) {
+      const fetched = await postGraphQL(getEmoteSetsQuery, { ids: missing.slice(offset, offset + 50) });
+      for (const set of fetched?.emoteSets?.emoteSets ?? []) loaded.set(set.id, set);
+    }
+    if ([...ids].some((id) => !loaded.has(id))) throw new Error("[7TV Emotes] Incomplete personal emote sets");
 
     return {
-      user_id: data?.id,
-      emoteSets: transformedEmoteSets,
+      user_id: data.id,
+      emoteSets: [...ids].map((id) => transformEmoteSet(loaded.get(id))),
     };
   } catch (error) {
     console.error("[7TV Emotes] Error while fetching user STV ID:", error.message);
   }
 };
 
-export { getChannelEmotes, getChannelEmotesResult, getLinkedConnections, sendUserPresence, getUserStvProfile };
+export {
+  createGlobalEmoteLoader,
+  getChannelEmotes,
+  getChannelEmotesResult,
+  getLinkedConnections,
+  sendUserPresence,
+  getUserStvProfile,
+};

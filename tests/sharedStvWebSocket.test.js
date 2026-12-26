@@ -467,6 +467,70 @@ describe('SharedStvWebSocket teardown', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('leaves no retry timers pending after repeated last-room close cycles while offline', async () => {
+    harness.state.rejectHandshakes = true;
+    const sock = track(new SharedStvWebSocket());
+    const cycles = 12;
+
+    for (let cycle = 0; cycle < cycles; cycle += 1) {
+      const pendingBefore = vi.getTimerCount();
+      addRoom(sock, ROOM_A);
+      if (cycle === 0) sock.connect();
+      await until(() => harness.state.handshakes === cycle + 1, `offline handshake ${cycle + 1}`);
+      await until(() => vi.getTimerCount() === pendingBefore + 1, `retry timer ${cycle + 1}`);
+      sock.removeChatroom(ROOM_A.id);
+    }
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('starts backoff from 1s again after the last room closed during offline failures', async () => {
+    harness.state.rejectHandshakes = true;
+    const sock = track(new SharedStvWebSocket());
+
+    for (let cycle = 0; cycle < 20; cycle += 1) {
+      addRoom(sock, ROOM_A);
+      if (cycle === 0) sock.connect();
+      await until(() => harness.state.handshakes === cycle + 1, `offline handshake ${cycle + 1}`);
+      await until(() => vi.getTimerCount() > 0, `retry timer ${cycle + 1}`);
+      vi.clearAllTimers();
+      sock.removeChatroom(ROOM_A.id);
+    }
+
+    addRoom(sock, ROOM_A);
+    await until(() => harness.state.handshakes === 21, 'handshake after reopening');
+    await until(() => vi.getTimerCount() > 0, 'retry timer after reopening');
+    const handshakes = harness.state.handshakes;
+    await vi.advanceTimersByTimeAsync(999);
+    expect(harness.state.handshakes).toBe(handshakes);
+    await vi.advanceTimersByTimeAsync(1);
+    await until(() => harness.state.handshakes === handshakes + 1, 'retry 1s after reopening');
+  });
+
+  it('does not let a previous lifecycle retry timer reconnect or race a replacement socket', async () => {
+    harness.state.rejectHandshakes = true;
+    const sock = track(new SharedStvWebSocket());
+    addRoom(sock, ROOM_A);
+    sock.connect();
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      await until(() => vi.getTimerCount() > 0, `retry timer ${attempt}`);
+      await vi.advanceTimersByTimeAsync(BACKOFF_DELAYS[attempt - 1]);
+      await until(() => harness.state.handshakes === attempt + 1, `failed handshake ${attempt + 1}`);
+    }
+    await until(() => vi.getTimerCount() > 0, 'long retry timer');
+
+    sock.removeChatroom(ROOM_A.id);
+    harness.state.rejectHandshakes = false;
+    sock.addChatroom(ROOM_B.id, ROOM_B.kickId, ROOM_B.stvId, ROOM_B.setId);
+    await until(() => harness.state.sessions.length === 1, 'replacement session');
+    await connectAndSubscribe(sock, 4);
+
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(harness.state.sessions).toHaveLength(1);
+    expect(sock.getConnectionState()).toBe('connected');
+  });
+
   it('reopens the shared socket when a Twitch room joins after the last room left', async () => {
     const sock = track(new SharedStvWebSocket());
     addRoom(sock, ROOM_A);

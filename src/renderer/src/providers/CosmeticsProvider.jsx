@@ -152,10 +152,75 @@ function connectionKeys(connections) {
   return keys;
 }
 
+// Internal-only userStyle indices are split into immutable shards. Updates copy the
+// top-level shard array and only the buckets they touch, preserving prior snapshots.
+const USER_MAP_SHARD_COUNT = 1 << 9;
+const USER_MAP_SHARD_MASK = USER_MAP_SHARD_COUNT - 1;
+
+const createUserMap = () => new Array(USER_MAP_SHARD_COUNT);
+
+const shardIndexOf = (key) => {
+  const text = typeof key === "string" ? key : String(key);
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+  }
+  return hash & USER_MAP_SHARD_MASK;
+};
+
+const userMapGet = (map, key) => {
+  if (Array.isArray(map)) return map[shardIndexOf(key)]?.get(key);
+  return map.get(key);
+};
+
+// Converts legacy Map state once, then copies on write so published shards stay immutable.
+const createUserMapWriter = (map) => {
+  const converted = !Array.isArray(map);
+  const shards = converted ? createUserMap() : map.slice();
+  if (converted) {
+    for (const [key, value] of map) {
+      const index = shardIndexOf(key);
+      let bucket = shards[index];
+      if (!bucket) bucket = shards[index] = new Map();
+      bucket.set(key, value);
+    }
+  }
+  const writableBuckets = new Map();
+
+  const bucketFor = (key, create) => {
+    const index = shardIndexOf(key);
+    let bucket = writableBuckets.get(index);
+    if (bucket) return bucket;
+    const existing = shards[index];
+    if (!existing && !create) return null;
+    if (existing && converted) {
+      bucket = existing;
+    } else if (existing) {
+      bucket = new Map(existing);
+      shards[index] = bucket;
+    } else {
+      bucket = new Map();
+      shards[index] = bucket;
+    }
+    writableBuckets.set(index, bucket);
+    return bucket;
+  };
+
+  return {
+    set: (key, value) => bucketFor(key, true).set(key, value),
+    delete: (key) => bucketFor(key, false)?.delete(key),
+    value: () => shards,
+  };
+};
+
+// Stable result per userStyle record: returned by reference until that record or
+// its badge/paint assets change, so message rows keep a stable style identity.
+const userStyleCache = new WeakMap();
+
 const useCosmeticsStore = create((set, get) => ({
   // Entitlements belong to the 7TV identity; each platform's sender ID is an alias.
-  userStyles: new Map(),
-  styleUsers: new Map(),
+  userStyles: createUserMap(),
+  styleUsers: createUserMap(),
   globalCosmetics: {
     badges: [],
     paints: [],
@@ -172,12 +237,12 @@ const useCosmeticsStore = create((set, get) => ({
     const deleting = action === "delete";
 
     set((state) => {
-      const current = state.userStyles.get(user.id);
+      const current = userMapGet(state.userStyles, user.id);
       if (deleting && current?.[field] !== assetId) return state;
 
       let styleUsers = state.styleUsers;
       const newAliases = deleting ? [] : connectionKeys(user.connections || [])
-        .filter((key) => styleUsers.get(key) !== user.id);
+        .filter((key) => userMapGet(styleUsers, key) !== user.id);
       if (!deleting && current?.[field] === assetId && !newAliases.length) return state;
       if (!current && !newAliases.length) return state;
 
@@ -186,18 +251,27 @@ const useCosmeticsStore = create((set, get) => ({
         [field]: deleting ? null : assetId,
         aliases: newAliases.length ? [...(current?.aliases || []), ...newAliases] : current.aliases,
       };
-      const userStyles = new Map(state.userStyles);
+      const userStyleWriter = createUserMapWriter(state.userStyles);
+      let userStyles;
       if (!next.badgeId && !next.paintId) {
-        userStyles.delete(user.id);
-        styleUsers = new Map(styleUsers);
+        userStyleWriter.delete(user.id);
+        userStyles = userStyleWriter.value();
+        const removedAliases = [];
         for (const key of next.aliases) {
-          if (styleUsers.get(key) === user.id) styleUsers.delete(key);
+          if (userMapGet(styleUsers, key) === user.id) removedAliases.push(key);
+        }
+        if (removedAliases.length) {
+          const styleUserWriter = createUserMapWriter(styleUsers);
+          for (const key of removedAliases) styleUserWriter.delete(key);
+          styleUsers = styleUserWriter.value();
         }
       } else {
-        userStyles.set(user.id, next);
+        userStyleWriter.set(user.id, next);
+        userStyles = userStyleWriter.value();
         if (newAliases.length) {
-          styleUsers = new Map(styleUsers);
-          for (const key of newAliases) styleUsers.set(key, user.id);
+          const styleUserWriter = createUserMapWriter(styleUsers);
+          for (const key of newAliases) styleUserWriter.set(key, user.id);
+          styleUsers = styleUserWriter.value();
         }
       }
       return { userStyles, styleUsers };
@@ -212,11 +286,15 @@ const useCosmeticsStore = create((set, get) => ({
 
   getPlatformUserStyle: (key) => {
     const { userStyles, styleUsers, cosmeticsLookup: { badgeMap, paintMap } } = get();
-    const userStyle = userStyles.get(styleUsers.get(key));
+    const userStyle = userMapGet(userStyles, userMapGet(styleUsers, key));
     if (!userStyle) return null;
+    const cached = userStyleCache.get(userStyle);
+    if (cached && cached.badgeMap === badgeMap && cached.paintMap === paintMap) return cached.result;
     const badge = badgeMap.get(userStyle.badgeId);
     const paint = paintMap.get(userStyle.paintId);
-    return badge || paint ? { badge, paint } : null;
+    const result = badge || paint ? { badge, paint } : null;
+    userStyleCache.set(userStyle, { badgeMap, paintMap, result });
+    return result;
   },
 
   addCosmetic: (body) => get().applyCosmetic(body, "create"),
