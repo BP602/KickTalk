@@ -118,6 +118,77 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("personal 7TV sets in main chat", () => {
+  const personalSet = (id, ...names) => ({
+    type: "personal",
+    setInfo: { id },
+    emotes: names.map((name) => ({ id: name, name })),
+  });
+  const names = () => useChatStore.getState().personalEmoteSets.flatMap(({ emotes }) => emotes.map(({ name }) => name));
+  let publish;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    const app = window.app;
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { location: { pathname: "/index.html" }, app }));
+  });
+
+  afterEach(() => {
+    window.dispatchEvent(new Event("beforeunload"));
+    vi.useRealTimers();
+  });
+
+  const setBridge = (initial) => {
+    window.app.auth = {
+      onPersonalEmoteSets: (callback) => {
+        publish = callback;
+        callback(initial);
+        return () => { publish = undefined; };
+      },
+    };
+  };
+
+  it("uses validated updates instead of a stale disk snapshot and retains realtime updates between publications", async () => {
+    setBridge([]);
+    await loadStore({ stvPersonalEmoteSets: JSON.stringify([personalSet("other", "OtherAccount")]) });
+    expect(names()).toEqual([]);
+
+    publish([personalSet("own", "Initial")]);
+    expect(names()).toEqual(["Initial"]);
+    useChatStore.getState().handleStvMessage({
+      type: "emote_set.update",
+      body: { id: "own", pulled: ["Initial"], pushed: [{ value: { id: "socket", name: "Socket" } }] },
+      chatroomIds: [],
+      isPersonalEmoteSet: true,
+    });
+    expect(names()).toEqual(["Socket"]);
+    expect(JSON.parse(storage.get("stvPersonalEmoteSets"))[0].emotes[0].name).toBe("Socket");
+
+    publish([personalSet("new", "NewSet")]);
+    expect(names()).toEqual(["NewSet"]);
+    publish([]);
+    expect(names()).toEqual([]);
+  });
+
+  it.each([
+    ["validated", { stvPersonalEmoteSetsKickAccountId: "9" }, ["Own"]],
+    ["unvalidated", {}, []],
+  ])("starts a reply thread from saved personal sets only when validated (%s)", async (_name, owner, expected) => {
+    window.location.pathname = "/renderer/replyThread.html";
+    await loadStore({
+      ...owner,
+      stvPersonalEmoteSets: JSON.stringify([personalSet("own", "Own")]),
+    });
+    expect(names()).toEqual(expected);
+  });
+
+  it("starts with the current validated snapshot if it subscribes late", async () => {
+    setBridge([personalSet("own", "AlreadyLoaded")]);
+    await loadStore();
+    expect(names()).toEqual(["AlreadyLoaded"]);
+  });
+});
+
 describe("storage migration", () => {
   it("migrates v2 Kick storage twice without changing rooms, layouts or pairs", async () => {
     await loadStore(v2Seed());

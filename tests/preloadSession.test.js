@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import axios from 'axios';
 
 const hoisted = vi.hoisted(() => ({
   authData: new Map(),
@@ -7,7 +8,7 @@ const hoisted = vi.hoisted(() => ({
   getSilencedUsers: vi.fn(),
   getBanUser: vi.fn(),
   getTimeoutUser: vi.fn(),
-  getUserStvProfile: vi.fn(),
+  stvRequest: vi.fn(),
   exposed: {},
   invoke: vi.fn(async () => null),
   listeners: new Map(),
@@ -71,12 +72,18 @@ vi.mock('../utils/services/kick/kickAPI', () => ({
   getClearChatroom: vi.fn(),
 }));
 
-vi.mock('../utils/services/seventv/stvAPI', () => ({
-  getUserStvProfile: hoisted.getUserStvProfile,
-  getChannelEmotes: vi.fn(),
-}));
-
 const SAVED_CHATROOMS = JSON.stringify([{ id: 42, streamerName: 'fixture' }]);
+const defaultAxiosAdapter = axios.defaults.adapter;
+const stvSet = (emoteId = 'e1', id = 'p') => ({
+  id,
+  name: id,
+  emotes: { items: [{ id: emoteId, alias: emoteId, addedAt: '2026-01-01T00:00:00.000Z' }] },
+});
+const stvResponse = (data) => ({ status: 200, data });
+const stvProfile = (personalEmoteSet, extras = {}) => stvResponse({
+  data: { users: { userByConnection: personalEmoteSet ? { id: 'stv1', personalEmoteSet, ...extras } : null } },
+});
+const personalIds = (sets) => sets.flatMap(({ emotes }) => emotes.map(({ id }) => id));
 
 function seedLocalStorage() {
   const data = new Map([
@@ -93,10 +100,9 @@ function seedLocalStorage() {
   return data;
 }
 
-async function loadPreload(pathname = '/index.html') {
+async function loadPreload() {
   vi.resetModules();
   hoisted.exposed = {};
-  vi.stubGlobal('location', { pathname });
   process.contextIsolated = true;
   await import('../src/preload/index.js');
   await vi.waitFor(() => expect(hoisted.exposed.app?.auth).toBeDefined());
@@ -110,7 +116,7 @@ describe('signed-out preload session validation', () => {
     hoisted.getSilencedUsers.mockReset().mockResolvedValue({ status: 200, data: { data: [] } });
     hoisted.getBanUser.mockReset();
     hoisted.getTimeoutUser.mockReset();
-    hoisted.getUserStvProfile.mockReset().mockResolvedValue(null);
+    axios.defaults.adapter = hoisted.stvRequest.mockReset().mockResolvedValue(stvProfile(null));
     hoisted.invoke.mockReset().mockResolvedValue(null);
     hoisted.authData.clear();
     hoisted.listeners.clear();
@@ -120,6 +126,7 @@ describe('signed-out preload session validation', () => {
   });
 
   afterEach(() => {
+    axios.defaults.adapter = defaultAxiosAdapter;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     delete process.contextIsolated;
@@ -135,7 +142,7 @@ describe('signed-out preload session validation', () => {
     expect(storage.get('unrelatedSetting')).toBe('keep-me');
   });
 
-  it('loads account mutes in the chat window without replacing them when opening a dialog', async () => {
+  it('loads account mutes in the chat window', async () => {
     const storage = seedLocalStorage();
     hoisted.authData.set('SESSION_TOKEN', 'fixture-token');
     hoisted.authData.set('KICK_SESSION', 'fixture-session');
@@ -143,7 +150,6 @@ describe('signed-out preload session validation', () => {
     hoisted.getSilencedUsers.mockResolvedValueOnce({ status: 200, data: { data: [{ id: 34, username: 'muted' }] } });
 
     await loadPreload();
-    await loadPreload('/user.html');
 
     expect(hoisted.getSilencedUsers).toHaveBeenCalledTimes(1);
     expect(JSON.parse(storage.get('silencedUsers'))).toEqual({ data: [{ id: 34, username: 'muted' }] });
@@ -152,7 +158,7 @@ describe('signed-out preload session validation', () => {
 
   it('does not contact Kick for a moderation action when signed out', async () => {
     seedLocalStorage();
-    await loadPreload('/user.html');
+    await loadPreload();
 
     await expect(hoisted.exposed.app.modActions.getBanUser('fixture-room', 'fixture-guest'))
       .resolves.toEqual({ ok: false, reason: 'signed_out' });
@@ -351,7 +357,7 @@ describe('signed-out preload session validation', () => {
 
   describe('transient load retries', () => {
     const SILENCED = { data: [{ id: 34, username: 'muted' }] };
-    const STV = { user_id: 'stv1', emoteSets: [{ type: 'personal', id: 'p' }, { type: 'global', id: 'g' }] };
+    const STV = stvProfile(stvSet(), { emoteSets: [{ id: 'g', kind: 'NORMAL' }] });
     let win;
 
     beforeEach(() => {
@@ -361,7 +367,7 @@ describe('signed-out preload session validation', () => {
       hoisted.authData.set('SESSION_TOKEN', 'fixture-token');
       hoisted.authData.set('KICK_SESSION', 'fixture-session');
       hoisted.getSilencedUsers.mockResolvedValue({ status: 200, data: SILENCED });
-      hoisted.getUserStvProfile.mockResolvedValue(STV);
+      hoisted.stvRequest.mockResolvedValue(STV);
     });
 
     afterEach(() => { vi.useRealTimers(); });
@@ -380,41 +386,13 @@ describe('signed-out preload session validation', () => {
 
       expect(hoisted.exposed.app.auth.getKickAccountId()).toBe('8');
       expect(listener).toHaveBeenCalledWith('8');
-      expect(JSON.parse(storage.get('stvPersonalEmoteSets'))).toEqual([{ type: 'personal', id: 'p' }]);
+      expect(personalIds(JSON.parse(storage.get('stvPersonalEmoteSets')))).toEqual(['e1']);
       expect(JSON.parse(storage.get('silencedUsers'))).toEqual(SILENCED);
       const events = hoisted.invoke.mock.calls.filter(([c]) => c === 'telemetry:runtime-event').map(([, p]) => p);
       expect(events).toContainEqual({ kind: 'auth', outcome: 'valid' });
 
       await vi.advanceTimersByTimeAsync(300_000);
       expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(2);
-    });
-
-    it('does not fetch the login 7TV profile in a dialog window, but keeps the account id', async () => {
-      seedLocalStorage();
-      hoisted.getSelfInfo.mockResolvedValue({ data: { id: 8 } });
-      await loadPreload('/settings.html');
-
-      expect(hoisted.getUserStvProfile).not.toHaveBeenCalled();
-      expect(hoisted.exposed.app.auth.getKickAccountId()).toBe('8');
-
-      // The explicit per-user fetch stays available for the user card.
-      hoisted.getUserStvProfile.mockResolvedValueOnce({
-        user_id: 'other', emoteSets: [{ type: 'personal', id: 'p', emotes: [{ id: 'e1' }] }, { type: 'global', id: 'g', emotes: [{ id: 'e2' }] }],
-      });
-      await expect(hoisted.exposed.app.stv.getUserPersonalEmoteSets(99)).resolves.toEqual([{ type: 'personal', id: 'p', emotes: [{ id: 'e1' }] }]);
-      expect(hoisted.getUserStvProfile).toHaveBeenCalledTimes(1);
-      expect(hoisted.getUserStvProfile).toHaveBeenCalledWith(99);
-      await vi.advanceTimersByTimeAsync(600_000);
-      expect(hoisted.getUserStvProfile).toHaveBeenCalledTimes(1);
-    });
-
-    it('does not load mutes in a dialog window after a retried validation succeeds', async () => {
-      seedLocalStorage();
-      hoisted.getSelfInfo.mockRejectedValueOnce({ code: 'ENETUNREACH' }).mockResolvedValue({ data: { id: 8 } });
-      await loadPreload('/user.html');
-      await vi.advanceTimersByTimeAsync(5_000);
-      expect(hoisted.exposed.app.auth.getKickAccountId()).toBe('8');
-      expect(hoisted.getSilencedUsers).not.toHaveBeenCalled();
     });
 
     it('retries immediately when the window comes back online', async () => {
@@ -424,23 +402,6 @@ describe('signed-out preload session validation', () => {
 
       win.dispatchEvent(new Event('online'));
       await vi.advanceTimersByTimeAsync(0);
-      expect(hoisted.exposed.app.auth.getKickAccountId()).toBe('8');
-    });
-
-    it('pauses retries while the warm user card is hidden and resumes on new data', async () => {
-      seedLocalStorage();
-      hoisted.getSelfInfo.mockRejectedValueOnce({ response: { status: 503 } }).mockResolvedValue({ data: { id: 8 } });
-      await loadPreload('/user.html');
-      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(1);
-
-      for (const handler of hoisted.listeners.get('userDialog:reset') || []) handler();
-      await vi.advanceTimersByTimeAsync(600_000);
-      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(1);
-      expect(hoisted.exposed.app.auth.getKickAccountId()).toBeNull();
-
-      for (const handler of hoisted.listeners.get('userDialog:data') || []) handler();
-      await vi.advanceTimersByTimeAsync(15_000);
-      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(2);
       expect(hoisted.exposed.app.auth.getKickAccountId()).toBe('8');
     });
 
@@ -479,8 +440,7 @@ describe('signed-out preload session validation', () => {
     it('retries a failed 7TV profile fetch after validation succeeded', async () => {
       const storage = seedLocalStorage();
       hoisted.getSelfInfo.mockResolvedValue({ data: { id: 8 } });
-      // The real helper catches request errors and resolves undefined.
-      hoisted.getUserStvProfile.mockResolvedValueOnce(undefined);
+      hoisted.stvRequest.mockRejectedValueOnce(new Error('offline'));
       await loadPreload();
       expect(hoisted.exposed.app.auth.getKickAccountId()).toBe('8');
       expect(storage.get('stvId')).toBeUndefined();
@@ -493,23 +453,27 @@ describe('signed-out preload session validation', () => {
     });
 
     it('withholds the presence identity when sign-out finishes before the 7TV profile does', async () => {
-      seedLocalStorage();
+      const storage = seedLocalStorage();
       hoisted.getSelfInfo.mockResolvedValue({ data: { id: 8 } });
-      hoisted.getUserStvProfile.mockResolvedValueOnce(undefined);
+      hoisted.stvRequest.mockRejectedValueOnce(new Error('offline'));
       await loadPreload();
       const profile = Promise.withResolvers();
-      hoisted.getUserStvProfile.mockReturnValueOnce(profile.promise);
+      hoisted.stvRequest.mockReturnValueOnce(profile.promise);
+      const snapshots = [];
+      hoisted.exposed.app.auth.onPersonalEmoteSets((sets) => snapshots.push(personalIds(sets)));
       await vi.advanceTimersByTimeAsync(5_000);
       hoisted.authData.clear();
       profile.resolve(STV);
       await vi.advanceTimersByTimeAsync(0);
       expect(hoisted.exposed.app.auth.getPresenceIdentity()).toBeNull();
+      expect(snapshots).toEqual([[]]);
+      expect(storage.has('stvPersonalEmoteSets')).toBe(false);
     });
 
     it('publishes a validated presence identity only for a fetched 7TV profile', async () => {
       const storage = seedLocalStorage();
       hoisted.getSelfInfo.mockResolvedValue({ data: { id: 8 } });
-      hoisted.getUserStvProfile.mockResolvedValueOnce(null);
+      hoisted.stvRequest.mockResolvedValueOnce(stvProfile(null));
       await loadPreload();
       expect(hoisted.exposed.app.auth.getPresenceIdentity()).toBeNull();
       expect(storage.get('stvId')).toBeUndefined();
@@ -520,17 +484,260 @@ describe('signed-out preload session validation', () => {
     });
   });
 
-  it('sends no runtime events from dialog windows, which main rejects', async () => {
-    seedLocalStorage();
-    hoisted.authData.set('SESSION_TOKEN', 'fixture-token');
-    hoisted.authData.set('KICK_SESSION', 'fixture-session');
-    hoisted.getSelfInfo.mockRejectedValueOnce({ response: { status: 401 } });
-    await loadPreload('/user.html');
-    hoisted.exposed.preload.onReady(() => { throw new TypeError('dialog-error'); });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+  describe('personal 7TV snapshots', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.stubGlobal('window', new EventTarget());
+      hoisted.authData.set('SESSION_TOKEN', 'fixture-token');
+      hoisted.authData.set('KICK_SESSION', 'fixture-session');
+      hoisted.getSelfInfo.mockResolvedValue({ data: { id: 8 } });
+    });
 
-    expect(hoisted.invoke.mock.calls.filter(([channel]) => channel === 'telemetry:runtime-event')).toEqual([]);
-    expect(hoisted.exposed.preload.isReady()).toBe(true);
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('publishes the first profile to existing and late subscribers, then updates or clears it without another launch', async () => {
+      const storage = seedLocalStorage();
+      const pending = Promise.withResolvers();
+      hoisted.stvRequest.mockReturnValueOnce(pending.promise);
+      const loading = loadPreload();
+      await vi.waitFor(() => expect(hoisted.stvRequest).toHaveBeenCalledTimes(1));
+      const { auth } = hoisted.exposed.app;
+      const first = [];
+      auth.onPersonalEmoteSets((sets) => first.push(personalIds(sets)));
+      expect(first).toEqual([[]]);
+
+      pending.resolve(stvProfile(stvSet()));
+      await loading;
+      expect(first.at(-1)).toEqual(['e1']);
+
+      const late = [];
+      const unsubscribe = auth.onPersonalEmoteSets((sets) => late.push(personalIds(sets)));
+      expect(late).toEqual([['e1']]);
+      hoisted.stvRequest.mockResolvedValueOnce(stvProfile(stvSet('e2')));
+      await auth.isValidToken();
+      expect(first.at(-1)).toEqual(['e2']);
+      expect(late.at(-1)).toEqual(['e2']);
+
+      unsubscribe();
+      hoisted.stvRequest.mockResolvedValueOnce(stvProfile(null));
+      await auth.isValidToken();
+      expect(first.at(-1)).toEqual([]);
+      expect(late.at(-1)).toEqual(['e2']);
+      expect(storage.has('stvId')).toBe(false);
+      expect(storage.has('stvPersonalEmoteSets')).toBe(false);
+    });
+
+    it.each(['HTTP 502', 'GraphQL errors only', 'GraphQL partial data', 'GraphQL granted set errors'])(
+      'keeps the validated account’s saved sets on %s and replaces them on retry',
+      async (failure) => {
+        seedLocalStorage();
+        hoisted.stvRequest.mockResolvedValueOnce(stvProfile(stvSet('saved')));
+        await loadPreload();
+
+        const errors = [{ message: 'unavailable' }];
+        if (failure === 'HTTP 502') {
+          hoisted.stvRequest.mockResolvedValueOnce({ status: 502, data: {} });
+        } else if (failure === 'GraphQL errors only') {
+          hoisted.stvRequest.mockResolvedValueOnce(stvResponse({ errors }));
+        } else if (failure === 'GraphQL partial data') {
+          const partial = stvProfile(stvSet('incomplete'));
+          partial.data.errors = errors;
+          hoisted.stvRequest.mockResolvedValueOnce(partial);
+        } else {
+          hoisted.stvRequest
+            .mockResolvedValueOnce(stvProfile(stvSet('incomplete'), { emoteSets: [{ id: 'grant', kind: 'PERSONAL' }] }))
+            .mockResolvedValueOnce(stvResponse({ data: { emoteSets: { emoteSets: [stvSet('incomplete-grant', 'grant')] } }, errors }));
+        }
+        hoisted.stvRequest.mockResolvedValue(stvProfile(stvSet('new')));
+        await loadPreload();
+        const snapshots = [];
+        hoisted.exposed.app.auth.onPersonalEmoteSets((sets) => snapshots.push(personalIds(sets)));
+        expect(snapshots).toEqual([['saved']]);
+
+        window.dispatchEvent(new Event('online'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(snapshots).toEqual([['saved'], ['new']]);
+      },
+    );
+
+    it('clears previous-account sets while the replacement account is pending and never falls back to them', async () => {
+      const storage = seedLocalStorage();
+      hoisted.stvRequest.mockResolvedValueOnce(stvProfile(stvSet('old-account')));
+      await loadPreload();
+      const { auth } = hoisted.exposed.app;
+      const snapshots = [];
+      auth.onPersonalEmoteSets((sets) => snapshots.push(personalIds(sets)));
+
+      hoisted.authData.set('SESSION_TOKEN', 'replacement-token');
+      hoisted.authData.set('KICK_SESSION', 'replacement-session');
+      const kick = Promise.withResolvers();
+      hoisted.getSelfInfo.mockReturnValueOnce(kick.promise);
+      hoisted.stvRequest.mockRejectedValueOnce(new Error('offline'));
+      const validating = auth.isValidToken();
+      expect(snapshots).toEqual([['old-account'], []]);
+      kick.resolve({ data: { id: 9 } });
+      await expect(validating).resolves.toBe(true);
+      expect(hoisted.getSelfInfo).toHaveBeenLastCalledWith('replacement-token', 'replacement-session');
+      expect(storage.has('stvPersonalEmoteSets')).toBe(false);
+      expect(snapshots.at(-1)).toEqual([]);
+
+      hoisted.stvRequest.mockResolvedValueOnce(stvProfile(stvSet('new-account')));
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(snapshots.at(-1)).toEqual(['new-account']);
+      auth.clearTokens();
+      expect(snapshots.at(-1)).toEqual([]);
+      expect(storage.has('stvPersonalEmoteSets')).toBe(false);
+    });
+
+    it('ignores a prior account’s response that finishes after the new account has loaded', async () => {
+      const storage = seedLocalStorage();
+      hoisted.stvRequest.mockResolvedValueOnce(stvProfile(stvSet('original')));
+      await loadPreload();
+      const { auth } = hoisted.exposed.app;
+      const previous = Promise.withResolvers();
+      hoisted.stvRequest.mockReturnValueOnce(previous.promise);
+      const obsoleteValidation = auth.isValidToken();
+      await vi.waitFor(() => expect(hoisted.stvRequest).toHaveBeenCalledTimes(2));
+
+      hoisted.authData.set('SESSION_TOKEN', 'replacement-token');
+      hoisted.authData.set('KICK_SESSION', 'replacement-session');
+      hoisted.getSelfInfo.mockResolvedValueOnce({ data: { id: 9 } });
+      hoisted.stvRequest.mockResolvedValueOnce(stvProfile(stvSet('new-account')));
+      await auth.isValidToken();
+      const snapshots = [];
+      auth.onPersonalEmoteSets((sets) => snapshots.push(personalIds(sets)));
+
+      previous.resolve(stvProfile(stvSet('stale')));
+      await obsoleteValidation;
+      expect(snapshots).toEqual([['new-account']]);
+      expect(personalIds(JSON.parse(storage.get('stvPersonalEmoteSets')))).toEqual(['new-account']);
+    });
+
+    it('never restores ownerless storage or exposes a saved account before Kick validates it', async () => {
+      const storage = seedLocalStorage();
+      storage.set('stvPersonalEmoteSets', JSON.stringify([{ emotes: [{ id: 'legacy' }] }]));
+      hoisted.stvRequest.mockRejectedValueOnce(new Error('offline'));
+      await loadPreload();
+      const legacy = [];
+      hoisted.exposed.app.auth.onPersonalEmoteSets((sets) => legacy.push(personalIds(sets)));
+      expect(legacy).toEqual([[]]);
+      expect(storage.has('stvPersonalEmoteSets')).toBe(false);
+
+      hoisted.stvRequest.mockResolvedValueOnce(stvProfile(stvSet('saved')));
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(0);
+
+      hoisted.getSelfInfo.mockRejectedValueOnce({ response: { status: 503 } });
+      await loadPreload();
+      const unvalidated = [];
+      hoisted.exposed.app.auth.onPersonalEmoteSets((sets) => unvalidated.push(personalIds(sets)));
+      expect(unvalidated).toEqual([[]]);
+      expect(personalIds(JSON.parse(storage.get('stvPersonalEmoteSets')))).toEqual(['saved']);
+    });
+
+    it('keeps a fresh profile when the large personal set cannot be persisted', async () => {
+      const data = seedLocalStorage();
+      const quota = new Error('storage full');
+      quota.name = 'QuotaExceededError';
+      let failPersonalWrite = true;
+      const originalSetItem = localStorage.setItem;
+      localStorage.setItem = (key, value) => {
+        if (failPersonalWrite && key === 'stvPersonalEmoteSets') throw quota;
+        originalSetItem(key, value);
+      };
+      hoisted.stvRequest.mockResolvedValueOnce(stvProfile(stvSet('fresh')));
+      await loadPreload();
+      const { auth } = hoisted.exposed.app;
+      expect(auth.getKickAccountId()).toBe('8');
+      expect(auth.getPresenceIdentity()).toEqual({ stvId: 'stv1', kickAccountId: '8' });
+      expect(data.has('stvPersonalEmoteSets')).toBe(false);
+      expect(data.has('stvId')).toBe(false);
+      expect(data.has('stvPersonalEmoteSetsKickAccountId')).toBe(false);
+
+      const first = [];
+      auth.onPersonalEmoteSets((sets) => first.push(personalIds(sets)));
+      expect(first).toEqual([['fresh']]);
+
+      failPersonalWrite = false;
+      hoisted.stvRequest.mockResolvedValueOnce(stvProfile(stvSet('fresh')));
+      await auth.isValidToken();
+      expect(personalIds(JSON.parse(data.get('stvPersonalEmoteSets')))).toEqual(['fresh']);
+      expect(data.get('stvId')).toBe('stv1');
+      expect(data.get('stvPersonalEmoteSetsKickAccountId')).toBe('8');
+
+      const late = [];
+      auth.onPersonalEmoteSets((sets) => late.push(personalIds(sets)));
+      expect(late).toEqual([['fresh']]);
+    });
+
+    it('never replays the previous account’s unpersisted sets to a replacement account', async () => {
+      seedLocalStorage();
+      const quota = new Error('storage full');
+      quota.name = 'QuotaExceededError';
+      const originalSetItem = localStorage.setItem;
+      localStorage.setItem = (key, value) => {
+        if (key === 'stvPersonalEmoteSets') throw quota;
+        originalSetItem(key, value);
+      };
+      hoisted.stvRequest.mockResolvedValueOnce(stvProfile(stvSet('old-account')));
+      await loadPreload();
+      const { auth } = hoisted.exposed.app;
+      const old = [];
+      auth.onPersonalEmoteSets((sets) => old.push(personalIds(sets)));
+      expect(old).toEqual([['old-account']]);
+
+      hoisted.authData.set('SESSION_TOKEN', 'replacement-token');
+      hoisted.authData.set('KICK_SESSION', 'replacement-session');
+      hoisted.getSelfInfo.mockResolvedValueOnce({ data: { id: 9 } });
+      hoisted.stvRequest.mockResolvedValueOnce(stvProfile(stvSet('new-account')));
+      await auth.isValidToken();
+      expect(old.at(-1)).toEqual(['new-account']);
+      const late = [];
+      auth.onPersonalEmoteSets((sets) => late.push(personalIds(sets)));
+      expect(late).toEqual([['new-account']]);
+    });
+
+    it('keeps a rejected 7TV profile fetch as a retryable profile failure', async () => {
+      const storage = seedLocalStorage();
+      hoisted.getSelfInfo.mockResolvedValue({ data: { id: 8 } });
+      hoisted.stvRequest.mockRejectedValueOnce(new Error('offline'));
+      // The 5s backoff retry hits the real 7TV fetch; queue its profile so the
+      // retry persists stv1 instead of falling through to the null default.
+      hoisted.stvRequest.mockResolvedValueOnce(stvProfile(stvSet()));
+      await loadPreload();
+      expect(hoisted.exposed.app.auth.getKickAccountId()).toBe('8');
+      expect(storage.has('stvId')).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(storage.get('stvId')).toBe('stv1');
+      expect(hoisted.exposed.app.auth.getPresenceIdentity()).toEqual({ stvId: 'stv1', kickAccountId: '8' });
+      expect(hoisted.getSelfInfo).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps realtime edits across a failed read and its retry, including for late subscribers', async () => {
+      const storage = seedLocalStorage();
+      hoisted.stvRequest.mockResolvedValueOnce(stvProfile(stvSet('before')));
+      await loadPreload();
+      const { auth } = hoisted.exposed.app;
+      hoisted.stvRequest.mockRejectedValueOnce(new Error('offline'));
+      await auth.isValidToken();
+
+      // The renderer persists realtime edits while the profile refresh awaits a retry.
+      const sets = JSON.parse(storage.get('stvPersonalEmoteSets'));
+      sets[0].emotes = [{ id: 'socket', name: 'socket' }];
+      storage.set('stvPersonalEmoteSets', JSON.stringify(sets));
+      const snapshots = [];
+      auth.onPersonalEmoteSets((snapshot) => snapshots.push(personalIds(snapshot)));
+      expect(snapshots).toEqual([['socket']]);
+
+      const freshSet = stvSet('before');
+      freshSet.emotes.items.push(...stvSet('from-profile').emotes.items);
+      hoisted.stvRequest.mockResolvedValueOnce(stvProfile(freshSet));
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(snapshots).toEqual([['socket'], ['from-profile', 'socket']]);
+    });
   });
 
   it('forwards a Twitch hydrate failure to main as a runtime event with only the diagnostic fields', async () => {

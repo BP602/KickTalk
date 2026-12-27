@@ -521,7 +521,7 @@ export function registerMainIpcHandlers({
         devtools: true,
         nodeIntegration: false,
         contextIsolation: true,
-        preload: join(mainDir, "../preload/index.js"),
+        preload: join(mainDir, "../preload/dialog.js"),
         sandbox: false,
       },
     });
@@ -1870,7 +1870,7 @@ export function registerMainIpcHandlers({
         devtools: true,
         nodeIntegration: false,
         contextIsolation: true,
-        preload: join(mainDir, "../preload/index.js"),
+        preload: join(mainDir, "../preload/dialog.js"),
         sandbox: false,
       },
     });
@@ -1878,7 +1878,6 @@ export function registerMainIpcHandlers({
     metrics.incrementOpenWindows();
     allWindows.add(win);
 
-    // Load the same URL as main window but with dialog hash
     if (isDev && process.env["ELECTRON_RENDERER_URL"]) {
       win.loadURL(`${process.env["ELECTRON_RENDERER_URL"]}/user.html`);
     } else {
@@ -2065,7 +2064,7 @@ export function registerMainIpcHandlers({
         devtools: true,
         nodeIntegration: false,
         contextIsolation: true,
-        preload: join(mainDir, "../preload/index.js"),
+        preload: join(mainDir, "../preload/dialog.js"),
         sandbox: false,
       },
     });
@@ -2073,7 +2072,6 @@ export function registerMainIpcHandlers({
     metrics.incrementOpenWindows();
     allWindows.add(dialog);
 
-    // Load the same URL as main window but with dialog hash
     if (isDev && process.env["ELECTRON_RENDERER_URL"]) {
       dialog.loadURL(`${process.env["ELECTRON_RENDERER_URL"]}/auth.html`);
     } else {
@@ -2157,7 +2155,6 @@ export function registerMainIpcHandlers({
 
   // Telemetry handlers
   ipcMain.handle("telemetry:recordSendOutcome", (event, payload) => {
-    // The reply-thread dialog is our own window with its own chat store and the same preload.
     const fromReplyThread = replyThreadDialog &&
       !replyThreadDialog.isDestroyed() && event.sender === replyThreadDialog.webContents &&
       event.senderFrame === replyThreadDialog.webContents.mainFrame;
@@ -2565,7 +2562,7 @@ export function registerMainIpcHandlers({
         devtools: true,
         nodeIntegration: false,
         contextIsolation: true,
-        preload: join(mainDir, "../preload/index.js"),
+        preload: join(mainDir, "../preload/dialog.js"),
         sandbox: false,
       },
     });
@@ -2651,7 +2648,7 @@ export function registerMainIpcHandlers({
         devtools: true,
         nodeIntegration: false,
         contextIsolation: true,
-        preload: join(mainDir, "../preload/index.js"),
+        preload: join(mainDir, "../preload/dialog.js"),
         sandbox: false,
       },
     });
@@ -2895,7 +2892,7 @@ export function registerMainIpcHandlers({
         devtools: true,
         nodeIntegration: false,
         contextIsolation: true,
-        preload: join(mainDir, "../preload/index.js"),
+        preload: join(mainDir, "../preload/dialog.js"),
         sandbox: false,
       },
     });

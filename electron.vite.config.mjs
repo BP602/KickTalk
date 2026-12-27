@@ -65,6 +65,13 @@ export default defineConfig({
   },
   preload: {
     build: {
+      rollupOptions: {
+        input: {
+          index: resolve("src/preload/index.js"),
+          dialog: resolve("src/preload/dialog.js"),
+        },
+        output: { entryFileNames: "[name].js" },
+      },
       externalizeDeps: {
         exclude: [
           "electron-store", 

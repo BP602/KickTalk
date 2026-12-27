@@ -51,14 +51,8 @@ const stvGlobalEmoteScopes = new Map();
 let nextStvGlobalEmoteScope = 0;
 const revalidateEmotes = { loadEmotes: revalidatePublicEmotes };
 const refreshEmotes = { loadEmotes: refreshPublicEmotes };
-// Main accepts runtime events only from the main window. Dialog windows (user.html, settings.html, ...) load this
-// preload too and validate the session on start, so they must not report: main rejects every event they send.
-const isMainDocument = () => {
-  const pathname = globalThis.location?.pathname || "";
-  return pathname === "/" || pathname.endsWith("index.html");
-};
+// Only the main preload reports runtime events; main verifies the sending frame.
 const reportRuntimeEvent = (event) => {
-  if (!isMainDocument()) return Promise.resolve(false);
   try {
     return ipcRenderer.invoke('telemetry:runtime-event', event).catch(() => false);
   } catch {
@@ -109,7 +103,6 @@ const createLoadRetry = (task) => {
   let attempt = 0;
   let active = false;
   let running = false;
-  let paused = false;
   const stop = () => {
     active = false;
     clearTimeout(timer);
@@ -118,12 +111,10 @@ const createLoadRetry = (task) => {
   };
   const arm = () => {
     clearTimeout(timer);
-    timer = null;
-    if (paused) return;
     timer = setTimeout(run, LOAD_RETRY_MS[Math.min(attempt++, LOAD_RETRY_MS.length - 1)]);
   };
   async function run() {
-    if (!active || running || paused) return;
+    if (!active || running) return;
     running = true;
     clearTimeout(timer);
     let done = false;
@@ -144,73 +135,177 @@ const createLoadRetry = (task) => {
       if (typeof window !== "undefined") window.addEventListener?.("online", run);
       arm();
     },
-    // A hidden warm user card has nothing to retry: no timer or request runs until main shows new data.
-    pause() {
-      paused = true;
-      clearTimeout(timer);
-      timer = null;
-    },
-    resume() {
-      if (!paused) return;
-      paused = false;
-      if (active && !running && !timer) arm();
-    },
   };
 };
-const retrieveToken = (token_name) => {
-  return authStore.get(token_name);
-};
+const readSavedSession = () => ({
+  token: authStore.get("SESSION_TOKEN"),
+  session: authStore.get("KICK_SESSION"),
+});
 
-const authSession = {
-  token: retrieveToken("SESSION_TOKEN"),
-  session: retrieveToken("KICK_SESSION"),
-};
+let authSession = readSavedSession();
+const matchesSession = ({ token, session }) => token === authSession.token && session === authSession.session;
+const sessionStillSaved = () =>
+  authStore.get("SESSION_TOKEN") === authSession.token && authStore.get("KICK_SESSION") === authSession.session;
+let validationRevision = 0;
+const isCurrentValidation = (revision) => revision === validationRevision && sessionStillSaved();
+
 let kickAccountId = null;
 const kickAccountIdListeners = new Set();
-// Presence identity is in-memory only: a stale localStorage stvId from a
-// previous account must never be published. Set solely by a successful
-// validation plus a successful 7TV profile fetch for that account.
+// A stored 7TV ID is not a validated presence identity.
 let presenceIdentity = null;
 const presenceIdentityListeners = new Set();
+const personalEmoteSetsListeners = new Set();
+let hasPublishedPersonalEmoteSets = false;
 // 'valid' | 'unavailable' (transient, retried) | 'definitive' (no tokens, no identity, 401/403)
 let validationOutcome = "definitive";
-// Kick user id whose 7TV profile still needs fetching, or null.
-let pendingStvUserId = null;
+let pendingStvProfile = null;
 
-// Resolves true when the 7TV profile was stored or absent, false when it failed and should be retried.
-// Publishes the in-memory presence identity only for a fetched profile; a missing
-// 7TV account leaves identity null so the renderer reports nothing.
-const loadStvProfile = async (kickUserId) => {
+const notifyAuthListener = (listener, value) => {
+  try { listener(value); } catch (error) { console.error("[Session Validation]: Listener threw:", error); }
+};
+const setKickAccountId = (id) => {
+  if (id === kickAccountId) return;
+  kickAccountId = id;
+  kickAccountIdListeners.forEach((listener) => notifyAuthListener(listener, id));
+};
+const setPresenceIdentity = (identity) => {
+  if (identity?.stvId === presenceIdentity?.stvId && identity?.kickAccountId === presenceIdentity?.kickAccountId) return;
+  presenceIdentity = identity;
+  presenceIdentityListeners.forEach((listener) => notifyAuthListener(listener, identity));
+};
+
+const PERSONAL_SETS_KEY = "stvPersonalEmoteSets";
+const PERSONAL_SETS_ACCOUNT_KEY = "stvPersonalEmoteSetsKickAccountId";
+let unpersistedPersonalSets = null;
+const readOwnedPersonalSets = () =>
+  kickAccountId && localStorage.getItem(PERSONAL_SETS_ACCOUNT_KEY) === kickAccountId
+    ? localStorage.getItem(PERSONAL_SETS_KEY) : null;
+const readCurrentPersonalSets = () => {
+  const saved = readOwnedPersonalSets();
+  // Prefer fresh in-memory sets after a quota failure, until the renderer writes newer realtime edits.
+  if (unpersistedPersonalSets?.saved === saved) return unpersistedPersonalSets.sets;
+  unpersistedPersonalSets = null;
+  return saved;
+};
+const parsePersonalSets = (json) => {
+  if (!json) return [];
+  if (Array.isArray(json)) return json;
   try {
-    const stvData = await getUserStvProfile(kickUserId);
-    console.log("[Session Validation]: STV Data:", stvData);
-    // getUserStvProfile resolves undefined when the request failed and null when there is no 7TV account.
-    if (stvData === undefined) return false;
-    const personalEmoteSets = stvData?.emoteSets?.filter((set) => set.type === "personal");
-    if (stvData) {
-      localStorage.setItem("stvId", stvData.user_id);
-      localStorage.setItem("stvPersonalEmoteSets", JSON.stringify(personalEmoteSets));
-      console.log("[Session Validation]: Updated stvId and stvPersonalEmoteSets");
-    }
-    presenceIdentity = stvData?.user_id ? { stvId: stvData.user_id, kickAccountId: String(kickUserId) } : null;
-    presenceIdentityListeners.forEach((listener) => {
-      try { listener(presenceIdentity); } catch (e) { console.error("[Session Validation]: Presence listener threw:", e); }
-    });
-    return true;
-  } catch (stvError) {
-    console.warn("[Session Validation]: Failed to get STV ID:", stvError);
-    return false;
+    const sets = JSON.parse(json);
+    return Array.isArray(sets) ? sets : [];
+  } catch {
+    return [];
   }
+};
+const publishPersonalEmoteSets = (sets) => {
+  if (!sets.length && !hasPublishedPersonalEmoteSets) return;
+  hasPublishedPersonalEmoteSets = sets.length > 0;
+  personalEmoteSetsListeners.forEach((listener) => notifyAuthListener(listener, sets));
+};
+const clearSavedStvProfile = () => {
+  localStorage.removeItem("stvId");
+  localStorage.removeItem(PERSONAL_SETS_KEY);
+  localStorage.removeItem(PERSONAL_SETS_ACCOUNT_KEY);
+};
+const saveStvProfile = (accountId, stvId, sets) => {
+  const saved = readOwnedPersonalSets();
+  // A failed replacement leaves an existing snapshot intact only if both identities still match.
+  const replacesOwnedProfile = saved !== null && localStorage.getItem("stvId") === stvId;
+  try {
+    localStorage.setItem(PERSONAL_SETS_KEY, JSON.stringify(sets));
+    if (!replacesOwnedProfile) {
+      localStorage.setItem("stvId", stvId);
+      localStorage.setItem(PERSONAL_SETS_ACCOUNT_KEY, accountId);
+    }
+    unpersistedPersonalSets = null;
+  } catch (error) {
+    if (error?.name !== "QuotaExceededError") throw error;
+    if (!replacesOwnedProfile) clearSavedStvProfile();
+    unpersistedPersonalSets = { saved: replacesOwnedProfile ? saved : null, sets };
+  }
+};
+const clearValidatedIdentity = (clearSavedProfile) => {
+  unpersistedPersonalSets = null;
+  setKickAccountId(null);
+  setPresenceIdentity(null);
+  if (clearSavedProfile) clearSavedStvProfile();
+  publishPersonalEmoteSets([]);
+};
+
+// Apply only realtime changes made since the request started, on sets the fresh profile still grants.
+const mergeLivePersonalEdits = (fetched, before, latest) => {
+  const priorById = new Map(parsePersonalSets(before).map((set) => [set.setInfo?.id, set]));
+  const liveById = new Map(parsePersonalSets(latest).map((set) => [set.setInfo?.id, set]));
+  return fetched.map((set) => {
+    const id = set.setInfo.id;
+    const prior = priorById.get(id);
+    const live = liveById.get(id);
+    if (!prior || !live) return set;
+
+    const oldEmotes = new Map(prior.emotes.map((emote) => [emote.id, emote]));
+    const liveEmotes = new Map(live.emotes.map((emote) => [emote.id, emote]));
+    const edits = new Map();
+    for (const [emoteId, emote] of liveEmotes) {
+      if (JSON.stringify(emote) !== JSON.stringify(oldEmotes.get(emoteId))) edits.set(emoteId, emote);
+    }
+    for (const emoteId of oldEmotes.keys()) {
+      if (!liveEmotes.has(emoteId)) edits.set(emoteId, null);
+    }
+    if (!edits.size) return set;
+    const emotes = set.emotes.filter((emote) => !edits.has(emote.id));
+    for (const emote of edits.values()) if (emote) emotes.push(emote);
+    emotes.sort((a, b) => a.name.localeCompare(b.name));
+    return { ...set, setInfo: { ...set.setInfo, emote_count: emotes.length }, emotes };
+  });
+};
+
+// Keep the initial baseline through retries so realtime edits during backoff also survive.
+const loadStvProfile = async ({ accountId, revision, before, previousStvId }) => {
+  if (!isCurrentValidation(revision)) return true;
+  let stvData;
+  try {
+    stvData = await getUserStvProfile(accountId);
+  } catch {
+    // A rejected 7TV request is also a profile failure, not a Kick validation failure.
+  }
+  if (!isCurrentValidation(revision)) return true;
+
+  // Undefined is a failed read; null is an explicit no-profile result.
+  if (stvData === undefined) return false;
+  if (stvData === null) {
+    unpersistedPersonalSets = null;
+    clearSavedStvProfile();
+    setPresenceIdentity(null);
+    publishPersonalEmoteSets([]);
+    return true;
+  }
+
+  let sets = stvData.emoteSets.filter((set) => set.type === "personal");
+  const latest = readCurrentPersonalSets();
+  if (previousStvId === stvData.user_id && before !== latest) {
+    sets = mergeLivePersonalEdits(sets, before, latest);
+  }
+  saveStvProfile(accountId, stvData.user_id, sets);
+  setPresenceIdentity({ stvId: stvData.user_id, kickAccountId: accountId });
+  publishPersonalEmoteSets(sets);
+  return true;
 };
 
 // Validate Session Token by Fetching User Data
 const validateSessionToken = async () => {
-  kickAccountId = null;
-  presenceIdentity = null;
+  const revision = ++validationRevision;
+  pendingStvProfile = null;
   validationOutcome = "definitive";
+  const savedSession = readSavedSession();
+  if (!matchesSession(savedSession)) {
+    authSession = savedSession;
+    pendingSelfRead = null;
+    clearValidatedIdentity(false);
+  }
   if (!authSession.token || !authSession.session) {
     console.log("[Session Validation]: No session tokens available");
     authStore.clear();
+    clearValidatedIdentity(true);
     void reportRuntimeEvent({ kind: 'auth', outcome: authSession.token || authSession.session ? 'incomplete' : 'anonymous' });
     return false;
   }
@@ -218,10 +313,12 @@ const validateSessionToken = async () => {
   try {
     // Get Kick ID and Username
     const { data } = await readSelfInfo();
+    if (!isCurrentValidation(revision)) return false;
 
     if (!data?.id) {
       console.warn("[Session Validation]: No user data received");
       authStore.clear();
+      clearValidatedIdentity(true);
       void reportRuntimeEvent({ kind: 'auth', outcome: 'missing_identity' });
 
       return false;
@@ -240,23 +337,40 @@ const validateSessionToken = async () => {
       }
     }
 
-    // Dialog windows share localStorage with the main window, so only main fetches the login user's
-    // 7TV profile; a dialog fetch would overwrite main-owned personal emotes with a redundant request.
-    // Auth validation and getKickAccountId above still run in every window.
-    pendingStvUserId = isMainDocument() && !(await loadStvProfile(data.id)) ? data.id : null;
-
-    kickAccountId = String(data.id);
+    const accountId = String(data.id);
+    const accountChanged = accountId !== kickAccountId;
+    if (accountChanged) {
+      unpersistedPersonalSets = null;
+      setPresenceIdentity(null);
+    }
+    setKickAccountId(accountId);
     validationOutcome = "valid";
-    kickAccountIdListeners.forEach((listener) => {
-      try { listener(kickAccountId); } catch (e) { console.error("[Session Validation]: Listener threw:", e); }
-    });
+
+    if (localStorage.getItem(PERSONAL_SETS_ACCOUNT_KEY) !== accountId) {
+      clearSavedStvProfile();
+      if (!unpersistedPersonalSets) publishPersonalEmoteSets([]);
+    } else if (accountChanged) {
+      publishPersonalEmoteSets(parsePersonalSets(readOwnedPersonalSets()));
+    }
+    const profile = {
+      accountId,
+      revision,
+      before: readCurrentPersonalSets(),
+      previousStvId: presenceIdentity?.stvId ?? localStorage.getItem("stvId"),
+    };
+    const loaded = await loadStvProfile(profile);
+    if (!isCurrentValidation(revision)) return false;
+    if (!loaded) pendingStvProfile = profile;
     console.log("[Session Validation]: Session validated successfully");
     void reportRuntimeEvent({ kind: 'auth', outcome: 'valid' });
     return true;
   } catch (error) {
+    if (!isCurrentValidation(revision)) return false;
     console.error("Error validating session token:", error);
     const status = error?.response?.status;
-    if (status !== 401 && status !== 403) validationOutcome = "unavailable";
+    const denied = status === 401 || status === 403;
+    validationOutcome = denied ? "definitive" : "unavailable";
+    clearValidatedIdentity(denied);
     const failureType = Number.isInteger(status) && status >= 100 && status <= 599
       ? 'http_error' : ['ETIMEDOUT', 'ECONNABORTED'].includes(error?.code) ? 'timeout' : 'request_failed';
     void reportRuntimeEvent({
@@ -270,22 +384,21 @@ const validateSessionToken = async () => {
 // Enhanced token management
 const tokenManager = {
   async isValidToken() {
-    return await validateSessionToken();
+    const valid = await validateSessionToken();
+    ensurePreloadRetry();
+    return valid;
   },
 
-  getToken() {
-    return {
-      token: authStore.get("SESSION_TOKEN"),
-      session: authStore.get("KICK_SESSION"),
-    };
-  },
+  getToken: readSavedSession,
 
   clearTokens() {
-    kickAccountId = null;
-    presenceIdentity = null;
+    validationRevision++;
+    pendingStvProfile = null;
+    validationOutcome = "definitive";
     authStore.delete("SESSION_TOKEN");
     authStore.delete("KICK_SESSION");
     pendingSelfRead = null;
+    clearValidatedIdentity(true);
   },
 };
 
@@ -402,15 +515,28 @@ const __signalPreloadReady = () => {
 };
 
 let preloadRetry = null;
-let preloadRetryPaused = false;
-ipcRenderer.on("userDialog:reset", () => {
-  preloadRetryPaused = true;
-  preloadRetry?.pause();
-});
-ipcRenderer.on("userDialog:data", () => {
-  preloadRetryPaused = false;
-  preloadRetry?.resume();
-});
+let silencedPending = false;
+
+const ensurePreloadRetry = () => {
+  // Definitive auth failures do not retry. Profile and mute failures retry independently.
+  if (validationOutcome !== "unavailable" && pendingStvProfile === null && !silencedPending) return;
+  preloadRetry ??= createLoadRetry(async () => {
+    if (validationOutcome === "unavailable") {
+      await validateSessionToken();
+      if (validationOutcome === "unavailable") return false;
+      if (validationOutcome !== "valid") return true;
+      silencedPending = true;
+    } else if (pendingStvProfile) {
+      const profile = pendingStvProfile;
+      if ((await loadStvProfile(profile)) && pendingStvProfile === profile) pendingStvProfile = null;
+    }
+    if (silencedPending) {
+      silencedPending = !(await saveSilencedUsers(authSession.token, authSession.session));
+    }
+    return validationOutcome !== "unavailable" && pendingStvProfile === null && !silencedPending;
+  });
+  preloadRetry.start();
+};
 
 // Initialize with error handling
 const initializePreload = async () => {
@@ -419,35 +545,14 @@ const initializePreload = async () => {
 
     // Validate session
     const isValidSession = await validateSessionToken();
-    let silencedPending = false;
 
     if (isValidSession) {
-      // The windows share the mute list. Opening a dialog must not overwrite live changes with a new fetch.
-      if (isMainDocument()) silencedPending = !(await saveSilencedUsers(authSession.token, authSession.session));
+      silencedPending = !(await saveSilencedUsers(authSession.token, authSession.session));
     } else {
       console.log("[Preload]: Session invalid, skipping user-specific data");
     }
 
-    // Retry transient failures without delaying readiness; definitive outcomes (401/403, no tokens) never retry.
-    if (validationOutcome === "unavailable" || pendingStvUserId !== null || silencedPending) {
-      preloadRetry = createLoadRetry(async () => {
-        let revalidated = false;
-        if (validationOutcome === "unavailable") {
-          await validateSessionToken();
-          if (validationOutcome === "unavailable") return false;
-          if (validationOutcome !== "valid") return true;
-          revalidated = true;
-          if (isMainDocument()) silencedPending = true;
-        }
-        if (!revalidated && pendingStvUserId !== null && (await loadStvProfile(pendingStvUserId))) pendingStvUserId = null;
-        if (silencedPending && isMainDocument()) {
-          silencedPending = !(await saveSilencedUsers(authSession.token, authSession.session));
-        }
-        return pendingStvUserId === null && !silencedPending;
-      });
-      preloadRetry.start();
-      if (preloadRetryPaused) preloadRetry.pause();
-    }
+    ensurePreloadRetry();
 
     // Sync settings from main store into localStorage for renderer-only modules
     try {
@@ -1019,19 +1124,23 @@ if (process.contextIsolated) {
         getToken: () => tokenManager.getToken(),
         // Public account identity for self-action guards, not the credentials used for mutations.
         getKickAccountId: () => kickAccountId,
-        // Validated in-memory presence identity for this account, or null when
-        // unsigned in, auth is unavailable, or no 7TV profile was fetched.
-        // Checked against the saved session: a sign-out can finish while the profile is still loading.
-        getPresenceIdentity: () =>
-          presenceIdentity && authStore.get("SESSION_TOKEN") === authSession.token ? presenceIdentity : null,
-        // Calls back with the account id once a retried session validation succeeds; returns an unsubscribe.
+        // Validated in-memory presence identity for the active session, or null.
+        getPresenceIdentity: () => presenceIdentity && sessionStillSaved() ? presenceIdentity : null,
+        // Main chat only: delivers the current validated personal sets immediately, then profile changes and clears.
+        onPersonalEmoteSets: (callback) => {
+          if (typeof callback !== "function") return () => {};
+          personalEmoteSetsListeners.add(callback);
+          const sets = kickAccountId && sessionStillSaved() ? parsePersonalSets(readCurrentPersonalSets()) : [];
+          notifyAuthListener(callback, sets);
+          return () => personalEmoteSetsListeners.delete(callback);
+        },
+        // Calls back when the validated account id changes; returns an unsubscribe.
         onKickAccountId: (callback) => {
           if (typeof callback !== "function") return () => {};
           kickAccountIdListeners.add(callback);
           return () => kickAccountIdListeners.delete(callback);
         },
-        // Calls back with the presence identity once a delayed 7TV profile
-        // fetch succeeds; returns an unsubscribe.
+        // Calls back when the validated presence identity changes; returns an unsubscribe.
         onPresenceIdentity: (callback) => {
           if (typeof callback !== "function") return () => {};
           presenceIdentityListeners.add(callback);

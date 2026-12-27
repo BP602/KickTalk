@@ -944,6 +944,14 @@ const createOptimisticReply = (chatroomId, content, sender, metadata) => {
   };
 };
 
+// The main window waits for validated sets from preload. A reply thread is created on demand and reads the
+// saved snapshot, which preload marks with its validated owner and clears on sign-out or account change.
+const initialPersonalEmoteSets = () => {
+  if (!window.location.pathname.endsWith("/replyThread.html")) return [];
+  if (!localStorage.getItem("stvPersonalEmoteSetsKickAccountId")) return [];
+  return JSON.parse(localStorage.getItem("stvPersonalEmoteSets")) || [];
+};
+
 // Load initial state from local storage
 const getInitialState = () => {
   const savedRaw = localStorage.getItem("chatrooms");
@@ -1016,7 +1024,6 @@ const getInitialState = () => {
     }
   }
   
-  const savedPersonalEmoteSets = JSON.parse(localStorage.getItem("stvPersonalEmoteSets")) || [];
   const restoredSetCache = new Map();
   const expandedChatrooms = savedChatrooms.map((room) => expandStoredRoom(room, restoredSetCache));
   const chatrooms = expandedChatrooms.map((room) => roomWithKey(persistableRoom(room)));
@@ -1038,7 +1045,7 @@ const getInitialState = () => {
     kickConnectionStates: {},
     chatters: {},
     donators: [],
-    personalEmoteSets: savedPersonalEmoteSets,
+    personalEmoteSets: initialPersonalEmoteSets(),
     recentPersonalUpdates: new Set(), // Track recent personal emote set updates to prevent duplicates
     recentChannelUpdates: new Set(), // Track recent channel emote set updates to prevent duplicates
     isChatroomPaused: {}, // Store for all Chatroom Pauses
@@ -4334,6 +4341,15 @@ const isChatWindow = window.location.pathname === "/" || window.location.pathnam
 export const roomRates = isChatWindow ? createRoomRates(useChatStore) : null;
 
 if (isChatWindow) {
+  // Preload replays the validated snapshot on subscription, then publishes profile changes.
+  const stopPersonalEmoteSets = window.app?.auth?.onPersonalEmoteSets?.((sets) => {
+    if (sets.length || useChatStore.getState().personalEmoteSets.length) {
+      useChatStore.setState(sets.length
+        ? { personalEmoteSets: sets }
+        : { personalEmoteSets: sets, recentPersonalUpdates: new Set() });
+    }
+  });
+
   // Start the single settings read and update subscription before chat connects so no alert waits on it.
   getNotificationMirror();
   const stopKickReplyRelay = startKickReplyRelay(useChatStore, window.app?.replyThreadDialog);
@@ -4398,6 +4414,7 @@ if (isChatWindow) {
 
   // Cleanup when window is about to unload
   window.addEventListener("beforeunload", () => {
+    stopPersonalEmoteSets?.();
     kickHistoryRecovery.reset();
     cancelConfirmationTimeouts(useChatStore.getState().messages);
     roomRates.stop();

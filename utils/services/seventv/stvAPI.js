@@ -296,7 +296,10 @@ const getUserStvProfile = async (platformId) => {
       if (response.status !== 200) {
         throw new Error(`[7TV Emotes] Error while fetching user STV ID: ${response.status}`);
       }
-      return response?.data?.data;
+      if (response.data?.errors?.length || !response.data?.data) {
+        throw new Error("[7TV Emotes] Invalid GraphQL profile response");
+      }
+      return response.data.data;
     };
 
     // Every set fetched here is personal by construction (the primary
@@ -341,7 +344,8 @@ const getUserStvProfile = async (platformId) => {
 
     const payload = await postGraphQL(getUserByConnectionQuery, { platformId: `${platformId}` });
     const data = payload?.users?.userByConnection;
-    if (!data?.id) return null;
+    if (data === null) return null;
+    if (!data?.id) throw new Error("[7TV Emotes] Incomplete profile response");
 
     // Users can be granted personal sets besides their own. The index names them all, in the order that decides which
     // set wins when two emotes share a name; 7TV accepts at most 50 ids per request.
