@@ -29,8 +29,11 @@ vi.mock('../utils/services/seventv/stvAPI', () => ({
 
 let kick;
 let appBridge;
+let refreshPublicEmotes;
+let revalidatePublicEmotes;
 const loadPreload = async (tokens = {}) => {
   vi.resetModules();
+  ({ refreshPublicEmotes, revalidatePublicEmotes } = await import('../utils/services/emoteRevalidation'));
   fixtures.tokens = tokens;
   fixtures.expose.mockClear();
   vi.stubGlobal('localStorage', { clear: vi.fn(), getItem: vi.fn(), setItem: vi.fn() });
@@ -97,19 +100,21 @@ describe('preload initial-load structured results', () => {
     const loader = vi.fn();
     fixtures.createGlobalEmoteLoader.mockReturnValueOnce(loader);
     const scope = appBridge.kick.initialLoad.begin7tvGlobalEmoteScope();
-    expect(fixtures.createGlobalEmoteLoader).toHaveBeenCalledOnce();
+    expect(fixtures.createGlobalEmoteLoader).toHaveBeenCalledExactlyOnceWith(revalidatePublicEmotes);
     services.getChannelEmotesResult.mockResolvedValueOnce({ emotes: [] });
     await expect(appBridge.kick.initialLoad.channel7tvEmotes(1001, scope)).resolves.toEqual({ ok: true, value: [] });
-    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(1001, 'kick', { loadGlobalEmotes: loader });
+    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(
+      1001, 'kick', { loadGlobalEmotes: loader, loadEmotes: revalidatePublicEmotes },
+    );
 
     services.getChannelEmotesResult.mockResolvedValueOnce({ emotes: [] });
     await expect(appBridge.stv.getChannelEmotesResult(1001, 'kick')).resolves.toEqual({ emotes: [], failed: false });
-    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(1001, 'kick');
+    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(1001, 'kick', { loadEmotes: refreshPublicEmotes });
 
     appBridge.kick.initialLoad.end7tvGlobalEmoteScope(scope);
     services.getChannelEmotesResult.mockResolvedValueOnce({ emotes: [] });
     await expect(appBridge.kick.initialLoad.channel7tvEmotes(1001, scope)).resolves.toEqual({ ok: true, value: [] });
-    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(1001);
+    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(1001, 'kick', { loadEmotes: revalidatePublicEmotes });
   });
 
   it('shares the 7TV global loader for Twitch hydrates only inside an open scope and keeps manual refreshes unscoped', async () => {
@@ -118,21 +123,23 @@ describe('preload initial-load structured results', () => {
     const loader = vi.fn();
     fixtures.createGlobalEmoteLoader.mockReturnValueOnce(loader);
     const scope = appBridge.stv.begin7tvGlobalEmoteScope();
-    expect(fixtures.createGlobalEmoteLoader).toHaveBeenCalledOnce();
+    expect(fixtures.createGlobalEmoteLoader).toHaveBeenCalledExactlyOnceWith(revalidatePublicEmotes);
 
     services.getChannelEmotesResult.mockResolvedValueOnce({ emotes: [] });
     await expect(appBridge.stv.getChannelEmotesResult(1001, 'twitch', scope)).resolves.toEqual({ emotes: [], failed: false });
-    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(1001, 'twitch', { loadGlobalEmotes: loader });
+    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(
+      1001, 'twitch', { loadGlobalEmotes: loader, loadEmotes: revalidatePublicEmotes },
+    );
 
     // A manual refresh passes no scope and reads the global set fresh.
     services.getChannelEmotesResult.mockResolvedValueOnce({ emotes: [] });
     await expect(appBridge.stv.getChannelEmotesResult(1001, 'twitch')).resolves.toEqual({ emotes: [], failed: false });
-    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(1001, 'twitch');
+    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(1001, 'twitch', { loadEmotes: refreshPublicEmotes });
 
     appBridge.stv.end7tvGlobalEmoteScope(scope);
     services.getChannelEmotesResult.mockResolvedValueOnce({ emotes: [] });
     await expect(appBridge.stv.getChannelEmotesResult(1001, 'twitch', scope)).resolves.toEqual({ emotes: [], failed: false });
-    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(1001, 'twitch');
+    expect(services.getChannelEmotesResult).toHaveBeenLastCalledWith(1001, 'twitch', { loadEmotes: refreshPublicEmotes });
   });
 
   it.each(['kick', '7tv'])('preserves direct %s emote values and classifies failures at the preload seam', async (provider) => {
@@ -146,7 +153,14 @@ describe('preload initial-load structured results', () => {
     service.mockReset();
     service.mockResolvedValueOnce(provider === 'kick' ? value : { emotes: value });
     await expect(kick.initialLoad[method](input)).resolves.toEqual({ ok: true, value });
-    expect(service).toHaveBeenLastCalledWith(input);
+    if (provider === 'kick') {
+      expect(service).toHaveBeenLastCalledWith(input, revalidatePublicEmotes);
+      service.mockResolvedValueOnce(value);
+      await expect(kick.getEmotes(input)).resolves.toEqual(value);
+      expect(service).toHaveBeenLastCalledWith(input, refreshPublicEmotes);
+    } else {
+      expect(service).toHaveBeenLastCalledWith(input, 'kick', { loadEmotes: revalidatePublicEmotes });
+    }
     service.mockRejectedValueOnce({ response: { status: 503, headers: { authorization: 'secret' } } });
     await expect(kick.initialLoad[method](input)).resolves.toEqual({
       ok: false, failure: { type: 'http_error', status: 503 },

@@ -38,6 +38,7 @@ import {
   getClearChatroom,
 } from "../../utils/services/kick/kickAPI";
 import { createGlobalEmoteLoader, getUserStvProfile, getChannelEmotes, getChannelEmotesResult } from "../../utils/services/seventv/stvAPI";
+import { refreshPublicEmotes, revalidatePublicEmotes } from "../../utils/services/emoteRevalidation";
 
 import { CHAT_ERROR_CODES } from "../../utils/constants";
 import Store from "electron-store";
@@ -48,6 +49,8 @@ const runtimeErrorTypes = new Set(['Error', 'TypeError', 'RangeError', 'Referenc
 // Initial emote batches open one scope so 7TV's global set is read once; manual refreshes stay unscoped and fresh.
 const stvGlobalEmoteScopes = new Map();
 let nextStvGlobalEmoteScope = 0;
+const revalidateEmotes = { loadEmotes: revalidatePublicEmotes };
+const refreshEmotes = { loadEmotes: refreshPublicEmotes };
 // Main accepts runtime events only from the main window. Dialog windows (user.html, settings.html, ...) load this
 // preload too and validate the session on start, so they must not report: main rejects every event they send.
 const isMainDocument = () => {
@@ -849,21 +852,20 @@ if (process.contextIsolated) {
         initialLoad: {
           begin7tvGlobalEmoteScope: () => {
             const id = ++nextStvGlobalEmoteScope;
-            stvGlobalEmoteScopes.set(id, createGlobalEmoteLoader());
+            stvGlobalEmoteScopes.set(id, createGlobalEmoteLoader(revalidatePublicEmotes));
             return id;
           },
           end7tvGlobalEmoteScope: (id) => {
             stvGlobalEmoteScopes.delete(id);
           },
-          channelEmotes: (slug) => initialLoadResult(() => getKickEmotes(slug)),
+          channelEmotes: (slug) => initialLoadResult(() => getKickEmotes(slug, revalidatePublicEmotes)),
           channel7tvEmotes: async (userId, emoteScope) => {
             let emotes;
             let hasProducerFailure = false;
             const loadGlobalEmotes = stvGlobalEmoteScopes.get(emoteScope);
             const result = await initialLoadResult(async () => {
-              const produced = loadGlobalEmotes
-                ? await getChannelEmotesResult(userId, "kick", { loadGlobalEmotes })
-                : await getChannelEmotesResult(userId);
+              const produced = await getChannelEmotesResult(userId, "kick", loadGlobalEmotes
+                ? { ...revalidateEmotes, loadGlobalEmotes } : revalidateEmotes);
               emotes = produced.emotes;
               if (produced.failure) {
                 hasProducerFailure = true;
@@ -904,7 +906,7 @@ if (process.contextIsolated) {
             throw new Error("Kick profile unavailable");
           }
         },
-        getEmotes: (chatroomName) => getKickEmotes(chatroomName),
+        getEmotes: (chatroomName) => getKickEmotes(chatroomName, refreshPublicEmotes),
         getSelfChatroomInfo: async (chatroomName) => {
           const response = await withAuth((token, session) => getSelfChatroomInfo(chatroomName, token, session));
           return sanitizeAxiosResponse(response);
@@ -957,12 +959,12 @@ if (process.contextIsolated) {
 
       // 7TV API
       stv: {
-        getChannelEmotes,
+        getChannelEmotes: (channelId, platform) => getChannelEmotes(channelId, platform, refreshEmotes),
         // A scope shares one 7TV global read across every room's hydrate load for the
         // signed-in session (see `begin7tvGlobalEmoteScope`); manual refreshes stay unscoped.
         begin7tvGlobalEmoteScope: () => {
           const id = ++nextStvGlobalEmoteScope;
-          stvGlobalEmoteScopes.set(id, createGlobalEmoteLoader());
+          stvGlobalEmoteScopes.set(id, createGlobalEmoteLoader(revalidatePublicEmotes));
           return id;
         },
         end7tvGlobalEmoteScope: (id) => {
@@ -973,9 +975,8 @@ if (process.contextIsolated) {
         getChannelEmotesResult: async (channelId, platform, emoteScope) => {
           try {
             const loadGlobalEmotes = stvGlobalEmoteScopes.get(emoteScope);
-            const { emotes, failure } = loadGlobalEmotes
-              ? await getChannelEmotesResult(channelId, platform, { loadGlobalEmotes })
-              : await getChannelEmotesResult(channelId, platform);
+            const { emotes, failure } = await getChannelEmotesResult(channelId, platform, loadGlobalEmotes
+              ? { ...revalidateEmotes, loadGlobalEmotes } : refreshEmotes);
             return { emotes: Array.isArray(emotes) ? emotes : [], failed: !!failure };
           } catch {
             return { emotes: [], failed: true };

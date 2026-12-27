@@ -15,8 +15,8 @@ const freezeShared = (value) => {
   return Object.freeze(value);
 };
 
-const fetchFormattedGlobalEmotes = async () => {
-  const globalResponse = await axios.get(`https://7tv.io/v3/emote-sets/global`);
+const fetchFormattedGlobalEmotes = async (loadEmotes) => {
+  const globalResponse = await loadEmotes("https://7tv.io/v3/emote-sets/global");
 
   if (globalResponse.status !== 200) {
     const error = new Error(`[7TV Emotes] Error while fetching Global Emotes. Status: ${globalResponse.status}`);
@@ -57,11 +57,11 @@ const fetchFormattedGlobalEmotes = async () => {
 // One initialization scope shares a single global read and format pass. Every channel result
 // references the same frozen global set and emote objects. Rejected reads are released so the
 // next caller retries instead of inheriting the failure.
-const createGlobalEmoteLoader = () => {
+const createGlobalEmoteLoader = (loadEmotes = axios.get) => {
   let shared;
   return () => {
     if (!shared) {
-      shared = fetchFormattedGlobalEmotes().catch((error) => {
+      shared = fetchFormattedGlobalEmotes(loadEmotes).catch((error) => {
         shared = undefined;
         throw error;
       });
@@ -71,15 +71,18 @@ const createGlobalEmoteLoader = () => {
 };
 
 // `platform` names the native account the 7TV channel set is linked to: "kick" or "twitch".
-const getChannelEmotesResult = async (channelId, platform = "kick", { loadGlobalEmotes = fetchFormattedGlobalEmotes } = {}) => {
-  if (!LINK_PLATFORMS[platform]) throw new Error("Unsupported 7TV channel platform");
+const getChannelEmotesResult = async (channelId, platform = "kick", { loadEmotes = axios.get, loadGlobalEmotes } = {}) => {
+  if (!Object.hasOwn(LINK_PLATFORMS, platform)) throw new Error("Unsupported 7TV channel platform");
+  if (!(typeof channelId === "string" || typeof channelId === "number") || !/^\d+$/.test(channelId)) {
+    throw new Error("Invalid 7TV channel ID");
+  }
   console.log("[7tv Emotes] Fetching channel emotes for", platform, channelId);
   let formattedGlobalEmotes;
 
   // Both reads are independent; start them together and keep the global read's failure
   // authoritative so callers see the same fallback values as a serial global-then-channel load.
-  const globalLoad = (async () => loadGlobalEmotes())();
-  const channelLoad = (async () => axios.get(`https://7tv.io/v3/users/${platform}/${encodeURIComponent(channelId)}`))();
+  const globalLoad = (async () => loadGlobalEmotes ? loadGlobalEmotes() : fetchFormattedGlobalEmotes(loadEmotes))();
+  const channelLoad = (async () => loadEmotes(`https://7tv.io/v3/users/${platform}/${channelId}`))();
   // Attach a handler immediately so an early global failure never leaves the channel rejection unhandled.
   channelLoad.catch(() => {});
 
@@ -154,7 +157,7 @@ const getChannelEmotesResult = async (channelId, platform = "kick", { loadGlobal
   return { emotes: channelFormattedSets };
 };
 
-const getChannelEmotes = async (channelId, platform) => (await getChannelEmotesResult(channelId, platform)).emotes;
+const getChannelEmotes = async (channelId, platform, options) => (await getChannelEmotesResult(channelId, platform, options)).emotes;
 
 const LINK_PLATFORMS = { kick: "KICK", twitch: "TWITCH" };
 

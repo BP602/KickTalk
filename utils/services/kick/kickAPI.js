@@ -881,19 +881,16 @@ const processKickEmotes = (emotes) => {
   );
 };
 
-const getKickEmotes = async (chatroomName) => {
+const getKickEmotes = async (chatroomName, loadEmotes = axios.get) => {
+  if (typeof chatroomName !== "string" || !/^[\w-]+$/.test(chatroomName)) {
+    throw new Error("Invalid Kick emote channel");
+  }
   try {
-    const response = await axios.get(`${APIUrl}/emotes/${chatroomName}`);
-    const processedEmotes = processKickEmotes(response.data);
-
-    return processedEmotes;
+    const response = await loadEmotes(`${APIUrl}/emotes/${chatroomName}`);
+    return processKickEmotes(response.data);
   } catch (error) {
     if (chatroomName.includes("_")) {
-      const transformedChannelName = chatroomName.replaceAll("_", "-");
-
-      if (transformedChannelName !== chatroomName) {
-        return await getKickEmotes(transformedChannelName);
-      }
+      return getKickEmotes(chatroomName.replaceAll("_", "-"), loadEmotes);
     }
 
     throw error;
