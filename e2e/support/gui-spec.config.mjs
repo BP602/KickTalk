@@ -7,19 +7,21 @@ import { REPO } from "../../scripts/lib/isolated-gui-smoke.mjs";
 if (!process.env.KT_SPEC)
   throw new Error("set KT_SPEC to the spec file to run");
 const spec = path.resolve(REPO, process.env.KT_SPEC);
+// Playwright clears its output folder at startup and the app fixture clears its profile, so every run needs its own. The
+// Xvfb pid is unique among running specs and the same in Playwright's workers, which load this file again.
+const runDir = path.join(
+  REPO,
+  ".scratch",
+  "gui-spec",
+  `${path.basename(spec, ".mjs")}-${process.env.KT_XVFB_PID}`,
+);
+process.env.KT_E2E_DIR = runDir;
 
 export default defineConfig({
   testDir: path.dirname(spec),
   testMatch: path.basename(spec),
   globalSetup: "./global-setup.mjs",
-  // Playwright clears this folder at startup, so every run needs its own. The Xvfb pid is unique among running specs and
-  // the same in Playwright's workers, which load this file again.
-  outputDir: path.join(
-    REPO,
-    ".scratch",
-    "gui-spec",
-    `${path.basename(spec, ".mjs")}-${process.env.KT_XVFB_PID}`,
-  ),
+  outputDir: path.join(runDir, "results"),
   workers: 1,
   retries: 0,
   timeout: 180_000,
