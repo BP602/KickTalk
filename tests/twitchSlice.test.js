@@ -29,6 +29,16 @@ function deferred() {
   return { promise, resolve };
 }
 
+function deferredWithReject() {
+  let resolve;
+  let reject;
+  const promise = new Promise((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
 const cleanups = [];
 afterEach(() => {
   for (const stop of cleanups.splice(0)) stop();
@@ -443,6 +453,125 @@ describe("Twitch emote cache and refresh", () => {
     initial.resolve({ emotes: [{ type: "channel", emotes: [{ id: "old", name: "Stale" }] }], failed: false });
     await settle();
     expect(h.get().twitchStvEmotes[ORIGIN.id]).toBe(refreshed);
+  });
+
+  it("lets an explicit 7TV refresh win when a passive hydrate retry lands first", async () => {
+    vi.useFakeTimers();
+    const passive = deferred();
+    const explicit = deferred();
+    const stv = {
+      getChannelEmotesResult: vi.fn()
+        .mockResolvedValueOnce({ emotes: [], failed: true })
+        .mockReturnValueOnce(passive.promise)
+        .mockReturnValueOnce(explicit.promise),
+    };
+    const h = await boot({ account: ACCOUNT, stv });
+    await vi.advanceTimersByTimeAsync(5_000);
+    // The passive retry is out when the explicit refresh starts, so the explicit request
+    // must fetch fresh sets instead of joining the passive one.
+    const fresh = [{ type: "channel", emotes: [{ id: "fresh", name: "Fresh" }] }];
+    const refresh = h.get().refreshTwitchEmotes(ORIGIN.id, "7tv");
+    expect(stv.getChannelEmotesResult).toHaveBeenCalledTimes(3);
+    // The passive retry lands first, but must defer to the explicit refresh in flight.
+    passive.resolve({ emotes: [{ type: "channel", emotes: [{ id: "stale", name: "Stale" }] }], failed: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.get().twitchStvEmotes[ORIGIN.id]).toBeUndefined();
+    explicit.resolve({ emotes: fresh, failed: false });
+    expect(await refresh).toEqual({ ok: true });
+    expect(h.get().twitchStvEmotes[ORIGIN.id]).toBe(fresh);
+  });
+
+  it("keeps the passive 7TV sets when an explicit refresh in flight then fails, with no retry", async () => {
+    vi.useFakeTimers();
+    const passive = deferred();
+    const explicit = deferredWithReject();
+    const stv = {
+      getChannelEmotesResult: vi.fn()
+        .mockReturnValueOnce(passive.promise)
+        .mockReturnValueOnce(explicit.promise),
+    };
+    const h = await boot({ account: ACCOUNT, stv });
+    await vi.advanceTimersByTimeAsync(0);
+    const refresh = h.get().refreshTwitchEmotes(ORIGIN.id, "7tv");
+    expect(stv.getChannelEmotesResult).toHaveBeenCalledTimes(2);
+    const passiveSets = [{ type: "channel", emotes: [{ id: "p", name: "Passive" }] }];
+    passive.resolve({ emotes: passiveSets, failed: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.get().twitchStvEmotes[ORIGIN.id]).toBeUndefined();
+    explicit.reject(new Error("raw"));
+    expect(await refresh).toEqual({ ok: false, reason: "failed" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.get().twitchStvEmotes[ORIGIN.id]).toBe(passiveSets);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(stv.getChannelEmotesResult).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the refreshed 7TV sets when the explicit refresh succeeds over a retained passive result", async () => {
+    vi.useFakeTimers();
+    const passive = deferred();
+    const explicit = deferred();
+    const stv = {
+      getChannelEmotesResult: vi.fn()
+        .mockReturnValueOnce(passive.promise)
+        .mockReturnValueOnce(explicit.promise),
+    };
+    const h = await boot({ account: ACCOUNT, stv });
+    await vi.advanceTimersByTimeAsync(0);
+    const refresh = h.get().refreshTwitchEmotes(ORIGIN.id, "7tv");
+    passive.resolve({ emotes: [{ type: "channel", emotes: [{ id: "p", name: "Passive" }] }], failed: false });
+    await vi.advanceTimersByTimeAsync(0);
+    const fresh = [{ type: "channel", emotes: [{ id: "f", name: "Fresh" }] }];
+    explicit.resolve({ emotes: fresh, failed: false });
+    expect(await refresh).toEqual({ ok: true });
+    expect(h.get().twitchStvEmotes[ORIGIN.id]).toBe(fresh);
+  });
+
+  it("keeps a live 7TV edit when a retained passive result's refresh then fails", async () => {
+    vi.useFakeTimers();
+    const passive = deferred();
+    const explicit = deferredWithReject();
+    const stv = {
+      getChannelEmotesResult: vi.fn()
+        .mockReturnValueOnce(passive.promise)
+        .mockReturnValueOnce(explicit.promise),
+    };
+    const h = await boot({ account: ACCOUNT, stv });
+    await vi.advanceTimersByTimeAsync(0);
+    const refresh = h.get().refreshTwitchEmotes(ORIGIN.id, "7tv");
+    passive.resolve({ emotes: [{ type: "channel", emotes: [{ id: "p", name: "Passive" }] }], failed: false });
+    await vi.advanceTimersByTimeAsync(0);
+    const live = [{ type: "channel", emotes: [{ id: "l", name: "Live" }] }];
+    h.set({ twitchStvEmotes: { ...h.get().twitchStvEmotes, [ORIGIN.id]: live } });
+    explicit.reject(new Error("raw"));
+    expect(await refresh).toEqual({ ok: false, reason: "superseded" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.get().twitchStvEmotes[ORIGIN.id]).toBe(live);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(stv.getChannelEmotesResult).toHaveBeenCalledTimes(2);
+  });
+
+  it("replaces a partial refresh seed with the retained complete passive result", async () => {
+    vi.useFakeTimers();
+    const passive = deferred();
+    const explicit = deferred();
+    const stv = {
+      getChannelEmotesResult: vi.fn()
+        .mockReturnValueOnce(passive.promise)
+        .mockReturnValueOnce(explicit.promise),
+    };
+    const h = await boot({ account: ACCOUNT, stv });
+    await vi.advanceTimersByTimeAsync(0);
+    const refresh = h.get().refreshTwitchEmotes(ORIGIN.id, "7tv");
+    const passiveSets = [{ type: "channel", emotes: [{ id: "p", name: "Passive" }] }];
+    passive.resolve({ emotes: passiveSets, failed: false });
+    await vi.advanceTimersByTimeAsync(0);
+    // The refresh is still out, so the partial seed it lands with must yield to the retained passive result.
+    explicit.resolve({ emotes: [{ type: "global", emotes: [{ id: "seed", name: "Seed" }] }], failed: true });
+    expect(await refresh).toEqual({ ok: false, reason: "failed" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.get().twitchStvEmotes[ORIGIN.id]).toBe(passiveSets);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(stv.getChannelEmotesResult).toHaveBeenCalledTimes(2);
   });
 
   it("drops a 7TV response that a live change or a newer hydration overtook", async () => {

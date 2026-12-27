@@ -401,12 +401,13 @@ export function createTwitchSlice(set, get) {
     }
   }
 
-  // One request per room, source and account, shared by passive loads and explicit refreshes.
+  // A new room hydration invalidates any outstanding 7TV refresh, but not the native emote list.
   function shared(transport, lease, source, run) {
     const account = transport.account;
+    const hydration = source === "7tv" ? lease.hydration : undefined;
     const joined = lease.loads[source];
-    if (joined && joined.account === account) return joined.promise;
-    const load = { account };
+    if (joined && joined.account === account && joined.hydration === hydration) return joined.promise;
+    const load = { account, hydration };
     lease.loads[source] = load;
     load.promise = run(account).finally(() => {
       if (lease.loads[source] === load) delete lease.loads[source];
@@ -443,7 +444,9 @@ export function createTwitchSlice(set, get) {
   }
 
   // Replaces only this room's 7TV sets. Anything that changed them while the request was out (live 7TV events, a
-  // re-hydration) wins: the response is dropped rather than overwriting newer data.
+  // re-hydration) wins: the response is dropped rather than overwriting newer data. A passive hydrate load that
+  // resolves while this request is out defers to it, so a passive result cannot supersede an explicit refresh;
+  // the passive result is retained and applied instead if this refresh fails.
   function fetchStv(transport, lease) {
     const id = lease.room.id;
     return shared(transport, lease, "7tv", async (account) => {
@@ -464,6 +467,8 @@ export function createTwitchSlice(set, get) {
       const apply = !failed || (!before?.length && sets.length > 0);
       if (apply) {
         lease.stvVersion++;
+        // A passive read waiting on this refresh may replace its partial result with a complete one.
+        if (failed) lease.loads["7tv"].seed = sets;
         set((state) => ({ twitchStvEmotes: { ...state.twitchStvEmotes, [id]: sets } }));
       }
       return failed ? { ok: false, reason: "failed" } : { ok: true };
@@ -509,23 +514,40 @@ export function createTwitchSlice(set, get) {
     }
     // 7TV global and channel sets for the Twitch account, as Kick rooms keep theirs in `channel7TVEmotes`.
     // Hydrate loads share one global read per signed-in session through the scope, like Kick's initial
-    // load; an explicit refresh fetches fresh sets and never joins the scope.
+    // load; an explicit refresh fetches fresh sets and never joins the scope. A passive load defers to an
+    // explicit refresh in flight instead of fetching a second copy that could land first and supersede it;
+    // the refresh's failure still feeds the retry backoff.
     if (parts.has("stv") && typeof transport.stv?.getChannelEmotesResult === "function") {
-      const stvVersion = lease.stvVersion;
       const before = get().twitchStvEmotes[id];
-      const scope = transport.stvScope;
-      void transport.stv.getChannelEmotesResult(broadcasterId, "twitch", scope).then(
-        (produced) => {
-          if (!current() || lease.stvVersion !== stvVersion || get().twitchStvEmotes[id] !== before) return;
-          const sets = Array.isArray(produced?.emotes) ? produced.emotes : [];
-          const failed = produced?.failed === true || !Array.isArray(produced?.emotes);
-          // A partial result only seeds a room that has nothing; it never replaces sets that worked.
-          if (!failed || (!before?.length && sets.length > 0))
-            set((state) => ({ twitchStvEmotes: { ...state.twitchStvEmotes, [id]: sets } }));
-          if (failed) fail("stv", "failed");
-        },
-        (error) => fail("stv", rejectionCode(error)),
-      );
+      // `seed` is the partial result a failed refresh put in an empty room. Any other change to the sets wins.
+      const settle = (produced, code, seed) => {
+        const held = get().twitchStvEmotes[id];
+        if (!current() || (held !== before && (!seed || held !== seed))) return;
+        const sets = Array.isArray(produced?.emotes) ? produced.emotes : [];
+        const failed = produced?.failed === true || !Array.isArray(produced?.emotes);
+        // A partial result only seeds a room that has nothing; it never replaces sets that worked.
+        if (!failed || (!held?.length && sets.length > 0))
+          set((state) => ({ twitchStvEmotes: { ...state.twitchStvEmotes, [id]: sets } }));
+        if (failed) fail("stv", code);
+      };
+      const refreshInFlight = () => {
+        const refresh = lease.loads["7tv"];
+        return refresh?.account === account && refresh.hydration === revision ? refresh : null;
+      };
+      // An overlapping explicit refresh wins if it succeeds. If it fails, this result still counts.
+      const finish = (produced, code) => {
+        const refresh = refreshInFlight();
+        if (!refresh) return settle(produced, code);
+        void refresh.promise.then(({ reason }) => {
+          if (reason === "failed") settle(produced, code, refresh.seed);
+        });
+      };
+      if (refreshInFlight()) finish(null, "failed");
+      else
+        void transport.stv.getChannelEmotesResult(broadcasterId, "twitch", transport.stvScope).then(
+          (produced) => finish(produced, "failed"),
+          (error) => finish(null, rejectionCode(error)),
+        );
     }
   }
 
