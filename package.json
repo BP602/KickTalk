@@ -28,6 +28,7 @@
     "dev": "cross-env NODE_ENV=development electron-vite dev",
     "dev-hr": "cross-env NODE_ENV=development electron-vite dev --watch",
     "build": "cross-env NODE_ENV=production electron-vite build",
+    "build:local": "cross-env NODE_ENV=production node scripts/build-local.mjs",
     "postinstall": "install-electron && electron-builder install-app-deps",
     "build:unpack": "npm run build && electron-builder --dir",
     "build:win": "npm run build && electron-builder --win",
