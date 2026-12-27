@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { configDefaults, defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { phosphorImports } from './scripts/lib/phosphor-imports.mjs';
 
 // Test files that need a DOM. Every other test file runs in the node project.
 // Add a new DOM test here; it is excluded from the node project automatically.
@@ -73,7 +74,7 @@ export default defineConfig({
       },
     ],
   },
-  plugins: [react()],
+  plugins: [phosphorImports(), react()],
   resolve: {
     alias: {
       '@utils': fileURLToPath(new URL('./utils', import.meta.url)),

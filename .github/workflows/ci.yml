@@ -42,10 +42,13 @@ jobs:
       - name: Run linter
         run: npm run lint
 
+      # Only the summary in the log is read here, so the HTML and JSON reports are not written.
       - name: Run tests with coverage
-        run: npm run test:coverage
+        run: npm run test:coverage -- --coverage.reporter=text-summary
 
+      # test-builds makes the same Linux build on Node 24.
       - name: Build application
+        if: matrix.node-version == 22
         run: npm run build
         env:
           MAIN_VITE_OTEL_EXPORTER_OTLP_ENDPOINT: ${{ secrets.MAIN_VITE_OTEL_EXPORTER_OTLP_ENDPOINT }}
@@ -54,7 +57,36 @@ jobs:
           MAIN_VITE_OTEL_EXPORTER_OTLP_TRACES_HEADERS: ${{ secrets.MAIN_VITE_OTEL_EXPORTER_OTLP_TRACES_HEADERS }}
           MAIN_VITE_OTEL_DEPLOYMENT_ENV: ci
 
+  # Installers are built unless every change is to files that are neither built nor packaged.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      package: ${{ steps.decide.outputs.package }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether to package
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$PR_BASE" ]; then
+            base=$(git merge-base "$PR_BASE" HEAD || true)
+          else
+            base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=$GITHUB_REF_NAME&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""' || true)
+          fi
+          node scripts/ci-needs-packaging.mjs "$base" HEAD | tee -a "$GITHUB_OUTPUT"
+
   test-builds:
+    needs: changes
+    if: needs.changes.outputs.package == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

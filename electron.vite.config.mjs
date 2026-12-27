@@ -3,6 +3,7 @@ import { defineConfig } from "electron-vite";
 import react from "@vitejs/plugin-react";
 import { copyFileSync, mkdirSync, existsSync } from "fs";
 import { join } from "path";
+import { phosphorImports } from "./scripts/lib/phosphor-imports.mjs";
 
 // Custom plugin to copy telemetry files
 const copyTelemetryPlugin = () => ({
@@ -112,6 +113,6 @@ export default defineConfig({
         scss: { quietDeps: true },
       },
     },
-    plugins: [react()],
+    plugins: [phosphorImports(), react()],
   },
 });
