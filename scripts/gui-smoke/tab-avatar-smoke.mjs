@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {
-  REPO, captureScreenshot, debugPorts, exposeChatStore, isolatedDisplay, runIsolatedGui, sleep,
+  REPO, captureScreenshot, debugPorts, exposeChatStore, isolatedDisplay, runIsolatedGui, sleep, waitFor,
 } from '../lib/isolated-gui-smoke.mjs';
 
 isolatedDisplay();
@@ -38,10 +38,14 @@ const summary = await runIsolatedGui({
     const E = "(process.mainModule ? process.mainModule.require('electron') : require('electron'))";
     await main.evaluate(`(()=>{const e=${E};const w=e.BrowserWindow.getAllWindows()[0];w.setBounds({x:100,y:100,width:1200,height:800});w.showInactive();e.ipcMain.removeHandler('kick:realtime:set-rooms');e.ipcMain.handle('kick:realtime:set-rooms',()=>[]);e.session.defaultSession.webRequest.onBeforeRequest({urls:['https://*/*','http://*/*']},(d,cb)=>{const u=new URL(d.url);if(u.hostname==='avatars.fixture.invalid')return cb({redirectURL:'http://127.0.0.1:47893'+u.pathname});if(u.hostname==='127.0.0.1'||u.hostname==='localhost')return cb({});return cb({cancel:true});});return true;})()`);
     await exposeChatStore(page, path.join(REPO, 'out'));
+    // Startup requests are not signalled in the store; this settle keeps them from overwriting the fixture.
     await sleep(2000);
     await page.evaluate(`(()=>{const room=(id,name,pic)=>({id,username:name,slug:name,displayName:name,streamerData:{id,user_id:id,user:{id,username:name,profile_pic:pic},livestream:null,subscriber_badges:[]},isStreamerLive:false,userChatroomInfo:{},chatroomInfo:{},channel7TVEmotes:[],emotes:[],order:id});
       window.__fixtureStore.setState({chatrooms:[room(1,'deadpic','https://avatars.fixture.invalid/dead/old.webp'),room(2,'livepic','https://avatars.fixture.invalid/live/ok.webp')],messages:{1:[],2:[]}});return true;})()`);
-    await sleep(2500);
+    const tabNamed = async name => (await tabs()).find(t => t.name.includes(name));
+    await waitFor('live avatar to load', async () => (await tabNamed('livepic'))?.imgs[0]?.naturalWidth > 0);
+    // The dead avatar's failed image is removed; absence is only observable once that has happened.
+    await waitFor('dead avatar image to be removed', async () => (await tabNamed('deadpic'))?.imgs.length === 0);
     report.before = await tabs();
     await captureScreenshot(page, path.join(dir, 'tabs-before-refresh.png'));
     const dead = report.before.find(t => t.name.includes('deadpic')), live = report.before.find(t => t.name.includes('livepic'));
@@ -52,7 +56,7 @@ const summary = await runIsolatedGui({
     assert(!report.before.some(t => t.imgs.some(i => i.complete && !i.naturalWidth)), 'a broken avatar image is present');
     // Hydration with a fresh channel payload replaces the stale saved URL and the tab recovers.
     await page.evaluate(`(()=>{window.__fixtureStore.getState().setInitialChatroomInfo(1,{slug:'deadpic',user:{profile_pic:'https://avatars.fixture.invalid/live/new.webp'},livestream:null,chatroom:{}});return true;})()`);
-    await sleep(2000);
+    await waitFor('refreshed avatar to load', async () => (await tabNamed('deadpic'))?.imgs[0]?.naturalWidth > 0);
     report.after = await tabs();
     report.saved = await page.evaluate(`JSON.parse(localStorage.getItem('chatrooms')||'[]').map(r=>({id:r.id,pic:r.streamerData?.user?.profile_pic}))`);
     report.storePic = await page.evaluate(`window.__fixtureStore.getState().chatrooms.map(r=>({id:r.id,pic:r.streamerData.user.profile_pic}))`);
