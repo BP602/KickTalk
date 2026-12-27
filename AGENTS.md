@@ -149,6 +149,8 @@ GIT_IDENTITY_ACCOUNT=bp602 gh project field-list 1 --owner BP602 --format json
 
 - Find Files: `fd`
 - Find Text: `rg` (ripgrep)
+- Never run `grep -r` or `find .` from the repository root. They ignore `.gitignore` and walk every checkout in `.worktrees/` plus `.scratch/`, which takes about 30 seconds instead of milliseconds.
+- `rg` and `fd` skip ignored and hidden files without saying so. To search a worktree or scratch folder, pass its path (`rg <pattern> .worktrees/<name>`). To include tracked dotfiles such as `.github/`, use `git grep`.
 - Find Code Structure (TS/TSX): `ast-grep`
   - **Default to TypeScript:**  
     - `.ts` → `ast-grep --lang ts -p '<pattern>'`  
