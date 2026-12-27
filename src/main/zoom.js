@@ -17,3 +17,15 @@ export const stepZoomFactor = (current, direction) => {
   const base = normalizeZoomFactor(current) ?? DEFAULT_ZOOM_FACTOR;
   return normalizeZoomFactor(base + (direction === "in" ? ZOOM_STEP : -ZOOM_STEP));
 };
+
+// Electron reports either "=" or "+" for the zoom-in key, depending on Shift and keyboard layout.
+export const getZoomShortcutAction = ({ key, control, meta }) => {
+  if (!control && !meta) return null;
+  switch (key) {
+    case "=":
+    case "+": return "in";
+    case "-": return "out";
+    case "0": return "reset";
+    default: return null;
+  }
+};

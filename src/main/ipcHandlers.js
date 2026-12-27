@@ -31,7 +31,12 @@ import { telemetryHealth, configurationReason } from "./services/telemetryHealth
 import { PROBLEM_SYMPTOMS, createProblemReport } from "./services/problemReport.cjs";
 import { sanitizeRendererExport } from "./services/rendererTraceSanitizer.cjs";
 import { CHAT_ERROR_CODES } from "../../utils/constants";
-import { DEFAULT_ZOOM_FACTOR, normalizeZoomFactor, stepZoomFactor } from "./zoom";
+import { DEFAULT_ZOOM_FACTOR, getZoomShortcutAction, normalizeZoomFactor, stepZoomFactor } from "./zoom";
+
+const WINDOW_SETTINGS_SAVE_DELAY_MS = 250;
+const WINDOW_BOUNDS_KEY = "lastMainWindowState";
+const WINDOW_BOUNDS_PREFIX = `${WINDOW_BOUNDS_KEY}.`;
+const WINDOW_BOUNDS_FIELDS = ["x", "y", "width", "height"];
 
 // True when `url` is the file: URL of `file`. Paths are compared decoded: Chromium commits a file: URL with characters
 // such as "~" literal (Windows portable builds unpack under the short temp path C:\Users\NAME~1\...), while
@@ -173,6 +178,62 @@ export function registerMainIpcHandlers({
   let replyThreadDialog = null;
   let availableNotificationSounds = [];
 
+  let boundsDirty = false;
+  let pendingZoomFactor;
+  let windowSettingsSaveTimer;
+  let localShortcutsEnabled = false;
+
+  const discardWindowSettings = () => {
+    clearTimeout(windowSettingsSaveTimer);
+    boundsDirty = false;
+    pendingZoomFactor = undefined;
+  };
+
+  const flushWindowSettings = (window, captureBounds = false) => {
+    if (!window || window !== mainWindow || window.isDestroyed()) return;
+    if (!boundsDirty && pendingZoomFactor === undefined && !captureBounds) return;
+
+    const saved = store.store;
+    const changes = {};
+    if (boundsDirty || captureBounds) {
+      const bounds = window.getNormalBounds();
+      const savedBounds = saved[WINDOW_BOUNDS_KEY];
+      if (WINDOW_BOUNDS_FIELDS.some((field) => bounds[field] !== savedBounds?.[field])) {
+        changes[WINDOW_BOUNDS_KEY] = bounds;
+      }
+    }
+    if (pendingZoomFactor !== undefined && pendingZoomFactor !== saved.zoomFactor) {
+      changes.zoomFactor = pendingZoomFactor;
+    }
+
+    discardWindowSettings();
+    // electron-store rewrites the config for each set; the object form saves both fields together.
+    if (changes[WINDOW_BOUNDS_KEY] || changes.zoomFactor !== undefined) store.set(changes);
+  };
+
+  const scheduleWindowSettingsSave = (window) => {
+    clearTimeout(windowSettingsSaveTimer);
+    windowSettingsSaveTimer = setTimeout(() => flushWindowSettings(window), WINDOW_SETTINGS_SAVE_DELAY_MS);
+  };
+
+  const isWindowBoundsKey = (key) => key === WINDOW_BOUNDS_KEY || key.startsWith(WINDOW_BOUNDS_PREFIX);
+  const discardPendingWindowSetting = (key) => {
+    if (key === "zoomFactor") pendingZoomFactor = undefined;
+    else if (typeof key === "string" && isWindowBoundsKey(key)) boundsDirty = false;
+    else return;
+    if (!boundsDirty && pendingZoomFactor === undefined) clearTimeout(windowSettingsSaveTimer);
+  };
+
+  const readSettingsSnapshot = () => {
+    const settings = store.store;
+    if (!boundsDirty && pendingZoomFactor === undefined) return settings;
+    return {
+      ...settings,
+      ...(boundsDirty && { [WINDOW_BOUNDS_KEY]: mainWindow.getNormalBounds() }),
+      ...(pendingZoomFactor !== undefined && { zoomFactor: pendingZoomFactor }),
+    };
+  };
+
   // Closed Kick rooms keep their logs for a short grace period so reopening a tab restores history, unless a
   // detached user card or reply thread still shows the room. Twitch rooms are separate ('twitch:<id>') and never
   // match a Kick room key, even when the numeric parts are equal.
@@ -270,7 +331,10 @@ export function registerMainIpcHandlers({
     telemetry: twitchTelemetry,
     services: twitchServices,
   });
-  app.on("before-quit", () => twitch.dispose());
+  app.on("before-quit", () => {
+    flushWindowSettings(mainWindow, true);
+    twitch.dispose();
+  });
 
   // Track all windows for telemetry
   const allWindows = new Set();
@@ -426,14 +490,12 @@ export function registerMainIpcHandlers({
     if (settingsDialog && !settingsDialog.isDestroyed()) {
       settingsDialog.focus();
       if (data) {
-        const payload = { ...data, settings: store.get() };
-        if (settingsDialogReady) settingsDialog.webContents.send("settingsDialog:data", payload);
-        else pendingSettingsData = payload;
+        if (settingsDialogReady) settingsDialog.webContents.send("settingsDialog:data", { ...data, settings: readSettingsSnapshot() });
+        else pendingSettingsData = data;
       }
       return;
     }
 
-    const settings = store.get();
     const mainWindowPos = mainWindow.getPosition();
     const mainWindowSize = mainWindow.getSize();
 
@@ -465,7 +527,7 @@ export function registerMainIpcHandlers({
     });
     settingsDialog = dialog;
     settingsDialogReady = false;
-    pendingSettingsData = data ? { ...data, settings } : null;
+    pendingSettingsData = data;
     metrics.incrementOpenWindows();
     allWindows.add(dialog);
 
@@ -480,7 +542,7 @@ export function registerMainIpcHandlers({
       settingsDialogReady = true;
       dialog.show();
       if (pendingSettingsData) {
-        dialog.webContents.send("settingsDialog:data", pendingSettingsData);
+        dialog.webContents.send("settingsDialog:data", { ...pendingSettingsData, settings: readSettingsSnapshot() });
         pendingSettingsData = null;
       }
       if (devToolsEnabled) {
@@ -627,7 +689,14 @@ export function registerMainIpcHandlers({
 
   // [Store Handlers]
   ipcMain.handle("store:get", async (e, { key }) => {
-    if (!key) return store.store;
+    if (!key) return readSettingsSnapshot();
+    if (key === "zoomFactor" && pendingZoomFactor !== undefined) return pendingZoomFactor;
+    if (boundsDirty && typeof key === "string" && isWindowBoundsKey(key)) {
+      const bounds = mainWindow.getNormalBounds();
+      if (key === WINDOW_BOUNDS_KEY) return bounds;
+      const field = key.slice(WINDOW_BOUNDS_PREFIX.length);
+      return WINDOW_BOUNDS_FIELDS.includes(field) ? bounds[field] : undefined;
+    }
     return store.get(key);
   });
 
@@ -909,7 +978,7 @@ export function registerMainIpcHandlers({
   });
 
   ipcMain.handle("store:set", (e, { key, value }) => {
-    // Zoom is clamped and rounded before it is stored, so the helper stores and broadcasts the final value.
+    // Apply and broadcast normalized zoom immediately; persistence follows after the burst.
     if (key === "zoomFactor") {
       if (applyZoomFactor(value) === null) throw new TypeError("zoomFactor must be a finite number");
       return;
@@ -923,6 +992,7 @@ export function registerMainIpcHandlers({
       throw new Error("Twitch chat history can only be enabled in Settings");
     }
 
+    if (isWindowBoundsKey(key)) discardPendingWindowSetting(key);
     const result = store.set(key, value);
     if (key === "twitch" || key === "twitch.recentMessages") twitch.historySettingChanged();
     if (key === "telemetry") performanceSampler.sync();
@@ -957,8 +1027,14 @@ export function registerMainIpcHandlers({
   });
 
   ipcMain.handle("store:delete", (e, { key }) => {
+    discardPendingWindowSetting(key);
     const result = store.delete(key);
-    mainWindow.webContents.send("store:updated", { [key]: null });
+    if (key === "zoomFactor") {
+      mainWindow.webContents.setZoomFactor(normalizeZoomFactor(store.get(key)) ?? DEFAULT_ZOOM_FACTOR);
+      broadcastZoomFactor(null);
+    } else {
+      mainWindow.webContents.send("store:updated", { [key]: null });
+    }
 
     return result;
   });
@@ -1240,11 +1316,12 @@ export function registerMainIpcHandlers({
   };
 
   const createWindow = () => {
-    mainWindow = new BrowserWindow({
-      width: store.get("lastMainWindowState.width"),
-      height: store.get("lastMainWindowState.height"),
-      x: store.get("lastMainWindowState.x"),
-      y: store.get("lastMainWindowState.y"),
+    discardWindowSettings();
+    const window = new BrowserWindow({
+      width: store.get(`${WINDOW_BOUNDS_PREFIX}width`),
+      height: store.get(`${WINDOW_BOUNDS_PREFIX}height`),
+      x: store.get(`${WINDOW_BOUNDS_PREFIX}x`),
+      y: store.get(`${WINDOW_BOUNDS_PREFIX}y`),
       minWidth: 335,
       minHeight: 250,
       show: false,
@@ -1264,7 +1341,10 @@ export function registerMainIpcHandlers({
       },
     });
 
-    const contents = mainWindow.webContents;
+    mainWindow = window;
+    const contents = window.webContents;
+    if (localShortcutsEnabled) bindLocalShortcuts(window, contents);
+
     const onRendererLost = (reason) => {
       destroyUserCardWindow();
       closeKickThreadFor(contents);
@@ -1275,8 +1355,10 @@ export function registerMainIpcHandlers({
     contents.once("destroyed", () => onRendererLost("renderer_destroyed"));
     contents.on("render-process-gone", () => onRendererLost("renderer_gone"));
     // A reload or navigation boots a fresh renderer that sends its rooms again.
+    let hasLoaded = false;
     contents.on("did-start-navigation", (details) => {
       if (details?.isMainFrame && !details.isSameDocument) {
+        flushWindowSettings(window, hasLoaded);
         destroyUserCardWindow();
         closeKickThreadFor(contents);
         twitch.releaseRooms("navigation");
@@ -1307,15 +1389,21 @@ export function registerMainIpcHandlers({
       }
     });
 
-    mainWindow.on("resize", () => {
-      store.set("lastMainWindowState", { ...mainWindow.getNormalBounds() });
+    window.on("resize", () => {
+      if (window !== mainWindow || window.isDestroyed()) return;
+      boundsDirty = true;
+      scheduleWindowSettingsSave(window);
     });
 
-    mainWindow.on("close", () => {
+    window.on("close", () => {
+      flushWindowSettings(window, true);
       destroyUserCardWindow();
-      store.set("lastMainWindowState", { ...mainWindow.getNormalBounds() });
-      allWindows.delete(mainWindow);
+      allWindows.delete(window);
       metrics.decrementOpenWindows();
+    });
+
+    window.once("closed", () => {
+      if (window === mainWindow) discardWindowSettings();
     });
 
     // Update tray context menu when window state changes
@@ -1340,9 +1428,11 @@ export function registerMainIpcHandlers({
       return { action: "deny" };
     });
 
-    mainWindow.webContents.on("did-finish-load", () => {
-      // Apply zoom after Chromium has initialized the page.
-      mainWindow.webContents.setZoomFactor(normalizeZoomFactor(store.get("zoomFactor")) ?? DEFAULT_ZOOM_FACTOR);
+    contents.on("did-finish-load", () => {
+      // Apply zoom after Chromium has initialized the page, including changes made while it loaded.
+      if (window !== mainWindow) return;
+      hasLoaded = true;
+      contents.setZoomFactor(pendingZoomFactor ?? normalizeZoomFactor(store.get("zoomFactor")) ?? DEFAULT_ZOOM_FACTOR);
     });
 
     // HMR for renderer base on electron-vite cli.
@@ -1438,7 +1528,7 @@ export function registerMainIpcHandlers({
           if (settingsDialog && !settingsDialog.isDestroyed()) settingsDialog.close();
           kickRealtime.close();
           closeAllKickRooms();
-          mainWindow.webContents.reload();
+          reloadMainWindow();
 
           resolve(true);
           return true;
@@ -1462,53 +1552,55 @@ export function registerMainIpcHandlers({
     });
   };
 
-  // Single path for every zoom change (Settings slider, keyboard, mouse wheel): clamp, apply, persist, broadcast.
-  // Returns the applied factor, or null when the input is not a finite number.
+  const reloadMainWindow = () => {
+    flushWindowSettings(mainWindow, true);
+    mainWindow.webContents.reload();
+  };
+
+  const broadcastZoomFactor = (zoomFactor) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.webContents.send("store:updated", { zoomFactor });
+    }
+  };
+
+  // Single path for every zoom change (Settings slider, keyboard, mouse wheel).
   const applyZoomFactor = (value) => {
     const zoomFactor = normalizeZoomFactor(value);
     if (zoomFactor === null) return null;
+    if (!mainWindow || mainWindow.isDestroyed()) throw new Error("Main window is not available");
 
     mainWindow.webContents.setZoomFactor(zoomFactor);
-    store.set("zoomFactor", zoomFactor);
-    BrowserWindow.getAllWindows().forEach((window) => {
-      window.webContents.send("store:updated", { zoomFactor });
-    });
+    if (zoomFactor !== pendingZoomFactor) {
+      pendingZoomFactor = zoomFactor;
+      scheduleWindowSettingsSave(mainWindow);
+    }
+    broadcastZoomFactor(zoomFactor);
     return zoomFactor;
   };
 
-  const stepZoom = (direction) => applyZoomFactor(stepZoomFactor(mainWindow.webContents.getZoomFactor(), direction));
+  const bindLocalShortcuts = (window, contents) => {
+    const stepZoom = (direction) => applyZoomFactor(stepZoomFactor(pendingZoomFactor ?? contents.getZoomFactor(), direction));
+
+    contents.on("zoom-changed", (event, direction) => {
+      if (window !== mainWindow || window.isDestroyed() || (direction !== "in" && direction !== "out")) return;
+      event.preventDefault();
+      stepZoom(direction);
+    });
+
+    contents.on("before-input-event", (event, input) => {
+      if (window !== mainWindow || window.isDestroyed() || !window.isFocused()) return;
+      const action = getZoomShortcutAction(input);
+      if (!action) return;
+      event.preventDefault();
+      if (action === "reset") applyZoomFactor(DEFAULT_ZOOM_FACTOR);
+      else stepZoom(action);
+    });
+  };
 
   const setupLocalShortcuts = () => {
-    mainWindow.webContents.on("zoom-changed", (event, zoomDirection) => {
-      if (zoomDirection === "in" || zoomDirection === "out") {
-        event.preventDefault();
-        stepZoom(zoomDirection);
-      }
-    });
-
-    mainWindow.webContents.on("before-input-event", (event, input) => {
-      if (!mainWindow.isFocused()) return;
-
-      if (input.control || input.meta) {
-        // Zoom in with Ctrl/Cmd + Plus
-        if (input.key === "=" || input.key === "+") {
-          event.preventDefault();
-          stepZoom("in");
-        }
-
-        // Zoom out with Ctrl/Cmd + Minus
-        else if (input.key === "-") {
-          event.preventDefault();
-          stepZoom("out");
-        }
-
-        // Reset zoom with Ctrl/Cmd + 0
-        else if (input.key === "0") {
-          event.preventDefault();
-          applyZoomFactor(DEFAULT_ZOOM_FACTOR);
-        }
-      }
-    });
+    if (localShortcutsEnabled) return;
+    localShortcutsEnabled = true;
+    if (mainWindow && !mainWindow.isDestroyed()) bindLocalShortcuts(mainWindow, mainWindow.webContents);
   };
 
   // Logout Handler
@@ -1526,7 +1618,7 @@ export function registerMainIpcHandlers({
 
         if (result.response === 0) {
           await clearAuthTokens();
-          mainWindow.webContents.reload();
+          reloadMainWindow();
           if (settingsDialog && !settingsDialog.isDestroyed()) settingsDialog.close();
         }
       });

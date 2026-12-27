@@ -76,6 +76,9 @@ async function fixture({ twitchServices, savedSession, twitchTelemetry, historyE
     getSize() {
       return [1200, 800];
     }
+    getNormalBounds() {
+      return { x: 0, y: 0, width: 1200, height: 800 };
+    }
   }
 
   const api = registerMainIpcHandlers({
@@ -88,9 +91,18 @@ async function fixture({ twitchServices, savedSession, twitchTelemetry, historyE
       removeHandler: (channel) => handlers.delete(channel),
       on() {},
     },
-    store: {
-      get: (key) => (key === undefined ? {} : key === "twitch.recentMessages" ? historyEnabled : undefined),
-    },
+    store: (() => {
+      const values = {};
+      return {
+        store: values,
+        get: (key, fallback) => (key === undefined ? values : key === "twitch.recentMessages" ? historyEnabled : (values[key] ?? fallback)),
+        set: (key, value) => {
+          if (typeof key === "string") values[key] = value;
+          else Object.assign(values, key);
+        },
+        delete: (key) => { delete values[key]; },
+      };
+    })(),
     shell: { openExternal },
     metrics: { incrementOpenWindows() {} },
     kickRealtime: { close() {} },

@@ -43,8 +43,9 @@ class FakeWebContents extends FakeEmitter {
     this.send = vi.fn();
     this.reload = vi.fn();
     this.setWindowOpenHandler = vi.fn();
-    this.setZoomFactor = vi.fn();
-    this.getZoomFactor = () => 1;
+    this.zoomFactor = 1;
+    this.setZoomFactor = vi.fn((factor) => { this.zoomFactor = factor; });
+    this.getZoomFactor = () => this.zoomFactor;
     this.executeJavaScript = vi.fn();
     this.setAudioMuted = vi.fn();
     this.openDevTools = vi.fn();
@@ -120,17 +121,21 @@ const createHarness = (options = {}) => {
 
   const values = { ...(options.storeData || {}) };
   const readPath = (key) => key.split('.').reduce((node, part) => node?.[part], values);
+  const writePath = (key, value) => {
+    const parts = key.split('.');
+    let node = values;
+    for (const part of parts.slice(0, -1)) {
+      node[part] ??= {};
+      node = node[part];
+    }
+    node[parts.at(-1)] = value;
+  };
   const store = {
     store: values,
     get: vi.fn((key, fallback) => (key === undefined ? values : (readPath(key) ?? fallback))),
     set: vi.fn((key, value) => {
-      const parts = key.split('.');
-      let node = values;
-      for (const part of parts.slice(0, -1)) {
-        node[part] ??= {};
-        node = node[part];
-      }
-      node[parts.at(-1)] = value;
+      if (typeof key === 'string') writePath(key, value);
+      else for (const [path, entry] of Object.entries(key)) writePath(path, entry);
     }),
     delete: vi.fn((key) => { delete values[key]; }),
   };
@@ -366,6 +371,187 @@ describe('main IPC handlers', () => {
     });
   });
 
+  describe('window settings persistence', () => {
+    const initialBounds = { x: 100, y: 100, width: 1200, height: 800 };
+    const openMain = () => {
+      const h = createHarness({ storeData: { lastMainWindowState: initialBounds, zoomFactor: 1 } });
+      h.api.createWindow();
+      h.api.setupLocalShortcuts();
+      const [main] = h.instances;
+      main.webContents.emit('did-finish-load');
+      return { h, main };
+    };
+    const resize = (main, bounds) => {
+      main.getNormalBounds = () => bounds;
+      main.emit('resize');
+    };
+    const setZoom = (h, value) => h.invoke('store:set', { key: 'zoomFactor', value });
+    const keyZoom = (main, input) => {
+      const event = { preventDefault: vi.fn() };
+      main.webContents.emit('before-input-event', event, input);
+      return event;
+    };
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('saves only the final normal bounds after a burst and makes them available to settings reads immediately', async () => {
+      const { h, main } = openMain();
+      const bounds = { ...initialBounds, x: -40, width: 1480, height: 820 };
+      for (let width = 1220; width < 1480; width += 20) {
+        resize(main, { ...initialBounds, width });
+        vi.advanceTimersByTime(50);
+      }
+      resize(main, bounds);
+
+      expect(h.store.set).not.toHaveBeenCalled();
+      expect(await h.invoke('store:get', { key: 'lastMainWindowState' })).toEqual(bounds);
+      expect(await h.invoke('store:get', { key: 'lastMainWindowState.width' })).toBe(1480);
+      expect(await h.invoke('store:get', {})).toMatchObject({ lastMainWindowState: bounds });
+      expect(h.store.store.lastMainWindowState).toEqual(initialBounds);
+
+      vi.advanceTimersByTime(1000);
+      expect(h.store.set).toHaveBeenCalledTimes(1);
+      expect(h.store.store.lastMainWindowState).toEqual(bounds);
+
+      resize(main, bounds);
+      vi.advanceTimersByTime(1000);
+      expect(h.store.set).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps slider, keyboard, wheel, and Settings in sync while coalescing mixed input into one save', async () => {
+      const { h, main } = openMain();
+      const bounds = { ...initialBounds, height: 980 };
+      const wheel = { preventDefault: vi.fn() };
+
+      setZoom(h, 1.14);
+      expect(main.webContents.getZoomFactor()).toBe(1.1);
+      await h.invoke('settingsDialog:open', { data: { rooms: [] } });
+      const settings = h.instances[1];
+      expect(keyZoom(main, { key: '+', control: true }).preventDefault).toHaveBeenCalledOnce();
+      expect(main.webContents.getZoomFactor()).toBe(1.2);
+      main.webContents.emit('zoom-changed', wheel, 'out');
+      expect(wheel.preventDefault).toHaveBeenCalledOnce();
+      expect(main.webContents.getZoomFactor()).toBe(1.1);
+      resize(main, bounds);
+      vi.advanceTimersByTime(100);
+
+      setZoom(h, 1.44);
+      expect(keyZoom(main, { key: '=', meta: true }).preventDefault).toHaveBeenCalledOnce();
+      settings.emit('ready-to-show');
+
+      expect(main.webContents.getZoomFactor()).toBe(1.5);
+      expect(settings.webContents.send).toHaveBeenCalledWith('store:updated', { zoomFactor: 1.5 });
+      expect(settings.webContents.send).toHaveBeenCalledWith('settingsDialog:data', {
+        rooms: [], settings: expect.objectContaining({ zoomFactor: 1.5, lastMainWindowState: bounds }),
+      });
+      expect(await h.invoke('store:get', { key: 'zoomFactor' })).toBe(1.5);
+      expect(await h.invoke('store:get', {})).toMatchObject({ zoomFactor: 1.5 });
+      expect(h.store.store.zoomFactor).toBe(1);
+      expect(h.store.set).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1000);
+      expect(h.store.set).toHaveBeenCalledTimes(1);
+      expect(h.store.store).toMatchObject({ zoomFactor: 1.5, lastMainWindowState: bounds });
+      keyZoom(main, { key: '+', control: true });
+      vi.advanceTimersByTime(1000);
+      expect(h.store.set).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['close', 'before-quit', 'reload'])('flushes the final bounds and zoom synchronously on %s', (trigger) => {
+      const { h, main } = openMain();
+      resize(main, { ...initialBounds, width: 1440 });
+      const bounds = { ...initialBounds, width: 1440, x: 205 };
+      main.getNormalBounds = () => bounds;
+      setZoom(h, 1.3);
+
+      if (trigger === 'close') {
+        main.emit('close');
+        main.destroy();
+      } else if (trigger === 'before-quit') {
+        h.app.emit('before-quit');
+        main.emit('close');
+      } else {
+        main.webContents.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false });
+        main.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true });
+        expect(h.store.set).not.toHaveBeenCalled();
+        main.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+        main.webContents.setZoomFactor(1);
+        main.webContents.emit('did-finish-load');
+        expect(main.webContents.getZoomFactor()).toBe(1.3);
+      }
+
+      expect(h.store.store).toMatchObject({ zoomFactor: 1.3, lastMainWindowState: bounds });
+      expect(h.store.set).toHaveBeenCalledTimes(1);
+      if (trigger === 'close') {
+        h.api.createWindow();
+        const replacement = h.instances[1];
+        replacement.webContents.emit('did-finish-load');
+        expect(replacement.options).toMatchObject(bounds);
+        expect(replacement.webContents.getZoomFactor()).toBe(1.3);
+      }
+      vi.advanceTimersByTime(1000);
+      expect(h.store.set).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a control-reset zoom and ignores invalid and inactive zoom inputs during a resize', async () => {
+      const { h, main } = openMain();
+      const bounds = { ...initialBounds, width: 1320 };
+      resize(main, bounds);
+      setZoom(h, 1.4);
+
+      for (const invalid of [NaN, Infinity, '1.2']) {
+        expect(() => setZoom(h, invalid)).toThrow(TypeError);
+      }
+      main.isFocused = () => false;
+      expect(keyZoom(main, { key: '-', control: true }).preventDefault).not.toHaveBeenCalled();
+      expect(main.webContents.getZoomFactor()).toBe(1.4);
+      main.isFocused = () => true;
+      expect(keyZoom(main, { key: '0', control: true }).preventDefault).toHaveBeenCalledOnce();
+      expect(main.webContents.getZoomFactor()).toBe(1);
+      expect(await h.invoke('store:get', { key: 'zoomFactor' })).toBe(1);
+
+      vi.advanceTimersByTime(1000);
+      expect(h.store.set).toHaveBeenCalledExactlyOnceWith({ lastMainWindowState: bounds });
+      expect(h.store.store.zoomFactor).toBe(1);
+    });
+
+    it('does not re-create a deleted zoom setting or drop pending bounds', () => {
+      const { h, main } = openMain();
+      const bounds = { ...initialBounds, height: 960 };
+      resize(main, bounds);
+      setZoom(h, 1.4);
+
+      h.invoke('store:delete', { key: 'zoomFactor' });
+      expect(main.webContents.getZoomFactor()).toBe(1);
+      vi.advanceTimersByTime(1000);
+
+      expect(h.store.store.zoomFactor).toBeUndefined();
+      expect(h.store.store.lastMainWindowState).toEqual(bounds);
+    });
+
+    it('discards unsaved changes on direct destruction and uses fresh shortcuts on the replacement window', () => {
+      const { h, main } = openMain();
+      resize(main, { ...initialBounds, width: 1380 });
+      setZoom(h, 1.4);
+      main.destroy();
+      vi.advanceTimersByTime(1000);
+      expect(h.store.set).not.toHaveBeenCalled();
+
+      h.api.createWindow();
+      const replacement = h.instances[1];
+      replacement.webContents.emit('did-finish-load');
+      expect(replacement.options).toMatchObject(initialBounds);
+      expect(replacement.webContents.getZoomFactor()).toBe(1);
+      expect(keyZoom(main, { key: '-', control: true }).preventDefault).not.toHaveBeenCalled();
+      expect(keyZoom(replacement, { key: '+', control: true }).preventDefault).toHaveBeenCalledOnce();
+      expect(replacement.webContents.getZoomFactor()).toBe(1.1);
+
+      vi.advanceTimersByTime(1000);
+      expect(h.store.set).toHaveBeenCalledExactlyOnceWith({ zoomFactor: 1.1 });
+    });
+  });
+
   describe('sign out', () => {
     it('clears tokens and cookies, reloads the main window and closes settings once confirmed', async () => {
       const h = createHarness({ authValues: { SESSION_TOKEN: 'synthetic-token', KICK_SESSION: 'synthetic-session' } });
@@ -373,12 +559,17 @@ describe('main IPC handlers', () => {
       const [main] = h.instances;
       h.invoke('settingsDialog:open', { data: null });
       const settings = h.instances[1];
+      main.emit('resize');
+      h.invoke('store:set', { key: 'zoomFactor', value: 1.4 });
+      let settingsAtReload;
+      main.webContents.reload.mockImplementationOnce(() => { settingsAtReload = { ...h.store.store }; });
 
       h.invoke('logout');
-      await vi.waitFor(() => expect(h.authStore.clear).toHaveBeenCalled());
+      await vi.waitFor(() => expect(main.webContents.reload).toHaveBeenCalled());
 
+      expect(settingsAtReload).toMatchObject({ lastMainWindowState: main.getNormalBounds(), zoomFactor: 1.4 });
+      expect(h.authStore.clear).toHaveBeenCalled();
       expect(h.session.defaultSession.clearStorageData).toHaveBeenCalledWith({ storages: ['cookies'] });
-      expect(main.webContents.reload).toHaveBeenCalled();
       expect(settings.close).toHaveBeenCalled();
       expect(h.kickRealtime.close).toHaveBeenCalled();
     });

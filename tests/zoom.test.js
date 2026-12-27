@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_ZOOM_FACTOR, MIN_ZOOM_FACTOR, normalizeZoomFactor, stepZoomFactor } from "../src/main/zoom.js";
+import { MAX_ZOOM_FACTOR, MIN_ZOOM_FACTOR, getZoomShortcutAction, normalizeZoomFactor, stepZoomFactor } from "../src/main/zoom.js";
 
 describe("normalizeZoomFactor", () => {
   it("clamps to the 80%..150% range", () => {
@@ -19,6 +19,20 @@ describe("normalizeZoomFactor", () => {
     for (const bad of [NaN, Infinity, -Infinity, "1.2", null, undefined, {}, []]) {
       expect(normalizeZoomFactor(bad)).toBeNull();
     }
+  });
+});
+
+describe("getZoomShortcutAction", () => {
+  it.each([
+    [{ key: "+", control: true }, "in"],
+    [{ key: "=", meta: true }, "in"],
+    [{ key: "-", control: true }, "out"],
+    [{ key: "0", meta: true }, "reset"],
+    [{ key: "-", alt: true }, null],
+    [{ key: "+", shift: true }, null],
+    [{ key: "1", control: true }, null],
+  ])("maps %j to %s", (input, action) => {
+    expect(getZoomShortcutAction(input)).toBe(action);
   });
 });
 
