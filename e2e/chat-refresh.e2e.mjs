@@ -67,7 +67,14 @@ test("paired chat follows bursts through history rollover and respects paused re
     await expect.poll(() => readStore(profile).chatrooms?.refreshMode).toBe(mode);
   };
   const close = async settings => {
+    // Once the dialog is gone, the display server can report its own pointer, which rests over the messages, to the main
+    // window. Move away only after that; otherwise chat stays held as if the reader were hovering a message.
+    const pointerBack = page.evaluate(() => new Promise(resolve => {
+      const timeout = setTimeout(resolve, 1000);
+      document.addEventListener("pointerover", () => { clearTimeout(timeout); resolve(); }, { once: true, capture: true });
+    }));
     await closeDialog(settings);
+    await pointerBack;
     await page.mouse.move(2, 2);
   };
   const settings = await performancePanel();

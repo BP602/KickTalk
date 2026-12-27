@@ -505,6 +505,8 @@ Playwright e2e specs for the built app live in `e2e/*.e2e.mjs` (shell launch, si
 
 Gamescope needs the GPU device nodes (`/dev/dri`) even for Lavapipe; without them, for example in a sandbox, it aborts at startup with `vkAllocateMemory failed (VkResult: -2)`. There, run `npm run test:e2e -- --xvfb` (spec prefixes still apply). Each spec then gets a private Xvfb that picks a free display number itself and listens on no TCP port. The app receives only that `DISPLAY` and runs with `--ozone-platform=x11 --disable-gpu`; the inherited `DISPLAY` and `WAYLAND_DISPLAY` are removed. The runner uses `Xvfb` from `PATH` (Fedora: `xorg-x11-server-Xvfb`); set `KT_XVFB` to use another binary.
 
+With `--xvfb` the specs run in parallel: half the CPU threads at once, at most 8, or `--jobs N`. Gamescope mode stays one at a time. Each run keeps its reports, results and app logs in its own `.scratch/e2e/run-<pid>/`, printed at the end and removed when the next run starts.
+
 To run a one-off Playwright spec from `.scratch` on a private Xvfb, set `KT_SPEC` and use `npm run test:gui-spec`. Each run gets its own output folder in `.scratch/gui-spec/`, so several can run at once.
 
 `scripts/test-lane.sh` queues heavy commands across all worktrees of this repository (Linux only). Commands started with `--shared` overlap, up to half the CPU threads. Commands started without it run alone, which timing and CPU measurements need. It prints how long it waited.

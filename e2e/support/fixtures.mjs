@@ -67,7 +67,8 @@ export const test = base.extend({
   // eslint-disable-next-line no-empty-pattern
   app: async ({}, use, testInfo) => {
     const display = isolatedDisplay();
-    const dir = path.join(REPO, '.scratch', 'e2e', testInfo.title.replace(/\W+/g, '-'));
+    // The runner names a folder per run, so two runs of one spec never share a profile.
+    const dir = path.join(process.env.KT_E2E_DIR || path.join(REPO, '.scratch', 'e2e'), testInfo.title.replace(/\W+/g, '-'));
     rmSync(dir, { recursive: true, force: true });
     const profile = path.join(dir, 'profile');
     mkdirSync(profile, { recursive: true });
