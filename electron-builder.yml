@@ -56,7 +56,8 @@ mac:
     - target: dmg
       arch: [x64, arm64]
 dmg:
-  artifactName: ${name}-${version}.${ext}
+  # The Intel and Apple silicon DMGs go into the same release, so their names must differ.
+  artifactName: ${name}-${version}-${arch}.${ext}
 linux:
   target:
     - AppImage
