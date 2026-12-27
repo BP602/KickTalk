@@ -56,7 +56,8 @@
     "test:realtime": "vitest run tests/kickRealtime.test.js tests/kickRealtimeClient.test.js tests/connectionManager.test.js tests/eventAnalyzer.test.js",
     "test:messages": "vitest run tests/failedSends.test.jsx tests/replyThreadBadges.test.jsx",
     "test:live": "vitest run tests/liveNotifications.test.jsx tests/liveNotifier.test.js",
-    "test:e2e": "node scripts/e2e-isolated.mjs"
+    "test:e2e": "node scripts/e2e-isolated.mjs",
+    "test:gui-spec": "node scripts/xvfb-smoke.mjs node_modules/@playwright/test/cli.js test --config=e2e/support/gui-spec.config.mjs"
   },
   "repository": "https://github.com/BP602/KickTalk",
   "publish": {
