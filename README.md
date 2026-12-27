@@ -505,6 +505,16 @@ Playwright e2e specs for the built app live in `e2e/*.e2e.mjs` (shell launch, si
 
 Gamescope needs the GPU device nodes (`/dev/dri`) even for Lavapipe; without them, for example in a sandbox, it aborts at startup with `vkAllocateMemory failed (VkResult: -2)`. There, run `npm run test:e2e -- --xvfb` (spec prefixes still apply). Each spec then gets a private Xvfb that picks a free display number itself and listens on no TCP port. The app receives only that `DISPLAY` and runs with `--ozone-platform=x11 --disable-gpu`; the inherited `DISPLAY` and `WAYLAND_DISPLAY` are removed. The runner uses `Xvfb` from `PATH` (Fedora: `xorg-x11-server-Xvfb`); set `KT_XVFB` to use another binary.
 
+To run a one-off Playwright spec from `.scratch` on a private Xvfb, set `KT_SPEC` and use `npm run test:gui-spec`. Each run gets its own output folder in `.scratch/gui-spec/`, so several can run at once.
+
+`scripts/test-lane.sh` queues heavy commands across all worktrees of this repository (Linux only). Commands started with `--shared` overlap, up to half the CPU threads. Commands started without it run alone, which timing and CPU measurements need. It prints how long it waited.
+
+```bash
+scripts/test-lane.sh --shared npm run build
+KT_SPEC=.scratch/my-task/check.spec.mjs scripts/test-lane.sh --shared npm run test:gui-spec
+KT_SPEC=.scratch/my-task/bench.spec.mjs scripts/test-lane.sh npm run test:gui-spec
+```
+
 ### Kick API contract check
 
 `npm run check:kick-contract` requests a few public channels from kick.com and compares what comes back with what the app reads. It is read-only and unauthenticated: no account, cookie, token or message is sent or stored (requests carry only `Accept` and a generic `User-Agent`), and nothing is written to disk. It runs by hand and is not part of CI or `npm test`, because it depends on Kick's live state.
