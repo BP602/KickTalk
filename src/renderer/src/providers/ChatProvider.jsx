@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { create } from "zustand";
+import { createStore, useStore } from "zustand";
 import { chatroomErrorHandler, getChatSendFailure } from "../utils/chatErrors";
 import { announceWentLive, isPartnerLive, playNotificationAudio } from "../utils/liveNotifications";
 import { withRefreshedProfilePic } from "../utils/chatroomProfile";
@@ -88,6 +88,7 @@ import { appendTwitchMessage, twitchNotice } from "./twitchMessages.js";
 import { createRoomRates } from "../utils/chatRates.js";
 import { isTwitchRoomId } from "../utils/splitPaneLayout.js";
 import { createNotificationSettingsMirror } from "../utils/notificationSettings.js";
+import { createKickBurst } from "../utils/kickBurst.js";
 import { captureKickHistory, createKickHistoryRecovery, kickMessageKey, mergeKickHistory } from "./kickHistoryRecovery.js";
 
 // Kick realtime, cosmetics, and presence updates only use Kick rooms.
@@ -111,6 +112,63 @@ const hasKickRoom = (chatrooms, chatroomId) => {
 const eventNameOf = (event) => {
   const separator = event.lastIndexOf("\\");
   return separator === -1 ? event : event.slice(separator + 1);
+};
+
+// Only React selectors are coalesced. Rate meters and other imperative subscribers need every row.
+const reactListeners = new Set();
+const notifyReact = () => { for (const listener of reactListeners) listener(); };
+let reactDeferred = false;
+let reactDirty = false;
+// A visible-list commit can cost more than a whole delivery slice. Limit intermediate
+// paints while catching up, but always publish the last slice and all non-burst updates.
+const BURST_PAINT_INTERVAL_MS = 64;
+let lastBurstPaint = -Infinity;
+const kickBurst = createKickBurst({
+  onSliceStart() { reactDeferred = true; },
+  onSliceEnd(more) {
+    reactDeferred = false;
+    if (!reactDirty) return;
+    const now = performance.now();
+    if (more && now - lastBurstPaint < BURST_PAINT_INTERVAL_MS) return;
+    lastBurstPaint = now;
+    reactDirty = false;
+    notifyReact();
+  },
+});
+const kickEventEffects = new Map();
+
+const effectsForKickRoom = (key) => {
+  let effects = kickEventEffects.get(key);
+  if (!effects) kickEventEffects.set(key, (effects = { active: true }));
+  return effects;
+};
+
+const invalidateKickEffects = (key) => {
+  const effects = kickEventEffects.get(key);
+  if (!effects) return;
+  effects.active = false;
+  kickEventEffects.delete(key);
+};
+
+const resetKickDelivery = () => {
+  kickBurst.reset();
+  for (const effects of kickEventEffects.values()) effects.active = false;
+  kickEventEffects.clear();
+};
+
+const queueKickMessages = (get, deliver) => async (chatroomId, eventDetail) => {
+  const key = String(chatroomId);
+  if (!hasKickRoom(get().chatrooms, key)) return;
+  const { event, data } = eventDetail;
+  const eventName = eventNameOf(event);
+  const receivedAt = Date.now();
+  const arrival = nextArrival();
+  // Visible rooms keep the ordinary inline path: undefined opts out of the
+  // burst scheduler's quiet/inline budget. A queued same-room backlog still
+  // blocks inline delivery (submit only runs inline with no lane), so new
+  // visible messages cannot overtake messages already waiting for that room.
+  return kickBurst.submit(key, () => deliver(chatroomId, key, eventName, data, receivedAt, arrival),
+    eventName === "ChatMessageEvent" && !isRoomOnScreen(get(), chatroomId) ? receivedAt : undefined);
 };
 
 const sameRoomId = (left, right) => left === right || (left != null && right != null && String(left) === String(right));
@@ -232,9 +290,9 @@ const logChatMessage = (chatroomId, message) => {
   window.app.logs.add(entry);
 };
 
-const applyRealtimeMessage = (get, chatroomId, message, pending) => {
+const applyRealtimeMessage = (get, chatroomId, message, pending, effects) => {
   const { addMessage, messages } = get();
-  addMessage(chatroomId, message);
+  addMessage(chatroomId, message, effects);
   if (get().messages[chatroomId] !== messages[chatroomId]) chatPipeline.applied(chatroomId);
   else if (pending) chatPipeline.skipped(chatroomId);
 };
@@ -472,6 +530,12 @@ const recordConfirmationTimeout = (get, chatroomId, tempId, lifecycle) => {
   endSendSpanError(span, failure);
 };
 
+const startKickConfirmationDeadline = (get, chatroomId, lifecycle) => setTimeout(() => {
+  // A publication received before the deadline can still be waiting for its slice.
+  void kickBurst.submit(String(chatroomId), () => recordConfirmationTimeout(get, chatroomId, lifecycle.tempId, lifecycle))
+    .catch(() => console.error("[ChatProvider] Unable to apply Kick confirmation deadline"));
+}, 30_000);
+
 const handleSendFailure = (error, { get, chatroomId, optimisticMessage, lifecycle }) => {
   const failure = getChatSendFailure(error);
   const tempId = optimisticMessage?.tempId;
@@ -572,7 +636,9 @@ const recordKickEventSender = (get, chatroomId, message) => {
   window.app?.logs?.add?.({ chatroomId, userId: sender.id, message });
 };
 
-const addKickSubscription = (get, set, chatroomId, message, isCelebration = false) => {
+const addKickSubscription = (get, set, chatroomId, message, effects, isCelebration = false) => {
+  // Only a supplied effects token can be stale; direct handler calls have none.
+  if (effects && !effects.active) return;
   const { sender } = message;
   // Prefer the username so the variants with and without a user ID share a key.
   const normalizedUser = String(sender?.username ?? sender?.id ?? "unknown").trim().toLowerCase();
@@ -581,7 +647,10 @@ const addKickSubscription = (get, set, chatroomId, message, isCelebration = fals
   if (!previousId) {
     message.id ||= crypto.randomUUID();
     addSupportDedup(key, message.id);
-    if (isCelebration) applyRealtimeMessage(get, chatroomId, message, false);
+    // Only a celebration is a dispatched ChatMessageEvent, so only it goes through
+    // applyRealtimeMessage (its applied() accounting); subscription announcements
+    // are never dispatched and must not reset the pending count.
+    if (isCelebration) applyRealtimeMessage(get, chatroomId, message, false, effects);
     else get().addMessage(chatroomId, message);
     recordKickEventSender(get, chatroomId, message);
     return;
@@ -1220,7 +1289,7 @@ const indexChatterIds = (list) => {
 };
 
 const initialState = getInitialState();
-const useChatStore = create((set, get) => ({
+const rawChatStore = createStore((set, get) => ({
   ...initialState,
   ...createRoomViews(set, get, initialState.chatrooms),
   ...createTwitchSlice(set, get),
@@ -1245,6 +1314,7 @@ const useChatStore = create((set, get) => ({
 
     // Reset initialization flag
     initializationInProgress = false;
+    resetKickDelivery();
     kickHistoryRecovery.reset();
 
     cancelConfirmationTimeouts(get().messages);
@@ -1345,10 +1415,7 @@ const useChatStore = create((set, get) => ({
       optimisticMessage = createOptimisticMessage(chatroomId, message, currentUser);
       correlateOptimisticSend(optimisticMessage, lifecycle);
 
-      // Set timeout to mark message as failed if not confirmed within 30 seconds
-      lifecycle.timeoutId = setTimeout(() => {
-        recordConfirmationTimeout(get, chatroomId, optimisticMessage.tempId, lifecycle);
-      }, 30000);
+      lifecycle.timeoutId = startKickConfirmationDeadline(get, chatroomId, lifecycle);
       get().addMessage(chatroomId, optimisticMessage);
 
       // Send message to server
@@ -1412,9 +1479,7 @@ const useChatStore = create((set, get) => ({
     
     const { replyThreadAccountId } = sendContext;
     const relayed = replyThreadAccountId != null;
-    const startTimeout = () => setTimeout(() => {
-      recordConfirmationTimeout(get, chatroomId, lifecycle.tempId, lifecycle);
-    }, 30000);
+    const startTimeout = () => startKickConfirmationDeadline(get, chatroomId, lifecycle);
 
     let optimisticReply;
     try {
@@ -1577,6 +1642,7 @@ const useChatStore = create((set, get) => ({
       // Create new connection manager
       const manager = new ConnectionManager();
       connectionManager = manager;
+      resetKickDelivery();
       kickHistoryRecovery.reset();
       if (stvRooms.size) connectionManager.syncTwitchStvRooms(stvRooms);
       set({ kickConnectionStates: {} });
@@ -1586,6 +1652,7 @@ const useChatStore = create((set, get) => ({
     const eventHandlers = {
       // Main-owned realtime event handlers
       onKickMessage: (event) => {
+        if (connectionManager !== manager) return;
         try {
           const { chatroomId } = event.detail;
           if (chatroomId) {
@@ -1597,25 +1664,20 @@ const useChatStore = create((set, get) => ({
           console.error("[ChatProvider] Unable to process Kick message event");
         }
       },
-      onKickChannel: (event) => {
-        try {
-          const { chatroomId } = event.detail;
-          if (chatroomId) {
-            void get().handleKickChannel(chatroomId, event.detail).catch(() => {
-              console.error("[ChatProvider] Unable to process Kick channel publication");
-            });
-          }
-        } catch (error) {
-          console.error("[ChatProvider] Unable to process Kick channel event");
-        }
-      },
-      onKickConnectionState: (event) => {
+      onKickChannel: ({ detail }) => {
         if (connectionManager !== manager) return;
-        try {
-          get().handleKickConnection(event.detail);
-        } catch (error) {
-          console.error("[ChatProvider] Error handling kick connection:", error);
-        }
+        const { chatroomId } = detail;
+        void kickBurst.submit(String(chatroomId), () => get().handleKickChannel(chatroomId, detail)).catch(() => {
+          console.error("[ChatProvider] Unable to process Kick channel publication");
+        });
+      },
+      onKickConnectionState: ({ detail }) => {
+        if (connectionManager !== manager) return;
+        const arrival = nextArrival();
+        const observedAt = Date.now();
+        void kickBurst.submit(String(detail.chatroomId), () => get().handleKickConnection(detail, arrival, observedAt)).catch(() => {
+          console.error("[ChatProvider] Unable to process Kick connection state");
+        });
       },
       // 7TV event handlers
       onStvMessage: (event) => {
@@ -1746,15 +1808,23 @@ const useChatStore = create((set, get) => ({
 
 
   // Shared connection event handlers
-  handleKickMessage: async (chatroomId, eventDetail) => {
-    if (!hasKickRoom(get().chatrooms, chatroomId)) return;
-    const eventName = eventNameOf(eventDetail.event);
+  handleKickMessage: queueKickMessages(get, async (chatroomId, key, eventName, data, receivedAt, arrival) => {
+    if (!hasKickRoom(get().chatrooms, key)) return;
     if (eventName === "ChatroomClearEvent") {
-      const key = String(chatroomId);
+      invalidateKickEffects(key);
       kickHistoryRecovery.invalidate(key);
       kickHistoryCleared.add(key);
       set((state) => {
-        state.messages[chatroomId]?.forEach(cancelConfirmationTimeout);
+        // A clear queued in the background can drain after a local send. Keep
+        // optimistic rows that arrived after the clear, after the notice, and
+        // cancel confirmation timeouts only for the rows actually removed.
+        // History, recovered and system rows can predate the clear even when
+        // their insertion arrival is later, so only local sends survive.
+        const kept = [];
+        for (const row of state.messages[chatroomId] || []) {
+          if (row.isOptimistic && row.arrival > arrival) kept.push(row);
+          else cancelConfirmationTimeout(row);
+        }
         const mentions = { ...state.mentions };
         delete mentions[chatroomId];
         return {
@@ -1765,12 +1835,12 @@ const useChatStore = create((set, get) => ({
               id: crypto.randomUUID(),
               type: "system",
               content: "Chat was cleared by a moderator",
-              timestamp: new Date().toISOString(),
+              timestamp: new Date(receivedAt).toISOString(),
               chatroom_id: chatroomId,
-              arrival: nextArrival(),
+              arrival,
               deleted: false,
               isRead: isRoomOnScreen(state, chatroomId),
-            }],
+            }, ...kept],
           },
         };
       });
@@ -1778,12 +1848,14 @@ const useChatStore = create((set, get) => ({
     }
     let parsedEvent;
     try {
-      parsedEvent = JSON.parse(eventDetail.data);
+      parsedEvent = JSON.parse(data);
     } catch (error) {
       if (eventName === "ChatMessageEvent") chatPipeline.dispatched(chatroomId);
       throw error;
     }
 
+    const effects = effectsForKickRoom(key);
+    if (!effects.active) return;
     if (eventName === "ChatMessageEvent") {
       // Normalize celebration → subscription support message (Kick sometimes
       // emits subscription signals as ChatMessageEvent with type "celebration")
@@ -1796,7 +1868,8 @@ const useChatStore = create((set, get) => ({
               id: parsedEvent.id,
               type: "subscription",
               chatroom_id: chatroomId,
-              timestamp: parsedEvent?.created_at || new Date().toISOString(),
+              timestamp: parsedEvent?.created_at || new Date(receivedAt).toISOString(),
+              arrival,
               sender: parsedEvent?.sender,
               metadata: {
                 username: parsedEvent?.sender?.username,
@@ -1806,7 +1879,7 @@ const useChatStore = create((set, get) => ({
                 ...parsedEvent?.metadata,
               },
             };
-            addKickSubscription(get, set, chatroomId, supportMessage, true);
+            addKickSubscription(get, set, chatroomId, supportMessage, effects, true);
             return; // suppress raw celebration chat line
           }
         }
@@ -1817,43 +1890,50 @@ const useChatStore = create((set, get) => ({
       const existing = get().messages[chatroomId]?.find((row) => row.id === messageId);
       const trackPending = !existing;
       if (trackPending) chatPipeline.dispatched(chatroomId);
-      const message = { ...parsedEvent, timestamp: new Date().toISOString(), arrival: nextArrival() };
+      const message = { ...parsedEvent, timestamp: parsedEvent?.created_at || new Date(receivedAt).toISOString(), arrival };
       get().addChatter(chatroomId, message.sender);
-      applyRealtimeMessage(get, chatroomId, message, trackPending);
-      kickHistoryRecovery.received(String(chatroomId), message, trackPending || existing.kickRecovered);
-      logChatMessage(chatroomId, message);
+      applyRealtimeMessage(get, chatroomId, message, trackPending, effects);
+      const isNew = trackPending || Boolean(existing.kickRecovered);
+      kickHistoryRecovery.received(key, message, isNew);
+      // The visible live copy was already logged. Upserting a replay would also undo a logged deletion.
+      // Initial history logs only the sender log, never the reply thread's, so a live
+      // copy of a history-only row still needs logging, unless it was deleted.
+      if (isNew || (existing?.is_old && !existing.deleted)) logChatMessage(chatroomId, message);
     } else if (eventName === "MessageDeletedEvent") {
       get().handleMessageDelete(chatroomId, parsedEvent.message.id);
     } else if (eventName === "UserBannedEvent") {
-      get().handleUserBanned(chatroomId, parsedEvent);
+      get().handleUserBanned(chatroomId, parsedEvent, arrival);
     } else if (eventName === "UserUnbannedEvent") {
-      await get().handleUserUnbanned(chatroomId, parsedEvent);
+      get().handleUserUnbanned(chatroomId, parsedEvent, arrival);
     } else if (eventName === "SubscriptionEvent") {
-      await get().handleSubscriptionEvent(chatroomId, parsedEvent);
+      await get().handleSubscriptionEvent(chatroomId, parsedEvent, effects);
     } else if (eventName === "ChannelSubscriptionEvent") {
-      await get().handleChannelSubscriptionEvent(chatroomId, parsedEvent);
+      await get().handleChannelSubscriptionEvent(chatroomId, parsedEvent, effects);
     } else if (eventName === "RewardRedeemedEvent") {
-      await get().handleRewardRedeemedEvent(chatroomId, parsedEvent);
+      await get().handleRewardRedeemedEvent(chatroomId, parsedEvent, effects);
     } else if (eventName === "GiftedSubscriptionsEvent") {
-      await get().handleGiftedSubscriptionsEvent(chatroomId, parsedEvent);
+      await get().handleGiftedSubscriptionsEvent(chatroomId, parsedEvent, effects);
     } else if (eventName === "LuckyUsersWhoGotGiftSubscriptionsEvent") {
-      await get().handleLuckyUsersGiftSubscriptionEvent(chatroomId, parsedEvent);
+      await get().handleLuckyUsersGiftSubscriptionEvent(chatroomId, parsedEvent, effects);
     } else if (eventName === "StreamHostedEvent") {
-      await get().handleStreamHostedEvent(chatroomId, parsedEvent);
+      await get().handleStreamHostedEvent(chatroomId, parsedEvent, effects);
     } else if (eventName === "StreamHostEvent") {
-      await get().handleStreamHostEvent(chatroomId, parsedEvent);
+      await get().handleStreamHostEvent(chatroomId, parsedEvent, effects);
     } else if (eventName === "ChatMoveToSupportedChannelEvent") {
-      await get().handleChatMoveToSupportedChannelEvent(chatroomId, parsedEvent);
+      await get().handleChatMoveToSupportedChannelEvent(chatroomId, parsedEvent, effects);
     } else if (eventName === "GoalProgressUpdateEvent") {
-      await get().handleGoalProgressUpdateEvent(chatroomId, parsedEvent);
+      await get().handleGoalProgressUpdateEvent(chatroomId, parsedEvent, effects);
     } else if (eventName === "KicksGifted") {
-      await get().handleKicksGiftEvent(chatroomId, parsedEvent);
+      await get().handleKicksGiftEvent(chatroomId, parsedEvent, effects);
     }
-  },
+  }),
 
   handleKickChannel: async (chatroomId, eventDetail) => {
     if (!hasKickRoom(get().chatrooms, chatroomId)) return;
     const parsedEvent = JSON.parse(eventDetail.data);
+    const effects = effectsForKickRoom(String(chatroomId));
+    // This call can still deliver a cached async side effect after a clear.
+    if (!effects.active) return;
 
     switch (eventNameOf(eventDetail.event)) {
       case "LivestreamUpdated":
@@ -1864,7 +1944,7 @@ const useChatStore = create((set, get) => ({
         break;
       case "StreamerIsLive": {
         applyLiveEvent(get, chatroomId, parsedEvent);
-        if (!(await shouldDisplayChatEvent("streamStatus"))) break;
+        if (!(await shouldDisplayChatEvent("streamStatus")) || !effects.active) break;
         // Add stream start message to chat
         const chatroom = get().chatrooms.find(c => c.id === chatroomId);
         const streamLiveMessage = {
@@ -1888,7 +1968,8 @@ const useChatStore = create((set, get) => ({
       }
       case "StopStreamBroadcast": {
         get().handleStreamStatus(chatroomId, parsedEvent, false);
-        if (!(await shouldDisplayChatEvent("streamStatus"))) break;
+        if (!effects.active) break;
+        if (!(await shouldDisplayChatEvent("streamStatus")) || !effects.active) break;
         // Add stream end message to chat  
         const chatroom = get().chatrooms.find(c => c.id === chatroomId);
         const streamEndMessage = {
@@ -1931,17 +2012,18 @@ const useChatStore = create((set, get) => ({
     }
   },
 
-  handleKickConnection: (eventDetail) => {
+  handleKickConnection: (eventDetail, arrival, observedAt) => {
     const { chatroomId, state, attempt, reason, code } = eventDetail;
     if (!REALTIME_ROOM_STATES.has(state)) return;
     const key = String(chatroomId);
+    if (!hasKickRoom(get().chatrooms, key)) return;
     const store = get();
     const room = store.chatrooms.find((candidate) => isKickRoom(candidate) && String(candidate.id) === key);
     if (!room) return;
     const previous = store.kickConnectionStates[key];
     if (previous?.state === "connected" && state !== "connected") {
       kickHistoryRecovery.dropped(key, (lastPublication) => captureKickHistory(
-        store.messages[key], lastPublication, nextArrival(), Date.now(), kickHistoryCleared.has(key),
+        store.messages[key], lastPublication, arrival ?? nextArrival(), observedAt ?? Date.now(), kickHistoryCleared.has(key),
       ));
     }
     set((store) => ({
@@ -1950,7 +2032,7 @@ const useChatStore = create((set, get) => ({
         [key]: { state, attempt, ...(reason ? { reason } : {}), ...(code != null ? { code } : {}) },
       },
     }));
-    if (state !== "connected") connectionManager?.noteRealtimeDisconnected?.(chatroomId);
+    if (state !== "connected" && connectionManager?.chatrooms.has(key)) connectionManager?.noteRealtimeDisconnected?.(chatroomId);
     // Routine notices live in the tab status indicator, including terminal failure.
     // Reconcile modes and livestream state only when the primary subscription is ready.
     if (state === "connected" && previous?.state !== "connected") {
@@ -2018,7 +2100,7 @@ const useChatStore = create((set, get) => ({
   },
 
   // [Notification Sounds & Mentions]
-  handleNotification: async (chatroomId, message) => {
+  handleNotification: async (chatroomId, message, effects) => {
     // The Twitch slice handles live alerts using the Twitch account.
     if (isTwitchRoomId(chatroomId)) return;
     try {
@@ -2028,6 +2110,7 @@ const useChatStore = create((set, get) => ({
       const mirror = getNotificationMirror();
       if (!mirror) return;
       await mirror.ready();
+      if (effects && !effects.active) return;
       const notificationSettings = mirror.current();
       // Only gate on notifications being enabled; sound and phrases are handled per-trigger below
       if (!notificationSettings?.enabled) return;
@@ -2045,7 +2128,7 @@ const useChatStore = create((set, get) => ({
       // CheckIcon if it's a reply to user's message first
       if (message?.metadata?.original_sender?.id == userId && message?.sender?.id != userId) {
         if (notificationSettings?.sound) {
-          get().playNotificationSound(chatroomId, message, notificationSettings);
+          get().playNotificationSound(chatroomId, message, notificationSettings, effects);
         }
         get().addMention(chatroomId, message, "reply");
         return;
@@ -2062,7 +2145,7 @@ const useChatStore = create((set, get) => ({
 
           if (cachedMentionRegex && cachedMentionRegex.test(message.content)) {
             if (notificationSettings?.sound) {
-              get().playNotificationSound(chatroomId, message, notificationSettings);
+              get().playNotificationSound(chatroomId, message, notificationSettings, effects);
             }
             get().addMention(chatroomId, message, "mention");
             return;
@@ -2080,7 +2163,7 @@ const useChatStore = create((set, get) => ({
 
         if (hasHighlightPhrase) {
           if (notificationSettings?.sound) {
-            get().playNotificationSound(chatroomId, message, notificationSettings);
+            get().playNotificationSound(chatroomId, message, notificationSettings, effects);
           }
           get().addMention(chatroomId, message, "highlight");
         }
@@ -2091,20 +2174,21 @@ const useChatStore = create((set, get) => ({
   },
 
   // Helper function to play notification sound
-  playNotificationSound: async (chatroomId, message, settings) => {
+  playNotificationSound: async (chatroomId, message, settings, effects) => {
     try {
       console.log("[Notifications]: Playing notification sound");
 
       await playNotificationAudio(settings);
-      get().getUpdateSoundPlayed(chatroomId, message.id);
+      if (!effects || effects.active) get().getUpdateSoundPlayed(chatroomId, message.id);
     } catch (error) {
       console.error("[Notifications]: Error playing notification sound:", error);
     }
   },
 
-  addMessage: (chatroomId, message) => {
+  addMessage: (chatroomId, message, effects) => {
     // Twitch rows are owned by the Twitch slice, including their moderation and echo handling.
     if (isTwitchRoomId(chatroomId) || message?.platform === "twitch") return;
+    const before = effects && get().messages[chatroomId];
     set((state) => {
       const messages = state.messages[chatroomId] || [];
 
@@ -2139,6 +2223,8 @@ const useChatStore = create((set, get) => ({
           const msg = messages[i];
           if (!msg.isOptimistic || msg.content !== newMessage.content ||
             msg.sender?.id !== newMessage.sender?.id || msg.type !== newMessage.type) continue;
+          // A queued publication cannot confirm a send that did not exist when it arrived.
+          if (effects && newMessage.arrival < msg.arrival) continue;
           const optimisticRoot = msg.metadata?.original_message?.id;
           if (replyRoot && optimisticRoot && optimisticRoot !== replyRoot) continue;
           const late = msg.state === MESSAGE_STATES.FAILED && msg.failureCode === 'SEND_TIMEOUT';
@@ -2214,8 +2300,10 @@ const useChatStore = create((set, get) => ({
       };
     });
 
-    // An app-generated refresh status isn't a mention or highlight.
-    if (!message.emoteRefreshPending) get().handleNotification(chatroomId, message);
+    // Refresh statuses aren't alerts; a replay that changed no live row isn't another alert.
+    if (!message.emoteRefreshPending && (!effects || before !== get().messages[chatroomId])) {
+      void get().handleNotification(chatroomId, message, effects);
+    }
   },
 
   addChatter: (chatroomId, chatter) => {
@@ -2376,6 +2464,8 @@ const useChatStore = create((set, get) => ({
     // Kick realtime has separate cleanup; 7TV tracks Twitch rooms through their loaded sets.
     if (!twitchRoom) {
       const key = String(chatroomId);
+      kickBurst.cancel(key);
+      invalidateKickEffects(key);
       kickHistoryRecovery.invalidate(key);
       kickHistoryDeleted.delete(key);
       kickHistoryCleared.delete(key);
@@ -2528,7 +2618,8 @@ const useChatStore = create((set, get) => ({
     set({ splitPaneChatrooms: [] });
   },
 
-  handleUserBanned: (chatroomId, event) => {
+  handleUserBanned: (chatroomId, event, arrival) => {
+    if (!hasKickRoom(get().chatrooms, chatroomId)) return;
     set((state) => {
       const messages = state.messages[chatroomId];
       if (!messages) return state;
@@ -2561,6 +2652,7 @@ const useChatStore = create((set, get) => ({
       type: "moderation",
       chatroom_id: chatroomId,
       timestamp: new Date().toISOString(),
+      arrival,
       sender: { username: "system" },
       metadata: {
         action: event?.permanent ? "banned" : "timed_out",
@@ -2575,33 +2667,9 @@ const useChatStore = create((set, get) => ({
     get().addMessage(chatroomId, moderationMessage);
   },
 
-  handleUserUnbanned: async (chatroomId, event) => {
-    // Check if ban events are enabled (unbans are part of ban events)
-    const settings = await window.app.store.get("chatrooms");
-    if (settings?.eventVisibility?.bans === false) {
-      // Still update existing messages but don't show notification
-      set((state) => {
-        const messages = state.messages[chatroomId];
-        if (!messages) return state;
-
-        const updatedMessages = messages.map((message) => {
-          if (message?.sender?.id === event?.user?.id) {
-            return { ...message, deleted: false, modAction: "unbanned", modActionDetails: event };
-          }
-          return message;
-        });
-
-        return {
-          ...state,
-          messages: {
-            ...state.messages,
-            [chatroomId]: updatedMessages,
-          },
-        };
-      });
-      return;
-    }
-
+  // Synchronous, like bans, so a later ban cannot overtake it. The timeline hides the notice when bans are off.
+  handleUserUnbanned: (chatroomId, event, arrival) => {
+    if (!hasKickRoom(get().chatrooms, chatroomId)) return;
     set((state) => {
       const messages = state.messages[chatroomId];
       if (!messages) return state;
@@ -2628,6 +2696,7 @@ const useChatStore = create((set, get) => ({
       type: "moderation",
       chatroom_id: chatroomId,
       timestamp: new Date().toISOString(),
+      arrival,
       sender: { username: "system" },
       metadata: {
         action: "unbanned",
@@ -4000,10 +4069,10 @@ const useChatStore = create((set, get) => ({
 
   // Support Event Handlers
 
-  handleSubscriptionEvent: async (chatroomId, parsedEvent) => {
+  handleSubscriptionEvent: async (chatroomId, parsedEvent, effects) => {
     // Check if subscription events are enabled
     const settings = await window.app.store.get("chatrooms");
-    if (settings?.eventVisibility?.subscriptions === false) {
+    if ((effects && !effects.active) || settings?.eventVisibility?.subscriptions === false) {
       return;
     }
 
@@ -4014,13 +4083,13 @@ const useChatStore = create((set, get) => ({
       timestamp: new Date().toISOString(),
       sender: { username: parsedEvent.username },
       metadata: parsedEvent,
-    });
+    }, effects);
   },
 
-  handleChannelSubscriptionEvent: async (chatroomId, parsedEvent) => {
+  handleChannelSubscriptionEvent: async (chatroomId, parsedEvent, effects) => {
     // Check if subscription events are enabled
     const settings = await window.app.store.get("chatrooms");
-    if (settings?.eventVisibility?.subscriptions === false) {
+    if ((effects && !effects.active) || settings?.eventVisibility?.subscriptions === false) {
       return;
     }
 
@@ -4034,13 +4103,13 @@ const useChatStore = create((set, get) => ({
       timestamp: new Date().toISOString(),
       sender: { username, ...(Number.isSafeInteger(userId) && userId > 0 && { id: userId }) },
       metadata: parsedEvent,
-    });
+    }, effects);
   },
 
-  handleRewardRedeemedEvent: async (chatroomId, parsedEvent) => {
+  handleRewardRedeemedEvent: async (chatroomId, parsedEvent, effects) => {
     // Check if reward events are enabled
     const settings = await window.app.store.get("chatrooms");
-    if (settings?.eventVisibility?.rewards === false) {
+    if ((effects && !effects.active) || settings?.eventVisibility?.rewards === false) {
       return;
     }
 
@@ -4070,9 +4139,9 @@ const useChatStore = create((set, get) => ({
     recordKickEventSender(get, chatroomId, supportMessage);
   },
 
-  handleKicksGiftEvent: async (chatroomId, parsedEvent) => {
+  handleKicksGiftEvent: async (chatroomId, parsedEvent, effects) => {
     const settings = await window.app.store.get("chatrooms");
-    if (settings?.eventVisibility?.kickGifts === false) {
+    if ((effects && !effects.active) || settings?.eventVisibility?.kickGifts === false) {
       return;
     }
 
@@ -4096,10 +4165,10 @@ const useChatStore = create((set, get) => ({
     recordKickEventSender(get, chatroomId, supportMessage);
   },
 
-  handleGiftedSubscriptionsEvent: async (chatroomId, parsedEvent) => {
+  handleGiftedSubscriptionsEvent: async (chatroomId, parsedEvent, effects) => {
     // Check if subscription events are enabled
     const settings = await window.app.store.get("chatrooms");
-    if (settings?.eventVisibility?.subscriptions === false) {
+    if ((effects && !effects.active) || settings?.eventVisibility?.subscriptions === false) {
       return;
     }
 
@@ -4131,10 +4200,10 @@ const useChatStore = create((set, get) => ({
     recordKickEventSender(get, chatroomId, supportMessage);
   },
 
-  handleLuckyUsersGiftSubscriptionEvent: async (chatroomId, parsedEvent) => {
+  handleLuckyUsersGiftSubscriptionEvent: async (chatroomId, parsedEvent, effects) => {
     // Check if subscription events are enabled
     const settings = await window.app.store.get("chatrooms");
-    if (settings?.eventVisibility?.subscriptions === false) {
+    if ((effects && !effects.active) || settings?.eventVisibility?.subscriptions === false) {
       return;
     }
 
@@ -4167,10 +4236,10 @@ const useChatStore = create((set, get) => ({
 
   // Host/Raid Event Handlers
 
-  handleStreamHostedEvent: async (chatroomId, parsedEvent) => {
+  handleStreamHostedEvent: async (chatroomId, parsedEvent, effects) => {
     // Check if host events are enabled
     const settings = await window.app.store.get("chatrooms");
-    if (settings?.eventVisibility?.hosts === false) {
+    if ((effects && !effects.active) || settings?.eventVisibility?.hosts === false) {
       return;
     }
 
@@ -4191,10 +4260,10 @@ const useChatStore = create((set, get) => ({
     recordKickEventSender(get, chatroomId, hostMessage);
   },
 
-  handleStreamHostEvent: async (chatroomId, parsedEvent) => {
+  handleStreamHostEvent: async (chatroomId, parsedEvent, effects) => {
     // Check if host events are enabled
     const settings = await window.app.store.get("chatrooms");
-    if (settings?.eventVisibility?.hosts === false) {
+    if ((effects && !effects.active) || settings?.eventVisibility?.hosts === false) {
       return;
     }
 
@@ -4215,10 +4284,10 @@ const useChatStore = create((set, get) => ({
     recordKickEventSender(get, chatroomId, hostMessage);
   },
 
-  handleChatMoveToSupportedChannelEvent: async (chatroomId, parsedEvent) => {
+  handleChatMoveToSupportedChannelEvent: async (chatroomId, parsedEvent, effects) => {
     // Check if raid events are enabled
     const settings = await window.app.store.get("chatrooms");
-    if (settings?.eventVisibility?.raids === false) {
+    if ((effects && !effects.active) || settings?.eventVisibility?.raids === false) {
       return;
     }
 
@@ -4241,10 +4310,10 @@ const useChatStore = create((set, get) => ({
     recordKickEventSender(get, chatroomId, raidMessage);
   },
 
-  handleGoalProgressUpdateEvent: async (chatroomId, parsedEvent) => {
+  handleGoalProgressUpdateEvent: async (chatroomId, parsedEvent, effects) => {
     // Check if goal progress events are enabled
     const settings = await window.app.store.get("chatrooms");
-    if (settings?.eventVisibility?.goalProgress === false) {
+    if ((effects && !effects.active) || settings?.eventVisibility?.goalProgress === false) {
       return;
     }
 
@@ -4312,7 +4381,31 @@ const useChatStore = create((set, get) => ({
   },
 }));
 
+const reactStore = {
+  getState: rawChatStore.getState,
+  getInitialState: rawChatStore.getInitialState,
+  subscribe(listener) {
+    reactListeners.add(listener);
+    return () => reactListeners.delete(listener);
+  },
+};
+const useChatStore = (selector) => useStore(reactStore, selector);
+Object.assign(useChatStore, rawChatStore);
+rawChatStore.subscribe(() => {
+  if (reactDeferred) reactDirty = true;
+  else notifyReact();
+});
+
 useChatStore.subscribe((state, previous) => {
+  if (state.chatrooms !== previous.chatrooms) {
+    for (const room of previous.chatrooms) {
+      if (!isKickRoom(room)) continue;
+      const key = String(room.id);
+      if (hasKickRoom(state.chatrooms, key)) continue;
+      kickBurst.cancel(key);
+      invalidateKickEffects(key);
+    }
+  }
   if (state.twitchStvEmotes !== previous.twitchStvEmotes || state.chatrooms !== previous.chatrooms) {
     const desired = twitchStvRooms(state);
     if (connectionManager) {
@@ -4415,6 +4508,7 @@ if (isChatWindow) {
   // Cleanup when window is about to unload
   window.addEventListener("beforeunload", () => {
     stopPersonalEmoteSets?.();
+    resetKickDelivery();
     kickHistoryRecovery.reset();
     cancelConfirmationTimeouts(useChatStore.getState().messages);
     roomRates.stop();

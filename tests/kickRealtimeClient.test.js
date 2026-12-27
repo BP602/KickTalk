@@ -215,6 +215,34 @@ describe('KickRealtimeClient snapshot lifecycle', () => {
     ]);
   });
 
+  it('delivers live publications in order without replaying a retired bridge subscription', async () => {
+    const bridge = createBridge();
+    const client = new KickRealtimeClient(bridge);
+    const delivered = [];
+    for (const type of ['message', 'channel']) {
+      client.addEventListener(type, ({ detail }) => delivered.push([type, detail.event, detail.chatroomId]));
+    }
+    const publication = (event) => ({ kind: 'publication', chatroomId: 101, event, data: '{}' });
+
+    await client.setRooms([room(101)]);
+    const [oldListener] = bridge.listeners;
+    await client.removeChatroom(101);
+    await client.addChatroom(room(101));
+
+    oldListener(publication('ChatroomClearEvent'));
+    bridge.emit(publication('App\\Events\\ChatMessageEvent'));
+    bridge.emit(publication('MessageDeletedEvent'));
+    bridge.emit(publication('ChatroomClearEvent'));
+    bridge.emit(publication('App\\Events\\PollUpdateEvent'));
+    expect(delivered).toEqual([
+      ['message', 'App\\Events\\ChatMessageEvent', 101],
+      ['message', 'MessageDeletedEvent', 101],
+      ['message', 'ChatroomClearEvent', 101],
+      ['channel', 'App\\Events\\PollUpdateEvent', 101],
+    ]);
+    client.close();
+  });
+
   it('does not resurrect state when an in-flight request resolves after close', async () => {
     const bridge = createBridge();
     const pending = deferred();

@@ -39,6 +39,29 @@ const replyRow = (id, offset, rootId, content, extra = {}) => ({
 const rows = () => store.getState().messages[ROOM] || [];
 const ids = () => rows().map(({ id }) => id);
 const messageTime = (message) => new Date(message.created_at || message.timestamp).getTime();
+const publish = (name, data, room = ROOM) => store.getState().handleKickMessage(room, {
+  event: `App\\Events\\${name}`, data: JSON.stringify(data),
+});
+const publishRow = (entry, room) => publish('ChatMessageEvent', entry, room);
+
+// Drive the browser task boundary, not the queue: no frames or fake-clock wakeups are needed.
+const captureTasks = () => {
+  const tasks = [];
+  vi.stubGlobal('scheduler', {
+    postTask(run, options) {
+      const { promise, resolve, reject } = Promise.withResolvers();
+      tasks.push({ run: () => Promise.resolve(run()).then(resolve, reject), options });
+      return promise;
+    },
+  });
+  return {
+    tasks,
+    step: () => tasks.shift()?.run(),
+    async drain() {
+      while (tasks.length) await tasks.shift().run();
+    },
+  };
+};
 
 beforeEach(async () => {
   vi.useFakeTimers();
@@ -53,8 +76,8 @@ beforeEach(async () => {
     store: { get: vi.fn(async () => ({ enabled: false })) },
     auth: { getToken: () => null, getKickAccountId: () => null },
     telemetry: { recordSendOutcome: vi.fn(), recordError: vi.fn() },
-    logs: { add: vi.fn() },
-    replyLogs: { add: vi.fn() },
+    logs: { add: vi.fn(), updateDeleted: vi.fn() },
+    replyLogs: { add: vi.fn(), updateDeleted: vi.fn() },
   };
   vi.stubGlobal('window', {
     location: { pathname: '/fixture.html' },
@@ -82,6 +105,151 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('applies a sparse publication inline and yields a hidden-window burst without starving another room', async () => {
+  const otherRoom = 43;
+  const { step, drain, tasks } = captureTasks();
+  vi.stubGlobal('document', { visibilityState: 'hidden' });
+  store.setState({ chatrooms: [...store.getState().chatrooms, { id: otherRoom, username: 'other' }] });
+  const sparse = publishRow(row('sparse', 0));
+  expect(ids()).toEqual(['sparse']);
+  expect(tasks).toHaveLength(0);
+  await sparse;
+
+  const burst = Array.from({ length: 72 }, (_, i) => row(`burst-${i}`, i + 1));
+  const settled = vi.fn();
+  const receipts = burst.map((entry) => publishRow(entry).then(settled));
+  const otherReceipt = publishRow(row('other-room', 1), otherRoom);
+  const errors = [];
+  const invalid = store.getState().handleKickMessage(ROOM, { event: 'ChatMessageEvent', data: '{' })
+    .catch((error) => errors.push(error));
+  const tail = publishRow(row('after-invalid', 80));
+
+  expect(ids().length).toBeLessThan(burst.length);
+  expect(tasks).toHaveLength(1);
+  // Deferred slices run at background priority so they never starve input or ingress.
+  expect(tasks[0].options).toEqual({ priority: 'background' });
+  await step();
+  await step();
+  expect(settled.mock.calls.length).toBeGreaterThan(0);
+  expect(settled.mock.calls.length).toBeLessThan(burst.length);
+  expect(store.getState().messages[otherRoom].map(({ id }) => id)).toEqual(['other-room']);
+
+  await drain();
+  await Promise.all([...receipts, invalid, tail, otherReceipt]);
+  expect(errors).toEqual([expect.any(SyntaxError)]);
+  expect(ids()).toEqual(['sparse', ...burst.map(({ id }) => id), 'after-invalid']);
+});
+
+it('bounds a push-only backlog by applying its oldest room work without dropping publications', async () => {
+  const { drain } = captureTasks();
+  // Exceeds the 2048-entry backlog cap, so overflow forces oldest-room progress.
+  const burst = Array.from({ length: 2600 }, (_, i) => row(`overload-${i}`, i));
+  store.setState({ chatHistorySettings: { chatHistoryLength: burst.length } });
+  const receipts = burst.map((entry) => publishRow(entry));
+  expect(ids()).toContain('overload-100');
+  expect(ids()).toContain('overload-500');
+  expect(ids().length).toBeGreaterThan(512);
+  expect(ids().length).toBeLessThan(burst.length);
+  expect(ids()).not.toContain('overload-2599');
+
+  await drain();
+  await Promise.all(receipts);
+  expect(ids()).toEqual(burst.map(({ id }) => id));
+});
+
+it('orders queued deletes and clears with live rows, without replaying logs or alerts', async () => {
+  const { drain } = captureTasks();
+  // The consumer is the logged-in user (id 9, 'me'): fresh is a reply from
+  // another sender whose root has no sender id, so it is a phrase highlight,
+  // not a reply to the consumer's own message.
+  const storage = new Map([['kickId', '9'], ['kickUsername', 'me']]);
+  vi.stubGlobal('localStorage', {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: vi.fn(),
+  });
+  app.store.get.mockImplementation(async (key) => key === 'notifications' ? { enabled: true, phrases: ['ping'] } : {});
+  const observedDeletes = [];
+  app.logs.updateDeleted.mockImplementation((roomId, messageId) => {
+    observedDeletes.push(store.getState().messages[roomId].find(({ id }) => id === messageId));
+  });
+
+  const previous = row('to-delete', 20, { content: 'ping before clear' });
+  const fresh = replyRow('after-clear', 30, 'root', 'ping after clear', { sender: { id: 7, username: 'viewer' } });
+  const receipts = Array.from({ length: 24 }, (_, i) => publishRow(row(`filler-${i}`, i)));
+  receipts.push(
+    publishRow(previous),
+    publish('MessageDeletedEvent', { message: { id: previous.id } }),
+    publishRow(previous),
+    publish('ChatroomClearEvent', {}),
+    publishRow(fresh),
+    publishRow(fresh),
+  );
+
+  await drain();
+  await Promise.all(receipts);
+  expect(observedDeletes).toEqual([expect.objectContaining({ id: previous.id, deleted: true })]);
+  expect(app.replyLogs.updateDeleted).toHaveBeenCalledWith(ROOM, previous.id);
+  expect(rows()).toEqual([
+    expect.objectContaining({ type: 'system', content: 'Chat was cleared by a moderator' }),
+    expect.objectContaining({ id: fresh.id, deleted: false }),
+  ]);
+  expect(rows()[0].arrival).toBeLessThan(rows()[1].arrival);
+  expect(app.logs.add.mock.calls.slice(-2).map(([{ message }]) => message.id)).toEqual([previous.id, fresh.id]);
+  expect(app.replyLogs.add.mock.calls.map(([{ message }]) => message.id)).toEqual([fresh.id]);
+  expect(store.getState().mentions[ROOM].map(({ messageId, type }) => [messageId, type])).toEqual([[fresh.id, 'highlight']]);
+});
+
+it('does not use a queued publication from before a send as its echo, or time out an echo received before its deadline', async () => {
+  const { drain } = captureTasks();
+  const sender = { id: 9, username: 'me' };
+  const fills = Array.from({ length: 24 }, (_, i) => publishRow(row(`padding-${i}`, i)));
+  const older = publishRow(row('other-send', 25, { sender, content: 'same content' }));
+  expect(ids()).not.toContain('other-send');
+
+  app.kick.sendMessage.mockResolvedValueOnce({ status: 200 });
+  expect(await store.getState().sendMessage(ROOM, 'same content')).toBe(true);
+  const pending = rows().find(({ isOptimistic }) => isOptimistic);
+  vi.setSystemTime(BASE + 29_999);
+  const echo = publishRow(row('actual-echo', 29_999, { sender, content: 'same content' }));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(rows()).toContain(pending);
+
+  await drain();
+  await Promise.all([...fills, older, echo]);
+  expect(rows().find(({ id }) => id === 'other-send')).not.toHaveProperty('state');
+  expect(rows().find(({ id }) => id === 'actual-echo')).toMatchObject({
+    state: 'confirmed', isOptimistic: false, arrival: pending.arrival,
+  });
+  expect(app.telemetry.recordSendOutcome.mock.calls.map(([event]) => event.outcome)).toEqual([
+    'attempted', 'api_accepted', 'confirmed',
+  ]);
+});
+
+it('settles discarded work and never applies it or pending event effects after a room is reopened', async () => {
+  // Subscription notices are the async setting read that used to outlive a clear.
+  const { drain } = captureTasks();
+  const settings = Promise.withResolvers();
+  app.store.get.mockImplementation((key) => {
+    if (key === 'notifications') return Promise.resolve({ enabled: false });
+    return key === 'chatrooms' ? settings.promise : Promise.resolve({});
+  });
+  const support = publish('SubscriptionEvent', { id: 'old-subscription', username: 'subscriber' });
+  const old = Array.from({ length: 40 }, (_, i) => publishRow(row(`old-${i}`, i)));
+  expect(ids().length).toBeGreaterThan(0);
+  expect(ids()).not.toContain('old-39');
+
+  store.getState().removeChatroom(ROOM);
+  store.setState({ chatrooms: [{ id: ROOM, username: 'streamer' }] });
+  const fresh = publishRow(row('reopened', 45));
+  await Promise.all(old);
+
+  settings.resolve({});
+  await drain();
+  await Promise.all([support, fresh]);
+  expect(ids()).toEqual(['reopened']);
+  expect(app.logs.add.mock.calls.at(-1)[0].message.id).toBe('reopened');
 });
 
 it('keeps stable timestamp order for ordered, out-of-order, equal and prepended mixed rows', () => {
@@ -256,4 +424,111 @@ it('keeps order across paused eviction and releases an evicted pending timeout',
   expect(app.telemetry.recordSendOutcome.mock.calls.map(([event]) => event.outcome)).toEqual([
     'attempted', 'api_accepted',
   ]);
+});
+
+it('keeps a local send made after a queued clear, confirms its echo, and drops older rows', async () => {
+  const { drain } = captureTasks();
+  // Queue a burst so the clear waits in the background lane while the user sends.
+  const receipts = Array.from({ length: 24 }, (_, i) => publishRow(row(`before-${i}`, i)));
+  receipts.push(publish('ChatroomClearEvent', {}));
+  app.kick.sendMessage.mockResolvedValueOnce({ status: 200 });
+  expect(await store.getState().sendMessage(ROOM, 'after clear')).toBe(true);
+  const pending = rows().find(({ isOptimistic }) => isOptimistic);
+  expect(pending).toMatchObject({ content: 'after clear', state: 'optimistic' });
+
+  await drain();
+  await Promise.all(receipts);
+  expect(rows()).toHaveLength(2);
+  expect(rows().some(({ id }) => id.startsWith('before-'))).toBe(false);
+  const notice = rows()[0];
+  expect(notice).toMatchObject({ type: 'system', content: 'Chat was cleared by a moderator' });
+  expect(notice.arrival).toBeLessThan(pending.arrival);
+  expect(rows()[1]).toMatchObject({ id: pending.id, state: 'optimistic', isOptimistic: true });
+
+  const echo = publishRow(row('echo', 40, { sender: { id: 9, username: 'me' }, content: 'after clear' }));
+  await drain();
+  await echo;
+  expect(rows()).toHaveLength(2);
+  expect(rows()[1]).toMatchObject({ id: 'echo', state: 'confirmed', isOptimistic: false, arrival: pending.arrival });
+});
+
+it('does not let a late settings read undo a ban queued after an unban', async () => {
+  const { step } = captureTasks();
+  const settings = Promise.withResolvers();
+  app.store.get.mockImplementation((key) => key === 'chatrooms' ? settings.promise : Promise.resolve({}));
+  store.getState().addMessage(ROOM, row('banned-row', 0, { sender: { id: 7, username: 'viewer' } }));
+  const receipts = Array.from({ length: 24 }, (_, i) => publishRow(row(`fill-${i}`, i + 1)));
+  receipts.push(
+    publish('UserUnbannedEvent', { user: { id: 7, username: 'viewer' }, unbanned_by: { username: 'mod' } }),
+    publish('UserBannedEvent', { user: { id: 7, username: 'viewer' }, banned_by: { username: 'mod' }, permanent: true }),
+  );
+  // Both apply in one slice; neither may wait for the held settings read.
+  const slice = step();
+  expect(rows().find(({ id }) => id === 'banned-row')).toMatchObject({ deleted: true, modAction: 'banned' });
+  settings.resolve({});
+  await slice;
+  await Promise.all(receipts);
+  const banned = rows().find(({ id }) => id === 'banned-row');
+  expect(banned).toMatchObject({ deleted: true, modAction: 'banned' });
+  const notices = rows().filter(({ type }) => type === 'moderation');
+  expect(notices.map(({ metadata }) => metadata.action)).toEqual(['unbanned', 'banned']);
+  expect(notices[0].arrival).toBeLessThan(notices[1].arrival);
+  expect(app.store.get).not.toHaveBeenCalledWith('chatrooms');
+});
+
+it('logs a live reply once when its existing row is only a history copy, not when deleted', async () => {
+  const history = replyRow('history-reply', 10, 'root', 'live reply', {
+    sender: { id: 7, username: 'viewer' },
+    is_old: true,
+  });
+  store.getState().addMessage(ROOM, history);
+  expect(app.replyLogs.add).not.toHaveBeenCalled();
+
+  const live = replyRow('history-reply', 10, 'root', 'live reply', { sender: { id: 7, username: 'viewer' } });
+  await publishRow(live);
+  expect(app.replyLogs.add.mock.calls.map(([{ message }]) => message.id)).toEqual(['history-reply']);
+  expect(app.logs.add.mock.calls.filter(([{ message }]) => message.id === 'history-reply')).toHaveLength(1);
+
+  store.getState().addMessage(ROOM, { ...replyRow('deleted-reply', 20, 'root', 'gone', { sender: { id: 7, username: 'viewer' } }), is_old: true });
+  publish('MessageDeletedEvent', { message: { id: 'deleted-reply' } });
+  const replay = replyRow('deleted-reply', 20, 'root', 'gone', { sender: { id: 7, username: 'viewer' } });
+  await publishRow(replay);
+  expect(app.replyLogs.add.mock.calls.map(([{ message }]) => message.id)).toEqual(['history-reply']);
+  expect(app.logs.add.mock.calls.filter(([{ message }]) => message.id === 'deleted-reply')).toHaveLength(0);
+});
+
+it('applies visible current and split floods inline without a deferred burst', async () => {
+  const { tasks } = captureTasks();
+  const flood = Array.from({ length: 300 }, (_, i) => row(`visible-${i}`, i));
+
+  store.setState({ currentChatroomId: ROOM, chatHistorySettings: { chatHistoryLength: flood.length } });
+  const currentReceipts = flood.map((entry) => publishRow(entry));
+  expect(ids()).toEqual(flood.map(({ id }) => id));
+  expect(tasks).toHaveLength(0);
+  await Promise.all(currentReceipts);
+
+  store.setState({ messages: {}, currentChatroomId: null, splitPaneChatrooms: [ROOM] });
+  const splitReceipts = flood.map((entry) => publishRow(entry));
+  expect(ids()).toEqual(flood.map(({ id }) => id));
+  expect(tasks).toHaveLength(0);
+  await Promise.all(splitReceipts);
+});
+
+it('does not let visible messages overtake a queued background backlog for the same room', async () => {
+  const { drain } = captureTasks();
+  const backlog = Array.from({ length: 24 }, (_, i) => row(`background-${i}`, i));
+  const receipts = backlog.map((entry) => publishRow(entry));
+  expect(ids().length).toBeLessThan(backlog.length);
+  const late = publishRow(row('late-visible', 24));
+  store.setState({ currentChatroomId: ROOM });
+  const afterSwitch = Array.from({ length: 5 }, (_, i) => row(`after-switch-${i}`, 25 + i));
+  const visibleReceipts = afterSwitch.map((entry) => publishRow(entry));
+
+  // New visible messages stay queued behind the pre-switch backlog.
+  expect(ids()).not.toContain('late-visible');
+  expect(ids()).not.toContain('after-switch-0');
+
+  await drain();
+  await Promise.all([...receipts, late, ...visibleReceipts]);
+  expect(ids()).toEqual([...backlog.map(({ id }) => id), 'late-visible', ...afterSwitch.map(({ id }) => id)]);
 });

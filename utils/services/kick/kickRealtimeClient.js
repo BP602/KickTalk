@@ -20,7 +20,7 @@ export default class KickRealtimeClient extends EventTarget {
     this.states = new Map();
     this.closed = false;
     this.operationGeneration = 0;
-    this.unsubscribe = null;
+    this.subscription = null;
   }
 
   descriptor(chatroom) {
@@ -72,14 +72,31 @@ export default class KickRealtimeClient extends EventTarget {
     }
   }
 
+  detach() {
+    const subscription = this.subscription;
+    this.subscription = null;
+    subscription?.stop?.();
+  }
+
   async syncRooms() {
     const generation = ++this.operationGeneration;
     const rooms = [...this.rooms.values()];
-    if (rooms.length && !this.unsubscribe) {
-      this.unsubscribe = this.bridge.onEvent((event) => this.handleEvent(event));
+    if (rooms.length && !this.subscription) {
+      const subscription = {};
+      this.subscription = subscription;
+      try {
+        subscription.stop = this.bridge.onEvent((event) => {
+          if (this.subscription === subscription) this.handleEvent(event);
+        });
+      } catch (error) {
+        // A failed registration must not leave a half-built subscription
+        // behind: detach() would call a missing stop(), and the next
+        // syncRooms() would skip subscribing altogether.
+        if (this.subscription === subscription) this.subscription = null;
+        throw error;
+      }
     } else if (!rooms.length) {
-      this.unsubscribe?.();
-      this.unsubscribe = null;
+      this.detach();
     }
     for (const room of rooms) {
       if (!this.states.has(String(room.chatroomId))) {
@@ -119,18 +136,21 @@ export default class KickRealtimeClient extends EventTarget {
   }
 
   handleEvent(event) {
-    if (this.closed || !event || !this.rooms.has(String(event.chatroomId))) return;
-    const chatroomId = this.rooms.get(String(event.chatroomId)).chatroomId;
+    if (this.closed || !event) return;
+    const key = String(event.chatroomId);
+    const room = this.rooms.get(key);
+    if (!room) return;
+    const { chatroomId } = room;
     if (event.kind === "state") {
       const detail = { ...event, chatroomId };
-      const previous = this.states.get(String(chatroomId));
+      const previous = this.states.get(key);
       if (previous?.state === detail.state && previous.attempt === detail.attempt
         && previous.reason === detail.reason && previous.code === detail.code) return;
-      this.states.set(String(chatroomId), detail);
+      this.states.set(key, detail);
       this.dispatchEvent(new CustomEvent("connection-state", { detail }));
     } else if (event.kind === "publication" && typeof event.data === "string" && typeof event.event === "string") {
       const detail = { chatroomId, channel: event.channel, event: event.event, data: event.data };
-      const eventName = event.event.split("\\").pop();
+      const eventName = event.event.slice(event.event.lastIndexOf("\\") + 1);
       this.dispatchEvent(new CustomEvent(CHANNEL_EVENTS.has(eventName) ? "channel" : "message", { detail }));
     }
   }
@@ -143,8 +163,7 @@ export default class KickRealtimeClient extends EventTarget {
     if (this.closed) return;
     this.closed = true;
     this.operationGeneration += 1;
-    this.unsubscribe?.();
-    this.unsubscribe = null;
+    this.detach();
     this.rooms.clear();
     this.states.clear();
     // Invoke synchronously before a replacement adapter sends its desired rooms.
