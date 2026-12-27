@@ -26,21 +26,21 @@ test("paired chat follows bursts through history rollover and respects paused re
   await page.locator(".chatroomStreamer").first().click();
   const scroller = page.locator('.chatContainer[data-twitch-room-id="twitch:43"] .chatMessageScroller');
   await expect(scroller).toBeVisible();
-  const burst = async (prefix, count) => {
+  const burst = async (prefix, count, { tall = false } = {}) => {
     await Promise.all([
-      page.evaluate(async ({ prefix, count }) => {
+      page.evaluate(async ({ prefix, count, tall }) => {
         const store = window.__fixtureStore;
         const start = performance.now();
         for (let i = 0; i < count; i++) {
           const id = `${prefix}-kick-${i}`;
           void store.getState().handleKickMessage(42, {
             event: "ChatMessageEvent",
-            data: JSON.stringify({ id, type: "message", content: id, created_at: new Date().toISOString(),
+            data: JSON.stringify({ id, type: "message", content: tall ? `${id} ${"word ".repeat((i * 17) % 40)}` : id, created_at: new Date().toISOString(),
               sender: { id: 55, username: "listener", identity: { badges: [] } } }),
           });
           if (i % 4 === 3) await new Promise(resolve => setTimeout(resolve, Math.max(0, start + (i + 1) * 5 - performance.now())));
         }
-      }, { prefix, count }),
+      }, { prefix, count, tall }),
       electronApp.evaluate(async ({ BrowserWindow }, { prefix, count }) => {
         const target = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().includes("index.html"));
         const start = performance.now();
@@ -156,7 +156,19 @@ test("paired chat follows bursts through history rollover and respects paused re
   expect(sample).toMatchObject({ received: 320, paused: false });
   await expect(meter).toHaveText(activeRates);
   await page.screenshot({ path: path.join(profile, "..", "meter.png") });
-  await scroller.evaluate(el => { el.scrollTop = 100; });
+  // History is full here, so every batch replaces rows instead of adding them. Rows of different heights must not leave
+  // the newest one below the fold.
+  for (let i = 0; i < 6; i++) {
+    await burst(`tall${i}`, 20, { tall: true });
+    await expect.poll(() => page.evaluate(id => window.__fixtureStore.getState().messages[42].at(-1).id === id, `tall${i}-kick-19`)).toBe(true);
+    await expect.poll(atTail).toBeLessThan(2);
+  }
+  // The key press marks the jump as the reader's; without input, a list that is still settling moves back to its end.
+  const scrollBack = () => scroller.evaluate(el => {
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp" }));
+    el.scrollTop = 100;
+  });
+  await scrollBack();
   const resume = page.getByRole("button", { name: "Scroll to bottom" });
   await expect(resume).toBeVisible();
   await burst("later", 4);
@@ -215,7 +227,7 @@ test("paired chat follows bursts through history rollover and respects paused re
   await expect.poll(atTail).toBeLessThan(2);
 
   // Moving away from an older row must not override a manual scrollback.
-  await scroller.evaluate(el => { el.scrollTop = 100; });
+  await scrollBack();
   await expect(resume).toBeVisible();
   await scroller.hover({ position: { x: 120, y: 180 } });
   await page.mouse.move(2, 2);

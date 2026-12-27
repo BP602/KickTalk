@@ -5,6 +5,7 @@ import useChatStore from "../../providers/ChatProvider";
 import clsx from "clsx";
 import Message from "./Message";
 import useMessageInteraction from "./useMessageInteraction";
+import useFollowLatest from "./useFollowLatest";
 import TwitchMessage, { isTwitchHighlighted, isTwitchRow } from "./TwitchMessage";
 import { isTwitchId, twitchId as toTwitchId } from "../../providers/twitchMessages";
 import { ArrowDownIcon } from "@phosphor-icons/react";
@@ -84,8 +85,6 @@ const MeasuredRow = ({ meter, arrival, children }) => {
   return children;
 };
 
-const followLatest = () => "auto";
-
 // Vertical middle, from the list's top edge, of the part of the list not covered by the pane's header and composer.
 const freeBandCenter = (container) => {
   const pane = container.parentElement?.closest(".chatContainer");
@@ -124,7 +123,6 @@ const MessagesHandler = memo(
     mentionJump,
     onMentionJumpConsumed,
   }) => {
-    const virtuosoRef = useRef(null);
     const chatContainerRef = useRef(null);
     const [silencedUserIds, setSilencedUserIds] = useState(readKickMutedIds);
     const { interacting, ...interactionHandlers } = useMessageInteraction(chatContainerRef);
@@ -335,37 +333,35 @@ const MessagesHandler = memo(
       return () => observer.disconnect();
     }, []);
 
+    const { pinToLatest, setFollowing, settling } = useFollowLatest(chatContainerRef, filteredMessages, paused);
+
     const lastScrollTop = useRef(0);
     const handleScroll = useCallback(
       (e) => {
         const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
         const movedUp = scrollTop < lastScrollTop.current;
         lastScrollTop.current = scrollTop;
-        // A whole batch can land between a follow scroll and its scroll event.
-        // Distance alone would mistake the growing list for a reader scrolling up.
-        if (pauseReason === "mention" || (!isPaused && !movedUp)) return;
+        // Distance alone would mistake a growing or settling list for a reader scrolling up.
+        if (pauseReason === "mention" || (!isPaused && (!movedUp || settling()))) return;
         const pause = scrollHeight - scrollTop - clientHeight >= 250;
-        if (pause !== isPaused) setPauseReason(pause ? "scroll" : null);
+        if (pause === isPaused) return;
+        setFollowing(!pause && !interacting);
+        setPauseReason(pause ? "scroll" : null);
       },
-      [isPaused, pauseReason],
+      [interacting, isPaused, pauseReason, setFollowing, settling],
     );
 
-    const scrollToLatest = useCallback(() => {
-      if (filteredMessages.length) virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end" });
-    }, [filteredMessages.length]);
-
-    // Re-enabling followOutput only affects subsequent list changes. Catch up with messages
-    // already received during a temporary hold, but leave a manually scrolled pane alone.
+    // Catch up with messages already received during a temporary hold, but leave a manually scrolled pane alone.
     const wasInteracting = useRef(false);
     useLayoutEffect(() => {
-      if (wasInteracting.current && !paused) scrollToLatest();
+      if (wasInteracting.current && !paused) pinToLatest();
       wasInteracting.current = interacting;
-    }, [interacting, paused, scrollToLatest]);
+    }, [interacting, paused, pinToLatest]);
 
     const resume = () => {
       placement.current = null;
       setPauseReason(null);
-      scrollToLatest();
+      pinToLatest();
     };
 
     const wrapRow = useCallback((row, source, arrival) => {
@@ -448,13 +444,11 @@ const MessagesHandler = memo(
         data-twitch-room-id={twitchId && twitchId !== chatroomId ? twitchId : undefined}
         {...interactionHandlers}>
         <Virtuoso
-          ref={virtuosoRef}
           className="chatMessageScroller"
           data={filteredMessages}
           itemContent={itemContent}
           computeItemKey={computeItemKey}
           onScroll={handleScroll}
-          followOutput={paused ? false : followLatest}
           initialTopMostItemIndex={initialLocation}
           isScrolling={placement.current ? placeJump : undefined}
           context={highlightedMention}
