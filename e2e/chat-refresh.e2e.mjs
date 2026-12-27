@@ -1,6 +1,6 @@
 import path from "node:path";
 import { exposeChatStore, REPO } from "../scripts/lib/isolated-gui-smoke.mjs";
-import { expect, readStore, test, windowMatching } from "./support/fixtures.mjs";
+import { closeDialog, expect, readStore, test, windowMatching } from "./support/fixtures.mjs";
 
 test("paired chat follows bursts through history rollover and respects paused reading", async ({ app }) => {
   const { page, electronApp, profile } = app;
@@ -67,8 +67,7 @@ test("paired chat follows bursts through history rollover and respects paused re
     await expect.poll(() => readStore(profile).chatrooms?.refreshMode).toBe(mode);
   };
   const close = async settings => {
-    await settings.locator(".settingsDialogCloseBtn").click();
-    await expect.poll(() => settings.isClosed()).toBe(true);
+    await closeDialog(settings);
     await page.mouse.move(2, 2);
   };
   const settings = await performancePanel();

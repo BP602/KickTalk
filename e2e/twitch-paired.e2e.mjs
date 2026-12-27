@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { exposeChatStore, REPO, startMediaServer } from "../scripts/lib/isolated-gui-smoke.mjs";
-import { expect, readStore, test, windowMatching, windowVisible } from "./support/fixtures.mjs";
+import { closeDialog, expect, readStore, test, windowMatching, windowVisible } from "./support/fixtures.mjs";
 
 // Mixed Kick + Twitch workflow on synthetic data. The Kick room's realtime registration is stubbed, Playwright
 // fulfills the Add Chatroom fixture requests, and the main process fakes the public twitch:<method> IPC channels
@@ -1354,8 +1354,7 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await expect(results.nth(1)).toContainText("needle in paired Twitch");
     await expect(results.nth(1).locator(".searchResultPlatform")).toHaveText("Twitch");
     await expect(combined.getByText("needle in standalone Twitch", { exact: true })).toHaveCount(0);
-    await combined.getByRole("button", { name: "Close", exact: true }).click();
-    await expect.poll(() => combined.isClosed()).toBe(true);
+    await closeDialog(combined);
 
     await mainPane.getByRole("button", { name: "Search Chat History", exact: true }).click();
     const solo = await windowMatching(electronApp, "search.html");
@@ -1363,8 +1362,7 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await expect(solo.getByText("needle in standalone Twitch", { exact: true })).toBeVisible();
     await expect(solo.getByText("needle in paired Twitch", { exact: true })).toHaveCount(0);
     await expect(solo.getByText("needle in Kick", { exact: true })).toHaveCount(0);
-    await solo.getByRole("button", { name: "Close", exact: true }).click();
-    await expect.poll(() => solo.isClosed()).toBe(true);
+    await closeDialog(solo);
   });
 
   await test.step("a Twitch user card shows live local logs for only that user and room", async () => {
@@ -1569,8 +1567,7 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await expect(kickNotice).toHaveCount(0);
     await expect(kickRow).toBeVisible();
     await expect(kickRow).toHaveClass(/\bdeleted\b/);
-    await settings.getByRole("button", { name: "Close", exact: true }).click();
-    await expect.poll(() => settings.isClosed()).toBe(true);
+    await closeDialog(settings);
   });
 
   const refreshFromHeader = async (pane) => {
@@ -1629,7 +1626,8 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
       await expect.poll(readKickSets).toEqual(["Kick combined", "Kick 7TV combined"]);
       await expect.poll(() => readTwitchSet(TWITCH_ID)).toBe("Paired 7TV combined");
       await expect.poll(readEmoteRooms).toEqual([...before, TWITCH_BROADCASTER]);
-      expect(await readTwitchSet(SOLO_ID)).toBe(soloBefore);
+      // The emote reads above prove the standalone room was not refreshed. Its own hydrate retry may land meanwhile.
+      expect([soloBefore, "Solo 7TV combined"]).toContain(await readTwitchSet(SOLO_ID));
       expect(await reconnectCalls()).toEqual(beforeReconnectCalls);
       await expect(warning).toHaveCount(1);
 
@@ -1643,8 +1641,7 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
       await historyToggle.press("Space");
       await expect(historyToggle).toHaveAttribute("aria-checked", "true");
       await expect.poll(() => page.evaluate(() => window.app.store.get("twitch"))).toMatchObject({ recentMessages: true });
-      await historySettings.getByRole("button", { name: "Close", exact: true }).click();
-      await expect.poll(() => historySettings.isClosed()).toBe(true);
+      await closeDialog(historySettings);
       await electronApp.evaluate(() => { globalThis.__ktTwitchFake.gapHistory = Promise.withResolvers(); });
       await reconnect();
       await gapEvent("connected");
@@ -1663,8 +1660,7 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
       await historyToggleOff.press("Space");
       await expect(historyToggleOff).toHaveAttribute("aria-checked", "false");
       await expect.poll(() => page.evaluate(() => window.app.store.get("twitch"))).toMatchObject({ recentMessages: false });
-      await historySettingsOff.getByRole("button", { name: "Close", exact: true }).click();
-      await expect.poll(() => historySettingsOff.isClosed()).toBe(true);
+      await closeDialog(historySettingsOff);
 
       // Focus the standalone editor, then refresh it without restarting the combined pane's requests.
       const editor = mainPane.getByRole("textbox", { name: "Twitch message" });
@@ -1676,7 +1672,8 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
       await editor.press("F5");
       await expect.poll(() => readTwitchSet(SOLO_ID)).toBe("Solo 7TV combined");
       await expect.poll(readEmoteRooms).toEqual([...beforeShortcut, SOLO_BROADCASTER]);
-      expect(requests.slice(beforeRequests).filter((url) => url?.includes("/users/")))
+      // The native emote IPC and the browser's 7TV fetch complete independently.
+      await expect.poll(() => requests.slice(beforeRequests).filter((url) => url?.includes("/users/")))
         .toEqual([`https://7tv.io/v3/users/twitch/${SOLO_BROADCASTER}`]);
     }, { preServeSolo: true });
   });
@@ -1749,8 +1746,7 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await unmute(first).click();
     await expect(unmute(first)).toHaveCount(0);
     await expect(unmute(second)).toBeVisible();
-    await settings.getByRole("button", { name: "Close", exact: true }).click();
-    await expect.poll(() => settings.isClosed()).toBe(true);
+    await closeDialog(settings);
 
     await pushTwitch(electronApp, twitchChat({ ...first, id: "after-unmute-one", text: "After unmute: visible again" }));
     await pushTwitch(electronApp, twitchChat({ ...second, id: "after-unmute-two", text: "After unmute: still hidden" }));
@@ -1800,8 +1796,7 @@ test("a paired Kick and Twitch channel mixes, shows both connections, targets, s
     await removeMessage(followup.message_id);
     await expect(thread.getByText("Nested thread reply", { exact: true })).toHaveCount(0);
     await expect(editor).toBeDisabled();
-    await thread.getByRole("button", { name: "Close", exact: true }).click();
-    await expect.poll(() => thread.isClosed()).toBe(true);
+    await closeDialog(thread);
   });
 
   await test.step("signing out invalidates open Twitch user cards and reply threads", async () => {

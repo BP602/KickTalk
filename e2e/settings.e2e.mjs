@@ -1,4 +1,4 @@
-import { expect, readStore, test, windowMatching } from './support/fixtures.mjs';
+import { closeDialog, expect, readStore, test, windowMatching } from './support/fixtures.mjs';
 import { waitFor } from '../scripts/lib/isolated-gui-smoke.mjs';
 
 const TOGGLE_LABEL = 'Show Tab Images';
@@ -26,8 +26,7 @@ test('tab images and theme persist across reload in the isolated store', async (
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'blue');
   await waitFor('theme stored as blue', () => readStore(profile).customTheme?.current === 'blue');
 
-  await settings.locator('.settingsDialogCloseBtn').click();
-  await waitFor('settings window closed', () => settings.isClosed());
+  await closeDialog(settings);
 
   await page.reload();
   await expect(page.locator('.chatPageContainer')).toBeVisible();

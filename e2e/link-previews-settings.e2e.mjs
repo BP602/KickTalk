@@ -51,6 +51,11 @@ test('one Link Previews setting controls Kick and Twitch chat', async ({ app }) 
       }
       if (url.hostname === 'clips.kick.com') return new Response(png(32, 18, [200, 60, 60, 255]), { headers: { 'content-type': 'image/png' } });
       if (url.hostname === 'kappalol.com') return new Response(png(60, 40, [60, 120, 220, 255]), { headers: { 'content-type': 'image/png' } });
+      if (url.hostname === 'news.example.com' && url.pathname === '/removed') {
+        return new Response('<html><head><title>Removed story</title></head></html>', {
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        });
+      }
       if (url.hostname === 'news.example.com' && url.pathname === '/story') {
         return new Response(
           '<!doctype html><html><head><title>Fallback</title><meta property="og:title" content="Synthetic headline about a stream">'
@@ -147,13 +152,14 @@ test('one Link Previews setting controls Kick and Twitch chat', async ({ app }) 
   await scrollChat(true);
   await expect(twitchPreview('tw-story').locator('.linkPreviewTitle')).toHaveText('Synthetic headline about a stream');
   await expect.poll(() => twitchPreview('tw-story').locator('img').evaluate((img) => img.complete && img.naturalWidth)).toBe(64);
-  for (const id of ['tw-removed', 'tw-uncertain']) {
-    await expect(twitchRow(id)).toBeVisible();
-    await expect(twitchPreview(id)).toHaveCount(0);
-  }
+  // Moderation dims a delivered message and its preview. Unconfirmed sends never fetch one.
+  await expect(twitchPreview('tw-removed').locator('.linkPreviewTitle')).toHaveText('Removed story');
+  await expect(twitchRow('tw-removed').locator('.linkPreviews')).toHaveCSS('opacity', '0.25');
+  await expect(twitchRow('tw-uncertain')).toBeVisible();
+  await expect(twitchPreview('tw-uncertain')).toHaveCount(0);
   const requested = await electronApp.evaluate(() => globalThis.__previewRequests);
   expect(requested.filter((entry) => entry === 'news.example.com/story')).toHaveLength(1);
-  expect(requested).not.toContain('news.example.com/removed');
+  expect(requested.filter((entry) => entry === 'news.example.com/removed')).toHaveLength(1);
   expect(requested).not.toContain('news.example.com/uncertain');
   if (process.env.KT_PREVIEW_SHOT) {
     await page.screenshot({ path: process.env.KT_PREVIEW_SHOT.replace(/\.png$/, '-full.png') });
@@ -165,6 +171,7 @@ test('one Link Previews setting controls Kick and Twitch chat', async ({ app }) 
   await expect(previews('clip ').locator('.linkPreviewTitle')).toHaveText('Crash');
   await expect(twitchPreview('tw-image')).toHaveCount(0);
   await expect(twitchPreview('tw-story')).toHaveCount(0);
+  await expect(twitchPreview('tw-removed')).toHaveCount(0);
 
   await select('Off', 'off');
   await expect(body.locator('.linkPreview')).toHaveCount(0);

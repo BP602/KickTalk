@@ -5,6 +5,7 @@
 //     focuses a window when it maps, so compositor focus is not asserted;
 //   - http/https/ws/wss requests to non-loopback hosts are cancelled, and a proxy to a closed port is set as a backstop;
 //   - the realtime transport is given no rooms, so it never connects to Kick.
+const { existsSync } = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow, ipcMain, session } = require('electron');
 
@@ -47,7 +48,12 @@ const isolate = () => session.defaultSession.webRequest.onBeforeRequest(
     callback({ cancel: !LOOPBACK_HOSTS.has(new URL(details.url).hostname) });
   },
 );
-app.whenReady().then(isolate);
+app.whenReady().then(() => {
+  isolate();
+  // Specs can retain a network fixture preload in their throwaway profile across app.restart().
+  const filePath = path.join(app.getPath('userData'), 'e2e-preload.cjs');
+  if (existsSync(filePath)) session.defaultSession.registerPreloadScript({ type: 'frame', filePath });
+});
 
 require(path.join(__dirname, '..', '..', 'out', 'main', 'index.js'));
 

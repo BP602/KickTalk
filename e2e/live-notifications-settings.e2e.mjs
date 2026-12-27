@@ -1,4 +1,4 @@
-import { expect, readStore, test, windowMatching } from './support/fixtures.mjs';
+import { closeDialog, expect, readStore, test, windowMatching } from './support/fixtures.mjs';
 
 const rooms = Array.from({ length: 24 }, (_, i) => {
   const id = String(9000 + i);
@@ -41,6 +41,5 @@ test('enabling Live notifications near the bottom keeps Settings close reachable
   await expect.poll(() => readStore(profile).liveNotifications?.streamers).toEqual([...penultimate.ids, ...finalRoom.ids]);
   expect(await shellTop()).toBe(initialTop);
   await expect(close).toBeInViewport({ ratio: 1 });
-  await close.click();
-  await expect.poll(() => settings.isClosed()).toBe(true);
+  await closeDialog(settings, close);
 });

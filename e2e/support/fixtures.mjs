@@ -52,6 +52,16 @@ export async function windowMatching(electronApp, fragment) {
   return page;
 }
 
+// A lightweight dialog can destroy its renderer before Chromium acknowledges mouse-up.
+// Check real pointer actionability first, then let the button close its own window on the next frame.
+export async function closeDialog(page, button = page.getByRole('button', { name: 'Close', exact: true })) {
+  await button.click({ trial: true });
+  await Promise.all([
+    page.waitForEvent('close'),
+    button.evaluate(element => { requestAnimationFrame(() => element.click()); }),
+  ]);
+}
+
 export const test = base.extend({
   // Playwright's fixture signature requires the destructuring slot even though this fixture has no dependencies.
   // eslint-disable-next-line no-empty-pattern
