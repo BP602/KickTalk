@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {
-  REPO, captureScreenshot, debugPorts, exposeChatStore, isolatedDisplay, runIsolatedGui, sleep,
+  REPO, captureScreenshot, debugPorts, exposeChatStore, isolatedDisplay, runIsolatedGui, sleep, waitFor,
 } from '../lib/isolated-gui-smoke.mjs';
 
 isolatedDisplay();
@@ -50,50 +50,57 @@ const summary = await runIsolatedGui({
     const E = "(process.mainModule ? process.mainModule.require('electron') : require('electron'))";
     await main.evaluate(`(()=>{const e=${E};const w=e.BrowserWindow.getAllWindows()[0];w.setBounds({x:100,y:100,width:1200,height:800});w.showInactive();e.ipcMain.removeHandler('kick:realtime:set-rooms');e.ipcMain.handle('kick:realtime:set-rooms',()=>[]);e.session.defaultSession.webRequest.onBeforeRequest({urls:['https://*/*','http://*/*']},(d,cb)=>{const u=new URL(d.url);if(u.hostname==='avatars.fixture.invalid')return cb({redirectURL:'http://127.0.0.1:47893'+u.pathname});if(u.hostname==='127.0.0.1'||u.hostname==='localhost')return cb({});return cb({cancel:true});});return true;})()`);
     await exposeChatStore(page, path.join(REPO, 'out'));
+    // Startup requests are not signalled in the store; this settle keeps them from overwriting the fixture.
     await sleep(2000);
     const setLive = (thumb, banner) => page.evaluate(`(()=>{const room={id:1,username:'livecard',slug:'livecard',displayName:'livecard',streamerData:{id:1,user_id:1,user:{id:1,username:'livecard',profile_pic:null},banner_image:${banner ? JSON.stringify({ url: banner }) : 'null'},livestream:{id:5,is_live:true,session_title:'Fixture stream',viewer_count:3,created_at:new Date().toISOString(),thumbnail:${thumb ? JSON.stringify({ url: thumb }) : 'null'}},subscriber_badges:[]},isStreamerLive:true,userChatroomInfo:{},chatroomInfo:{},channel7TVEmotes:[],emotes:[],order:1};window.__fixtureStore.setState({chatrooms:[room],messages:{1:[]}});return true;})()`);
-    const hover = async inside => {
+    const moveMouse = async inside => {
       const p = await page.evaluate(`(()=>{const r=document.querySelector('.chatStreamerLiveStatus')?.getBoundingClientRect();return r?{x:r.x+r.width/2,y:r.y+r.height/2}:null;})()`);
       assert(p, 'chatStreamerLiveStatus not rendered');
       const at = inside ? p : { x: 5, y: 600 };
       await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
-      await sleep(1500);
-      return page.evaluate(`[...document.querySelectorAll('.chatStreamerCard img:not([hidden])')].map(i=>{const r=i.getBoundingClientRect();return {src:i.getAttribute('src'),complete:i.complete,naturalWidth:i.naturalWidth,ratio:+(r.width/r.height).toFixed(3),width:Math.round(r.width)};})`);
     };
+    const cardImages = () => page.evaluate(`[...document.querySelectorAll('.chatStreamerCard img:not([hidden])')].map(i=>{const r=i.getBoundingClientRect();return {src:i.getAttribute('src'),complete:i.complete,naturalWidth:i.naturalWidth,ratio:+(r.width/r.height).toFixed(3),width:Math.round(r.width)};})`);
+    // A card sample that shows exactly `src`, decoded and laid out, or null until it does.
+    const loadedCard = async src => {
+      const images = await cardImages();
+      return images.length === 1 && images[0].src === src && images[0].complete && images[0].naturalWidth > 0 && images[0].width > 0 ? images : null;
+    };
+    const showCard = async src => { await moveMouse(true); return waitFor(`card to show ${src}`, () => loadedCard(src), { timeoutMs: 10000 }); };
+    const hover = async inside => { await moveMouse(inside); return cardImages(); };
+    // Absence has no state to wait on, so a negative sample waits out the card's source failures before reading.
+    const hoverAbsent = async () => { await moveMouse(true); await sleep(1500); return cardImages(); };
     const shot = name => captureScreenshot(page, path.join(dir, `${name}.png`));
     const DEAD = 'https://avatars.fixture.invalid/dead/thumb.jpg', LIVE = 'https://avatars.fixture.invalid/live/ok.webp';
     report.cases = {};
     // 1: dead thumbnail (what Kick returns today) + working banner -> banner
-    await setLive(DEAD, LIVE); await sleep(1500);
-    report.cases.deadThumbLiveBanner = await hover(true); await shot('card-dead-thumb-live-banner');
+    await setLive(DEAD, LIVE);
+    report.cases.deadThumbLiveBanner = await showCard(LIVE); await shot('card-dead-thumb-live-banner');
     assert.equal(report.cases.deadThumbLiveBanner.length, 1, 'expected exactly one card image');
     assert.equal(report.cases.deadThumbLiveBanner[0].src, LIVE, 'did not fall back to the banner');
     assert(report.cases.deadThumbLiveBanner[0].naturalWidth > 0, 'banner did not load');
     await hover(false);
     // 2: both dead -> no image at all
+    // Absence: both sources must fail before the card empties, and no state marks that.
     await setLive(DEAD, 'https://avatars.fixture.invalid/dead/banner.jpg'); await sleep(1000);
-    report.cases.bothDead = await hover(true); await shot('card-both-dead');
+    report.cases.bothDead = await hoverAbsent(); await shot('card-both-dead');
     assert.equal(report.cases.bothDead.length, 0, 'broken image left in the card');
     await hover(false);
     // 3: working thumbnail is still preferred
-    await setLive(LIVE + '?t=1', LIVE); await sleep(1000);
-    report.cases.liveThumb = await hover(true); await shot('card-live-thumb');
+    await setLive(LIVE + '?t=1', LIVE);
+    report.cases.liveThumb = await showCard(LIVE + '?t=1'); await shot('card-live-thumb');
     assert.equal(report.cases.liveThumb[0].src, LIVE + '?t=1', 'working thumbnail not preferred');
     assert(report.cases.liveThumb[0].naturalWidth > 0, 'thumbnail did not load');
     // 3b: slow working thumbnail + fast banner -> banner is visible straight away, thumbnail replaces it later
     await hover(false);
     const SLOW = 'https://avatars.fixture.invalid/slow/thumb.webp?t=1';
-    await setLive(SLOW, LIVE); await sleep(1000);
-    const sample = () => page.evaluate(`[...document.querySelectorAll('.chatStreamerCard img:not([hidden])')].map(i=>({src:i.getAttribute('src'),complete:i.complete,naturalWidth:i.naturalWidth}))`);
-    const at = await page.evaluate(`(()=>{const r=document.querySelector('.chatStreamerLiveStatus')?.getBoundingClientRect();return r?{x:r.x+r.width/2,y:r.y+r.height/2}:null;})()`);
-    assert(at, 'chatStreamerLiveStatus not rendered');
+    await setLive(SLOW, LIVE);
     const t0 = Date.now();
-    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
-    await sleep(700);
-    report.cases.slowThumb = { earlyAfterMs: Date.now() - t0, early: await sample() };
+    await moveMouse(true);
+    // The banner must be decoded within 700 ms, while the 2.5 s thumbnail is still in flight.
+    const early = await waitFor('banner shown while the thumbnail loads', () => loadedCard(LIVE), { timeoutMs: 700, intervalMs: 50 });
+    report.cases.slowThumb = { earlyAfterMs: Date.now() - t0, early };
     await shot('card-slow-thumb-early');
-    await sleep(3500);
-    report.cases.slowThumb.late = await sample();
+    report.cases.slowThumb.late = await waitFor('thumbnail to replace the banner', () => loadedCard(SLOW), { timeoutMs: 10000 });
     await shot('card-slow-thumb-late');
     assert.equal(report.cases.slowThumb.early.length, 1, 'expected one visible image early');
     assert.equal(report.cases.slowThumb.early[0].src, LIVE, 'banner not shown while the thumbnail was loading');
@@ -105,11 +112,11 @@ const summary = await runIsolatedGui({
     assert.equal(report.cases.slowThumb.thumbRequests, 1, 'thumbnail requested more than once');
     await hover(false);
     // Banners come in different shapes; the card box must be the same for all of them.
-    await setLive(null, 'https://avatars.fixture.invalid/wide.svg'); await sleep(1000);
-    report.cases.wide = await hover(true); await shot('card-wide');
+    await setLive(null, 'https://avatars.fixture.invalid/wide.svg');
+    report.cases.wide = await showCard('https://avatars.fixture.invalid/wide.svg'); await shot('card-wide');
     await hover(false);
-    await setLive(null, 'https://avatars.fixture.invalid/tall.svg'); await sleep(1000);
-    report.cases.tall = await hover(true); await shot('card-tall');
+    await setLive(null, 'https://avatars.fixture.invalid/tall.svg');
+    report.cases.tall = await showCard('https://avatars.fixture.invalid/tall.svg'); await shot('card-tall');
     for (const [name, c] of [['thumb', report.cases.liveThumb], ['wide', report.cases.wide], ['tall', report.cases.tall]]) {
       assert.equal(c.length, 1, `${name}: expected one image`);
       assert(Math.abs(c[0].ratio - 16 / 9) < 0.02, `${name}: box ratio ${c[0].ratio} is not 16:9`);
@@ -122,31 +129,31 @@ const summary = await runIsolatedGui({
     const V1 = 'https://avatars.fixture.invalid/live/v1-720.webp?versionId=v1';
     // Harry: a stale denied v2 thumbnail is saved and the channel has a (default) banner; v1 supplies the thumbnail.
     await hover(false);
-    await setLive(DEAD, LIVE); await sleep(500);
+    await setLive(DEAD, LIVE);
     await applyRoomInfo({ id: 5, is_live: true, session_title: 'Fixture stream', created_at: new Date().toISOString(), thumbnail: { url: V1 } });
-    await sleep(1000);
-    report.cases.harryShape = await hover(true); await shot('card-harry-v1-thumbnail');
+    report.cases.harryShape = await showCard(V1); await shot('card-harry-v1-thumbnail');
     assert.equal(report.cases.harryShape.length, 1, 'harry: expected one card image');
     assert.equal(report.cases.harryShape[0].src, V1, 'harry: v1 thumbnail not shown');
     assert(report.cases.harryShape[0].naturalWidth > 0, 'harry: v1 thumbnail did not load');
     await hover(false);
     // Garek: no v2 thumbnail and no banner; v1 thumbnail is the only source.
+    // Absence: React must commit the empty sources before sampling, and no state marks that.
     await setLive(null, null); await sleep(500);
-    report.cases.garekEmpty = await hover(true); await shot('card-garek-no-sources');
+    report.cases.garekEmpty = await hoverAbsent(); await shot('card-garek-no-sources');
     assert.equal(report.cases.garekEmpty.length, 0, 'garek: image shown without any source');
     await hover(false);
     await applyRoomInfo({ id: 5, is_live: true, session_title: 'Fixture stream', created_at: new Date().toISOString(), thumbnail: { url: V1 } });
-    await sleep(1000);
-    report.cases.garekShape = await hover(true); await shot('card-garek-v1-thumbnail');
+    report.cases.garekShape = await showCard(V1); await shot('card-garek-v1-thumbnail');
     assert.equal(report.cases.garekShape.length, 1, 'garek: expected one card image');
     assert.equal(report.cases.garekShape[0].src, V1, 'garek: v1 thumbnail not shown');
     assert(report.cases.garekShape[0].naturalWidth > 0, 'garek: v1 thumbnail did not load');
     await hover(false);
     // Garek again with a stale saved thumbnail: room info without a thumbnail key clears it, so no broken image remains.
-    await setLive(DEAD, null); await sleep(500);
+    await setLive(DEAD, null);
     await applyRoomInfo({ id: 5, is_live: true, session_title: 'Fixture stream', created_at: new Date().toISOString() });
+    // Absence: the stale image must drop out after the merge renders, and no state marks that.
     await sleep(1000);
-    report.cases.garekStaleCleared = { saved: await savedThumbnail(), images: await hover(true) }; await shot('card-garek-stale-cleared');
+    report.cases.garekStaleCleared = { saved: await savedThumbnail(), images: await hoverAbsent() }; await shot('card-garek-stale-cleared');
     assert.equal(report.cases.garekStaleCleared.saved, null, 'garek: stale thumbnail survived the room info merge');
     assert.equal(report.cases.garekStaleCleared.images.length, 0, 'garek: card still shows an image');
     report.requests = requests;

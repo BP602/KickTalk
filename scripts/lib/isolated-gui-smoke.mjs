@@ -266,18 +266,40 @@ export function portOpen(port, host = '127.0.0.1') {
 }
 
 async function stopIsolatedApp({ child, main, ports, report }) {
-  const teardown = { quitRequested: Boolean(main) };
-  if (main) await main.evaluate(`${ELECTRON}.app.quit()`).catch(() => {});
+  const teardown = { quitRequested: false, forced: false };
+  if (main) {
+    try {
+      await main.evaluate(`${ELECTRON}.app.quit()`);
+      teardown.quitRequested = true;
+    } catch (error) {
+      teardown.quitError = error.message;
+    }
+    // Node holds the process open at exit while a debugger is attached, so this client must close before the exit wait.
+    main.close();
+  }
   if (child) {
     teardown.exit = await Promise.race([child.exited, sleep(5000).then(() => null)]);
     Object.assign(teardown, await terminateProcessGroup(child));
+    // Forced means the app itself did not exit on its own; helper processes still winding down are not a failed quit.
+    teardown.forced = teardown.exit === null || teardown.exit.signal !== null;
   }
   await sleep(500);
   teardown.debugPortsOpen = { page: await portOpen(ports.page), inspect: await portOpen(ports.inspect) };
   report.teardown = teardown;
   const open = Object.entries(teardown.debugPortsOpen).filter(([, isOpen]) => isOpen).map(([name]) => name);
+  const failures = [];
+  if (teardown.quitError) failures.push(`app.quit() was not acknowledged (${teardown.quitError})`);
+  if (teardown.forced) {
+    failures.push(teardown.exit
+      ? `app exited by ${teardown.exit.signal} instead of quitting`
+      : `app did not exit after app.quit() and was stopped by ${teardown.signals.join(' then ')}`);
+  }
   if (open.length || teardown.groupGone === false) {
-    report.error ??= `teardown left debug ports open (${open.join(',') || 'none'}) or app process group alive (groupGone=${teardown.groupGone})`;
+    failures.push(`teardown left debug ports open (${open.join(',') || 'none'}) or app process group alive (groupGone=${teardown.groupGone})`);
+  }
+  if (failures.length) {
+    report.ok = false;
+    report.error ??= failures.join('; ');
     process.exitCode = 1;
   }
 }
@@ -332,7 +354,6 @@ export async function runIsolatedGui({ root, label, ports, config, electronArgs 
     await teardown();
     process.off('SIGTERM', onSignal);
     process.off('SIGINT', onSignal);
-    main?.close();
     page?.close();
     mediaServer?.close();
     writeFileSync(path.join(dir, 'report.json'), JSON.stringify(report, null, 2));
