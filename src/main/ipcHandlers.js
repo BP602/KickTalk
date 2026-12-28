@@ -2235,6 +2235,10 @@ export function registerMainIpcHandlers({
       const { result, setKind, matchCount, action } = payload;
       return runtimeTelemetry.recordStvRouteAnomaly({ result, setKind, matchCount, action }, telemetryEnabled);
     }
+    if (payload.kind === 'follow_stopped') {
+      const { cause, distance, list } = payload;
+      return runtimeTelemetry.recordFollowStopped({ cause, distance, list }, telemetryEnabled);
+    }
     return false;
   });
 

@@ -2056,6 +2056,47 @@ describe('main IPC handlers', () => {
     });
   });
 
+  describe('stopped chat list telemetry', () => {
+    const channel = 'telemetry:runtime-event';
+    const input = { kind: 'follow_stopped', cause: 'paused', distance: '250_499', list: 'combined' };
+
+    it('exports only the fixed categories, from the main window and with consent', () => {
+      const h = createHarness();
+      h.api.createWindow();
+      const event = mainRendererEvent(h.instances[0]);
+      expect(h.invokeFrom(channel, event, input)).toBe(false);
+      h.telemetry.enabled = true;
+      for (const bad of [{ cause: 'private' }, { distance: '361' }, { distance: 361 }, { list: 'fixture-room' }, { cause: undefined }]) {
+        expect(h.invokeFrom(channel, event, { ...input, ...bad })).toBe(false);
+      }
+      expect(() => h.invokeFrom(channel, foreignEvent(), input)).toThrow();
+      expect(diagnosticExporter.getFinishedSpans()).toEqual([]);
+      expect(h.invokeFrom(channel, event, { ...input, username: 'secret', content: 'secret', chatroomId: 42 })).toBe(true);
+      const [span] = diagnosticExporter.getFinishedSpans();
+      expect(span.name).toBe('chat.follow.stopped');
+      expect(span.attributes).toEqual({
+        'follow.cause': 'paused', 'follow.distance_px': '250_499', 'chat.list': 'combined',
+        'app.session.id': 'synthetic-process-session',
+      });
+    });
+
+    it('sends a cause and list once a minute and ten in total', () => {
+      let elapsed = 0;
+      const h = createHarness({ telemetryEnabled: true, elapsedNow: () => elapsed });
+      h.api.createWindow();
+      const report = (payload) => h.invokeFrom(channel, mainRendererEvent(h.instances[0]), payload);
+      expect(report(input)).toBe(true);
+      elapsed = 59_999;
+      expect(report({ ...input, distance: '1000_up' })).toBe(false);
+      expect(report({ ...input, list: 'kick' })).toBe(true);
+      for (let minute = 1; minute < 20; minute++) {
+        elapsed = minute * 60_000;
+        report(input);
+      }
+      expect(diagnosticExporter.getFinishedSpans()).toHaveLength(10);
+    });
+  });
+
   describe('image failure telemetry', () => {
     const channel = 'telemetry:asset-load-failed';
     const input = { role: 'stream_thumbnail', host: 'kick_stream', fallback: 'alternate_loaded', chatroomId: 42 };

@@ -6,6 +6,7 @@ import clsx from "clsx";
 import Message from "./Message";
 import useMessageInteraction from "./useMessageInteraction";
 import useFollowLatest from "./useFollowLatest";
+import { reportFollowStopped } from "../../telemetry/followStopped";
 import TwitchMessage, { isTwitchHighlighted, isTwitchRow } from "./TwitchMessage";
 import { isTwitchId, twitchId as toTwitchId } from "../../providers/twitchMessages";
 import { ArrowDownIcon } from "@phosphor-icons/react";
@@ -333,8 +334,10 @@ const MessagesHandler = memo(
       return () => observer.disconnect();
     }, []);
 
-    const { catchUp, jumpToLatest, setFollowing, settling } = useFollowLatest(chatContainerRef, filteredMessages, paused);
+    const { catchUp, jumpToLatest, readerMoved, recheckEnd, setFollowing, settling } =
+      useFollowLatest(chatContainerRef, filteredMessages, paused);
 
+    const list = paired ? "combined" : twitchOnly ? "twitch" : "kick";
     const lastScrollTop = useRef(0);
     const handleScroll = useCallback(
       (e) => {
@@ -343,12 +346,17 @@ const MessagesHandler = memo(
         lastScrollTop.current = scrollTop;
         // Distance alone would mistake a growing or settling list for a reader scrolling up.
         if (pauseReason === "mention" || (!isPaused && (!movedUp || settling()))) return;
-        const pause = scrollHeight - scrollTop - clientHeight >= 250;
+        const distance = scrollHeight - scrollTop - clientHeight;
+        const pause = distance >= 250;
+        if (!isPaused && !readerMoved()) {
+          if (pause) reportFollowStopped("paused", distance, list);
+          else recheckEnd(distance, (left) => reportFollowStopped("short_of_end", left, list));
+        }
         if (pause === isPaused) return;
         setFollowing(!pause && !interacting);
         setPauseReason(pause ? "scroll" : null);
       },
-      [interacting, isPaused, pauseReason, setFollowing, settling],
+      [interacting, isPaused, list, pauseReason, readerMoved, recheckEnd, setFollowing, settling],
     );
 
     // Catch up with messages already received during a temporary hold, but leave a manually scrolled pane alone.

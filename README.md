@@ -258,6 +258,8 @@ Opening Settings only reads/subscribes to existing health; it does not probe a r
 
 The renderer watches whether Kick chat messages reach the chat store. It reports a stall when five or more messages are pending and at least 60 seconds have passed since the first one. A subscription celebration discarded as a duplicate or a replay of a row already in the store does not count toward the threshold. Neither clears an existing stall without changing the store. `chat.pipeline.stalled` includes the room ID, pending count and age, time since the last applied message, and window visibility. `chat.pipeline.recovered` records whether a message was applied or the room closed. Healthy and quiet rooms emit neither event.
 
+`chat.follow.stopped` reports a chat list that stopped showing new messages although the reader did not scroll. `follow.cause` is `paused` (the list paused as if the reader had scrolled up) or `short_of_end` (it still follows but rests above its newest message). `follow.distance_px` is a range and `chat.list` is `kick`, `twitch` or `combined`; the room is not included. Input on the list since it was last at its end counts as the reader scrolling, so a failure right after such input is not reported. At most one span per cause and list is sent per minute, with ten total per app launch.
+
 Thumbnail, banner, tab avatar, emote picker channel icon and user profile image failures appear as `asset.load_failed` when telemetry is enabled. The trace shows the image role, a fixed host category, what fallback was selected (another image already loaded or pending, a placeholder, or no image), and the public room ID when known. It does not include the image URL, user identity or HTTP status: a browser image error cannot tell a 403 from a network or decode failure. Repeated failures for the same role, host category and room produce at most one span per minute, with ten spans total per launch.
 
 Automated verification uses a fresh synthetic profile and the local LGTM flow below, never a saved account. The harness starts the actual production build on a separate headless display and refuses desktop launches before Electron starts.
@@ -307,6 +309,7 @@ Main and renderer telemetry share resource attribute `app.session.id`, a random 
 | `app.auth.validation` | Anonymous/incomplete/valid/missing-identity/denied/unavailable validation results, actual HTTP status when available, previous outcome and `auth.recovered` on a later valid result |
 | `transport.recovery` | One shared 7TV retry schedule/recovery/stop event, actual delay/attempt count and fixed stop reason |
 | `seventv.route_anomaly` | An emote-set update has no identifier or matches no open room. Reports the set-kind category and routing outcome, without the set ID or payload. |
+| `chat.follow.stopped` | A chat list stopped following new messages without the reader scrolling. Reports cause, distance range and list type, without the room. |
 | `app.lifecycle.quit` | Orderly app shutdown; absence does not prove a crash |
 | `renderer.page.load` | Observed page startup time, navigation type, dev-server flag and initial browser online state |
 | `renderer.network.online`, `renderer.network.offline` | Browser connectivity transitions; `network.online` is Chromium's belief, not proof that Kick is reachable |

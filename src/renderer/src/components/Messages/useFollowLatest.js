@@ -6,6 +6,11 @@ const SETTLE_FRAMES = 10;
 const INPUT_MS = 500;
 // How long a requested jump to the newest row may finish although the list is held, e.g. for a pointer over a message.
 const JUMP_MS = 500;
+// A list this far above its end hides about two messages. It is looked at again before that counts as a failure.
+const SHORT_PX = 100;
+const SHORT_RECHECK_MS = 1000;
+// Keys that scroll the list even while the focus is outside it, as after a click on plain text.
+const SCROLL_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " ", "Tab"]);
 
 /**
  * Keeps a chat list at its newest row while `paused` is false. The one owner of following.
@@ -26,12 +31,19 @@ export default function useFollowLatest(containerRef, rows, paused) {
   const draggingScrollbar = useRef(false);
   const held = useRef(paused);
   const jumpEnds = useRef(0);
+  // For telemetry only: when the list was last put at its end, and what the reader did with it since.
+  const pinnedAt = useRef(-Infinity);
+  const readerAt = useRef(-Infinity);
+  const readerHolds = useRef(false);
+  const recheck = useRef(0);
 
   const pinToLatest = useCallback(() => {
     const scroller = containerRef.current?.querySelector(
       ".chatMessageScroller",
     );
-    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    if (!scroller) return;
+    scroller.scrollTop = scroller.scrollHeight;
+    pinnedAt.current = performance.now();
   }, [containerRef]);
 
   const readerScrolling = useCallback(
@@ -79,6 +91,8 @@ export default function useFollowLatest(containerRef, rows, paused) {
   const jumpToLatest = useCallback(() => {
     following.current = true;
     inputAt.current = -Infinity;
+    readerAt.current = -Infinity;
+    readerHolds.current = false;
     jumpEnds.current = performance.now() + JUMP_MS;
     catchUp();
   }, [catchUp]);
@@ -87,6 +101,30 @@ export default function useFollowLatest(containerRef, rows, paused) {
   const settling = useCallback(
     () => framesLeft.current > 0 && !readerScrolling(),
     [readerScrolling],
+  );
+
+  // Whether the reader may have moved the list since it was last at its end.
+  const readerMoved = useCallback(
+    () => readerHolds.current || readerAt.current >= pinnedAt.current,
+    [],
+  );
+
+  // Calls `report` with the distance if a list that should be following still rests short of its end in a moment. Meant
+  // for a scroll that already looks wrong, so following normally costs no timer and no layout read.
+  const recheckEnd = useCallback(
+    (distance, report) => {
+      if (distance < SHORT_PX || recheck.current || !following.current) return;
+      recheck.current = setTimeout(() => {
+        recheck.current = 0;
+        const scroller = containerRef.current?.querySelector(
+          ".chatMessageScroller",
+        );
+        if (!scroller || !following.current || framesLeft.current > 0 || readerMoved()) return;
+        const left = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+        if (left >= SHORT_PX) report(left);
+      }, SHORT_RECHECK_MS);
+    },
+    [containerRef, readerMoved],
   );
 
   useLayoutEffect(() => {
@@ -102,15 +140,26 @@ export default function useFollowLatest(containerRef, rows, paused) {
     );
     if (!scroller) return;
     const input = () => {
-      inputAt.current = performance.now();
+      inputAt.current = readerAt.current = performance.now();
+    };
+    let autoscroll = false;
+    const scrollKey = (event) => {
+      if (SCROLL_KEYS.has(event.key)) readerAt.current = performance.now();
     };
     // A press on the scroller itself, not on a row, is on its scrollbar. No event follows until the button is up again.
     const press = (event) => {
       input();
       draggingScrollbar.current = event.target === scroller;
+      readerHolds.current = true;
+      // On Windows a middle click starts scrolling that goes on without the button.
+      autoscroll = event.button === 1 && !event.target.closest("a, button");
     };
     const release = (event) => {
-      if (!event.buttons) draggingScrollbar.current = false;
+      if (event.buttons) return;
+      draggingScrollbar.current = false;
+      if (!readerHolds.current || autoscroll) return;
+      readerHolds.current = false;
+      readerAt.current = performance.now();
     };
     const window = scroller.ownerDocument.defaultView;
     const passive = { passive: true };
@@ -119,6 +168,7 @@ export default function useFollowLatest(containerRef, rows, paused) {
     scroller.addEventListener("pointerdown", press);
     window.addEventListener("pointerup", release, true);
     window.addEventListener("pointermove", release, true);
+    window.addEventListener("keydown", scrollKey, true);
 
     const observer =
       typeof ResizeObserver === "undefined"
@@ -138,11 +188,14 @@ export default function useFollowLatest(containerRef, rows, paused) {
       scroller.removeEventListener("pointerdown", press);
       window.removeEventListener("pointerup", release, true);
       window.removeEventListener("pointermove", release, true);
+      window.removeEventListener("keydown", scrollKey, true);
+      clearTimeout(recheck.current);
+      recheck.current = 0;
       observer?.disconnect();
       cancelAnimationFrame(frame.current);
       frame.current = 0;
     };
   }, [containerRef, hold, pinToLatest, readerScrolling]);
 
-  return { catchUp, jumpToLatest, setFollowing, settling };
+  return { catchUp, jumpToLatest, readerMoved, recheckEnd, setFollowing, settling };
 }

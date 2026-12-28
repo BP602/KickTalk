@@ -7,6 +7,13 @@ test("paired chat follows bursts through history rollover and respects paused re
   await expect(page.locator(".chatPageContainer")).toBeVisible();
   await exposeChatStore(page, path.join(REPO, "out"));
   await electronApp.evaluate(({ ipcMain, BrowserWindow }) => {
+    // Every scroll below is either the reader's or the list following, so none may be reported as a failure.
+    globalThis.followStops = [];
+    ipcMain.removeHandler("telemetry:runtime-event");
+    ipcMain.handle("telemetry:runtime-event", (_event, payload) => {
+      if (payload?.kind === "follow_stopped") globalThis.followStops.push(payload);
+      return false;
+    });
     for (const method of ["resolve", "setRooms", "badges"]) {
       ipcMain.removeHandler(`twitch:${method}`);
       ipcMain.handle(`twitch:${method}`, () => ({}));
@@ -239,4 +246,5 @@ test("paired chat follows bursts through history rollover and respects paused re
   await resume.click();
   await page.mouse.move(2, 2);
   await expect.poll(atTail).toBeLessThan(2);
+  expect(await electronApp.evaluate(() => globalThis.followStops)).toEqual([]);
 });
