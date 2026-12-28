@@ -7,7 +7,8 @@
 //   - --xvfb: a private Xvfb per spec instead, for sandboxes without GPU device nodes. Xvfb picks a free display number
 //     itself (-displayfd) and listens on no TCP port; see e2e/support/display.mjs for what the app is given.
 //     KT_XVFB overrides the Xvfb executable (default: Xvfb on PATH). Specs run in parallel: --jobs N sets how many at
-//     once (default: half the CPU threads, at most 8), and each spec's output is printed when it ends.
+//     once (default: $KT_JOBS, which a shared test lane sets, or else half the CPU threads, at most 8), and each spec's
+//     output is printed when it ends.
 // The display server's exit code is not the test result; each run is judged by its Playwright JSON report.
 // Every invocation keeps its reports, results and app profiles in its own .scratch/e2e/run-<pid>, so several can run at
 // once. Folders of finished runs are removed when the next one starts.
@@ -31,8 +32,8 @@ const { values: options, positionals: wanted } = parseArgs({
   options: { xvfb: { type: 'boolean', default: false }, jobs: { type: 'string' } },
 });
 if (options.jobs !== undefined && !options.xvfb) throw new Error('--jobs needs --xvfb; Gamescope runs one spec at a time');
-const jobs = Number(options.jobs ?? Math.min(8, Math.max(1, Math.floor(os.availableParallelism() / 2))));
-if (!Number.isInteger(jobs) || jobs < 1) throw new Error(`--jobs must be a whole number of at least 1, got ${options.jobs}`);
+const jobs = Number(options.jobs ?? (process.env.KT_JOBS || Math.min(8, Math.max(1, Math.floor(os.availableParallelism() / 2)))));
+if (!Number.isInteger(jobs) || jobs < 1) throw new Error(`--jobs must be a whole number of at least 1, got ${options.jobs ?? process.env.KT_JOBS}`);
 const specs = readdirSync(path.join(REPO, 'e2e'))
   .filter(name => name.endsWith('.e2e.mjs'))
   .filter(name => !wanted.length || wanted.some(want => name.startsWith(want)))

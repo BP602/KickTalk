@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -110,6 +110,24 @@ describe.skipIf(process.platform !== "linux")("scripts/test-lane.sh", () => {
     const next = hold("next");
     await until(() => started("next"), "the next command");
     await release("next", next);
+  });
+
+  it("gives shared commands part of the CPU threads, and exclusive ones no limit", async () => {
+    const share = async (threads, ...flags) => {
+      const bin = mkdtempSync(path.join(dir, "bin-"));
+      writeFileSync(path.join(bin, "nproc"), `#!/bin/sh\necho ${threads}\n`, { mode: 0o755 });
+      const env = { PATH: `${bin}:${process.env.PATH}`, VITEST_MAX_WORKERS: "", KT_JOBS: "" };
+      await once(run([...flags, "bash", "-c", `echo "$VITEST_MAX_WORKERS/$KT_JOBS" > "${bin}/share"`], env), "exit");
+      return readFileSync(path.join(bin, "share"), "utf8").trim();
+    };
+    expect(await share(16, "--shared")).toBe("8/8");
+    expect(await share(1, "--shared")).toBe("1/1");
+    expect(await share(16)).toBe("/");
+    const first = hold("first", "--shared");
+    await until(() => started("first"), "the first shared command");
+    expect(await share(32, "--shared")).toBe("4/4");
+    expect(await share(4, "--shared")).toBe("2/2");
+    await release("first", first);
   });
 
   it("passes on the exit code", async () => {
