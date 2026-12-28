@@ -99,7 +99,9 @@ test('one Link Previews setting controls Kick and Twitch chat', async ({ app }) 
   });
 
   const body = page.locator('.chatBody');
+  // The key press marks the jump as the reader's; without input, a list still growing around previews returns to its end.
   const scrollChat = (end) => body.locator('.chatMessageScroller').evaluate((element, last) => {
+    if (!last) element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
     element.scrollTo({ top: last ? element.scrollHeight : 0, behavior: 'instant' });
   }, end);
   const previews = (text) => body.locator('[data-source="kick"] .chatMessageItem', { hasText: text }).locator('.linkPreview');

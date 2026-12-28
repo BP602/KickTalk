@@ -22,7 +22,7 @@
   "main": "./out/main/index.js",
   "scripts": {
     "format": "prettier --write .",
-    "lint": "eslint . --ext .js,.jsx,.ts,.tsx --cache --cache-strategy content",
+    "lint": "eslint . --ext .js,.jsx,.ts,.tsx --cache --cache-strategy content --cache-location .scratch/eslintcache",
     "lint:fix": "eslint . --ext .js,.jsx,.ts,.tsx --fix",
     "start": "cross-env NODE_ENV=production electron-vite preview",
     "dev": "cross-env NODE_ENV=development electron-vite dev",
