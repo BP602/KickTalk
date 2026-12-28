@@ -4,8 +4,12 @@
 #                                                CPU or timing numbers, which parallel load distorts.
 #   scripts/test-lane.sh --shared <command...>   overlaps other shared commands. For builds, unit tests and GUI specs
 #                                                that only pass or fail.
-# Exclusive is the default, so forgetting the flag costs time, not a wrong number. At most half the CPU threads' worth
-# of shared commands run at once. A waiting exclusive command goes before shared commands that arrive after it.
+# Exclusive is the default, so forgetting the flag costs time, not a wrong number. A waiting exclusive command goes
+# before shared commands that arrive after it.
+# Shared commands split the CPU threads, because by default each would start enough workers for the whole machine, and
+# tests then fail on timeouts. The first one may use half the threads, later ones a quarter each, but 2 to 4. The command
+# learns its share through VITEST_MAX_WORKERS and KT_JOBS (e2e specs at once); a value set by the caller wins. Exclusive
+# commands get no limit.
 # KT_LANE_DIR overrides where the lock files live.
 set -euo pipefail
 
@@ -30,8 +34,8 @@ mkdir -p "$KT_LANE_DIR"
 started=$SECONDS
 
 if [ "$lane" = shared ]; then
-  slots=$(( $(nproc) / 2 ))
-  if [ "$slots" -lt 1 ]; then slots=1; fi
+  threads=$(nproc)
+  slots=$(( threads / 4 + 1 ))
   while :; do
     for (( slot = 1; slot <= slots; slot++ )); do
       exec 7> "$KT_LANE_DIR/slot-$slot"
@@ -39,6 +43,11 @@ if [ "$lane" = shared ]; then
     done
     sleep 0.2
   done
+  share=$(( threads / (slot == 1 ? 2 : 4) ))
+  if [ "$slot" -gt 1 ] && [ "$share" -gt 4 ]; then share=4; fi
+  if [ "$slot" -gt 1 ] && [ "$share" -lt 2 ]; then share=2; fi
+  if [ "$share" -lt 1 ]; then share=1; fi
+  export VITEST_MAX_WORKERS=${VITEST_MAX_WORKERS:-$share} KT_JOBS=${KT_JOBS:-$share}
 fi
 
 # Everyone passes the gate to reach the lane. An exclusive command holds it while the running shared ones finish, which
