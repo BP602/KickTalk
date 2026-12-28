@@ -52,6 +52,7 @@ GIT_IDENTITY_ACCOUNT=bp602 gh project field-list 1 --owner BP602 --format json
 
 - `~/Code/KickTalk` on local `main` is the canonical daily checkout. `~/Code/KickTalk-restart` is retained for integration and recovery, not daily work; removing it requires explicit approval.
 - Start selected work on a small, short-lived `fix/*`, `feat/*`, or appropriate Conventional Commit topic branch from local `main`. Keep the existing lockfile-respecting install and acceptance-evidence workflow.
+- In a new worktree, link the dependencies: `ln -s "$(git rev-parse --path-format=absolute --git-common-dir)/../node_modules" node_modules`. Run `npm ci` there only when the branch changes dependencies or builds an installer; an app packaged from linked dependencies does not start. Each full copy adds about 5,500 folders; a hundred of them exceeded the system's file-watcher limit for any tool that watches the whole checkout.
 - The checkpoint, archive locations, and exact recovery snapshot are documented in [README.md](README.md#restart-baseline). Recover historical edits in a separate worktree; do not reapply the pre-promotion snapshot onto daily `main`.
 - Promotion is a local development checkpoint. It does not authorize a push, release, branch deletion, or stash cleanup, and it does not resolve the recorded failed-send or dependency risks.
 
