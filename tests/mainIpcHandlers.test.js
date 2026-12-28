@@ -940,6 +940,29 @@ describe('main IPC handlers', () => {
       expect(updatedUser[0]).not.toBe(unchangedThread[0]);
     });
 
+    it('keeps one copy of an unchanged sender and every changed one', async () => {
+      const h = createHarness();
+      const sender = (badges, color = '#4a8') => ({ id: 7, username: 'viewer-a', slug: 'viewer-a', identity: { color, badges } });
+      const vip = [{ type: 'vip', text: 'VIP' }];
+      const rows = [sender([]), sender([]), sender(vip), sender(vip), sender(vip, '#fff'), sender([])].map((from, index) => ({
+        id: `m-${index}`, content: `line ${index}`, sender: from, created_at: new Date(index * 1000).toISOString(),
+      }));
+      for (const message of rows) {
+        await h.invoke('chatLogs:add', { data: { chatroomId: '9001', userId: 7, message: structuredClone(message) } });
+      }
+      const get = () => h.invoke('chatLogs:get', { data: { chatroomId: '9001', userId: 7 } });
+
+      let logs = await get();
+      expect(logs).toEqual(rows);
+      expect(logs[1].sender).toBe(logs[0].sender);
+      expect(logs[3].sender).toBe(logs[2].sender);
+      expect(new Set(logs.map((row) => row.sender)).size).toBe(4);
+
+      await h.invoke('logs:updateDeleted', { chatroomId: '9001', messageId: 'm-0' });
+      logs = await get();
+      expect(logs).toEqual([{ ...rows[0], deleted: true }, ...rows.slice(1)]);
+    });
+
     it('keeps user logs at 80 rows and reply logs at 50 rows while replacing duplicate ids', async () => {
       const h = createHarness();
       const at = (seconds) => new Date(seconds * 1000).toISOString();
