@@ -1140,7 +1140,12 @@ export function registerMainIpcHandlers({
       if (validDateLogs.has(userLogs)) validDateLogs.add(updated);
       userLogs = updated;
     } else {
-      userLogs = appendLogMessage(userLogs, sharedUserMessage(chatroomId, message), logLimits.user);
+      const row = sharedUserMessage(chatroomId, message);
+      // Each row arrives with its own copy of the sender. While name, colour and badges stay the same, one copy serves
+      // all of a user's rows; a changed sender keeps its own.
+      const previous = userLogs[userLogs.length - 1]?.sender;
+      if (previous !== row.sender && sameStoredValue(previous, row.sender)) row.sender = previous;
+      userLogs = appendLogMessage(userLogs, row, logLimits.user);
     }
 
     // Store User Logs
