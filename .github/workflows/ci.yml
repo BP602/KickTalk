@@ -32,7 +32,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ hashFiles('**/package-lock.json') }}
+          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-npm-
 
@@ -102,11 +102,14 @@ jobs:
         with:
           node-version: 24
 
+      # npm keeps its cache elsewhere on Windows, and restoring one there took as long as it saved. The key names the lockfile
+      # directly: it is evaluated again after the job, when '**' would search all of node_modules.
       - name: Setup npm cache
+        if: runner.os != 'Windows'
         uses: actions/cache@v4
         with:
           path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ hashFiles('**/package-lock.json') }}
+          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-npm-
 
