@@ -102,7 +102,11 @@ test("paired chat follows bursts through history rollover and respects paused re
   await expect(meter).toBeVisible();
   await burst("economy", 32);
   await expect(meter).toHaveText(activeRates);
-  await expect(scroller.locator('[data-message-id="economy-twitch-31"]')).toBeVisible();
+  // Either platform's burst can finish last, and the other one's rows may then be out of view.
+  await expect.poll(() => page.evaluate(() => [42, "twitch:43"].map(id => window.__fixtureStore.getState().messages[id]?.at(-1)?.id))).toEqual(["economy-kick-31", "economy-twitch-31"]);
+  const newest = () => page.evaluate(() => [42, "twitch:43"].map(id => window.__fixtureStore.getState().messages[id].at(-1))
+    .sort((a, b) => b.arrival - a.arrival)[0].id);
+  await expect(scroller.locator(`[data-message-id="${await newest()}"]`)).toBeVisible();
   const reopened = await performancePanel();
   await expect(refresh(reopened)).toHaveAttribute("aria-valuetext", "20 FPS");
   await choose(reopened, "End", "display", "Uncapped");
@@ -144,8 +148,7 @@ test("paired chat follows bursts through history rollover and respects paused re
   expect(retained).toEqual([80, 80]);
   const atTail = () => scroller.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
   await expect.poll(atTail).toBeLessThan(2);
-  const latest = await page.evaluate(() => [42, "twitch:43"].map(id => window.__fixtureStore.getState().messages[id].at(-1))
-    .sort((a, b) => b.arrival - a.arrival)[0].id);
+  const latest = await newest();
   await expect.poll(() => page.evaluate(id => {
     const row = document.querySelector(`[data-message-id="${id}"]`);
     const composer = document.querySelector(".chatBoxContainer");

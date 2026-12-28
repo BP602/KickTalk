@@ -29,6 +29,7 @@ const jsdomTests = [
   'tests/networkRecovery.test.jsx',
   'tests/chatFilter.test.js',
   'tests/messagesHandler.test.jsx',
+  'tests/followLatest.test.jsx',
   'tests/mentionsDialog.test.jsx',
   'tests/kickModerationFeedback.test.jsx',
   'tests/kickMessageMenu.test.jsx',
