@@ -20,9 +20,9 @@ export const createVisibilitySignal = (doc) => {
   };
 };
 
-const signal = createVisibilitySignal(globalThis.document);
+export const documentVisibility = createVisibilitySignal(globalThis.document);
 
-export const useDocumentVisible = () => useSyncExternalStore(signal.subscribe, signal.isVisible, () => true);
+export const useDocumentVisible = () => useSyncExternalStore(documentVisibility.subscribe, documentVisibility.isVisible, () => true);
 
 // One observer serves all emote occurrences; offscreen emotes use stills, not JS animation loops.
 const intersections = new Map();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { userKickTalkBadges } from "@utils/kickTalkBadges";
 import ChatInput from "./Input";
 import useChatStore from "../../providers/ChatProvider";
@@ -14,6 +14,8 @@ import { ComposerIdentityContext } from "./composerIdentity";
 import { chatRefreshInterval } from "@utils/chatRefresh";
 import { createChatFeed } from "./chatFeed";
 import { createChatMeter } from "./chatMeter";
+import { ChatActivityContext, createChatActivity } from "../../utils/chatActivity";
+import { documentVisibility } from "../../utils/documentVisibility";
 import { chatTimestampFormat, chatPerformanceEnabled } from "../../utils/chatDisplay";
 import ChatPerformance from "./ChatPerformance";
 import TwitchHeader, { PlatformStatuses } from "./TwitchHeader";
@@ -34,6 +36,7 @@ const markUnreadRows = (roomId) => {
 // Only the list consumes frame snapshots; incoming rows don't rerender the header or composer.
 const LiveMessages = (props) => {
   const { chatroomId, twitchRoom, paired, settings, username, userId } = props;
+  const activity = useContext(ChatActivityContext);
   const pairedId = paired ? twitchRoom.id : undefined;
   const interval = chatRefreshInterval(settings?.chatrooms);
   const identityRef = useRef(null);
@@ -56,7 +59,20 @@ const LiveMessages = (props) => {
       }),
     [chatroomId, pairedId, interval],
   );
-  const messages = useSyncExternalStore(feed.subscribe, feed.getSnapshot);
+  // A new message wakes a quiet chat before it renders, so its emotes don't start out as stills.
+  const subscribe = useCallback(
+    (listener) => {
+      let newest = feed.getSnapshot().at(-1)?.id;
+      return feed.subscribe(() => {
+        const id = feed.getSnapshot().at(-1)?.id;
+        if (id !== newest) activity.touch();
+        newest = id;
+        listener();
+      });
+    },
+    [activity, feed],
+  );
+  const messages = useSyncExternalStore(subscribe, feed.getSnapshot);
   const notifications = settings?.notifications;
   useEffect(() => {
     feed.flush();
@@ -85,6 +101,7 @@ const ChatPane = ({
 }) => {
   const containerRef = useRef(null);
   const composerRef = useRef(null);
+  const [activity] = useState(createChatActivity);
   const hasTwitch = Boolean(twitchRoom);
   const kickRoomId = kickRoom?.id;
   const twitchRoomId = twitchRoom?.id;
@@ -118,6 +135,20 @@ const ChatPane = ({
     observer?.observe(composer);
     return () => observer?.disconnect();
   }, []);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    const events = ["pointermove", "pointerdown", "wheel", "keydown"];
+    const options = { capture: true, passive: true };
+    for (const type of events) container.addEventListener(type, activity.touch, options);
+    const unsubscribe = documentVisibility.subscribe(() => {
+      if (documentVisibility.isVisible()) activity.touch();
+    });
+    return () => {
+      for (const type of events) container.removeEventListener(type, activity.touch, options);
+      unsubscribe();
+    };
+  }, [activity]);
 
   const pairedTwitchId = pair?.twitchId;
   const timeline = `${chatroomId}/${pairedTwitchId ?? ""}`;
@@ -180,82 +211,84 @@ const ChatPane = ({
   }, [openSearch, onRefreshEmotes, autoFocus]);
 
   return (
-    <div className="chatContainer" ref={containerRef}>
-      {settings?.customTheme?.current === "cobalt" && (
-        <div className="cobaltSources">
-          {kickRoom && <span>Kick{kickRoom.isStreamerLive && <strong>Live</strong>}</span>}
-          {twitchRoom && <span>Twitch{twitchRoom.live && <strong>Live</strong>}</span>}
-        </div>
-      )}
-      {kickRoom ? (
-        <StreamerInfo
-          streamerData={kickRoom.streamerData}
-          streamStatus={kickRoom.streamStatus}
-          userChatroomInfo={kickRoom.userChatroomInfo}
-          isStreamerLive={kickRoom.isStreamerLive}
-          chatroomId={chatroomId}
-          settings={settings}
-          handleSearch={openSearch}
-          onRefreshEmotes={onRefreshEmotes}
-          updateSettings={updateSettings}
-          showCloseButton={showCloseButton}
-          closeLabel={closeLabel}
-          onClose={onClose}
-          platforms={platforms}
-          twitchRoom={twitchRoom}
-          allStvEmotes={allStvEmotes}
-        />
-      ) : (
-        <TwitchHeader
-          twitchRoom={twitchRoom}
-          settings={settings}
-          updateSettings={updateSettings}
-          onSearch={openSearch}
-          onRefreshEmotes={onRefreshEmotes}
-          showCloseButton={showCloseButton}
-          closeLabel={closeLabel}
-          onClose={onClose}
-        />
-      )}
-
-      <div className="chatBody">
-        <ComposerIdentityContext.Provider value={composerId}>
-          <LiveMessages
-            key={timeline}
-            mentionJump={mentionJump}
-            onMentionJumpConsumed={onMentionJumpConsumed}
-            meter={meter}
+    <ChatActivityContext.Provider value={activity}>
+      <div className="chatContainer" ref={containerRef}>
+        {settings?.customTheme?.current === "cobalt" && (
+          <div className="cobaltSources">
+            {kickRoom && <span>Kick{kickRoom.isStreamerLive && <strong>Live</strong>}</span>}
+            {twitchRoom && <span>Twitch{twitchRoom.live && <strong>Live</strong>}</span>}
+          </div>
+        )}
+        {kickRoom ? (
+          <StreamerInfo
+            streamerData={kickRoom.streamerData}
+            streamStatus={kickRoom.streamStatus}
+            userChatroomInfo={kickRoom.userChatroomInfo}
+            isStreamerLive={kickRoom.isStreamerLive}
             chatroomId={chatroomId}
-            twitchRoom={twitchRoom}
-            paired={Boolean(pair)}
-            slug={kickRoom?.slug}
-            allStvEmotes={allStvEmotes}
-            subscriberBadges={subscriberBadges}
-            kickTalkBadges={kickRoom ? userKickTalkBadges : undefined}
-            userChatroomInfo={kickRoom?.userChatroomInfo}
-            username={kickRoom ? kickUsername : undefined}
-            userId={kickRoom ? kickId : undefined}
-            settings={messageSettings}
-            donators={donators}
-          />
-        </ComposerIdentityContext.Provider>
-      </div>
-      <div className="chatBoxContainer" ref={composerRef}>
-        {meter && <ChatPerformance meter={meter} />}
-        {hasTwitch ? (
-          <PlatformComposer
-            chatroomId={chatroomId}
-            composerId={composerId}
             settings={settings}
-            autoFocus={autoFocus}
+            handleSearch={openSearch}
+            onRefreshEmotes={onRefreshEmotes}
+            updateSettings={updateSettings}
+            showCloseButton={showCloseButton}
+            closeLabel={closeLabel}
+            onClose={onClose}
+            platforms={platforms}
             twitchRoom={twitchRoom}
-            pair={pair}
+            allStvEmotes={allStvEmotes}
           />
         ) : (
-          <ChatInput chatroomId={chatroomId} composerId={composerId} settings={settings} autoFocus={autoFocus} />
+          <TwitchHeader
+            twitchRoom={twitchRoom}
+            settings={settings}
+            updateSettings={updateSettings}
+            onSearch={openSearch}
+            onRefreshEmotes={onRefreshEmotes}
+            showCloseButton={showCloseButton}
+            closeLabel={closeLabel}
+            onClose={onClose}
+          />
         )}
+
+        <div className="chatBody">
+          <ComposerIdentityContext.Provider value={composerId}>
+            <LiveMessages
+              key={timeline}
+              mentionJump={mentionJump}
+              onMentionJumpConsumed={onMentionJumpConsumed}
+              meter={meter}
+              chatroomId={chatroomId}
+              twitchRoom={twitchRoom}
+              paired={Boolean(pair)}
+              slug={kickRoom?.slug}
+              allStvEmotes={allStvEmotes}
+              subscriberBadges={subscriberBadges}
+              kickTalkBadges={kickRoom ? userKickTalkBadges : undefined}
+              userChatroomInfo={kickRoom?.userChatroomInfo}
+              username={kickRoom ? kickUsername : undefined}
+              userId={kickRoom ? kickId : undefined}
+              settings={messageSettings}
+              donators={donators}
+            />
+          </ComposerIdentityContext.Provider>
+        </div>
+        <div className="chatBoxContainer" ref={composerRef}>
+          {meter && <ChatPerformance meter={meter} />}
+          {hasTwitch ? (
+            <PlatformComposer
+              chatroomId={chatroomId}
+              composerId={composerId}
+              settings={settings}
+              autoFocus={autoFocus}
+              twitchRoom={twitchRoom}
+              pair={pair}
+            />
+          ) : (
+            <ChatInput chatroomId={chatroomId} composerId={composerId} settings={settings} autoFocus={autoFocus} />
+          )}
+        </div>
       </div>
-    </div>
+    </ChatActivityContext.Provider>
   );
 };
 

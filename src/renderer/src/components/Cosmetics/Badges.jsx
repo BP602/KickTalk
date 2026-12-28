@@ -2,8 +2,7 @@ import { memo, useCallback, useRef, useState } from "react";
 import { kickBadgeMap } from "@utils/constants";
 import BadgeTooltip from "./BadgeTooltip";
 import { useFirstFrame } from "./EmoteImage";
-import { useSettings } from "../../providers/SettingsProvider";
-import { useDocumentVisible, useElementVisible } from "../../utils/documentVisibility";
+import { useAnimate } from "./useAnimate";
 import { useNetworkEpoch } from "../../utils/networkRecovery";
 
 // A badge whose image fails is hidden (no broken icon) until the next `online`, then tried again. No telemetry:
@@ -18,7 +17,7 @@ const kickBadgeInfo = (badge, subscriberBadges) =>
   badge.type === "subscriber" ? kickBadgeMap[badge.type](badge, subscriberBadges) : kickBadgeMap[badge.type];
 
 // Animated badges (7TV, Kick subscriber and KickTalk) follow the emote animation policy: the first frame is decoded
-// through the shared cache when animation is off, the window is hidden or the badge is offscreen. Vector badges are
+// through the shared cache when animation is off, the window is hidden, the badge is offscreen or its chat is quiet. Vector badges are
 // already still and bypass the decoder.
 const isDecodableBadgeSource = (src) =>
   typeof src === "string" && /^https?:\/\//i.test(src) && !/\.svg(?:[?#]|$)/i.test(src);
@@ -27,11 +26,8 @@ const isDecodableBadgeSource = (src) =>
 const BADGE_STILL_SIZE = 48;
 
 const useBadgeImageSource = (src, imageFailed) => {
-  const { settings } = useSettings();
-  const visible = useDocumentVisible();
   const imageRef = useRef(null);
-  const onScreen = useElementVisible(imageRef, !imageFailed);
-  const animate = settings?.general?.animateEmotes !== false && visible && onScreen;
+  const animate = useAnimate(imageRef, !imageFailed);
   const decode = !animate && isDecodableBadgeSource(src);
   const frame = useFirstFrame(decode ? src : null, BADGE_STILL_SIZE);
   const failed = frame?.failed === true;

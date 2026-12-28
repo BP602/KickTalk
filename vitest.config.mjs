@@ -9,6 +9,8 @@ const jsdomTests = [
   'tests/addPairedChat.test.jsx',
   'tests/chatPageThemeSwitch.test.jsx',
   'tests/chatroomTabUnread.test.jsx',
+  'tests/idleStills.test.jsx',
+  'tests/idleChatPane.test.jsx',
   'tests/navbarRenders.test.jsx',
   'tests/consoleTheme.test.jsx',
   'tests/webTracing.test.js',
