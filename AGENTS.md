@@ -168,6 +168,7 @@ GIT_IDENTITY_ACCOUNT=bp602 gh project field-list 1 --owner BP602 --format json
     - `.jsx` (React) → `ast-grep --lang jsx -p '<pattern>'`
     - JSON → `ast-grep --lang json -p '<pattern>'`
   - For other languages, set `--lang` appropriately (e.g., `--lang rust`).
+- `lsp`: `jsconfig.json` decides which files the language server knows, and `.lsp.json` makes it wait for the project instead of answering early from one file. A worktree without `jsconfig.json` gets incomplete references; confirm those with `rg`.
 - Select among matches: pipe to `fzf`
 - JSON: `jq`
 - YAML/XML: `yq`

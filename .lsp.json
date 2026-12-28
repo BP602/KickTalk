@@ -1,0 +1,15 @@
+{
+  "servers": {
+    "typescript-language-server": {
+      "initOptions": {
+        "hostInfo": "omp-coding-agent",
+        "preferences": {
+          "includeInlayParameterNameHints": "all",
+          "includeInlayVariableTypeHints": true,
+          "includeInlayFunctionParameterTypeHints": true
+        },
+        "tsserver": { "useSyntaxServer": "never" }
+      }
+    }
+  }
+}
