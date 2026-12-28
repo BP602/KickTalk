@@ -142,8 +142,8 @@ const AppearanceSection = ({ settingsData, onChange }) => {
             <div className="settingsItemTitleWithInfo">
               <span className="settingsItemTitle">Animate Emotes</span>
               <SettingsInfo label="Animate Emotes">
-                <p><b>When active</b>: emotes and badges in a chat stop moving after 30 seconds without a new message or any mouse, scroll or keyboard use in that chat, and start again with the next one. Uses less CPU in quiet chats. Native Twitch GIFs keep playing.</p>
-                <p><b>Never</b>: Kick and 7TV emotes and animated badges are still frames, and native Twitch GIFs are replaced with their captions.</p>
+                <p><b>When active</b>: emotes, badges and animated 7TV paints in a chat stop moving after 30 seconds without a new message or any mouse, scroll or keyboard use in that chat, and start again with the next one. Uses less CPU in quiet chats. Native Twitch GIFs keep playing.</p>
+                <p><b>Never</b>: Kick and 7TV emotes, animated badges and animated 7TV paints are still frames, and native Twitch GIFs are replaced with their captions.</p>
                 <p>Animation always pauses while KickTalk is hidden or minimized.</p>
               </SettingsInfo>
             </div>

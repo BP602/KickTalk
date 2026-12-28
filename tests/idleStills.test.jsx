@@ -6,6 +6,13 @@ vi.mock("../src/renderer/src/providers/SettingsProvider", () => ({
   useSettings: () => ({ settings: { general: { animateEmotes: state.animateEmotes } } }),
 }));
 
+const decode = vi.hoisted(() => vi.fn());
+vi.mock("../src/renderer/src/components/Cosmetics/firstFrameCache", () => ({
+  stillPixels: (size) => size,
+  firstFrameCache: { request: decode, release: () => {} },
+}));
+
+import PaintedName from "../src/renderer/src/components/Cosmetics/PaintedName";
 import EmoteImage from "../src/renderer/src/components/Cosmetics/EmoteImage";
 import { ChatActivityContext, createChatActivity, QUIET_MS } from "../src/renderer/src/utils/chatActivity";
 
@@ -88,4 +95,43 @@ it("keeps a shown emote moving when its still fails to load", () => {
   fireEvent.load(screen.getByAltText("emote"));
   expect(src()).toBe(MOVING);
   expect(onError).not.toHaveBeenCalled();
+});
+
+it("stops an animated paint like an emote, without ever leaving the name unpainted", async () => {
+  const url = "https://cdn.7tv.app/paint/p/layer/1x.webp";
+  const paint = { id: "p", url, backgroundImage: `url('${url}')`, shadows: "drop-shadow(red 0px 0px 2px)" };
+  const activity = createChatActivity();
+  let settle;
+  decode.mockImplementation(() => new Promise((resolve) => { settle = resolve; }));
+  render(
+    <ChatActivityContext.Provider value={activity}>
+      <PaintedName paint={paint}>viewer</PaintedName>
+    </ChatActivityContext.Provider>,
+  );
+  const style = () => screen.getByText("viewer").style;
+  expect(style().backgroundImage).toContain(url);
+  expect(decode).not.toHaveBeenCalled();
+
+  wait(QUIET_MS);
+  expect(decode).toHaveBeenCalledWith(url, Infinity);
+  expect(style().backgroundImage).toContain(url);
+  await act(async () => settle({ src: "blob:still" }));
+  expect(style().backgroundImage).toContain("blob:still");
+  expect(style().filter).toBe(paint.shadows);
+
+  act(() => activity.touch());
+  expect(style().backgroundImage).toContain(url);
+
+  wait(QUIET_MS);
+  await act(async () => settle({ failed: true }));
+  expect(style().backgroundImage).toContain(url);
+});
+
+it("never decodes a gradient paint", () => {
+  state.animateEmotes = false;
+  decode.mockClear();
+  const paint = { id: "g", url: null, backgroundImage: "linear-gradient(90deg, rgb(255, 0, 0) 0%, rgb(0, 0, 255) 100%)", shadows: null };
+  render(<PaintedName paint={paint}>viewer</PaintedName>);
+  expect(screen.getByText("viewer").style.backgroundImage).toContain("linear-gradient");
+  expect(decode).not.toHaveBeenCalled();
 });

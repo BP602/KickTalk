@@ -20,6 +20,7 @@ import { TooltipProvider } from "../Shared/Tooltip";
 import ImageWithFallback from "../Shared/ImageWithFallback";
 import { kickChannelSlug } from "../../utils/chatroomProfile";
 import { applyStvCosmeticSettings } from "../../utils/stvCosmeticSettings";
+import PaintedName from "../Cosmetics/PaintedName";
 import { isTwitchCardRow } from "../../utils/twitchCardRows";
 import { useSettings } from "../../providers/SettingsProvider";
 import { useKickModeration } from "../../utils/useKickModeration";
@@ -389,11 +390,7 @@ const User = () => {
           <div className="userDialogIdentity">
             <h1 className="userDialogName">
               {paint ? (
-                <span
-                  className="userDialogNamePaint"
-                  style={{ backgroundImage: paint.backgroundImage, filter: paint.shadows || undefined }}>
-                  {sender?.username}
-                </span>
+                <PaintedName paint={paint} className="userDialogNamePaint">{sender?.username}</PaintedName>
               ) : (
                 <span style={{ color: sender?.identity?.color || undefined }}>{sender?.username || "\u00a0"}</span>
               )}
