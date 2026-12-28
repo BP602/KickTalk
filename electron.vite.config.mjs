@@ -6,7 +6,7 @@ import { copyFileSync, mkdirSync, existsSync, rmSync } from "fs";
 import { stopOrphanedSass } from "./scripts/lib/orphaned-sass.mjs";
 import { phosphorImports } from "./scripts/lib/phosphor-imports.mjs";
 
-stopOrphanedSass();
+stopOrphanedSass(resolve("node_modules"));
 
 // A plain build leaves no freshness manifest, so e2e falls back to file times. build-local sets KT_BUILD_LOCAL and keeps
 // the manifest it writes. The path is inlined so this config does not import the freshness module.
