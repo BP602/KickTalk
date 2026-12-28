@@ -3,7 +3,7 @@ import { needsPackaging } from '../scripts/ci-needs-packaging.mjs';
 
 describe('scripts/ci-needs-packaging.mjs', () => {
   it('skips packaging when only repository files changed', () => {
-    expect(needsPackaging(['AGENTS.md', 'README.md', 'docs/a.md', 'tests/a.test.js', 'e2e/support/b.mjs'])).toBe(false);
+    expect(needsPackaging(['AGENTS.md', 'README.md', 'docs/a.md', 'tests/a.test.js', 'e2e/support/b.mjs', 'jsconfig.json', '.lsp.json'])).toBe(false);
   });
 
   it.each([

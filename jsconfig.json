@@ -1,0 +1,23 @@
+// For language servers only; builds and tests do not read it. Keep the paths in step with electron.vite.config.mjs.
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "checkJs": false,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "maxNodeModuleJsDepth": 0,
+    "paths": {
+      "@renderer/*": ["./src/renderer/src/*"],
+      "@components/*": ["./src/renderer/src/components/*"],
+      "@assets/*": ["./src/renderer/src/assets/*"],
+      "@utils/*": ["./utils/*"],
+      // Points at JavaScript the server does not load, which skips about 3,000 icon type files.
+      "@phosphor-icons/react": ["./node_modules/@phosphor-icons/react/dist/index.es.js"]
+    }
+  },
+  "typeAcquisition": { "enable": false },
+  "include": ["src", "utils", "tests", "e2e", "scripts", "manual-tests", "*.js", "*.mjs"]
+}

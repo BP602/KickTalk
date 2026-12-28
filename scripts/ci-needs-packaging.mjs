@@ -14,6 +14,7 @@ const NOT_PACKAGED = [
   /^(AGENTS|README)\.md$/,
   /^(playwright|vitest)\.config\.mjs$/,
   /^eslint\.config\.js$/,
+  /^(jsconfig|\.lsp)\.json$/,
   /^\.privacy-filter-reviewed-findings$/,
 ];
 
