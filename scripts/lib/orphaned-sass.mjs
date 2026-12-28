@@ -1,8 +1,6 @@
 import { readFileSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
-const NODE_MODULES = path.resolve(import.meta.dirname, '../../node_modules');
-
 // Parent and session from /proc/<pid>/stat. The process name before them may contain spaces and brackets.
 const statOf = pid => {
   const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
@@ -10,10 +8,11 @@ const statOf = pid => {
   return { parent, session };
 };
 
-// Stops Sass compilers of this repository whose build is gone (Linux only). One killed just after it started its
+// Stops Sass compilers from this `node_modules` folder whose build is gone (Linux only). The caller passes the folder,
+// because electron-vite bundles this file into the config and import.meta then points elsewhere. One killed just after it started its
 // compiler leaves it waiting forever, and cannot clean up itself. A live compiler runs in its parent's session; one left
 // behind has been handed to another process, outside it.
-export function stopOrphanedSass(nodeModules = NODE_MODULES) {
+export function stopOrphanedSass(nodeModules) {
   if (process.platform !== 'linux') return [];
   const compiler = path.join(realpathSync(nodeModules), 'sass-embedded-');
   const stopped = [];
