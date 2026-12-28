@@ -42,11 +42,13 @@ jobs:
         with:
           node-version: 20
           
+      # As in ci.yml: not on Windows, and the key names the lockfile directly.
       - name: Setup npm cache
+        if: runner.os != 'Windows'
         uses: actions/cache@v4
         with:
           path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ hashFiles('**/package-lock.json') }}
+          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-npm-
 
