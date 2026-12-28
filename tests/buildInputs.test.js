@@ -92,18 +92,18 @@ describe('trackable', () => {
 
 describe('envPairs and digestOf', () => {
   it('keeps only the prefixed keys, in a fixed order', () => {
-    expect(envPairs({ VITE_B: '2', OTHER: 'x', VITE_A: '1' }, ['VITE_'])).toEqual([['VITE_A', '1'], ['VITE_B', '2']]);
+    expect(envPairs({ VITE_B: '2', OTHER: 'x', NODE_ENV: 'test', MAIN_VITE_A: '1' })).toEqual([['MAIN_VITE_A', '1'], ['VITE_B', '2']]);
   });
 
   it('digests the same environment equally whatever order its keys were set in', () => {
-    const forward = digestOf(envPairs({ VITE_A: '1', VITE_B: '2' }, ['VITE_']));
-    const reverse = digestOf(envPairs({ VITE_B: '2', VITE_A: '1' }, ['VITE_']));
+    const forward = digestOf(envPairs({ VITE_A: '1', VITE_B: '2' }));
+    const reverse = digestOf(envPairs({ VITE_B: '2', VITE_A: '1' }));
     expect(forward).toBe(reverse);
   });
 
   it('digests a changed prefixed value differently', () => {
-    const before = digestOf(envPairs({ VITE_A: '1' }, ['VITE_']));
-    const after = digestOf(envPairs({ VITE_A: '2' }, ['VITE_']));
+    const before = digestOf(envPairs({ VITE_A: '1' }));
+    const after = digestOf(envPairs({ VITE_A: '2' }));
     expect(before).not.toBe(after);
   });
 });

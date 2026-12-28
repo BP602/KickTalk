@@ -1,5 +1,6 @@
 import { resolve } from "path";
 import { defineConfig } from "electron-vite";
+import { normalizePath } from "vite";
 import react from "@vitejs/plugin-react";
 import { copyFileSync, mkdirSync, existsSync, rmSync } from "fs";
 import { phosphorImports } from "./scripts/lib/phosphor-imports.mjs";
@@ -53,6 +54,43 @@ const copyTelemetryPlugin = () => {
       });
     }
   };
+};
+
+// Transforms the HTML pages one after another, in the order `input` lists them. Vite links a page's stylesheets using a
+// cache shared by all pages and filled in the order they finish, so without this the same source can give index.html two
+// different stylesheet orders.
+const htmlInOrderPlugins = () => {
+  const turns = new Map();
+  return [
+    {
+      name: "html-in-order",
+      apply: "build",
+      enforce: "pre",
+      buildStart({ input }) {
+        turns.clear();
+        let previous = Promise.resolve();
+        for (const file of Object.values(input)) {
+          let finish;
+          const finished = new Promise((done) => { finish = done; });
+          turns.set(normalizePath(file), { previous, finish });
+          previous = finished;
+        }
+      },
+      async transform(_code, id) {
+        await turns.get(id)?.previous;
+        return null;
+      },
+    },
+    {
+      name: "html-in-order:finished",
+      apply: "build",
+      enforce: "post",
+      transform(_code, id) {
+        turns.get(id)?.finish();
+        return null;
+      },
+    },
+  ];
 };
 
 export default defineConfig({
@@ -119,6 +157,6 @@ export default defineConfig({
         scss: { quietDeps: true },
       },
     },
-    plugins: [phosphorImports(), react()],
+    plugins: [htmlInOrderPlugins(), phosphorImports(), react()],
   },
 });

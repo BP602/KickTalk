@@ -7,13 +7,14 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   REPO, TARGETS, abs, checkTarget, createRecorder, digestOf, hashFile, loadManifest, planTargets, rel, snapshot,
-  statOutputs, writeManifest,
+  statOutputs, touchedSince, writeManifest,
 } from './lib/build-inputs.mjs';
 
 const { values: options } = parseArgs({ options: { force: { type: 'boolean', default: false } } });
 
 // Read by the electron-vite config, which otherwise removes the manifest on every load.
 process.env.KT_BUILD_LOCAL = '1';
+process.env.NODE_ENV = 'production';
 process.chdir(REPO);
 
 const LOCK = path.join(REPO, '.scratch', 'build', 'build.lock');
@@ -90,7 +91,6 @@ function targetPlan(viteConfig, configFile, configDeps, root) {
   const publicDir = viteConfig.publicDir ?? 'public';
   return {
     extras: [...new Set(extras)].sort(),
-    envPrefixes: [viteConfig.envPrefix ?? 'VITE_'].flat(),
     publicDir: publicDir === false ? null : rel(path.resolve(root, publicDir)),
     copyRoots: [...new Set(copies.map(copy => rel(path.dirname(copy.to))))],
   };
@@ -102,15 +102,17 @@ async function buildTarget(name, viteConfig, configFile, configDeps, viteBuild) 
   // Dropped before the build, so a failed or interrupted build is never reused.
   setEntry(name, null);
   const before = JSON.stringify(snapshot(name, plan, []));
+  const startedAt = Date.now();
   const recorder = createRecorder();
   await viteBuild({
     ...viteConfig,
     build: { ...viteConfig.build, watch: null },
     plugins: [recorder.plugin, ...(viteConfig.plugins ?? [])],
   });
-  const inputs = recorder.inputs();
-  // Each input must still hold the bytes vite read, and the rest of the state must not have moved during the build.
-  const verified = inputs.every(([file, hash]) => hash && hashFile(abs(file)) === hash)
+  const files = recorder.files();
+  const inputs = files.map(file => [file, hashFile(abs(file))]);
+  // Nothing vite read may have been written since the build started, and the rest of the state must not have moved.
+  const verified = !files.some(file => touchedSince(file, startedAt))
     && JSON.stringify(snapshot(name, plan, [])) === before;
   if (!verified) {
     console.warn(`[build-local] ${name}: inputs changed during the build; not recorded for reuse`);
@@ -120,9 +122,8 @@ async function buildTarget(name, viteConfig, configFile, configDeps, viteBuild) 
   const outputRoots = [...new Set([recorder.outDir(), ...plan.copyRoots].map(dir => rel(path.resolve(dir))))];
   setEntry(name, {
     digest: digestOf(snapshot(name, plan, inputs)),
-    inputs: inputs.map(([file]) => file),
+    inputs: files,
     extras: plan.extras,
-    envPrefixes: plan.envPrefixes,
     publicDir: plan.publicDir,
     outputRoots,
     outputs: statOutputs(outputRoots),
@@ -165,3 +166,5 @@ try {
 } finally {
   release();
 }
+// A failed build can leave work behind that keeps the process alive. electron-vite's own command exits explicitly too.
+process.exit();

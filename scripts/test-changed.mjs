@@ -50,7 +50,9 @@ for (const target of affected) {
 const unseen = [...affected].filter(file => COMMONJS.test(file) || /^scripts\//.test(file));
 const tests = tracked.filter(file => /\.test\.jsx?$/.test(file) && unseen.some(target => names(file, target)));
 
-const all = changed.find(file => RUN_ALL.test(file));
+// Nothing can be traced from a file that is gone (or was renamed): its importers name a path that no longer resolves.
+const gone = git('diff', '--name-only', '--no-renames', '--diff-filter=D', '-z', from).find(file => /^(src|utils|scripts)\//.test(file));
+const all = gone ?? changed.find(file => RUN_ALL.test(file));
 const vitest = path.join('node_modules', 'vitest', 'vitest.mjs');
 const command = all ? ['run'] : ['related', '--run', '--passWithNoTests', ...new Set([...affected, ...tests])];
 console.log(all ? `test-changed: ${all} changed, running every test` : `test-changed: ${changed.length} changed files, plus ${tests.length} tests found by name`);

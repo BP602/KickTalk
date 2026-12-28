@@ -25,11 +25,16 @@ export function trackable(id) {
   return file.includes('/node_modules/') ? null : file;
 }
 
-// Sorted so the same environment digests the same whatever order its keys were set in.
-export const envPairs = (env, prefixes) => Object.keys(env)
-  .filter(key => prefixes.some(prefix => key.startsWith(prefix)))
+// Every value electron-vite can compile into some target, sorted so the order keys were set in does not matter. The same
+// list for all targets: rebuilding one too many is cheap, and which prefix belongs to which target stays its business.
+// NODE_ENV is left out: build-local always builds for production, and the e2e runner checks from another environment.
+export const envPairs = env => Object.keys(env)
+  .filter(key => /^((MAIN|PRELOAD|RENDERER)_)?VITE_/.test(key))
   .sort()
   .map(key => [key, env[key]]);
+
+// Files vite can emit without listing them as inputs, such as an image named only in a stylesheet's url().
+export const isAsset = file => !/\.(c|m)?jsx?$/.test(file);
 
 export const digestOf = snapshot => sha(JSON.stringify(snapshot));
 
@@ -98,7 +103,7 @@ const versions = () => ({
 });
 
 // Everything a target's output depends on, read from disk now. Build time and check time use this one function, so
-// their digests compare. `inputs` is [repo-relative path, hash] pairs: at build time the hashes are the bytes vite read.
+// their digests compare. `inputs` is [repo-relative path, hash] pairs.
 export function snapshot(name, plan, inputs) {
   return {
     version: VERSION,
@@ -106,7 +111,9 @@ export function snapshot(name, plan, inputs) {
     versions: versions(),
     names: [...listFiles(abs('src')), ...listFiles(abs('utils'))].map(rel).sort(),
     dotenv: readdirSync(REPO).filter(isDotenv).sort().map(file => [file, hashFile(abs(file))]),
-    env: envPairs(process.env, plan.envPrefixes),
+    env: envPairs(process.env),
+    assets: [...(name === 'renderer' ? listFiles(abs('src/renderer')).filter(isAsset) : []), ...listFiles(abs('resources'))]
+      .map(file => [rel(file), hashFile(file)]),
     publicDir: plan.publicDir ? listFiles(abs(plan.publicDir)).map(file => [rel(file), hashFile(file)]) : null,
     extras: plan.extras.map(file => [file, hashFile(abs(file))]),
     inputs,
@@ -145,15 +152,10 @@ export function checkTarget(name, entry) {
   return decideFresh(entry, digestOf(snapshot(name, entry, inputs)), statOutputs(entry.outputRoots));
 }
 
-// Records the source of every module vite loads. Hashes are taken when vite reads each file, so an edit made during
-// the build shows up as a mismatch and the build is not recorded.
+// Lists the source files behind every module of a build, once its graph is complete.
 export function createRecorder() {
-  const hashes = new Map();
   const graph = new Set();
   let outDir = null;
-  const hashOnce = file => {
-    if (!hashes.has(file) && existsSync(file)) hashes.set(file, hashFile(file));
-  };
   return {
     plugin: {
       name: 'build-inputs',
@@ -161,24 +163,20 @@ export function createRecorder() {
       configResolved(config) {
         outDir = config.build.outDir;
       },
-      transform(_code, id) {
-        const file = trackable(id);
-        if (file) hashOnce(file);
-        return null;
-      },
       buildEnd() {
         for (const id of [...this.getModuleIds(), ...this.getWatchFiles()]) {
           const file = trackable(id);
-          if (!file || !existsSync(file)) continue;
-          graph.add(file);
-          hashOnce(file);
+          if (file && existsSync(file)) graph.add(file);
         }
       },
     },
-    inputs: () => [...graph].sort().map(file => [rel(file), hashes.get(file)]),
+    files: () => [...graph].map(rel).sort(),
     outDir: () => outDir,
   };
 }
+
+// True when a file is gone or was written at or after `time`, so a build started then may have read something else.
+export const touchedSince = (file, time) => (statSync(abs(file), { throwIfNoEntry: false })?.mtimeMs ?? Infinity) >= time;
 
 // Problems that stop an e2e run on the current outputs. Empty when the outputs are usable.
 export function buildProblems() {
