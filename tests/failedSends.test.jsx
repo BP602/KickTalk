@@ -7,6 +7,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { context, trace } from '@opentelemetry/api';
 import { TracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace';
 
+// Its startup theme code needs a document, which this server-rendered suite does not have.
+vi.mock('../src/renderer/src/providers/SettingsProvider', () => ({ useSettings: () => ({}) }));
+
 let useChatStore;
 let traceProvider;
 let spanExporter;

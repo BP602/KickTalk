@@ -8,6 +8,7 @@ import { useViewerCount } from "../Chat/hooks/useViewerCount";
 import { chatterSearch, chatterSections } from "./chatterSections";
 import { useSettings } from "../../providers/SettingsProvider";
 import { applyStvCosmeticSettings } from "../../utils/stvCosmeticSettings";
+import PaintedName from "../Cosmetics/PaintedName";
 import { MAX_TWITCH_CHATTERS, applyListUpdate, hashList } from "@utils/chattersSync.js";
 
 const compactCount = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
@@ -25,9 +26,7 @@ const watchingStat = (viewers, live, unavailable) => {
 // A username in its 7TV paint when it has one, as chat draws it, else in its Kick colour.
 const UserName = ({ name, paint, color }) =>
   paint ? (
-    <span className="chatterListItemPaint" style={{ backgroundImage: paint.backgroundImage, filter: paint.shadows || undefined }}>
-      {name}
-    </span>
+    <PaintedName paint={paint} className="chatterListItemPaint">{name}</PaintedName>
   ) : (
     <span style={{ color }}>{name}</span>
   );

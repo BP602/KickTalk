@@ -15,6 +15,7 @@ import { StvBadges } from "../Cosmetics/Badges";
 import { TooltipProvider } from "../Shared/Tooltip";
 import { isChatEventVisible } from "../../utils/ChatUtils";
 import { applyStvCosmeticSettings } from "../../utils/stvCosmeticSettings";
+import PaintedName from "../Cosmetics/PaintedName";
 import { hidesTwitchCardRow } from "../../utils/twitchCardRows";
 import { useTwitchCardModeration } from "../../utils/useTwitchCardModeration";
 import { TIMEOUT_PRESETS } from "../../utils/timeoutPresets";
@@ -86,11 +87,7 @@ export default function TwitchUserCard({ card, settings }) {
           <div className="userDialogIdentity">
             <h1 className="userDialogName">
               {paint ? (
-                <span
-                  className="userDialogNamePaint"
-                  style={{ backgroundImage: paint.backgroundImage, filter: paint.shadows || undefined }}>
-                  {name}
-                </span>
+                <PaintedName paint={paint} className="userDialogNamePaint">{name}</PaintedName>
               ) : (
                 <span style={{ color: sender.identity?.color || undefined }}>{name}</span>
               )}

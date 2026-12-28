@@ -18,6 +18,7 @@ import Emote from "../Cosmetics/Emote";
 import EmoteTooltip from "../Cosmetics/EmoteTooltip";
 import BadgeTooltip from "../Cosmetics/BadgeTooltip";
 import { StvBadges } from "../Cosmetics/Badges";
+import { usePaintStyle } from "../Cosmetics/usePaintStyle";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -429,6 +430,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
   const storeStyle = useCosmeticsStore(useShallow((state) => (detached ? null : state.getPlatformUserStyle(sender?.id))));
   const stvStyle = detached ? detached.userStyle : storeStyle;
   const paint = settings?.sevenTV?.paints === false ? null : stvStyle?.paint;
+  const { ref: paintRef, style: paintStyle } = usePaintStyle(paint);
   const badge = settings?.sevenTV?.badges === false ? null : stvStyle?.badge;
   const state = message?.state;
   const isDialog = type === "dialog";
@@ -582,9 +584,10 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
   }
 
   const usernameClass = clsx("chatMessageUsername twitchUsername", paint && "chatMessageUsernamePaint");
-  const usernameStyle = paint ? { backgroundImage: paint.backgroundImage, filter: paint.shadows } : color ? { color } : undefined;
+  const usernameStyle = paintStyle ?? (color ? { color } : undefined);
   const rawUsernameNode = profileUrl ? (
     <a
+      ref={paintRef}
       className={usernameClass}
       href={profileUrl}
       target="_blank"
@@ -597,7 +600,7 @@ const TwitchMessage = memo(({ message, room, badges, settings, type, detached })
       <span>{name}</span>
     </a>
   ) : (
-    <span className={usernameClass} style={usernameStyle}><span>{name}</span></span>
+    <span ref={paintRef} className={usernameClass} style={usernameStyle}><span>{name}</span></span>
   );
   // The exact sent time and its age, as on Kick rows. Rows outside the chat show a timestamp instead.
   const usernameNode =

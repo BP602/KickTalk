@@ -1,6 +1,7 @@
 import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { MessageParser } from "../../utils/MessageParser";
 import { KickBadges, KickTalkBadges, StvBadges } from "../Cosmetics/Badges";
+import { usePaintStyle } from "../Cosmetics/usePaintStyle";
 import { formatTimeAgo, getTimestampFormat } from "../../utils/ChatUtils";
 import { CopyIcon, ArrowBendUpLeft, PushPinIcon, ArrowClockwiseIcon, EyeSlashIcon } from "@phosphor-icons/react";
 import clsx from "clsx";
@@ -183,17 +184,7 @@ const RegularMessage = memo(
       getPinMessage(chatroomId, data);
     }, [message?.id, message?.chatroom_id, message?.content, message?.sender, chatroomName, getPinMessage, chatroomId]);
 
-    const usernameStyle = useMemo(() => {
-      if (userStyle?.paint) {
-        return {
-          backgroundImage: userStyle.paint.backgroundImage,
-          filter: userStyle.paint.shadows,
-        };
-      }
-      return { 
-        color: message.sender.identity?.color || 'var(--text-primary)'
-      };
-    }, [userStyle?.paint, message.sender.identity?.color]);
+    const { ref: paintRef, style: paintStyle } = usePaintStyle(userStyle?.paint);
 
     const messageContent = useMemo(
       () => (
@@ -224,6 +215,7 @@ const RegularMessage = memo(
 
     const usernameButton = (
       <button
+        ref={paintRef}
         onClick={(e) => {
           e.preventDefault();
           if (isSearch) {
@@ -233,7 +225,7 @@ const RegularMessage = memo(
           }
         }}
         className={clsx("chatMessageUsername", userStyle?.paint && "chatMessageUsernamePaint")}
-        style={usernameStyle}>
+        style={paintStyle ?? { color: message.sender.identity?.color || 'var(--text-primary)' }}>
         <span>{message.sender.username}</span>
       </button>
     );
