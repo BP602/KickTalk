@@ -333,7 +333,7 @@ const MessagesHandler = memo(
       return () => observer.disconnect();
     }, []);
 
-    const { pinToLatest, setFollowing, settling } = useFollowLatest(chatContainerRef, filteredMessages, paused);
+    const { catchUp, jumpToLatest, setFollowing, settling } = useFollowLatest(chatContainerRef, filteredMessages, paused);
 
     const lastScrollTop = useRef(0);
     const handleScroll = useCallback(
@@ -354,14 +354,14 @@ const MessagesHandler = memo(
     // Catch up with messages already received during a temporary hold, but leave a manually scrolled pane alone.
     const wasInteracting = useRef(false);
     useLayoutEffect(() => {
-      if (wasInteracting.current && !paused) pinToLatest();
+      if (wasInteracting.current && !paused) catchUp();
       wasInteracting.current = interacting;
-    }, [interacting, paused, pinToLatest]);
+    }, [catchUp, interacting, paused]);
 
     const resume = () => {
       placement.current = null;
       setPauseReason(null);
-      pinToLatest();
+      jumpToLatest();
     };
 
     const wrapRow = useCallback((row, source, arrival) => {

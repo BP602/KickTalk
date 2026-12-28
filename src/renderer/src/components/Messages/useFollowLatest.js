@@ -4,6 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 const SETTLE_FRAMES = 10;
 // A wheel notch or key press keeps scrolling smoothly for a while after its event.
 const INPUT_MS = 500;
+// How long a requested jump to the newest row may finish although the list is held, e.g. for a pointer over a message.
+const JUMP_MS = 500;
 
 /**
  * Keeps a chat list at its newest row while `paused` is false. The one owner of following.
@@ -22,6 +24,8 @@ export default function useFollowLatest(containerRef, rows, paused) {
   const framesLeft = useRef(0);
   const inputAt = useRef(-Infinity);
   const draggingScrollbar = useRef(false);
+  const held = useRef(paused);
+  const jumpEnds = useRef(0);
 
   const pinToLatest = useCallback(() => {
     const scroller = containerRef.current?.querySelector(
@@ -43,6 +47,10 @@ export default function useFollowLatest(containerRef, rows, paused) {
     if (frame.current) return;
     const settle = () => {
       frame.current = 0;
+      if (jumpEnds.current && (framesLeft.current <= 0 || performance.now() > jumpEnds.current)) {
+        jumpEnds.current = 0;
+        following.current = !held.current;
+      }
       if (!following.current) framesLeft.current = 0;
       if (framesLeft.current <= 0) return;
       // A reader on the way up gets to leave; if they stop short, the list goes back to its end afterwards.
@@ -58,7 +66,22 @@ export default function useFollowLatest(containerRef, rows, paused) {
   // Takes effect at once. Waiting for the next render would let rows mounted by a reader's scroll pull them back.
   const setFollowing = useCallback((value) => {
     following.current = value;
+    if (!value) jumpEnds.current = 0;
   }, []);
+
+  // For a list that was held: rows that waited meanwhile are still to be mounted and measured.
+  const catchUp = useCallback(() => {
+    pinToLatest();
+    hold();
+  }, [hold, pinToLatest]);
+
+  // The reader asked for the newest row. The pointer often ends up over a message, which must not stop the list halfway.
+  const jumpToLatest = useCallback(() => {
+    following.current = true;
+    inputAt.current = -Infinity;
+    jumpEnds.current = performance.now() + JUMP_MS;
+    catchUp();
+  }, [catchUp]);
 
   // True while a move of the list is its own doing rather than the reader's.
   const settling = useCallback(
@@ -67,7 +90,8 @@ export default function useFollowLatest(containerRef, rows, paused) {
   );
 
   useLayoutEffect(() => {
-    following.current = !paused;
+    held.current = paused;
+    if (!jumpEnds.current) following.current = !paused;
   }, [paused]);
 
   useLayoutEffect(hold, [hold, rows]);
@@ -120,5 +144,5 @@ export default function useFollowLatest(containerRef, rows, paused) {
     };
   }, [containerRef, hold, pinToLatest, readerScrolling]);
 
-  return { pinToLatest, setFollowing, settling };
+  return { catchUp, jumpToLatest, setFollowing, settling };
 }
