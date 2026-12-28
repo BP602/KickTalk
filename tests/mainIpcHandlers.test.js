@@ -2164,10 +2164,14 @@ describe('main IPC handlers', () => {
       h.invokeFrom(channel, mainRendererEvent(user), profile);
       h.invokeFrom(channel, mainRendererEvent(reply), emote);
       h.invokeFrom(channel, mainRendererEvent(main), emote);
+      const badge = { role: 'badge', host: 'seventv_cdn', variant: 'still', reason: 'decode' };
+      expect(h.invokeFrom(channel, mainRendererEvent(user), badge)).toBe(true);
+      expect(h.invokeFrom(channel, mainRendererEvent(reply), { ...badge, role: 'paint' })).toBe(true);
+      expect(() => h.invokeFrom(channel, foreignEvent(), badge)).toThrow('Invalid image telemetry sender');
       user.webContents.mainFrame.url = 'https://fixture.invalid/user.html';
       expect(() => h.invokeFrom(channel, mainRendererEvent(user), profile)).toThrow('Invalid image telemetry sender');
       const spans = diagnosticExporter.getFinishedSpans();
-      expect(spans.map((span) => span.attributes['asset.role'])).toEqual(['user_profile', 'emote_channel_icon']);
+      expect(spans.map((span) => span.attributes['asset.role'])).toEqual(['user_profile', 'emote_channel_icon', 'badge', 'paint']);
       for (const span of spans) expect(span.attributes).not.toHaveProperty('chatroom.id');
     });
   });

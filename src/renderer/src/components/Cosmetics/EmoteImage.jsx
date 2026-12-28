@@ -3,9 +3,11 @@ import { resolveEmoteSource } from "./emoteAssets";
 import { firstFrameCache, stillPixels } from "./firstFrameCache";
 import { useNetworkEpoch } from "../../utils/networkRecovery";
 import { useAnimate } from "./useAnimate";
+import { reportCosmeticFailure } from "../../telemetry/assetFailure";
 
 // The first frame of `url`, or null until it is decoded. `size` is the largest height, in CSS pixels, it is shown at.
-export const useFirstFrame = (url, size) => {
+// `role` names the kind of image in telemetry.
+export const useFirstFrame = (url, size, role) => {
   const [settled, setSettled] = useState(null);
   const epoch = useNetworkEpoch();
   const lifetime = useMemo(() => ({ url }), [url]);
@@ -14,7 +16,7 @@ export const useFirstFrame = (url, size) => {
     if (!url) return undefined;
     let active = true;
     const pixels = stillPixels(size);
-    firstFrameCache.request(url, pixels).then((entry) => {
+    firstFrameCache.request(url, pixels, role).then((entry) => {
       if (active) setSettled({ lifetime, entry });
     });
     return () => {
@@ -22,7 +24,7 @@ export const useFirstFrame = (url, size) => {
       firstFrameCache.release(url, pixels);
     };
     // A new epoch asks the cache again; a failed decode is not retained there, a good one is a cache hit.
-  }, [url, size, lifetime, epoch]);
+  }, [url, size, role, lifetime, epoch]);
 
   return url && settled?.lifetime === lifetime ? settled.entry : null;
 };
@@ -34,7 +36,7 @@ const EmoteImage = memo(({ type, id, file, responsive = false, stillSize = 32, .
   const animate = useAnimate(imageRef);
 
   const source = resolveEmoteSource({ type, id, file, animate, responsive });
-  const frame = useFirstFrame(source.mode === "decode" ? source.src : null, stillSize);
+  const frame = useFirstFrame(source.mode === "decode" ? source.src : null, stillSize, "emote");
 
   // The last source the browser loaded directly. When an emote that was already shown turns static (offscreen,
   // hidden document or quiet chat), it keeps that source while its still decodes, and for good if the still fails.
@@ -49,6 +51,7 @@ const EmoteImage = memo(({ type, id, file, responsive = false, stillSize = 32, .
     onLoad?.(event);
   };
   const handleError = (event) => {
+    reportCosmeticFailure("emote", shown === source && source.mode === "provider" ? "still" : "original", source.src);
     if (source.mode === "provider" && direct) setFailedStill(source.src);
     else onError?.(event);
   };

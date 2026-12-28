@@ -621,8 +621,8 @@ if (process.contextIsolated) {
       }),
       reportExportFailure: () => ipcRenderer.invoke('telemetry:renderer-export-failed'),
       // Only categories and a public room ID cross IPC, never the source URL or browser event.
-      reportAssetFailure: ({ role, host, fallback, chatroomId }) =>
-        ipcRenderer.invoke('telemetry:asset-load-failed', { role, host, fallback, chatroomId }).catch(() => false),
+      reportAssetFailure: ({ role, host, fallback, chatroomId, variant, reason }) =>
+        ipcRenderer.invoke('telemetry:asset-load-failed', { role, host, fallback, chatroomId, variant, reason }).catch(() => false),
       // Relay OTLP JSON ExportTraceServiceRequest via IPC to bypass CORS
       exportTracesJson: (payload) => {
         try {

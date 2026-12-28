@@ -33,6 +33,7 @@ const jsdomTests = [
   'tests/messagesHandler.test.jsx',
   'tests/followLatest.test.jsx',
   'tests/followStopped.test.jsx',
+  'tests/cosmeticFailure.test.jsx',
   'tests/mentionsDialog.test.jsx',
   'tests/kickModerationFeedback.test.jsx',
   'tests/kickMessageMenu.test.jsx',

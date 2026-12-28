@@ -2258,12 +2258,11 @@ export function registerMainIpcHandlers({
     if (mainWindow && event.sender === mainWindow.webContents) {
       requireMainRendererSender(event);
     } else {
-      const profile = payload?.role === 'user_profile';
-      const dialog = profile ? userDialog : payload?.role === 'emote_channel_icon' ? replyThreadDialog : null;
-      const page = profile ? 'user.html' : 'replyThread.html';
-      if (!isDetachedDialogSender(event, dialog, page)) {
-        throw new Error('Invalid image telemetry sender');
-      }
+      const cosmetic = ['emote', 'badge', 'paint'].includes(payload?.role);
+      const fromUser = (cosmetic || payload?.role === 'user_profile') && isDetachedDialogSender(event, userDialog, 'user.html');
+      const fromThread = (cosmetic || payload?.role === 'emote_channel_icon') &&
+        isDetachedDialogSender(event, replyThreadDialog, 'replyThread.html');
+      if (!fromUser && !fromThread) throw new Error('Invalid image telemetry sender');
     }
     return runtimeTelemetry.recordAssetFailure(payload);
   });

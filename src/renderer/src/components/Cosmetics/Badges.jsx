@@ -4,13 +4,17 @@ import BadgeTooltip from "./BadgeTooltip";
 import { useFirstFrame } from "./EmoteImage";
 import { useAnimate } from "./useAnimate";
 import { useNetworkEpoch } from "../../utils/networkRecovery";
+import { reportCosmeticFailure } from "../../telemetry/assetFailure";
 
-// A badge whose image fails is hidden (no broken icon) until the next `online`, then tried again. No telemetry:
-// an offline wake would fail every badge in view.
+// A badge whose image fails is hidden (no broken icon) until the next `online`, then tried again.
 const useBadgeImageFailure = (src) => {
   const epoch = useNetworkEpoch();
   const [failed, setFailed] = useState(null);
-  return [failed?.src === src && failed.epoch === epoch, () => setFailed({ src, epoch })];
+  const onError = () => {
+    reportCosmeticFailure("badge", "original", src);
+    setFailed({ src, epoch });
+  };
+  return [failed?.src === src && failed.epoch === epoch, onError];
 };
 
 const kickBadgeInfo = (badge, subscriberBadges) =>
@@ -29,7 +33,7 @@ const useBadgeImageSource = (src, imageFailed) => {
   const imageRef = useRef(null);
   const animate = useAnimate(imageRef, !imageFailed);
   const decode = !animate && isDecodableBadgeSource(src);
-  const frame = useFirstFrame(decode ? src : null, BADGE_STILL_SIZE);
+  const frame = useFirstFrame(decode ? src : null, BADGE_STILL_SIZE, "badge");
   const failed = frame?.failed === true;
   const still = frame && !failed ? frame.src : null;
 

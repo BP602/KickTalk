@@ -212,8 +212,8 @@ export function createDialogPreload(page, { ipc, shell, win, storage, readCreden
     getDeleteMessage: authenticated("getDeleteMessage"),
   });
   const assetTelemetry = () => ({
-    reportAssetFailure: ({ role, host, fallback, chatroomId }) =>
-      ipc.invoke("telemetry:asset-load-failed", { role, host, fallback, chatroomId }).catch(() => false),
+    reportAssetFailure: ({ role, host, fallback, chatroomId, variant, reason }) =>
+      ipc.invoke("telemetry:asset-load-failed", { role, host, fallback, chatroomId, variant, reason }).catch(() => false),
   });
 
   const store = {
