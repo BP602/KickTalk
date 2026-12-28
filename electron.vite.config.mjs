@@ -3,7 +3,10 @@ import { defineConfig } from "electron-vite";
 import { normalizePath } from "vite";
 import react from "@vitejs/plugin-react";
 import { copyFileSync, mkdirSync, existsSync, rmSync } from "fs";
+import { stopOrphanedSass } from "./scripts/lib/orphaned-sass.mjs";
 import { phosphorImports } from "./scripts/lib/phosphor-imports.mjs";
+
+stopOrphanedSass();
 
 // A plain build leaves no freshness manifest, so e2e falls back to file times. build-local sets KT_BUILD_LOCAL and keeps
 // the manifest it writes. The path is inlined so this config does not import the freshness module.
@@ -129,6 +132,8 @@ export default defineConfig({
     },
   },
   renderer: {
+    // Not in node_modules, which worktrees share: a dev server there would replace the files another one is serving.
+    cacheDir: resolve(".scratch/vite"),
     build: {
       sourcemap: true,
       rollupOptions: {
@@ -157,6 +162,8 @@ export default defineConfig({
         scss: { quietDeps: true },
       },
     },
-    plugins: [htmlInOrderPlugins(), phosphorImports(), react()],
+    // Icons are split for builds only: a dev server prepares the package once, but single icons as it finds them, and then
+    // reloads the page.
+    plugins: [htmlInOrderPlugins(), { ...phosphorImports(), apply: "build" }, react()],
   },
 });
