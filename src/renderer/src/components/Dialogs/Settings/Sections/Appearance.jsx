@@ -14,6 +14,12 @@ const LINK_PREVIEW_OPTIONS = [
   { value: "full", label: "All links" },
 ];
 
+const ANIMATE_EMOTES_OPTIONS = [
+  { value: true, label: "Always" },
+  { value: "active", label: "When active" },
+  { value: false, label: "Never" },
+];
+
 const optionToString = (item) => item?.label ?? "";
 
 const AppearanceSection = ({ settingsData, onChange }) => {
@@ -134,24 +140,27 @@ const AppearanceSection = ({ settingsData, onChange }) => {
               active: settingsData?.general?.animateEmotes !== false,
             })}>
             <div className="settingsItemTitleWithInfo">
-              <label id="settings-animate-emotes-label" className="settingsItemTitle" htmlFor="settings-animate-emotes">Animate Emotes</label>
+              <span className="settingsItemTitle">Animate Emotes</span>
               <SettingsInfo label="Animate Emotes">
-                <p>Off shows Kick and 7TV emotes as still frames, stops animated 7TV, Kick subscriber and KickTalk badges, and replaces native Twitch GIFs with their captions. Animation also pauses while KickTalk is hidden or minimized.</p>
+                <p><b>When active</b>: emotes and badges in a chat stop moving after 30 seconds without a new message or any mouse, scroll or keyboard use in that chat, and start again with the next one. Uses less CPU in quiet chats. Native Twitch GIFs keep playing.</p>
+                <p><b>Never</b>: Kick and 7TV emotes and animated badges are still frames, and native Twitch GIFs are replaced with their captions.</p>
+                <p>Animation always pauses while KickTalk is hidden or minimized.</p>
               </SettingsInfo>
             </div>
 
-            <Toggle
+            <Dropdown
               id="settings-animate-emotes"
-              aria-labelledby="settings-animate-emotes-label"
-              className="settingsCarbonControl settingsCarbonToggle"
+              titleText="Animate Emotes"
+              label="Animate Emotes"
+              className="settingsCarbonControl settingsCarbonDropdown"
               size="sm"
               hideLabel
-              toggled={settingsData?.general?.animateEmotes !== false}
-              onToggle={(checked) =>
-                onChange("general", {
-                  ...settingsData?.general,
-                  animateEmotes: checked,
-                })
+              autoAlign
+              items={ANIMATE_EMOTES_OPTIONS}
+              itemToString={optionToString}
+              selectedItem={ANIMATE_EMOTES_OPTIONS.find(({ value }) => value === (settingsData?.general?.animateEmotes ?? true))}
+              onChange={({ selectedItem }) =>
+                selectedItem && onChange("general", { ...settingsData?.general, animateEmotes: selectedItem.value })
               }
             />
           </div>

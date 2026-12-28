@@ -1,13 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { useSettings } from "../../providers/SettingsProvider";
-import { useDocumentVisible, useElementVisible } from "../../utils/documentVisibility";
 import { resolveEmoteSource } from "./emoteAssets";
 import { firstFrameCache, stillPixels } from "./firstFrameCache";
 import { useNetworkEpoch } from "../../utils/networkRecovery";
+import { useAnimate } from "./useAnimate";
 
-// Animation runs only when the user keeps "Animate Emotes" on and the document is visible. Both inputs are shared
-// app-wide, so every occurrence follows the same policy. `responsive` opts into the 1x-4x srcSet (7TV message emotes).
-// `size` is the largest height, in CSS pixels, the still is shown at.
+// The first frame of `url`, or null until it is decoded. `size` is the largest height, in CSS pixels, it is shown at.
 export const useFirstFrame = (url, size) => {
   const [settled, setSettled] = useState(null);
   const epoch = useNetworkEpoch();
@@ -30,26 +27,30 @@ export const useFirstFrame = (url, size) => {
   return url && settled?.lifetime === lifetime ? settled.entry : null;
 };
 
-// Chat rows, the picker and suggestions show emotes at up to 32px; larger uses pass `stillSize`.
+// `responsive` opts into the 1x-4x srcSet (7TV message emotes). Chat rows, the picker and suggestions show emotes at up
+// to 32px; larger uses pass `stillSize`.
 const EmoteImage = memo(({ type, id, file, responsive = false, stillSize = 32, ...imgProps }) => {
-  const { settings } = useSettings();
-  const visible = useDocumentVisible();
   const imageRef = useRef(null);
-  const onScreen = useElementVisible(imageRef);
-  const animate = settings?.general?.animateEmotes !== false && visible && onScreen;
+  const animate = useAnimate(imageRef);
 
   const source = resolveEmoteSource({ type, id, file, animate, responsive });
   const frame = useFirstFrame(source.mode === "decode" ? source.src : null, stillSize);
 
-  // The last source the browser loaded directly. When an emote that was already shown turns static (offscreen or
-  // hidden document), it keeps that source while its still decodes, and for good if the decode fails.
+  // The last source the browser loaded directly. When an emote that was already shown turns static (offscreen,
+  // hidden document or quiet chat), it keeps that source while its still decodes, and for good if the still fails.
   const [direct, setDirect] = useState(null);
-  const { onLoad } = imgProps;
+  const [failedStill, setFailedStill] = useState(null);
+  const shown = source.mode === "provider" && failedStill === source.src ? direct : source;
+  const { onLoad, onError } = imgProps;
   const handleLoad = (event) => {
-    if (source.mode !== "decode" && (direct?.src !== source.src || direct?.srcSet !== source.srcSet)) {
+    if (shown === source && source.mode !== "decode" && (direct?.src !== source.src || direct?.srcSet !== source.srcSet)) {
       setDirect({ src: source.src, srcSet: source.srcSet });
     }
     onLoad?.(event);
+  };
+  const handleError = (event) => {
+    if (source.mode === "provider" && direct) setFailedStill(source.src);
+    else onError?.(event);
   };
 
   const failed = frame?.failed === true;
@@ -66,9 +67,10 @@ const EmoteImage = memo(({ type, id, file, responsive = false, stillSize = 32, .
         ref={imageRef}
         data-emote-type={type}
         data-emote-id={id}
-        src={source.src}
-        srcSet={source.srcSet}
+        src={shown.src}
+        srcSet={shown.srcSet}
         onLoad={handleLoad}
+        onError={handleError}
       />
     );
   }
