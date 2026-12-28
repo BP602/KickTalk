@@ -19,12 +19,14 @@ const EXIT_REASONS = new Set(['clean-exit', 'abnormal-exit', 'killed', 'crashed'
 const ASSET_ROLES = new Set(['stream_thumbnail', 'channel_banner', 'tab_avatar', 'emote_channel_icon', 'user_profile']);
 const ASSET_HOSTS = new Set(['kick_stream', 'kick_images', 'kick_files', 'kick', 'twitch_cdn', 'seventv_cdn', 'other']);
 const ASSET_FALLBACKS = new Set(['alternate_loaded', 'alternate_pending', 'placeholder', 'hidden']);
-const ASSET_REPORT_LIMIT = 10;
-const ASSET_REPEAT_MS = 60_000;
 const STV_ROUTE_RESULTS = new Set(['missing_identifier', 'unmatched_set']);
 const STV_SET_KINDS = new Set(['personal', 'non_personal', 'unspecified', 'unknown']);
-const STV_ROUTE_REPORT_LIMIT = 10;
-const STV_ROUTE_REPEAT_MS = 60_000;
+const FOLLOW_CAUSES = new Set(['paused', 'short_of_end']);
+const FOLLOW_DISTANCES = new Set(['100_249', '250_499', '500_999', '1000_up']);
+const FOLLOW_LISTS = new Set(['kick', 'twitch', 'combined']);
+// Per kind of report and launch; the same report is sent again after a minute at the earliest.
+const REPORT_LIMIT = 10;
+const REPORT_REPEAT_MS = 60_000;
 
 const errorType = (name) => ERROR_TYPES.has(name) ? name : 'Error';
 const exitReason = (reason) => EXIT_REASONS.has(reason) ? reason : 'unknown';
@@ -45,6 +47,22 @@ const processRole = (details) => {
   return 'utility';
 };
 
+// Runs `send` within the limits above. Only a report that was exported counts.
+const createReportLimit = (clock) => {
+  const sentAt = new Map();
+  let sent = 0;
+  return (key, send) => {
+    if (sent >= REPORT_LIMIT) return false;
+    const at = clock();
+    const previous = sentAt.get(key);
+    if (previous !== undefined && at - previous < REPORT_REPEAT_MS) return false;
+    if (!send()) return false;
+    sentAt.set(key, at);
+    sent++;
+    return true;
+  };
+};
+
 // Main-owned operational events: native lifecycle, runtime boundaries, auth validation and
 // shared transport recovery. Untrusted error messages, stacks, URLs and payloads never become attributes.
 function createRuntimeTelemetry(options = {}) {
@@ -59,10 +77,9 @@ function createRuntimeTelemetry(options = {}) {
   let lastLoadAt = null;
   let powerMonitor = null;
   let lastAuthOutcome = null;
-  const lastAssetFailures = new Map();
-  let assetReports = 0;
-  const lastStvRouteReports = new Map();
-  let stvRouteReports = 0;
+  const limitAssetFailures = createReportLimit(elapsedNow);
+  const limitStvRouteAnomalies = createReportLimit(elapsedNow);
+  const limitFollowStops = createReportLimit(elapsedNow);
   const listeners = [];
   const listen = (target, name, handler) => {
     target.on(name, handler);
@@ -172,45 +189,36 @@ function createRuntimeTelemetry(options = {}) {
 
   const recordStvRouteAnomaly = ({ result, setKind, matchCount, action }, enabled) => {
     const consented = enabled === undefined ? isEnabled() : enabled;
-    if (!consented || stvRouteReports >= STV_ROUTE_REPORT_LIMIT) return false;
-    if (!STV_ROUTE_RESULTS.has(result) || !STV_SET_KINDS.has(setKind) ||
+    if (!consented || !STV_ROUTE_RESULTS.has(result) || !STV_SET_KINDS.has(setKind) ||
         matchCount !== 0 || action !== 'dispatch_as_personal') return false;
-
-    const key = `${result}:${setKind}`;
-    const at = elapsedNow();
-    const previous = lastStvRouteReports.get(key);
-    if (previous !== undefined && at - previous < STV_ROUTE_REPEAT_MS) return false;
-    if (!emit('seventv.route_anomaly', {
+    return limitStvRouteAnomalies(`${result}:${setKind}`, () => emit('seventv.route_anomaly', {
       'event.type': 'emote_set.update', 'seventv.set_kind': setKind,
       'route.result': result, 'route.match_count': matchCount, 'route.action': action,
-    }, false, consented)) return false;
-    lastStvRouteReports.set(key, at);
-    stvRouteReports++;
-    return true;
+    }, false, consented));
+  };
+
+  // A chat list stopped following new messages although the reader did not scroll.
+  const recordFollowStopped = ({ cause, distance, list }, enabled) => {
+    const consented = enabled === undefined ? isEnabled() : enabled;
+    if (!consented || !FOLLOW_CAUSES.has(cause) || !FOLLOW_DISTANCES.has(distance) || !FOLLOW_LISTS.has(list)) return false;
+    return limitFollowStops(`${cause}:${list}`, () => emit('chat.follow.stopped', {
+      'follow.cause': cause, 'follow.distance_px': distance, 'chat.list': list,
+    }, true, consented));
   };
 
   const recordAssetFailure = (payload) => {
     const consented = isEnabled();
-    if (!consented || assetReports >= ASSET_REPORT_LIMIT || !payload || Array.isArray(payload)) return false;
+    if (!consented || !payload || Array.isArray(payload)) return false;
     const { role, host, fallback, chatroomId } = payload;
     if (!ASSET_ROLES.has(role) || !ASSET_HOSTS.has(host) || !ASSET_FALLBACKS.has(fallback)) return false;
     const room = parsePublicRoomId(chatroomId);
     if (chatroomId !== undefined && room === undefined) return false;
 
-    const key = `${role}:${host}:${room ?? ''}`;
-    const at = elapsedNow();
-    const previous = lastAssetFailures.get(key);
-    if (previous !== undefined && at - previous < ASSET_REPEAT_MS) return false;
-
     // An img error reports neither the cause nor the HTTP status.
-    const span = emit('asset.load_failed', {
+    return limitAssetFailures(`${role}:${host}:${room ?? ''}`, () => emit('asset.load_failed', {
       'asset.role': role, 'asset.host': host, 'asset.fallback': fallback,
       ...(room === undefined ? {} : { 'chatroom.id': room }),
-    }, true, consented);
-    if (!span) return false;
-    lastAssetFailures.set(key, at);
-    assetReports++;
-    return true;
+    }, true, consented));
   };
 
   // One span per user-requested problem report; returns its trace ID only when it will be exported.
@@ -245,6 +253,7 @@ function createRuntimeTelemetry(options = {}) {
     recordAuth,
     recordTransport,
     recordStvRouteAnomaly,
+    recordFollowStopped,
     recordAssetFailure,
     recordProblemReport,
     recordShutdown() { emit('app.lifecycle.quit', powerAttributes()); },

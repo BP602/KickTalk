@@ -1158,6 +1158,9 @@ if (process.contextIsolated) {
           reportRuntimeEvent({ kind: 'transport', transport, state, attempt, delayMs, code, reason }),
         recordStvRouteAnomaly: ({ result, setKind, matchCount, action } = {}) =>
           reportRuntimeEvent({ kind: 'stv_route_anomaly', result, setKind, matchCount, action }),
+        // A chat list that stopped following without the reader scrolling. Fixed categories only.
+        recordFollowStopped: ({ cause, distance, list } = {}) =>
+          reportRuntimeEvent({ kind: 'follow_stopped', cause, distance, list }),
         // A Twitch room part that failed to load. Main validates every field and drops anything else.
         recordTwitchHydrateFailure: ({ broadcasterId, part, attempt, exhausted, errorType } = {}) =>
           reportRuntimeEvent({ kind: 'twitch_hydrate_failure', broadcasterId, part, attempt, exhausted, errorType }),
