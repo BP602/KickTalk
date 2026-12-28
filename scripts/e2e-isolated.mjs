@@ -14,11 +14,12 @@
 //   npm run test:e2e [-- [--xvfb [--jobs N]] spec-name ...]
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { REPO, XVFB_ISOLATION, startXvfb, stopXvfb } from './lib/isolated-gui-smoke.mjs';
+import { buildProblems } from './lib/build-inputs.mjs';
 
 const GAMESCOPE = ['--backend', 'headless', '--prefer-vk-device', '10005:0000', '--expose-wayland', '--'];
 const PLAYWRIGHT = path.join('node_modules', '@playwright', 'test', 'cli.js');
@@ -37,6 +38,30 @@ const specs = readdirSync(path.join(REPO, 'e2e'))
   .filter(name => !wanted.length || wanted.some(want => name.startsWith(want)))
   .sort();
 if (!specs.length) throw new Error(`no e2e specs match ${wanted.join(', ') || 'e2e/*.e2e.mjs'}`);
+
+// Checked before any display or app starts, so a bad setup fails the run without launching anything.
+const can = (file, mode) => {
+  try {
+    accessSync(file, mode);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const onPath = name => {
+  if (name.includes('/')) return can(path.resolve(name), constants.X_OK);
+  return (process.env.PATH ?? '').split(path.delimiter).some(dir => dir && can(path.join(dir, name), constants.X_OK));
+};
+const renderNode = () => existsSync('/dev/dri')
+  && readdirSync('/dev/dri').some(name => name.startsWith('renderD') && can(path.join('/dev/dri', name), constants.R_OK | constants.W_OK));
+const displayProblems = options.xvfb
+  ? (onPath(process.env.KT_XVFB || 'Xvfb') ? [] : ['Xvfb not found; set KT_XVFB to its path, or drop --xvfb'])
+  : [
+    ...(onPath('gamescope') ? [] : ['gamescope not on PATH; pass --xvfb']),
+    ...(renderNode() ? [] : ['no readable and writable /dev/dri render node; pass --xvfb']),
+  ];
+const preflight = [...buildProblems(), ...displayProblems];
+if (preflight.length) throw new Error(`e2e preflight failed:\n- ${preflight.join('\n- ')}`);
 
 const running = pid => {
   try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }

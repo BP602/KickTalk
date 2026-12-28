@@ -28,6 +28,7 @@ GIT_IDENTITY_ACCOUNT=bp602 gh project field-list 1 --owner BP602 --format json
 ```
 
 - Reading requires `read:project`; creating/editing draft cards, fields, or project metadata requires `project`. If access fails, report the missing permission and any unsynced updates. Do not claim the board was updated or switch accounts to bypass the failure.
+- For one card, use `node scripts/board.mjs find|show|status|body` instead of downloading the board; run it without arguments for usage. Use `item-list` only to review many cards.
 - Resolve current field and option IDs from GitHub rather than hardcoding them. If the item count exceeds the returned list, increase the limit or paginate before deciding a matching card is absent.
 - Keep the project private. Prefer draft items for recovery/planning work; create public repository issues or publish draft items only when the user requests it. Never include credentials, auth stores, raw request headers, or message contents in task evidence.
 
@@ -53,6 +54,12 @@ GIT_IDENTITY_ACCOUNT=bp602 gh project field-list 1 --owner BP602 --format json
 - Start selected work on a small, short-lived `fix/*`, `feat/*`, or appropriate Conventional Commit topic branch from local `main`. Keep the existing lockfile-respecting install and acceptance-evidence workflow.
 - The checkpoint, archive locations, and exact recovery snapshot are documented in [README.md](README.md#restart-baseline). Recover historical edits in a separate worktree; do not reapply the pre-promotion snapshot onto daily `main`.
 - Promotion is a local development checkpoint. It does not authorize a push, release, branch deletion, or stash cleanup, and it does not resolve the recorded failed-send or dependency risks.
+
+### Waiting for things
+
+- Do not guess with a fixed `sleep`. Poll the state the next step needs (a port that answers, a log line, a file) every 0.5 to 1 second, with a deadline that fails with a clear message.
+- To wait for another agent or a background job, use the tool that returns when it reports, not a long `sleep`.
+- A fixed wait is right only to show that something does not happen. Say so in a comment.
 
 ### Agent scratch files
 
@@ -115,14 +122,16 @@ GIT_IDENTITY_ACCOUNT=bp602 gh project field-list 1 --owner BP602 --format json
 ## Testing
 
 - GUI tests must not open or activate windows on the maintainer's desktop. Use a separate headless display/compositor, or keep windows hidden from construction through teardown. Never fall back to the desktop if isolation fails; report the unverified visual or focus behavior. Do not call `focus()` or activate/restore test windows on the maintainer's display.
-- Runner: Vitest. `npm test` runs every suite; `npm run test:coverage` adds a v8 coverage report for `src/` and `utils/` (text summary, HTML in `coverage/`). CI runs `npm run lint` and `npm run test:coverage` on Node 22 and 24 for every push and PR to `main`; lint fails only on errors.
+- Runner: Vitest. `npm test` runs every suite; `npm run test:coverage` adds a v8 coverage report for `src/` and `utils/` (text summary, HTML in `coverage/`). CI runs `npm run lint` and `npm run test:coverage` on Node 22 and 24 for every push and PR to `main`; lint fails only on errors. CI skips the installers when only files listed in `scripts/ci-needs-packaging.mjs` changed since the last green run.
+- While working, run `npm run test:changed`: it picks the tests affected by uncommitted changes, or by everything since a commit with `-- --base main`. Use it instead of plain `vitest --changed`, which misses tests that load main-process code with `createRequire`. Run the whole suite once before a merge.
 - Shared store harness lives in `tests/support/`: `storeIsolation.js` (stubs the connection manager, fetch queue, cosmetics, 7TV and Kick API modules the real ChatProvider store imports), `componentStubs.js` (badge and mod-action components), `messageStubs.js` (MessageParser and timestamp formatting) and `memoryLocalStorage.js` (in-memory `localStorage` for jsdom suites). Import the helpers a suite needs before its first store import; their `vi.mock` calls apply only to modules imported after them. A suite that needs a different variant keeps its own `vi.mock` for that module.
 - Environments come from `test.projects` in `vitest.config.mjs`: `node` (default) runs every test file, and `jsdom` runs only the files listed in `jsdomTests`. Do not add `// @vitest-environment` comments; add a new DOM suite to `jsdomTests`. Run one project with `npx vitest run --project jsdom`.
-- Run `npm run test:realtime` for the controller, IPC adapter, room-manager/7TV routing and collector/analyzer suites in `tests/kickRealtime.test.js`, `tests/kickRealtimeClient.test.js`, `tests/connectionManager.test.js` and `tests/eventAnalyzer.test.js`.
+- Run `npm run test:realtime` for the controller, IPC adapter, room-manager/7TV routing and collector/analyzer suites in `tests/kickRealtime*.test.js` (all but `kickRealtimeSession`; the gateway fixture they share is `tests/support/realtimeFixture.js`), `tests/connectionManager.test.js` and `tests/eventAnalyzer.test.js`.
 - Run `npm run test:messages` for failed-send association, safe reasons, timeout uncertainty, confirmation/retry transitions, actual message server rendering and real OpenTelemetry SDK span export in `tests/failedSends.test.jsx`, plus reply-thread badge rendering in `tests/replyThreadBadges.test.jsx`. These suites use the installed React DOM server renderer without adding a DOM test dependency. SDK in-memory export callbacks need a 1 ms fake-timer advance before flushing; do not drain pending 30-second confirmation timers accidentally.
 - Run `npm run test:live` for going-live notification rules (offline-to-live only; silent initial, stale and repeat events; per-streamer opt-in; sound gating) in `tests/liveNotifications.test.jsx` and the main-process notifier and payload validation in `tests/liveNotifier.test.js`. Never trigger a real Kick event for this; inject synthetic realtime publications. To count real notifications in an app smoke run, wrap `Notification.prototype.show` from the main-process inspector; `dbus-monitor` reports two `Notify` calls per notification on this workstation because the notification daemon forwards each call.
 - Transport fixtures use real loopback HTTP/WebSocket traffic and synthetic credentials; tests must not access Kick or a saved account.
-- E2E: `npx electron-vite build`, then `npm run test:e2e` runs the Playwright specs in `e2e/` (one test per file), each in its own headless Gamescope session; see README "GUI smoke tests". For the whole suite, use the Xvfb mode described there: it runs specs in parallel and is several times faster. It uses most of the machine, so start it through `scripts/test-lane.sh` without `--shared`. Not run in CI.
+- For local checks, build with `npm run build:local`: it rebuilds only main, preload or renderer when their inputs changed, and nothing otherwise (`-- --force` rebuilds all). CI and packaging use the full `npm run build`.
+- E2E: `npm run build:local`, then `npm run test:e2e` runs the Playwright specs in `e2e/` (one test per file), each in its own headless Gamescope session; see README "GUI smoke tests". For the whole suite, use the Xvfb mode described there: it runs specs in parallel and is several times faster. It uses most of the machine, so start it through `scripts/test-lane.sh` without `--shared`. Not run in CI.
 - When several agents or worktrees run heavy commands at once, start each through `scripts/test-lane.sh`. Use `--shared` for builds, unit tests and GUI specs that only pass or fail. Use no flag for anything that reports CPU or timing numbers; it then runs alone. Do not write a new lock or copy a spec runner per task: run a one-off spec with `KT_SPEC=.scratch/<task>/<name>.spec.mjs scripts/test-lane.sh [--shared] npm run test:gui-spec`.
 - For React component tests, use React Testing Library with Vitest. Naming: `Component.test.jsx`; colocate or use `__tests__/`.
 - Keep tests deterministic and isolated; stub Electron bridges only at their public seam.
