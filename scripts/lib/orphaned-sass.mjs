@@ -8,10 +8,10 @@ const statOf = pid => {
   return { parent, session };
 };
 
-// Stops Sass compilers from this `node_modules` folder whose build is gone (Linux only). The caller passes the folder,
-// because electron-vite bundles this file into the config and import.meta then points elsewhere. One killed just after it started its
+// Stops Sass compilers of this repository whose build is gone (Linux only). One killed just after it started its
 // compiler leaves it waiting forever, and cannot clean up itself. A live compiler runs in its parent's session; one left
 // behind has been handed to another process, outside it.
+// `nodeModules` comes from the caller: electron-vite bundles this file into the config, where import.meta points elsewhere.
 export function stopOrphanedSass(nodeModules) {
   if (process.platform !== 'linux') return [];
   const compiler = path.join(realpathSync(nodeModules), 'sass-embedded-');
