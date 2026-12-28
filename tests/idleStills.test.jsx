@@ -113,7 +113,7 @@ it("stops an animated paint like an emote, without ever leaving the name unpaint
   expect(decode).not.toHaveBeenCalled();
 
   wait(QUIET_MS);
-  expect(decode).toHaveBeenCalledWith(url, Infinity);
+  expect(decode).toHaveBeenCalledWith(url, Infinity, "paint");
   expect(style().backgroundImage).toContain(url);
   await act(async () => settle({ src: "blob:still" }));
   expect(style().backgroundImage).toContain("blob:still");

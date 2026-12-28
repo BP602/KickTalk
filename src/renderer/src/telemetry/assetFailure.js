@@ -1,3 +1,5 @@
+import { getNetworkEpoch } from "../utils/networkRecovery";
+
 const classifyHost = (src) => {
   let url;
   try {
@@ -12,6 +14,7 @@ const classifyHost = (src) => {
   if (hostname === "images.kick.com") return "kick_images";
   if (hostname === "files.kick.com") return "kick_files";
   if (hostname === "cdn.7tv.app") return "seventv_cdn";
+  if (hostname === "cdn.kicktalk.app") return "kicktalk_cdn";
   if (hostname === "static-cdn.jtvnw.net" || hostname.endsWith(".jtvnw.net") || hostname.endsWith(".twitchcdn.net")) {
     return "twitch_cdn";
   }
@@ -29,4 +32,29 @@ export const reportAssetFailure = (image, role, fallback, chatroomId) => {
     payload.chatroomId = roomId;
   }
   telemetry.reportAssetFailure(payload);
+};
+
+// How long a failure that may come from the reader's own connection waits for a sign that it did.
+const CONNECTION_CHECK_MS = 30_000;
+const waiting = new Set();
+
+// An emote, badge or paint that failed. `variant` is the "still" or the "original"; an <img> gives no reason. Without an
+// answer from the server the connection may be down, and then every image in view fails. Such a failure is only reported
+// if the app stayed online and nothing had to reconnect.
+export const reportCosmeticFailure = (role, variant, src, reason = "unknown") => {
+  const telemetry = window.telemetry;
+  if (!telemetry?.reportAssetFailure) return;
+  const payload = { role, host: classifyHost(src), variant, reason };
+  if (reason !== "network" && reason !== "unknown") {
+    telemetry.reportAssetFailure(payload);
+    return;
+  }
+  const key = `${role}:${payload.host}:${variant}:${reason}`;
+  if (!navigator.onLine || waiting.has(key)) return;
+  waiting.add(key);
+  const epoch = getNetworkEpoch();
+  setTimeout(() => {
+    waiting.delete(key);
+    if (navigator.onLine && epoch === getNetworkEpoch()) telemetry.reportAssetFailure(payload);
+  }, CONNECTION_CHECK_MS);
 };

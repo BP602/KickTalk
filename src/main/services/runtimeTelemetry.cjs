@@ -17,7 +17,10 @@ const TRANSPORT_STATES = new Set(['retry_scheduled', 'stopped', 'recovered']);
 const TRANSPORT_REASONS = new Set(['invalid_payload', 'no_rooms', 'manual_close']);
 const EXIT_REASONS = new Set(['clean-exit', 'abnormal-exit', 'killed', 'crashed', 'oom', 'launch-failed', 'integrity-failure', 'memory-eviction']);
 const ASSET_ROLES = new Set(['stream_thumbnail', 'channel_banner', 'tab_avatar', 'emote_channel_icon', 'user_profile']);
-const ASSET_HOSTS = new Set(['kick_stream', 'kick_images', 'kick_files', 'kick', 'twitch_cdn', 'seventv_cdn', 'other']);
+const COSMETIC_ROLES = new Set(['emote', 'badge', 'paint']);
+const COSMETIC_VARIANTS = new Set(['still', 'original']);
+const COSMETIC_REASONS = new Set(['http_4xx', 'http_5xx', 'network', 'decode', 'unknown']);
+const ASSET_HOSTS = new Set(['kick_stream', 'kick_images', 'kick_files', 'kick', 'kicktalk_cdn', 'twitch_cdn', 'seventv_cdn', 'other']);
 const ASSET_FALLBACKS = new Set(['alternate_loaded', 'alternate_pending', 'placeholder', 'hidden']);
 const STV_ROUTE_RESULTS = new Set(['missing_identifier', 'unmatched_set']);
 const STV_SET_KINDS = new Set(['personal', 'non_personal', 'unspecified', 'unknown']);
@@ -78,6 +81,8 @@ function createRuntimeTelemetry(options = {}) {
   let powerMonitor = null;
   let lastAuthOutcome = null;
   const limitAssetFailures = createReportLimit(elapsedNow);
+  // Chat shows far more of these; they must not use up the limit of the other images.
+  const limitCosmeticFailures = createReportLimit(elapsedNow);
   const limitStvRouteAnomalies = createReportLimit(elapsedNow);
   const limitFollowStops = createReportLimit(elapsedNow);
   const listeners = [];
@@ -206,10 +211,20 @@ function createRuntimeTelemetry(options = {}) {
     }, true, consented));
   };
 
+  const recordCosmeticFailure = ({ role, host, variant, reason }, consented) => {
+    if (!ASSET_HOSTS.has(host) || !COSMETIC_VARIANTS.has(variant) || !COSMETIC_REASONS.has(reason)) return false;
+    // Waking up fails every image in view while the network returns.
+    if (powerAttributes()['power.state'] !== 'awake') return false;
+    return limitCosmeticFailures(`${role}:${host}:${variant}:${reason}`, () => emit('asset.load_failed', {
+      'asset.role': role, 'asset.host': host, 'asset.variant': variant, 'asset.reason': reason,
+    }, true, consented));
+  };
+
   const recordAssetFailure = (payload) => {
     const consented = isEnabled();
     if (!consented || !payload || Array.isArray(payload)) return false;
     const { role, host, fallback, chatroomId } = payload;
+    if (COSMETIC_ROLES.has(role)) return recordCosmeticFailure(payload, consented);
     if (!ASSET_ROLES.has(role) || !ASSET_HOSTS.has(host) || !ASSET_FALLBACKS.has(fallback)) return false;
     const room = parsePublicRoomId(chatroomId);
     if (chatroomId !== undefined && room === undefined) return false;

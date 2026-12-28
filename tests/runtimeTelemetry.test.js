@@ -243,6 +243,39 @@ describe('runtime telemetry', () => {
       .toEqual([['twitch_cdn', 'twitch:12345'], ['seventv_cdn', 'twitch:12345']]);
   });
 
+  it('gives emotes, badges and paints their own limit and fixed fields', () => {
+    const reporter = createRuntimeTelemetry({ tracer, isEnabled: () => enabled, elapsedNow: () => clock });
+    const emote = { role: 'emote', host: 'kick_files', variant: 'still', reason: 'http_4xx' };
+    for (const bad of [{ host: 'private.example' }, { variant: 'secret' }, { reason: 'HTTP 404' }, { reason: undefined }]) {
+      expect(reporter.recordAssetFailure({ ...emote, ...bad })).toBe(false);
+    }
+    enabled = false;
+    expect(reporter.recordAssetFailure(emote)).toBe(false);
+    enabled = true;
+    expect(reporter.recordAssetFailure({ ...emote, url: 'https://files.kick.com/emotes/1', name: 'secret', chatroomId: 42 })).toBe(true);
+    expect(reporter.recordAssetFailure(emote)).toBe(false);
+    expect(spans('asset.load_failed')[0].attributes).toEqual({
+      'asset.role': 'emote', 'asset.host': 'kick_files', 'asset.variant': 'still', 'asset.reason': 'http_4xx',
+    });
+    for (let minute = 0; minute < 20; minute++) {
+      clock += 60_000;
+      reporter.recordAssetFailure(emote);
+    }
+    expect(spans('asset.load_failed')).toHaveLength(10);
+    expect(reporter.recordAssetFailure({ role: 'tab_avatar', host: 'kick_files', fallback: 'placeholder' })).toBe(true);
+  });
+
+  it('reports no emote, badge or paint while suspended or within a minute of waking', () => {
+    const emote = { role: 'badge', host: 'seventv_cdn', variant: 'original', reason: 'unknown' };
+    powerMonitor.emit('suspend');
+    expect(telemetry.recordAssetFailure(emote)).toBe(false);
+    powerMonitor.emit('resume');
+    clock += 60_000;
+    expect(telemetry.recordAssetFailure(emote)).toBe(false);
+    clock += 1;
+    expect(telemetry.recordAssetFailure(emote)).toBe(true);
+  });
+
   it('exposes the shared power context and exports only counts and state for Twitch in a problem report', () => {
     expect(telemetry.powerAttributes()).toEqual(expect.any(Object));
     const traceId = telemetry.recordProblemReport({

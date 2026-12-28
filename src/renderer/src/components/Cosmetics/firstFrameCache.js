@@ -1,4 +1,5 @@
 import { getNetworkEpoch } from "../../utils/networkRecovery";
+import { reportCosmeticFailure } from "../../telemetry/assetFailure";
 
 // Snapshot height for an image shown `size` CSS pixels tall on this display.
 export const stillPixels = (size) => Math.ceil(size * (globalThis.devicePixelRatio || 1));
@@ -7,8 +8,9 @@ export const stillPixels = (size) => Math.ceil(size * (globalThis.devicePixelRat
 // snapshot; only unused entries are eligible for LRU eviction. The idle cache and simultaneous decodes are bounded
 // independently. A failed decode is shared until `getEpoch()` changes (the network came back), then decoded again.
 // Callers release with the height they requested: recomputing it after the display scale changed would free another entry.
+// `onFailure` hears of each failed decode once, with the role of whoever asked for it first.
 export const createFirstFrameCache = ({
-  decodeFirstFrame, limit = 256, concurrency = 4, revoke = (src) => URL.revokeObjectURL(src), getEpoch = () => 0,
+  decodeFirstFrame, limit = 256, concurrency = 4, revoke = (src) => URL.revokeObjectURL(src), getEpoch = () => 0, onFailure,
 }) => {
   const entries = new Map();
   const queued = [];
@@ -41,9 +43,10 @@ export const createFirstFrameCache = ({
       decoding += 1;
       Promise.resolve().then(() => decodeFirstFrame(entry.url, entry.pixels)).then(
         (src) => entry.resolve({ src }),
-        () => {
+        (error) => {
           entry.failed = true;
           entry.resolve({ failed: true });
+          onFailure?.(entry.url, entry.role, error);
         },
       ).finally(() => {
         decoding -= 1;
@@ -52,20 +55,20 @@ export const createFirstFrameCache = ({
     }
   };
 
-  const request = (url, pixels) => {
+  const request = (url, pixels, role) => {
     const key = keyFor(url, pixels);
     let entry = entries.get(key);
     if (entry?.failed && entry.epoch !== getEpoch()) {
       // Keep the consumers that still hold the URL.
       const { users } = entry;
       entries.delete(key);
-      entry = { url, users, epoch: getEpoch(), pixels };
+      entry = { url, users, epoch: getEpoch(), pixels, role };
       entry.promise = new Promise((resolve) => { entry.resolve = resolve; });
       queued.push(entry);
     } else if (entry) {
       entries.delete(key);
     } else {
-      entry = { url, users: 0, epoch: getEpoch(), pixels };
+      entry = { url, users: 0, epoch: getEpoch(), pixels, role };
       entry.promise = new Promise((resolve) => { entry.resolve = resolve; });
       queued.push(entry);
     }
@@ -86,14 +89,26 @@ export const createFirstFrameCache = ({
   return { request, release, size: () => entries.size };
 };
 
+const fetchFailed = (reason, cause) => Object.assign(new Error(`Image fetch failed: ${reason}`, { cause }), { reason });
+
+const fetchImage = async (url) => {
+  let response;
+  try {
+    response = await fetch(url, { cache: "force-cache" });
+    if (response.ok) return { response, data: await response.arrayBuffer() };
+  } catch (error) {
+    throw fetchFailed("network", error);
+  }
+  throw fetchFailed(response.status >= 500 ? "http_5xx" : "http_4xx");
+};
+
 // Fetches the source and decodes only frame 0 with ImageDecoder, so no animation timeline is created. The
 // snapshot is scaled down to `pixels` tall (never up), so wide emotes stay sharp and nothing larger is kept.
+// A failed fetch rejects with a `reason`; any other error means the file could not be decoded.
 export const decodeFirstFrame = async (url, pixels) => {
-  const response = await fetch(url, { cache: "force-cache" });
-  if (!response.ok) throw new Error(`Emote fetch failed with HTTP ${response.status}`);
-
+  const { response, data } = await fetchImage(url);
   const decoder = new ImageDecoder({
-    data: await response.arrayBuffer(),
+    data,
     type: response.headers.get("content-type") || "image/gif",
   });
   try {
@@ -113,4 +128,8 @@ export const decodeFirstFrame = async (url, pixels) => {
   }
 };
 
-export const firstFrameCache = createFirstFrameCache({ decodeFirstFrame, getEpoch: getNetworkEpoch });
+export const firstFrameCache = createFirstFrameCache({
+  decodeFirstFrame,
+  getEpoch: getNetworkEpoch,
+  onFailure: (url, role, error) => reportCosmeticFailure(role, "still", url, error?.reason ?? "decode"),
+});

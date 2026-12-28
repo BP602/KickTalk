@@ -19,6 +19,7 @@ import EmoteTooltip from "../Cosmetics/EmoteTooltip";
 import BadgeTooltip from "../Cosmetics/BadgeTooltip";
 import { StvBadges } from "../Cosmetics/Badges";
 import { usePaintStyle } from "../Cosmetics/usePaintStyle";
+import { reportCosmeticFailure } from "../../telemetry/assetFailure";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -217,6 +218,7 @@ const TwitchEmote = memo(({ id, name, tooltip }) => {
           data-emote-id={id}
           loading="lazy"
           draggable={false}
+          onError={() => reportCosmeticFailure("emote", "original", emoteUrl(id, "1.0"))}
         />
       </span>
     </>
@@ -230,7 +232,8 @@ const TwitchBadge = memo(({ url, title, tooltip }) => {
   return (
     <div className="chatroomBadge" {...(tooltip ? hover.handlers : undefined)}>
       {tooltip && <BadgeTooltip showBadgeInfo={hover.open} mousePos={hover.point} badgeInfo={info} />}
-      <img className="chatroomBadgeIcon" src={url} alt={title} title={tooltip ? undefined : title} />
+      <img className="chatroomBadgeIcon" src={url} alt={title} title={tooltip ? undefined : title}
+        onError={() => reportCosmeticFailure("badge", "original", url)} />
     </div>
   );
 });

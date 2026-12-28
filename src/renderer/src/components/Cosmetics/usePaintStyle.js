@@ -10,7 +10,7 @@ export const usePaintStyle = (paint) => {
   const url = paint?.backgroundImage?.startsWith("url(") ? paint.url : null;
   const animate = useAnimate(ref, Boolean(url));
   // Not scaled down: `background-size: cover` crops the paint by its own proportions.
-  const still = useFirstFrame(url && !animate ? url : null, Infinity)?.src;
+  const still = useFirstFrame(url && !animate ? url : null, Infinity, "paint")?.src;
   const style = useMemo(
     () => paint
       ? { backgroundImage: still ? `url("${still}")` : paint.backgroundImage, filter: paint.shadows || undefined }
